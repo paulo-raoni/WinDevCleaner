@@ -84,8 +84,9 @@ fn a_paused_agents_calls_wait_until_resumed() {
     control.pause();
 
     let (tx, rx) = mpsc::channel();
+    // Taken before the spawn so the 1500 ms wait below cannot begin before this instant.
+    let started = Instant::now();
     let caller = std::thread::spawn(move || {
-        let started = Instant::now();
         let out = c.call("scan", serde_json::json!({}));
         tx.send((out, started.elapsed())).unwrap();
         c

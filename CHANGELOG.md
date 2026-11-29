@@ -6,6 +6,15 @@ All notable changes to WinDevCleaner are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
+The first stable release. It is the same code as `1.0.0-rc.2`; nothing is listed again here, see the
+`1.0.0-rc.2` and `1.0.0-rc.1` sections below.
+
+### Known limitations
+
+- The second acceptance test on a real machine, planned after `1.0.0-rc.2`, was not run before this release.
+
 ## [1.0.0-rc.2] - 2026-11-12
 
 ### Added

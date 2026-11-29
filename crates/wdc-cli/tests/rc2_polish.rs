@@ -55,10 +55,9 @@ fn top_n_limits_the_folders_and_the_files_of_the_human_output() {
 }
 
 #[test]
-fn the_version_is_the_release_candidate() {
+fn the_version_is_the_crate_version() {
     let data = fresh_dir("polish-version");
     let out = wdc(&data, &["--version"]);
     let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-    assert!(text.contains("1.0.0-rc.2"), "{text}");
+    assert_eq!(text.trim(), format!("wdc {}", env!("CARGO_PKG_VERSION")));
 }
