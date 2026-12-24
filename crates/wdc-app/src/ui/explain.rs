@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
-use super::shared::ORANGE;
+use super::shared::{green, orange, red};
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -32,7 +32,7 @@ impl Screen {
             if e.exists {
                 ui.label(e.size_line(lang));
                 if let Some(partial) = e.partial_line(lang) {
-                    ui.label(RichText::new(partial).color(ORANGE));
+                    ui.label(RichText::new(partial).color(orange(ui)));
                 }
                 ui.label(RichText::new(lang.fmt(Msg::ExplainFreed, &[("size", &fmt::bytes(e.expected_freed_bytes))])).strong());
             }
@@ -46,7 +46,7 @@ impl Screen {
             ui.separator();
             match &e.rule {
                 None => {
-                    ui.label(RichText::new(lang.t(Msg::ExplainUnknown)).color(Color32::from_rgb(0xd9, 0x8c, 0x00)));
+                    ui.label(RichText::new(lang.t(Msg::ExplainUnknown)).color(orange(ui)));
                 }
                 Some(r) => {
                     let full = &r.full;
@@ -81,13 +81,13 @@ impl Screen {
             if !e.match_conditions.is_empty() || !e.require_conditions.is_empty() {
                 ui.label(RichText::new(lang.t(Msg::ExplainConditions)).strong());
                 for c in e.match_conditions.iter().chain(&e.require_conditions) {
-                    let color = if c.passed { Color32::from_rgb(0x27, 0xae, 0x60) } else { Color32::from_rgb(0xeb, 0x57, 0x57) };
+                    let color = if c.passed { green(ui) } else { red(ui) };
                     ui.label(RichText::new(format!("{} {}", if c.passed { "✔" } else { "✘" }, c.found.text(lang))).color(color));
                 }
             }
             ui.separator();
             if e.actionable {
-                ui.label(RichText::new(lang.t(Msg::ExplainActionable)).color(Color32::from_rgb(0x27, 0xae, 0x60)));
+                ui.label(RichText::new(lang.t(Msg::ExplainActionable)).color(green(ui)));
             } else {
                 ui.label(RichText::new(lang.t(Msg::ExplainNotActionable)).strong());
                 for w in &e.why_not {

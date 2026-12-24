@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
@@ -63,7 +63,7 @@ impl Screen {
             }
             ui.separator();
             for e in &report.errors {
-                ui.label(RichText::new(lang.fmt(Msg::CliProgramsReadError, &[("error", e)])).color(Color32::from_rgb(0xeb, 0x57, 0x57)));
+                ui.label(RichText::new(lang.fmt(Msg::CliProgramsReadError, &[("error", e)])).color(super::shared::red(ui)));
             }
             if let Some(note) = report.leftovers_note(lang) {
                 ui.label(note);

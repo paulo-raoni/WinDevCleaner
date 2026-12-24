@@ -1,6 +1,33 @@
 //! App frame: toolbar, tab labels, agent banner and link error.
 
 messages! {
+    AppPause =>
+        "Pause",
+        "Pausar";
+    AppResume =>
+        "Resume",
+        "Retomar";
+    AppDisconnect =>
+        "Disconnect",
+        "Desconectar";
+    AppAllow =>
+        "Allow agents",
+        "Permitir agentes";
+    AppDecideLater =>
+        "Decide later",
+        "Decidir depois";
+    AppThemeToLight =>
+        "Use the light theme",
+        "Usar o tema claro";
+    AppThemeToDark =>
+        "Use the dark theme",
+        "Usar o tema escuro";
+    AppLanguageIs =>
+        "Language: {name}",
+        "Idioma: {name}";
+    AppLastCall =>
+        "{call} · {status}",
+        "{call} · {status}";
     AppScan =>
         "Scan",
         "Analisar";
@@ -40,9 +67,6 @@ messages! {
     AppLinkUnavailable =>
         "Agent link unavailable: {error}",
         "Conexão com agentes indisponível: {error}";
-    AppLanguage =>
-        "Language",
-        "Idioma";
     AppReadOnlyNote =>
         "Nothing on disk changes until you approve it here, and quarantined items can be restored.",
         "Nada no disco muda até você aprovar aqui, e itens na quarentena podem ser restaurados.";

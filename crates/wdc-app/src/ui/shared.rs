@@ -2,11 +2,24 @@
 
 use std::sync::OnceLock;
 
-use eframe::egui::Color32;
+use eframe::egui::{self, Color32};
 
-pub(super) const GREEN: Color32 = Color32::from_rgb(0x27, 0xae, 0x60);
-pub(super) const ORANGE: Color32 = Color32::from_rgb(0xd9, 0x8c, 0x00);
-pub(super) const RED: Color32 = Color32::from_rgb(0xeb, 0x57, 0x57);
+use super::kit::Palette;
+
+/// What went well.
+pub(super) fn green(ui: &egui::Ui) -> Color32 {
+    Palette::of(ui).teal
+}
+
+/// What needs the person's attention.
+pub(super) fn orange(ui: &egui::Ui) -> Color32 {
+    Palette::of(ui).amber
+}
+
+/// What failed.
+pub(super) fn red(ui: &egui::Ui) -> Color32 {
+    Palette::of(ui).red
+}
 
 /// The built-in rule with this id. Read once: a list of items asks for one per item, each frame.
 pub(super) fn rule_of(id: &str) -> Option<wdc_core::rules::Rule> {

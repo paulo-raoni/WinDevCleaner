@@ -8,9 +8,11 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 
-use super::decide::{self, Bar, Out, Scroll};
+use super::decide::{self, Answer, Bar, Note, Out, Scroll, Tone};
+use super::kit::widgets::Kind;
+use super::kit::{Density, Icon};
 use super::plan::Rows;
-use super::shared::{rule_of, ORANGE};
+use super::shared::{orange, rule_of};
 use crate::core::act::Act;
 use crate::core::quarantine::{waits_unseen, Confirm, Listing, Place};
 use crate::core::AppCore;
@@ -105,21 +107,21 @@ impl Screen {
             lang.t(Msg::AppClickDeletes).to_string()
         };
         let unseen = c.seen.unseen();
-        let mut texts = Vec::new();
-        if unseen > 0 {
-            let sign = lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.seen.len().to_string())]);
-            texts.push(RichText::new(sign).color(ORANGE));
-        }
-        texts.push(RichText::new(approves));
+        let sign = (unseen > 0).then(|| lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.seen.len().to_string())]));
+        let window = ui.ctx().viewport_rect().size();
         let bar = Bar {
-            texts,
-            yes: (RichText::new(lang.t(Msg::AppDeleteForGood)).strong(), unseen == 0),
-            no: (RichText::new(lang.t(Msg::AppCancel)), true),
+            density: Density::of(window.x, window.y),
+            sign,
+            notes: vec![Note { text: approves, icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }],
+            yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
+            no: Answer { text: lang.t(Msg::AppCancel).into(), enabled: true, kind: Kind::Neutral, icon: Icon::Close },
+            wait: core.confirm_wait(c.id),
         };
+        let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
         let mut rows: Rows = Vec::new();
-        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, |ui| {
+        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, None, |ui| {
             let title = lang.fmt(Msg::AppConfirmDelete, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
-            ui.heading(RichText::new(title).color(ORANGE));
+            ui.heading(RichText::new(title).color(orange(ui)));
             ui.separator();
             for (i, e) in c.items.iter().enumerate() {
                 let (size, rule) = size_and_rule(e, lang);
@@ -181,7 +183,7 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
 /// What the latest deletion left, then every item held.
 fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
     for line in held.listing.last_change.iter().flat_map(|c| c.details(lang)) {
-        ui.label(RichText::new(line).color(ORANGE));
+        ui.label(RichText::new(line).color(orange(ui)));
     }
     let now = wdc_core::time::now_unix_ms() / 1000;
     for e in held.listing.items.iter() {
@@ -201,7 +203,7 @@ fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
         let days = now.saturating_sub(e.moved_at) / 86_400;
         ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &e.stored)])).weak());
         if waits_unseen(e, now) {
-            ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(ORANGE));
+            ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(orange(ui)));
         }
     }
 }

@@ -10,6 +10,8 @@ use wdc_core::i18n::{Lang, Msg};
 use crate::core::notice::shown_hash;
 use crate::core::AppCore;
 
+use super::kit::Palette;
+
 /// The width the panel starts with.
 const WIDTH: f32 = 380.0;
 
@@ -35,7 +37,7 @@ impl Screen {
             }
             egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
                 for e in &entries {
-                    let (status, color) = status_text(lang, e.status);
+                    let (status, color) = status_text(lang, e.status, &Palette::of(ui));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&e.clock).monospace().weak());
                         fitted(ui, RichText::new(&e.client).strong());
@@ -74,17 +76,17 @@ fn fitted(ui: &mut egui::Ui, text: RichText) {
     }
 }
 
-fn status_text(lang: Lang, s: Status) -> (&'static str, Color32) {
+pub(super) fn status_text(lang: Lang, s: Status, p: &Palette) -> (&'static str, Color32) {
     match s {
-        Status::Running => (lang.t(Msg::AppStatusRunning), Color32::from_rgb(0x2f, 0x80, 0xed)),
-        Status::Waiting => (lang.t(Msg::AppStatusWaiting), Color32::from_rgb(0xd9, 0x8c, 0x00)),
-        Status::Done => (lang.t(Msg::AppStatusDone), Color32::from_rgb(0x27, 0xae, 0x60)),
-        Status::Failed => (lang.t(Msg::AppStatusFailed), Color32::from_rgb(0xeb, 0x57, 0x57)),
-        Status::Info => (lang.t(Msg::AppStatusInfo), Color32::GRAY),
+        Status::Running => (lang.t(Msg::AppStatusRunning), p.blue),
+        Status::Waiting => (lang.t(Msg::AppStatusWaiting), p.amber),
+        Status::Done => (lang.t(Msg::AppStatusDone), p.teal),
+        Status::Failed => (lang.t(Msg::AppStatusFailed), p.red),
+        Status::Info => (lang.t(Msg::AppStatusInfo), p.text_3),
     }
 }
 
-fn describe(lang: Lang, e: &Entry) -> String {
+pub(super) fn describe(lang: Lang, e: &Entry) -> String {
     match &e.what {
         What::Connected => lang.t(Msg::AppActConnected).to_string(),
         What::Disconnected { reason } => lang.fmt(Msg::AppActDisconnected, &[("reason", reason)]),

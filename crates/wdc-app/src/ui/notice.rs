@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 use wdc_core::i18n::{Lang, Msg};
 
 use super::decide::{keep_button_whole, solid_scroll_bar};
-use super::shared::{clock_text, ORANGE};
+use super::shared::{clock_text, orange};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
@@ -64,7 +64,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                         Some(client) => lang.fmt(Msg::NoticeAnnounce, &[("time", &time), ("client", &shown_name(client))]),
                         None => lang.fmt(Msg::NoticeAnnounceYou, &[("time", &time)]),
                     };
-                    ui.label(RichText::new(text).strong().color(ORANGE));
+                    ui.label(RichText::new(text).strong().color(orange(ui)));
                     keep_button_whole(ui, lang.t(Msg::NoticeOpenPlan));
                     if ui.button(lang.t(Msg::NoticeOpenPlan)).clicked() {
                         core.set_view(View::Plan);

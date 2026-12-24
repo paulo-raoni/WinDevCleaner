@@ -9,7 +9,7 @@ use wdc_core::i18n::{Lang, Msg};
 
 use super::approval;
 use super::decide::Scroll;
-use super::shared::{rule_of, RED};
+use super::shared::{red, rule_of};
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -29,9 +29,9 @@ impl Screen {
     }
 
     /// "Plan": the open request alone when one waits, else the drafted plan and the last result.
-    /// `area` is the central area, which the tabs may have widened past the window.
+    /// `area` is where the request is drawn.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, area: egui::Rect) {
-        let card = core.shared.lock().unwrap().approval.approval.clone();
+        let card = core.shared.lock().unwrap().approval.approval.as_ref().map(|a| a.card());
         if let Some(card) = card {
             approval::request(ui, lang, core, &mut self.scroll, card, area);
             return;
@@ -52,13 +52,13 @@ impl Screen {
                     ui.label(lang.t(Msg::AppPlanNone));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e).color(RED));
+                    ui.label(RichText::new(e).color(red(ui)));
                 }
                 Some(Ok(d)) => {
                     if d.plan.items.is_empty() {
                         ui.label(lang.t(Msg::CliPlanEmpty));
                     } else {
-                        plan_items(ui, lang, &d.plan, None);
+                        plan_items(ui, lang, &d.plan);
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             if ui.button(lang.t(Msg::AppApplyPlan)).clicked() {
@@ -86,9 +86,8 @@ impl Screen {
 /// Where each row of each item was drawn: (item, row, rectangle).
 pub(super) type Rows = Vec<(usize, usize, egui::Rect)>;
 
-/// The items of a plan, each with its rule and evidence: what the person approves. The rows are
-/// path; size and rule; evidence; cost.
-pub(super) fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::Plan, mut rows: Option<&mut Rows>) {
+/// The items of a drafted plan, each with its rule and evidence.
+fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::Plan) {
     ui.label(
         RichText::new(lang.fmt(
             Msg::CliPlanHeader,
@@ -102,14 +101,9 @@ pub(super) fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::P
         ))
         .strong(),
     );
-    for (n, i) in plan.items.iter().enumerate() {
-        let mut row = |index: usize, response: egui::Response| {
-            if let Some(rows) = rows.as_deref_mut() {
-                rows.push((n, index, response.rect));
-            }
-        };
+    for i in &plan.items {
         ui.add_space(4.0);
-        row(0, ui.label(RichText::new(&i.path).monospace()));
+        ui.label(RichText::new(&i.path).monospace());
         let rule = rule_of(&i.rule_id);
         let title = rule.as_ref().map(|r| r.title(lang).to_string()).unwrap_or_else(|| i.rule_id.clone());
         let size = format!(
@@ -119,10 +113,10 @@ pub(super) fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::P
             title,
             i.class.text(lang)
         );
-        row(1, ui.label(size));
+        ui.label(size);
         if let Some(r) = &rule {
-            row(2, ui.label(RichText::new(lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])).weak()));
-            row(3, ui.label(RichText::new(lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])).weak()));
+            ui.label(RichText::new(lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])).weak());
+            ui.label(RichText::new(lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])).weak());
         }
     }
 }

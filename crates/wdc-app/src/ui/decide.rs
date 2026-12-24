@@ -1,14 +1,18 @@
 //! A decision on screen: its list in a scroll area, and a bar with the two answers fixed against
 //! the bottom edge. The plan screen's request and the quarantine's confirmation are both one.
+//!
+//! The bar, from the top: the sign of what was not seen (under the list, never over it), the
+//! notes, which scroll when long, and the two answers, always in the same place.
 
-use eframe::egui::{self, pos2, vec2, Rect, RichText};
+use std::time::Duration;
 
-use super::shared::ORANGE;
+use eframe::egui::{self, pos2, vec2, CornerRadius, Rect, Stroke, StrokeKind};
 
-/// The least height the list keeps.
-const LIST: f32 = 80.0;
-/// The share of the height the bar's texts take before they scroll.
-const TEXTS: f32 = 0.45;
+use super::kit::widgets::{Button, Kind};
+use super::kit::{Density, Icon, Palette, Text};
+
+/// The share of the height the bar's notes take before they scroll.
+const NOTES: f32 = 0.45;
 
 /// The list's scroll position, kept between frames for the keyboard.
 #[derive(Default)]
@@ -21,7 +25,7 @@ pub(super) struct Scroll {
     /// The part of the list the latest frame showed.
     #[cfg(test)]
     visible: Option<Rect>,
-    /// The width the scroll bars of the list and of the bar's texts took in the latest frame.
+    /// The width the scroll bars of the list and of the bar's notes took in the latest frame.
     #[cfg(test)]
     bars: (f32, f32),
 }
@@ -75,15 +79,14 @@ fn keep_focus(ui: &egui::Ui, answer: &egui::Response) {
 }
 
 /// The height a text takes at this width.
-fn height_of(ui: &egui::Ui, text: &RichText, width: f32) -> f32 {
-    let galley = egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body);
-    galley.size().y
+pub(super) fn height_of(ui: &egui::Ui, text: &str, font: egui::FontId, width: f32) -> f32 {
+    ui.painter().layout(text.to_string(), font, egui::Color32::PLACEHOLDER, width.max(1.0)).size().y
 }
 
 /// The size of a button with this text, wrapped where it is wider than `width`.
-pub(super) fn button_size(ui: &egui::Ui, text: &RichText, width: f32) -> egui::Vec2 {
+pub(super) fn button_size(ui: &egui::Ui, text: &str, width: f32) -> egui::Vec2 {
     let pad = ui.spacing().button_padding;
-    let galley = egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width - 2.0 * pad.x, egui::TextStyle::Button);
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width - 2.0 * pad.x, egui::TextStyle::Button);
     let size = galley.size() + 2.0 * pad;
     vec2(size.x, size.y.max(ui.spacing().interact_size.y))
 }
@@ -91,7 +94,7 @@ pub(super) fn button_size(ui: &egui::Ui, text: &RichText, width: f32) -> egui::V
 /// In a wrapping row, ends the row where a button with this text would not fit whole: the
 /// button's own scope does not wrap with the row.
 pub(super) fn keep_button_whole(ui: &mut egui::Ui, text: &str) {
-    if ui.available_size_before_wrap().x < button_size(ui, &RichText::new(text), f32::INFINITY).x {
+    if ui.available_size_before_wrap().x < button_size(ui, text, f32::INFINITY).x {
         ui.end_row();
     }
 }
@@ -99,17 +102,43 @@ pub(super) fn keep_button_whole(ui: &mut egui::Ui, text: &str) {
 /// A scroll bar that takes its own width and shows whenever something does not fit, so that
 /// nothing is cut without a sign. For `ui` and what is drawn inside it only.
 pub(super) fn solid_scroll_bar(ui: &mut egui::Ui) {
-    ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+    ui.style_mut().spacing.scroll = super::kit::scroll_style();
+}
+
+/// One of the two answers.
+pub(super) struct Answer {
+    pub text: String,
+    pub enabled: bool,
+    pub kind: Kind,
+    pub icon: Icon,
+}
+
+/// A line of the bar.
+pub(super) struct Note {
+    pub text: String,
+    pub icon: Option<Icon>,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Plain,
+    Strong,
+    Error,
 }
 
 /// What the bar holds.
 pub(super) struct Bar {
-    /// The lines above the answers.
-    pub texts: Vec<RichText>,
-    /// The first answer, and whether it may be clicked.
-    pub yes: (RichText, bool),
-    /// The other answer, and whether it may be clicked.
-    pub no: (RichText, bool),
+    pub density: Density,
+    /// What was not seen yet, and what follows from that.
+    pub sign: Option<String>,
+    pub notes: Vec<Note>,
+    /// The first answer, on the right.
+    pub yes: Answer,
+    /// The other one, on the left.
+    pub no: Answer,
+    /// How long until a click on the first answer counts, while it does not.
+    pub wait: Option<Duration>,
 }
 
 /// What the frame showed and what was clicked.
@@ -128,40 +157,80 @@ impl Out {
     }
 }
 
-/// Draws the decision `id` of the given kind in all of `area` below the tabs.
+/// What stands above the list: its height, and how to draw it. It scrolls with the list where
+/// fixed it would leave the list less than `least`.
+pub(super) struct Header<'a> {
+    pub height: f32,
+    pub least: f32,
+    pub draw: Box<dyn FnOnce(&mut egui::Ui) + 'a>,
+}
+
+const ICON_ROOM: f32 = 24.0;
+
+fn sign_pad(density: Density) -> egui::Vec2 {
+    density.pick(vec2(12.0, 4.0), vec2(12.0, 4.0), vec2(6.0, 2.0))
+}
+
+/// Smaller in the smallest window, where the list needs the room.
+fn sign_font(density: Density) -> egui::FontId {
+    density.pick(Text::Strong, Text::Strong, Text::Small).font(density)
+}
+
+/// Draws the decision `id` of the given kind in all of `area`.
 pub(super) fn screen(
     ui: &mut egui::Ui,
     (kind, id): (&str, u64),
     area: Rect,
     scroll: &mut Scroll,
     bar: Bar,
+    header: Option<Header<'_>>,
     list: impl FnOnce(&mut egui::Ui),
 ) -> Out {
-    let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
-    let clip = ui.clip_rect().intersect(area.expand(2.0));
+    let density = bar.density;
+    let clip = ui.clip_rect().intersect(area.expand(4.0));
     let mut out = Out { yes: false, no: false, visible: Rect::NOTHING };
     ui.scope_builder(egui::UiBuilder::new().id_salt((kind, id)).max_rect(area), |ui| {
         ui.set_clip_rect(clip);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         solid_scroll_bar(ui);
-        ui.painter().rect_stroke(area, 4.0, egui::Stroke::new(2.0, ORANGE), egui::StrokeKind::Inside);
-        let inner = area.shrink(6.0);
-        let gap = ui.spacing().item_spacing;
+        let p = Palette::of(ui);
+        let gap = density.pick(8.0, 6.0, 4.0);
+        // The answers: the same width and height, at the bottom edge.
+        let width = ((area.width() - gap) / 2.0).floor();
+        let height = [&bar.yes, &bar.no]
+            .map(|a| Button::new(a.kind, a.icon, &a.text, density).measure(ui, width).y)
+            .into_iter()
+            .fold(0.0, f32::max);
+        let buttons = Rect::from_min_max(pos2(area.left(), area.bottom() - height), area.max);
 
-        // The buttons: one line, or one under the other where the area is too narrow for both.
-        let line = ui.spacing().interact_size.y;
-        let (yes, no) = (button_size(ui, &bar.yes.0, inner.width()), button_size(ui, &bar.no.0, inner.width()));
-        let fits = yes.x + gap.x + no.x <= inner.width();
-        let buttons_height = if fits { yes.y.max(no.y) } else { yes.y + gap.y + no.y };
-        let buttons = Rect::from_min_max(pos2(inner.left(), inner.bottom() - buttons_height), inner.max);
+        let small = Text::Small.font(density);
+        let sign_height = bar.sign.as_ref().map_or(0.0, |s| {
+            let pad = sign_pad(density);
+            height_of(ui, s, sign_font(density), area.width() - 2.0 * pad.x - ICON_ROOM) + 2.0 * pad.y
+        });
+        let line = ui.fonts_mut(|f| f.row_height(&small));
+        let wanted: f32 = bar
+            .notes
+            .iter()
+            .map(|n| height_of(ui, &n.text, small.clone(), area.width() - if n.icon.is_some() { ICON_ROOM } else { 0.0 }) + 2.0)
+            .sum();
+        let least = header.as_ref().map_or(80.0, |h| h.least);
+        let most = (area.height() * NOTES).min(area.height() - height - sign_height - least - 2.0 * gap).max(line + 2.0);
+        let notes_height = wanted.min(most);
+        let notes = Rect::from_min_size(pos2(area.left(), buttons.top() - gap - notes_height), vec2(area.width(), notes_height));
+        let sign = Rect::from_min_size(pos2(area.left(), notes.top() - gap - sign_height), vec2(area.width(), sign_height));
+        let list_bottom = if bar.sign.is_some() { sign.top() } else { notes.top() - gap };
+        let mut list_rect = Rect::from_min_max(area.min, pos2(area.right(), list_bottom));
 
-        // The texts above them.
-        let wanted: f32 = bar.texts.iter().map(|t| height_of(ui, t, inner.width()) + gap.y).sum();
-        let most = (area.height() * TEXTS).min(inner.height() - buttons_height - LIST - 3.0 * gap.y).max(line);
-        let height = wanted.min(most);
-        let texts = Rect::from_min_size(pos2(inner.left(), buttons.top() - gap.y - height), vec2(inner.width(), height));
-        // Two gaps under the list, for the line between it and the bar.
-        let list_rect = Rect::from_min_max(inner.min, pos2(inner.right(), texts.top() - 2.0 * gap.y));
+        let (fixed, scrolled) = match header {
+            Some(h) if list_rect.height() - h.height >= h.least => (Some(h), None),
+            other => (None, other),
+        };
+        if let Some(h) = fixed {
+            let top = Rect::from_min_size(list_rect.min, vec2(list_rect.width(), h.height));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(top), h.draw);
+            list_rect.min.y = top.bottom();
+        }
 
         if scroll.id != id {
             *scroll = Scroll { id, ..Scroll::default() };
@@ -173,7 +242,12 @@ pub(super) fn screen(
                 area = area.vertical_scroll_offset(to);
             }
             let shown = area.show(ui, |ui| {
-                out.visible = ui.clip_rect().intersect(ui.ctx().viewport_rect());
+                // Never the margin a scroll area draws outside itself: what is under the sign
+                // or the header was not shown.
+                out.visible = ui.clip_rect().intersect(list_rect).intersect(ui.ctx().viewport_rect());
+                if let Some(h) = scrolled {
+                    (h.draw)(ui);
+                }
                 list(ui);
             });
             scroll.offset = shown.state.unclamped_offset().y;
@@ -186,28 +260,53 @@ pub(super) fn screen(
             }
         });
 
-        ui.painter().hline(inner.x_range(), texts.top() - gap.y, ui.visuals().widgets.noninteractive.bg_stroke);
+        ui.painter().hline(area.x_range(), list_bottom, Stroke::new(1.0, p.border));
+        if let Some(text) = &bar.sign {
+            draw_sign(ui, density, sign, text);
+        }
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(texts), |ui| {
-            let area = egui::ScrollArea::vertical().id_salt("bar").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(notes), |ui| {
+            let area = egui::ScrollArea::vertical().id_salt("bar").max_height(notes_height).min_scrolled_height(notes_height).auto_shrink([false, false]);
             let _shown = area.show(ui, |ui| {
-                for t in bar.texts {
-                    ui.label(t);
+                ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
+                for n in &bar.notes {
+                    ui.horizontal_top(|ui| {
+                        let colour = match n.tone {
+                            Tone::Plain => p.text_2,
+                            Tone::Strong => p.text,
+                            Tone::Error => p.red,
+                        };
+                        if let Some(icon) = n.icon {
+                            let (r, _) = ui.allocate_exact_size(vec2(16.0, line), egui::Sense::hover());
+                            icon.paint(ui.painter(), r.center(), 14.0, colour);
+                        }
+                        let font = if n.tone == Tone::Strong { Text::Strong } else { Text::Small }.font(density);
+                        ui.add(egui::Label::new(egui::RichText::new(&n.text).font(font).color(colour)).wrap());
+                    });
                 }
             });
             #[cfg(test)]
             {
-                scroll.bars.1 = texts.width() - _shown.inner_rect.width();
+                scroll.bars.1 = notes.width() - _shown.inner_rect.width();
             }
         });
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             // Salted with the decision: a press or a focus of one never activates another's.
             ui.push_id(id, |ui| {
-                let direction = if fits { egui::Layout::left_to_right(egui::Align::Min) } else { egui::Layout::top_down(egui::Align::Min) };
-                ui.with_layout(direction, |ui| {
-                    let yes = ui.add_enabled(bar.yes.1, egui::Button::new(bar.yes.0).wrap());
-                    let no = ui.add_enabled(bar.no.1, egui::Button::new(bar.no.0).wrap());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let size = Some(vec2(width, height));
+                    let no = Button { size, ..Button::new(bar.no.kind, bar.no.icon, &bar.no.text, density) };
+                    let no = ui.add_enabled(bar.no.enabled, no);
+                    let icon = if bar.wait.is_some() { Icon::Clock } else { bar.yes.icon };
+                    let yes = Button { size, ..Button::new(bar.yes.kind, icon, &bar.yes.text, density) };
+                    let yes = ui.add_enabled(bar.yes.enabled, yes);
+                    // For assistive technology a click does not count yet; the button stays
+                    // as it is and keeps the focus.
+                    if bar.wait.is_some() {
+                        ui.ctx().accesskit_node_builder(yes.id, |n| n.set_disabled());
+                    }
                     keep_focus(ui, &yes);
                     keep_focus(ui, &no);
                     out.yes = yes.clicked();
@@ -216,5 +315,28 @@ pub(super) fn screen(
             });
         });
     });
+    // One frame for the moment the click counts.
+    if let Some(wait) = bar.wait.filter(|_| Out::reached_the_person(ui)) {
+        let frame = Duration::from_secs_f32(ui.input(|i| i.predicted_dt));
+        ui.ctx().request_repaint_after(wait + frame);
+    }
     out
+}
+
+/// The sign attached to the lower edge of the list: its words and a down arrow.
+fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str) {
+    let p = Palette::of(ui);
+    let (font, pad) = (sign_font(density), sign_pad(density));
+    let room = rect.width() - 2.0 * pad.x - ICON_ROOM;
+    let galley = ui.painter().layout(text.to_string(), font.clone(), p.text, room.max(1.0));
+    let width = galley.size().x + 2.0 * pad.x + ICON_ROOM;
+    let tab = Rect::from_min_size(pos2((rect.center().x - width / 2.0).round(), rect.top()), vec2(width.ceil(), rect.height()));
+    let corners = CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 };
+    ui.painter().rect(tab, corners, p.raised, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    Icon::ArrowDown.paint(ui.painter(), pos2(tab.right() - pad.x - 8.0, tab.center().y), 14.0, p.text);
+    let at = Rect::from_min_size(tab.min + pad, galley.size() + vec2(1.0, 0.0));
+    // Not `Ui::put`, which would justify the lines.
+    ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(p.text)).wrap());
+    });
 }

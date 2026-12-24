@@ -11,6 +11,8 @@ use crate::core::View;
 use crate::testing::{until, Agent, Fixture, Window};
 
 const APPROVE: &str = "Approve";
+/// The first answer where every item is deleted now.
+const DELETE: &str = "Delete for good";
 const REJECT: &str = "Reject";
 
 fn unseen(f: &Fixture) -> usize {
@@ -45,17 +47,19 @@ fn a_long_list_in_both_sizes_and_languages_is_seen_by_scrolling_it() {
             f.open_id();
             let mut window = Window::new(&f, width, height);
             window.draw();
-            let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
+            let (approve, reject) = (lang.t(Msg::AppDeleteHello), lang.t(Msg::AppReject));
             assert!(inside(&window, approve) && inside(&window, reject), "{width} {lang:?}: {:#?}", window.widgets);
             assert!(window.widget(approve).disabled && !window.widget(reject).disabled);
             assert!(unseen(&f) > 40 && unseen(&f) < 48 + 1);
-            let sign = lang.fmt(Msg::AppUnseenDelete, &[("n", &unseen(&f).to_string()), ("m", "48")]);
+            let sign = lang.fmt(Msg::AppUnseenDeleteForGood, &[("n", &unseen(&f).to_string()), ("m", "48")]);
             assert!(inside(&window, &sign), "the sign follows the count");
 
             page_to_the_end(&f, &mut window);
             assert_eq!(unseen(&f), 0, "{width} {lang:?}: every row is inside the clip");
+            f.core.fake.advance(Duration::from_millis(500));
+            window.draw();
             assert!(!window.widget(approve).disabled);
-            assert!(!window.shows(&lang.fmt(Msg::AppUnseenDelete, &[("n", "1"), ("m", "48")])));
+            assert!(!window.shows(&lang.fmt(Msg::AppUnseenDeleteForGood, &[("n", "1"), ("m", "48")])));
             f.core.disconnect_agent();
             assert!(agent.result().is_err());
         }
@@ -72,7 +76,9 @@ fn the_first_frame_counts_only_the_items_shown_above_the_answers() {
         f.open_id();
         let mut window = Window::new(&f, width, height);
         window.frame(Vec::new());
-        let bar = window.widgets.iter().find(|w| w.text.starts_with("Time left")).expect("the bar").rect.top();
+        // The list ends where the sign of what was not seen begins.
+        let sign = Lang::En.fmt(Msg::AppUnseenDeleteForGood, &[("n", "48"), ("m", "48")]);
+        let bar = window.widget(&sign).rect.top();
         // The cost is an item's last row: all its rows end above the bar when that one does.
         let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", "")]);
         let costs: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(&cost)).collect();
@@ -98,8 +104,8 @@ fn the_end_and_a_jump_over_the_middle_are_not_enough() {
     window.key(Key::End);
     assert!(unseen(&f) < at_the_top);
     assert!(unseen(&f) > 30, "the middle was never shown");
-    assert!(window.widget(APPROVE).disabled);
-    window.click(APPROVE);
+    assert!(window.widget(DELETE).disabled);
+    window.click(DELETE);
     assert!(f.card().is_some_and(|c| !c.busy), "a click on the disabled button approves nothing");
     f.core.disconnect_agent();
     assert!(agent.result().is_err());
@@ -161,7 +167,7 @@ fn a_deletion_can_be_read_and_approved_with_the_keyboard_alone() {
     page_to_the_end(&f, &mut window);
     assert_eq!(unseen(&f), 0);
     f.core.fake.advance(Duration::from_millis(500));
-    window.tab_to(window.widget(APPROVE).rect.center());
+    window.tab_to(window.widget(DELETE).rect.center());
     window.key(Key::Enter);
     assert_eq!(agent.result().expect("approved")["status"], "approved");
     assert!(!one.exists() && !two.exists());
@@ -272,7 +278,7 @@ fn with_three_notices_the_small_window_keeps_the_list_and_the_answers() {
         }
         window.draw();
         assert!(window.app.list_height() >= 80.0, "{lang:?}: {}", window.app.list_height());
-        let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
+        let (approve, reject) = (lang.t(Msg::AppDeleteHello), lang.t(Msg::AppReject));
         assert!(inside(&window, approve) && inside(&window, reject), "{lang:?}: {:#?}", window.widgets);
         page_to_the_end(&f, &mut window);
         assert_eq!(unseen(&f), 0, "{lang:?}");
@@ -394,10 +400,6 @@ fn a_long_path_in_the_history_leaves_the_request_its_room() {
             let f = Fixture::new(&format!("screen-history-{}-{drawn_before}", lang.tag()));
             *f.core.lang.lock().unwrap() = lang;
             f.hello(true);
-            // Where the panel begins with an empty history.
-            let mut empty = Window::new(&f, 640.0, 400.0);
-            empty.draw();
-            let begins = empty.widget(lang.t(Msg::AppActivity)).rect.left();
             let path = format!(r"C:\{}", "y".repeat(297));
             let entry = f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: path.clone() }, Status::Running);
             f.core.log.update(entry, Status::Done, None, None);
@@ -411,10 +413,10 @@ fn a_long_path_in_the_history_leaves_the_request_its_room() {
             f.open_id();
             window.draw();
             let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
-            let now = window.widget(lang.t(Msg::AppActivity)).rect.left();
-            assert!((now - begins).abs() < 0.5, "{lang:?} {drawn_before}: the panel begins at {now}, not {begins}");
-            let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
-            assert!(line.left() >= now - 0.5 && line.right() <= window.size.x, "{lang:?} {drawn_before}: {line:?}");
+            // An open request has the window to itself: the history waits.
+            assert!(window.find(lang.t(Msg::AppActivity)).is_none(), "{lang:?} {drawn_before}");
+            let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.left() < -0.5 || w.rect.right() > window.size.x + 0.5).collect();
+            assert!(wide.is_empty(), "{lang:?} {drawn_before}: {wide:?}");
             assert!(inside(&window, approve) && inside(&window, reject), "{lang:?} {drawn_before}: {:#?}", window.widgets);
             assert!(window.app.list_height() >= 80.0, "{lang:?} {drawn_before}: {}", window.app.list_height());
             f.core.disconnect_agent();
@@ -438,6 +440,8 @@ fn a_scroll_bar_marks_what_does_not_fit_in_the_request_and_the_notices() {
             let mut s = f.core.shared.lock().unwrap();
             s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
             s.follow(View::Growth, Who::You);
+            // Longer than the part of the bar that shows.
+            s.approval.approval.as_mut().unwrap().not_started = Some("detail ".repeat(200));
         }
         let mut window = Window::new(&f, 640.0, 400.0);
         window.draw();
@@ -534,4 +538,289 @@ fn reject_is_enabled_while_the_app_only_looks_for_windows_hello() {
     until("the error", || f.card().is_some_and(|c| !c.busy));
     f.core.disconnect_agent();
     assert!(agent.result().is_err());
+}
+
+fn answers(window: &Window) -> [egui::Rect; 2] {
+    [window.widget(APPROVE).rect, window.widget(REJECT).rect]
+}
+
+fn still_settings(animations: bool, software: bool) -> Option<crate::platform::Settings> {
+    Some(crate::platform::Settings { animations, contrast: None, software })
+}
+
+/// A request of the agent's, open and on screen.
+fn open_request(name: &str, items: usize, purge_now: bool, lang: Lang) -> (Fixture, Agent) {
+    open_with(name, items, purge_now, lang, false)
+}
+
+fn open_with(name: &str, items: usize, purge_now: bool, lang: Lang, hello: bool) -> (Fixture, Agent) {
+    let f = Fixture::new(name);
+    *f.core.lang.lock().unwrap() = lang;
+    f.hello(hello);
+    let plan = f.long_plan(items);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, purge_now);
+    f.open_id();
+    (f, agent)
+}
+
+fn end(f: Fixture, mut agent: Agent) {
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+}
+
+#[test]
+fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (f, agent) = open_with(&format!("screen-order-{}", lang.tag()), 3, false, lang, true);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let first = |part: &str| {
+            let found = window.widgets.iter().filter(|w| w.text.contains(part));
+            found.map(|w| w.rect).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("{part}"))
+        };
+        let parts = [
+            first(&lang.fmt(Msg::AppApprovalTitle, &[("client", "Demo Agent")])),
+            first(&lang.fmt(Msg::AppTitleMove, &[("n", "3")])),
+            first(lang.t(Msg::AppCardLeaves)),
+            first(lang.t(Msg::AppCardHappens)),
+            first(lang.t(Msg::AppItemsHeading)),
+            // The first item's last row: it is whole.
+            first(&lang.fmt(Msg::ExplainCost, &[("text", "")])),
+            first(&lang.fmt(Msg::AppUnseenMove, &[("n", &unseen(&f).to_string()), ("m", "3")])),
+            window.widget(lang.t(Msg::AppApproveHello)).rect,
+        ];
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+        for (n, pair) in parts.windows(2).enumerate() {
+            assert!(pair[0].bottom() <= pair[1].top() + 0.5, "{lang:?} part {n}: {pair:?}");
+        }
+        assert!(parts.iter().all(|r| screen.contains_rect(*r)), "{lang:?}: {parts:?}");
+        end(f, agent);
+    }
+}
+
+#[test]
+fn what_follows_the_cards_starts_under_the_tallest_of_them() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            // One rule: the cost's card is the taller one of its row, or of the two.
+            let (f, agent) = open_request(&format!("screen-cards-{width}-{}", lang.tag()), 48, true, lang);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let heading = window.widget(lang.t(Msg::AppItemsHeading)).rect.top();
+            let rules = wdc_core::rules::RuleSet::built_in().rules;
+            let rule = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule");
+            let cost = window.widget(rule.cost(lang)).rect;
+            assert!(cost.bottom() <= heading, "{width} {lang:?}: {cost:?} {heading}");
+            end(f, agent);
+        }
+    }
+}
+
+#[test]
+fn both_answers_and_the_sign_stay_in_the_small_window_and_enlarged() {
+    // 640x400 at 100%, 150% and 200%.
+    for (width, height) in [(640.0, 400.0), (427.0, 267.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let (f, agent) = open_with(&format!("screen-small-{width}-{}", lang.tag()), 48, false, lang, true);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
+            let sign = lang.fmt(Msg::AppUnseenMove, &[("n", &unseen(&f).to_string()), ("m", "48")]);
+            for text in [approve, reject, sign.as_str()] {
+                assert!(inside(&window, text), "{width} {lang:?} {text}: {:#?}", window.widgets);
+            }
+            let (a, r) = (window.widget(approve).rect, window.widget(reject).rect);
+            assert!(window.widget(&sign).rect.bottom() <= a.top() && r.right() <= a.left() && r.size() == a.size(), "{width} {lang:?}");
+            end(f, agent);
+        }
+    }
+}
+
+#[test]
+fn the_answers_keep_their_place_from_the_first_frame_whatever_is_said_above() {
+    let (f, agent) = open_request("screen-fixed", 12, false, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.frame(Vec::new());
+    let at = answers(&window);
+    let unseen_at_first = window.shows("not shown yet");
+    // The slice of the ring travels during these.
+    for n in 0..8 {
+        window.frame(Vec::new());
+        assert_eq!(answers(&window), at, "frame {n}");
+    }
+    assert!(unseen_at_first);
+    for text in ["short", &"long detail ".repeat(100)] {
+        f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().not_started = Some(text.into());
+        window.frame(Vec::new());
+        assert_eq!(answers(&window), at, "{}", text.len());
+    }
+    end(f, agent);
+}
+
+#[test]
+fn approve_says_it_does_not_count_yet_for_half_a_second_and_asks_for_one_frame_then() {
+    let (f, agent) = open_request("screen-clock", 1, false, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    f.core.platform.replace(still_settings(false, false));
+    window.draw();
+    assert!(window.widget(APPROVE).disabled);
+    let delay = window.frame(Vec::new());
+    assert!(delay > Duration::from_millis(400) && delay < Duration::from_millis(600), "{delay:?}");
+    f.core.fake.advance(Duration::from_millis(499));
+    window.frame(Vec::new());
+    assert!(window.widget(APPROVE).disabled);
+    f.core.fake.advance(Duration::from_millis(1));
+    window.frame(Vec::new());
+    assert!(!window.widget(APPROVE).disabled);
+    assert_eq!(window.frame(Vec::new()), Duration::MAX);
+    end(f, agent);
+}
+
+#[test]
+fn the_slice_travels_only_where_motion_is_allowed_and_ends() {
+    let frames = |name: &str, animations, software| {
+        let (f, agent) = open_request(name, 1, false, Lang::En);
+        f.core.platform.replace(still_settings(animations, software));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        let count = window.frames_until_still();
+        // Nothing starts again.
+        for _ in 0..3 {
+            assert_eq!(window.frames_until_still(), 1, "{name}");
+        }
+        end(f, agent);
+        count
+    };
+    let moving = frames("screen-motion", true, false);
+    let reduced = frames("screen-motion-reduced", false, false);
+    let software = frames("screen-motion-software", true, true);
+    assert_eq!(reduced, software);
+    assert!(moving >= reduced + 2, "{moving} {reduced}");
+}
+
+#[test]
+fn a_deletion_of_some_or_none_of_the_items_says_so_and_nothing_unknown_is_called_harmless() {
+    let (f, agent) = open_request("screen-some", 2, true, Lang::En);
+    let replace = |unknown: usize| {
+        let mut s = f.core.shared.lock().unwrap();
+        let card = s.approval.approval.as_mut().unwrap();
+        let mut items = card.plan.items.clone();
+        for i in items.iter_mut().rev().take(unknown) {
+            i.rule_id = "demo-unknown-rule".into();
+        }
+        card.plan = Arc::new(wdc_core::plan::Plan::new(items, 0));
+    };
+    replace(1);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.find("Delete 1 of 2 items for good").is_some(), "{:#?}", window.widgets);
+    assert!(window.find(&Lang::En.fmt(Msg::AppHappensUnknown, &[("n", "1")])).is_some());
+    assert!(window.find(DELETE).is_some());
+
+    replace(2);
+    window.draw();
+    assert!(window.find("Move 2 items to quarantine").is_some(), "{:#?}", window.widgets);
+    assert!(window.find(Lang::En.t(Msg::AppNoneDeletableNow)).is_some());
+    assert!(window.find(APPROVE).is_some() && window.find(DELETE).is_none());
+    end(f, agent);
+}
+
+#[test]
+fn nothing_on_an_open_card_changes_when_a_draft_or_a_scan_ends() {
+    use wdc_core::explain::WhyNot;
+    use wdc_core::plan::{Draft, NotIncluded, Plan};
+    let f = Fixture::new("screen-snapshot");
+    let plan = f.long_plan(1);
+    // A draft of another plan: nothing is claimed about what was left out.
+    let left = NotIncluded { path: r"C:\left".into(), rule_id: None, why_not: vec![WhyNot::NoRule] };
+    let other = Draft { plan: Plan::new(vec![], 0), not_included: vec![left.clone()] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(other)));
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.open_id();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(!window.shows(Lang::En.t(Msg::AppLeftOut)));
+    let texts = |window: &Window| window.widgets.iter().map(|w| w.text.clone()).filter(|t| !t.contains("asking you")).collect::<Vec<_>>();
+    let before = texts(&window);
+    let own = Draft { plan, not_included: vec![left] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(own)));
+    window.draw();
+    assert_eq!(texts(&window), before);
+    end(f, agent);
+}
+
+#[test]
+fn a_name_with_line_breaks_and_invisible_characters_stays_on_one_line() {
+    let (f, agent) = open_request("screen-name", 1, false, Lang::En);
+    f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().agent = Some("De\nmo\u{202e}\u{200b} Agent".into());
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    let who = window.widgets.iter().find(|w| w.text.ends_with("asks for your approval")).expect("who");
+    assert!(!who.text.chars().any(|c| c.is_control() || matches!(c, '\u{202e}' | '\u{200b}')), "{who:?}");
+    assert!(who.rect.height() < 24.0, "{who:?}");
+    end(f, agent);
+}
+
+#[test]
+fn the_strip_stays_on_every_screen_with_its_controls_inside_and_named() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let (f, agent) = open_request(&format!("screen-strip-{width}-{}", lang.tag()), 1, false, lang);
+            let in_use = if lang == Lang::En { "English" } else { "Português (Brasil)" };
+            let language = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
+            let names = [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent), language.as_str()];
+            let mut window = Window::new(&f, width, height);
+            for view in [View::Plan, View::Growth] {
+                f.core.set_view(view);
+                window.draw();
+                let theme = [Msg::AppThemeToDark, Msg::AppThemeToLight].map(|m| lang.t(m)).into_iter().find(|t| window.find(t).is_some());
+                for name in names.into_iter().chain(theme) {
+                    assert!(inside(&window, name), "{width} {lang:?} {view:?} {name}: {:#?}", window.widgets);
+                }
+                assert!(theme.is_some() && window.shows("Demo Agent"), "{width} {lang:?}");
+                let later = window.find(lang.t(Msg::AppDecideLater));
+                assert_eq!(later.is_some(), view == View::Plan, "{width} {lang:?} {view:?}");
+                // What the agent did last.
+                assert!(window.shows(" · "), "{width} {lang:?} {view:?}");
+            }
+            end(f, agent);
+        }
+    }
+}
+
+#[test]
+fn decide_later_goes_back_and_the_theme_and_language_change_here() {
+    let f = Fixture::new("screen-later");
+    f.core.set_view(View::Growth);
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.open_id();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.click("Decide later");
+    window.draw();
+    assert!(f.core.shared.lock().unwrap().view == View::Growth);
+    assert!(f.card().is_some() && window.shows("waits for your answer"));
+    window.click("Open Plan");
+    window.draw();
+    window.click("Decide later");
+    window.draw();
+    assert!(f.core.shared.lock().unwrap().view == View::Growth);
+
+    let (from, to) = match window.find(Lang::En.t(Msg::AppThemeToLight)) {
+        Some(_) => (Msg::AppThemeToLight, Msg::AppThemeToDark),
+        None => (Msg::AppThemeToDark, Msg::AppThemeToLight),
+    };
+    window.click(Lang::En.t(from));
+    window.draw();
+    assert!(window.find(Lang::En.t(to)).is_some());
+
+    window.click("Language: English");
+    window.draw();
+    window.click("Português (Brasil)");
+    window.draw();
+    assert_eq!(f.core.lang(), Lang::PtBr);
+    end(f, agent);
 }

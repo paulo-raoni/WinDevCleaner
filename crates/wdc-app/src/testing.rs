@@ -303,6 +303,16 @@ impl Window {
         delay
     }
 
+    /// Whether egui asks for no frame: the one it asks for when a click starts to count, at the
+    /// end of the half second, is waited for, not drawn.
+    fn still(&self, delay: Duration) -> bool {
+        delay == Duration::MAX
+            || self
+                .app_core
+                .click_waits()
+                .is_some_and(|wait| delay > Duration::ZERO && delay + Duration::from_millis(50) >= wait && delay <= wait + Duration::from_millis(50))
+    }
+
     /// Draws until egui asks for no more frames. While a change of the quarantine runs the
     /// spinner asks for one every time: those frames are not counted, and the change is waited
     /// for.
@@ -319,7 +329,8 @@ impl Window {
             std::thread::sleep(Duration::from_millis(5));
         }
         for _ in 0..30 {
-            if self.frame(Vec::new()) == Duration::MAX {
+            let delay = self.frame(Vec::new());
+            if self.still(delay) {
                 return;
             }
         }
@@ -328,7 +339,12 @@ impl Window {
 
     /// Draws until egui asks for no more frames, and counts them.
     pub fn frames_until_still(&mut self) -> usize {
-        (1..=30).find(|_| self.frame(Vec::new()) == Duration::MAX).expect("the window never settles")
+        (1..=30)
+            .find(|_| {
+                let delay = self.frame(Vec::new());
+                self.still(delay)
+            })
+            .expect("the window never settles")
     }
 
     /// The widgets with exactly this text, top to bottom.

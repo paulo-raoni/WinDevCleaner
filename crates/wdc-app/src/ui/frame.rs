@@ -1,12 +1,20 @@
-//! The frame around every screen: toolbar, agent banner and tab row.
+//! The frame around every screen: toolbar, agent strip and tab row.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, vec2, RichText};
 
+use wdc_core::activity::What;
 use wdc_core::i18n::{Lang, Msg};
 
+use super::agent::{describe, status_text};
+use super::kit::widgets::{Button, Kind};
+use super::kit::{Density, Icon, Palette, Text};
+use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
+
+/// Under this width the strip's buttons are icons with a name.
+const ICONS_UNDER: f32 = 520.0;
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -15,10 +23,7 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let link = core.control.state();
-
-        // Toolbar.
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -31,65 +36,179 @@ impl Screen {
                 ui.checkbox(&mut self.scan_faster, lang.t(Msg::AppScanFaster))
                     .on_hover_text(lang.t(Msg::AppScanFasterHint));
                 ui.label(RichText::new(lang.t(Msg::AppReadOnlyNote)).weak());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut chosen = lang;
-                    egui::ComboBox::from_id_salt("lang")
-                        .selected_text(chosen.tag())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut chosen, Lang::En, "English");
-                            ui.selectable_value(&mut chosen, Lang::PtBr, "Português (Brasil)");
-                        });
-                    ui.label(lang.t(Msg::AppLanguage));
-                    if chosen != lang {
-                        *core.lang.lock().unwrap() = chosen;
-                    }
-                });
             });
             ui.add_space(4.0);
         });
+    }
+}
 
-        // Agent banner with the human's controls, always visible.
-        egui::Panel::top("agent").show(ui, |ui| {
+/// A button of the strip: with its text where there is room, else the icon alone; its name says
+/// the whole of it either way.
+fn strip_button<'a>(icon: Icon, text: &'a str, name: &'a str, narrow: bool, d: Density) -> Button<'a> {
+    Button { name: Some(name), ..Button::new(Kind::Quiet, icon, if narrow { "" } else { text }, d) }
+}
+
+/// A line of the strip that shortens with an ellipsis; the whole of it is in its tooltip and its
+/// name.
+fn line(ui: &mut egui::Ui, text: RichText, rows: usize) {
+    let label = egui::Label::new(text);
+    ui.add(if rows == 1 { label.truncate() } else { label.wrap() });
+}
+
+/// Draws a button of the strip at its own size: its text never wraps.
+fn show(ui: &mut egui::Ui, enabled: bool, mut button: Button<'_>) -> egui::Response {
+    button.size = Some(button.measure(ui, f32::INFINITY));
+    ui.add_enabled(enabled, button)
+}
+
+/// The agent strip at the top of every screen: who is connected and what it does, the person's
+/// controls over it, the theme and the language, and on a request "Decide later".
+pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_request: bool) {
+    let window = ui.ctx().viewport_rect().size();
+    let d = Density::of(window.x, window.y);
+    let narrow = window.x < ICONS_UNDER;
+    let p = Palette::of(ui);
+    let margin = egui::Margin::symmetric(d.pick(20, 10, 6), 0);
+    let panel = egui::Panel::top("agent")
+        .frame(egui::Frame::new().fill(p.bg).inner_margin(margin))
+        .exact_size(d.pick(44.0, 32.0, 28.0))
+        .resizable(false);
+    panel.show(ui, |ui| {
+        let p = Palette::of(ui);
+        ui.spacing_mut().item_spacing = vec2(d.pick(8.0, 6.0, 4.0), 0.0);
+        let room = ui.available_size();
+        ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.set_min_size(room);
+            if on_request {
+                let text = lang.t(Msg::AppDecideLater);
+                let button = strip_button(Icon::Back, text, text, narrow, d);
+                if show(ui, true, button).on_hover_text(text).clicked() {
+                    core.decide_later();
+                }
+            }
+            language(ui, lang, core, d, narrow);
+            theme(ui, lang, d);
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                match &link.client {
-                    Some(client) => {
-                        ui.label(
-                            RichText::new(lang.fmt(Msg::AppAgentConnected, &[("client", client)]))
-                                .strong()
-                                .color(Color32::from_rgb(0x2f, 0x80, 0xed)),
-                        );
-                    }
-                    None if link.refusing => {
-                        ui.label(RichText::new(lang.t(Msg::AppAgentsRefused)).color(Color32::from_rgb(0xd9, 0x8c, 0x00)));
-                    }
-                    None => {
-                        ui.label(RichText::new(lang.t(Msg::AppNoAgent)).weak());
-                    }
-                }
-                let connected = link.client.is_some();
-                if link.paused {
-                    if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppResumeAgent))).clicked() {
-                        core.resume_agent();
-                    }
-                } else if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppPauseAgent))).clicked() {
-                    core.pause_agent();
-                }
-                if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppDisconnectAgent))).clicked() {
-                    core.disconnect_agent();
-                }
-                if link.refusing && !connected && ui.button(lang.t(Msg::AppAllowAgents)).clicked() {
-                    core.allow_agents();
-                }
-                if link.paused {
-                    ui.label(RichText::new(lang.t(Msg::AppAgentPausedBanner)).color(Color32::from_rgb(0xd9, 0x8c, 0x00)));
-                }
-                if let Some(err) = &core.shared.lock().unwrap().link_error {
-                    ui.label(RichText::new(lang.fmt(Msg::AppLinkUnavailable, &[("error", err)])).color(Color32::from_rgb(0xeb, 0x57, 0x57)));
-                }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                agent(ui, lang, core, d, narrow, window.x, &p);
             });
-            ui.add_space(4.0);
         });
+    });
+}
+
+fn language(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow: bool) {
+    let in_use = match lang {
+        Lang::En => "English",
+        Lang::PtBr => "Português (Brasil)",
+    };
+    let name = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
+    let tag = lang.tag();
+    let button = show(ui, true, strip_button(Icon::Languages, tag, &name, narrow, d)).on_hover_text(&name);
+    egui::Popup::menu(&button).show(|ui| {
+        for (to, label) in [(Lang::En, "English"), (Lang::PtBr, "Português (Brasil)")] {
+            if ui.selectable_label(lang == to, label).clicked() {
+                *core.lang.lock().unwrap() = to;
+            }
+        }
+    });
+}
+
+/// The theme follows Windows until it is changed here.
+fn theme(ui: &mut egui::Ui, lang: Lang, d: Density) {
+    let dark = ui.ctx().theme() == egui::Theme::Dark;
+    let (icon, msg, to) = if dark { (Icon::Sun, Msg::AppThemeToLight, egui::Theme::Light) } else { (Icon::Moon, Msg::AppThemeToDark, egui::Theme::Dark) };
+    let name = lang.t(msg);
+    if show(ui, true, strip_button(icon, "", name, false, d)).on_hover_text(name).clicked() {
+        ui.ctx().set_theme(to);
+    }
+}
+
+fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow: bool, window: f32, p: &Palette) {
+    let link = core.control.state();
+    let connected = link.client.is_some();
+    let error = core.shared.lock().unwrap().link_error.clone();
+
+    let entries = core.log.entries();
+    let last = entries.iter().rev().find(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+    let name = match &link.client {
+        Some(client) => {
+            let client = shown_name(client);
+            if window >= 900.0 {
+                lang.fmt(Msg::AppAgentConnected, &[("client", &client)])
+            } else {
+                client
+            }
+        }
+        None if link.refusing => lang.t(Msg::AppAgentsRefused).into(),
+        None => lang.t(Msg::AppNoAgent).into(),
+    };
+    // What matters most about it, under or beside the name.
+    let second = if let Some(error) = &error {
+        Some((lang.fmt(Msg::AppLinkUnavailable, &[("error", error)]), p.red))
+    } else if link.paused {
+        Some((lang.t(Msg::AppAgentPausedBanner).into(), p.amber))
+    } else {
+        last.map(|e| {
+            let (status, _) = status_text(lang, e.status, p);
+            (lang.fmt(Msg::AppLastCall, &[("call", &describe(lang, e)), ("status", status)]), p.text_2)
+        })
+    };
+
+    let mut buttons = Vec::new();
+    let resume = if link.paused { (Icon::Play, Msg::AppResume, Msg::AppResumeAgent) } else { (Icon::Pause, Msg::AppPause, Msg::AppPauseAgent) };
+    if connected || !link.refusing {
+        buttons.push((resume.0, lang.t(resume.1), lang.t(resume.2)));
+        buttons.push((Icon::Close, lang.t(Msg::AppDisconnect), lang.t(Msg::AppDisconnectAgent)));
+    } else {
+        buttons.push((Icon::Plug, lang.t(Msg::AppAllow), lang.t(Msg::AppAllowAgents)));
+    }
+    let taken: f32 = buttons
+        .iter()
+        .map(|(icon, text, name)| strip_button(*icon, text, name, narrow, d).measure(ui, f32::INFINITY).x + ui.spacing().item_spacing.x)
+        .sum();
+
+    let (mark, colour) = match (connected, link.paused) {
+        (true, false) => (Icon::Plug, p.teal),
+        (true, true) => (Icon::Pause, p.amber),
+        _ => (Icon::Unplug, p.text_3),
+    };
+    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+    mark.paint(ui.painter(), r.center(), 16.0, colour);
+
+    // The words get what the buttons leave.
+    let width = (ui.available_width() - taken - 8.0).max(0.0);
+    let height = ui.available_height();
+    let small = if d == Density::Regular { Density::Compact } else { d };
+    ui.allocate_ui_with_layout(vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let name = Text::Strong.rich(small, name).color(p.text);
+        match second {
+            Some((text, colour)) => {
+                let row = ui.fonts_mut(|f| f.row_height(&Text::Small.font(small)));
+                ui.add_space(((height - 2.0 * row - 2.0) / 2.0).max(0.0));
+                line(ui, name, 1);
+                line(ui, Text::Small.rich(small, text).color(colour), 1);
+            }
+            None => {
+                let row = ui.fonts_mut(|f| f.row_height(&Text::Strong.font(small)));
+                let rows = if link.refusing { 2 } else { 1 };
+                ui.add_space(((height - rows as f32 * row) / 2.0).max(0.0));
+                line(ui, name, rows);
+            }
+        }
+    });
+
+    for (icon, text, name) in buttons {
+        let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, narrow, d)).on_hover_text(name);
+        if response.clicked() {
+            match icon {
+                Icon::Play => core.resume_agent(),
+                Icon::Pause => core.pause_agent(),
+                Icon::Close => core.disconnect_agent(),
+                _ => core.allow_agents(),
+            }
+        }
     }
 }
 

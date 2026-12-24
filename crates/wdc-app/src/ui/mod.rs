@@ -17,6 +17,7 @@ mod quarantine;
 mod shared;
 mod space;
 mod system;
+mod zoom;
 
 use std::sync::Arc;
 
@@ -40,6 +41,10 @@ pub struct WdcApp {
 
 impl WdcApp {
     pub fn new(core: Arc<AppCore>) -> WdcApp {
+        let ctx = core.context();
+        kit::install(&ctx);
+        // The app's own zoom keeps the window at 320x200 points at least.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         WdcApp {
             core,
             frame: Default::default(),
@@ -99,10 +104,35 @@ impl WdcApp {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
+        kit::apply(ui, core.platform.read());
+        zoom::handle(ui.ctx());
 
-        // Toolbar and agent banner.
-        self.frame.show(ui, lang, &core);
+        // An open request has the window to itself: the strip, the notices and the request.
+        let on_request = {
+            let s = core.shared.lock().unwrap();
+            s.view == View::Plan && s.approval.approval.is_some()
+        };
+
+        if !on_request {
+            self.frame.toolbar(ui, lang, &core);
+        }
+        frame::strip(ui, lang, &core, on_request);
         notice::show(ui, lang, &core);
+
+        if on_request {
+            let window = ui.ctx().viewport_rect().size();
+            let margin = match kit::Density::of(window.x, window.y) {
+                kit::Density::Regular => egui::Margin { left: 28, right: 28, top: 4, bottom: 12 },
+                kit::Density::Compact => egui::Margin { left: 10, right: 10, top: 2, bottom: 8 },
+                kit::Density::Tiny => egui::Margin { left: 6, right: 6, top: 0, bottom: 4 },
+            };
+            let frame = egui::Frame::new().fill(kit::Palette::of(ui).bg).inner_margin(margin);
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                let area = ui.max_rect();
+                self.plan.show(ui, lang, &core, area);
+            });
+            return;
+        }
 
         // Status line.
         egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));

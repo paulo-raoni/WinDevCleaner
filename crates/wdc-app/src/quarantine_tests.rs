@@ -612,6 +612,9 @@ fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
         let (yes, no) = (lang.t(Msg::AppDeleteForGood), lang.t(Msg::AppCancel));
         assert!(inside(&window, yes) && inside(&window, no), "{lang:?}: {:#?}", window.widgets);
         page_through(&f, &mut window);
+        // The click counts once the half second is over.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         assert!(!window.widget(yes).disabled);
         let last_item = "demo-cache-with-a-rather-long-name-47";
         window.key(Key::End);
@@ -1315,6 +1318,9 @@ fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_
         assert!(inside(&window, &sign(unseen(&f))), "{lang:?}: the sign follows the count: {:#?}", window.widgets);
 
         page_through(&f, &mut window);
+        // The click counts once the half second is over.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         assert!(!window.widget(yes).disabled);
         assert!(!window.shows(&sign(1)) && !window.shows(&sign(0)));
         f.core.fake.advance(Duration::from_millis(500));
@@ -1339,6 +1345,9 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
     window.focused = true;
     window.draw();
     assert_eq!(unseen(&f), 0);
+    // The click counts once the half second is over.
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
     assert!(!window.widget("Delete for good").disabled);
 }
 

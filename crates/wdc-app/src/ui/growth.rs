@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
@@ -37,7 +37,7 @@ impl Screen {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("growth").striped(true).num_columns(3).show(ui, |ui| {
                 for c in &d.dirs {
-                    let color = if c.delta_bytes > 0 { Color32::from_rgb(0xeb, 0x57, 0x57) } else { Color32::from_rgb(0x27, 0xae, 0x60) };
+                    let color = if c.delta_bytes > 0 { super::shared::red(ui) } else { super::shared::green(ui) };
                     ui.label(RichText::new(signed(c.delta_bytes)).monospace().color(color));
                     ui.label(lang.t(match c.change {
                         Change::New => Msg::DiffNew,
