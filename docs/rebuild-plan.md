@@ -1,7 +1,7 @@
 # WinDevCleaner rebuild plan
 
-Status: **draft, waiting for the owner's approval.** No code is written until this plan is approved
-or changed. Date: 2026-11-07.
+Status: **section 11 (interface redesign) approved by the owner on 2026-12-23, together with the
+start of slice 9.** Plan first written on 2026-11-07.
 
 ## 1. Why rebuild
 
