@@ -349,3 +349,25 @@ fn the_request_hides_the_draft_and_the_result_says_what_waits() {
     window.draw();
     assert!(window.shows("the 1 items moved wait 7 days"), "{:#?}", window.widgets);
 }
+
+#[test]
+fn a_long_unbreakable_word_does_not_widen_the_activity_panel() {
+    use wdc_core::activity::{Status, What};
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for (n, word) in [format!("x.{}", "x".repeat(400)), format!("C:\\{}", "y".repeat(400)), "z".repeat(400)].iter().enumerate() {
+            let f = Fixture::new(&format!("screen-activity-{width}-{n}"));
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let edge = |window: &Window| window.widget("Agent activity").rect.left();
+            let before = edge(&window);
+            let client: String = word.chars().take(80).collect();
+            let entry = f.core.log.push(&client, What::Call { tool: "tree".into(), target: word.clone() }, Status::Running);
+            f.core.log.update(entry, Status::Failed, Some(word.clone()), None);
+            window.draw();
+            assert!((edge(&window) - before).abs() < 0.5, "{width} {n}: the panel grew from {before} to {}", edge(&window));
+            let texts: Vec<_> = window.widgets.iter().filter(|w| w.text.contains(&word[word.len() - 40..]) || w.text == client).collect();
+            assert_eq!(texts.len(), 3, "the client, what it does and the result");
+            assert!(texts.iter().all(|w| w.rect.left() >= before - 0.5 && w.rect.right() <= width), "{width} {n}: {texts:?}");
+        }
+    }
+}
