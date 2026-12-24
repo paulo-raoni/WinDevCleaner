@@ -319,7 +319,7 @@ Workspace:
 
 The project (code, documentation, commits) is in English. The app and the command line speak
 English and Brazilian Portuguese (`--lang en|pt-BR`); the pt-BR texts live only in the message
-catalogue (`crates/wdc-core/src/i18n.rs`) and in the rules.
+catalogue (`crates/wdc-core/src/i18n/`, one file per screen) and in the rules.
 
 ## License
 

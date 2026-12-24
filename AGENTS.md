@@ -127,7 +127,7 @@ that part, reports it `BLOCKED` naming both lines, and the author repairs the ta
 - Every correctness test that hinges on a guarding line sits behind `GUARD-BEGIN(name)` /
   `GUARD-END(name)` and a `guard_assert!`; `ci/guard-check.sh` lists each pair and proves the test
   fails without its line.
-- Every user-facing message goes through `crates/wdc-core/src/i18n.rs`, in English and pt-BR. JSON
+- Every user-facing message goes through `crates/wdc-core/src/i18n/` (one file per screen), in English and pt-BR. JSON
   output for agents stays English and stable.
 
 **What enforces each rule** (canon C-68). A rule marked "written" has no check; the reviewer reads
