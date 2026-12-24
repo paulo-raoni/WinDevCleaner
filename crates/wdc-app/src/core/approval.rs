@@ -60,6 +60,8 @@ pub struct Approval {
     /// Windows Hello is asking now.
     pub busy: bool,
     pub error: Option<PresenceError>,
+    /// Why the thread that asks Windows Hello could not be started.
+    pub not_started: Option<String>,
     /// Whole seconds left to answer, rounded up.
     pub left_secs: u64,
     /// Which items have been on screen.
@@ -71,7 +73,7 @@ impl Approval {
         let built_in = RuleSet::built_in();
         // Path, then size and rule; a known rule adds its evidence and its cost.
         let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
-        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, left_secs: 300, seen }
+        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen }
     }
 }
 
@@ -264,6 +266,7 @@ impl AppCore {
             open.explained = seen_all;
             if let Some(a) = s.approval.approval.as_mut() {
                 a.error = None;
+                a.not_started = None;
                 a.busy = hello;
             }
             (hello, plan, purge_now)
@@ -276,11 +279,12 @@ impl AppCore {
         let message = Act::for_plan(&plan, purge_now).text(lang);
         let hwnd = self.foreground_window();
         let me = self.clone();
-        let asked = std::thread::Builder::new()
-            .name("hello".into())
-            .spawn(move || me.hello_answered(id, me.hello(hwnd, &message)));
-        if let Err(e) = asked {
-            self.hello_answered(id, Err(PresenceError::HelloFailed { detail: e.to_string() }));
+        if let Err(e) = self.spawn("hello", move || me.hello_answered(id, me.hello(hwnd, &message))) {
+            if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
+                a.busy = false;
+                a.not_started = Some(e.to_string());
+            }
+            self.ctx.request_repaint();
         }
     }
 

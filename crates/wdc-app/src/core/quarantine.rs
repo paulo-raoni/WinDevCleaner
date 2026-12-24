@@ -21,7 +21,8 @@ use super::{now_secs, AppCore, View};
 pub struct Confirm {
     /// Unique for the life of the process; a click names the confirmation it is for.
     pub id: u64,
-    pub items: Vec<QEntry>,
+    /// Shared: the screen takes a copy of the confirmation on every frame.
+    pub items: Arc<Vec<QEntry>>,
     /// Caches and leftovers younger than 7 days are among what may go.
     pub early: bool,
     /// Windows Hello was set up when the list was made.
@@ -45,6 +46,8 @@ pub enum Change {
     /// The item is not in the quarantine as it was listed.
     NotAsListed,
     NotProven(PresenceError),
+    /// The thread for the change could not be started, with the system's reason.
+    NotStarted(String),
     /// `left` is each listed item that was not deleted, with why, or none when it was no
     /// longer there as listed.
     Deleted { deleted: usize, bytes: u64, left: Vec<(String, Option<PurgeRefusal>)> },
@@ -59,6 +62,8 @@ impl Change {
             Change::RestoreRefused(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
             Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
             Change::NotProven(e) => e.text(lang),
+            Change::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
+            Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
             Change::Deleted { deleted, bytes, .. } => {
                 lang.fmt(Msg::CliPurged, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
             }
@@ -103,6 +108,10 @@ pub struct State {
 impl State {
     /// The person left the screen: nothing that was being asked there stands.
     pub(super) fn leave(&mut self) {
+        // It answered a click made there, and is no news on the next visit.
+        if self.last_change == Some(Change::NothingToDelete) {
+            self.last_change = None;
+        }
         self.preparing = None;
         self.confirm = None;
         self.listed = None;
@@ -263,7 +272,7 @@ impl AppCore {
             } else {
                 q.last_change = None;
                 q.drawn = None;
-                q.confirm = Some(Confirm { id, items: listed, early, hello });
+                q.confirm = Some(Confirm { id, items: Arc::new(listed), early, hello });
             }
         }
         self.ctx.request_repaint();
@@ -273,11 +282,10 @@ impl AppCore {
     pub(crate) fn start_delete(self: &Arc<Self>, early: bool) {
         let Some(id) = self.begin_prepare() else { return };
         let me = self.clone();
-        let started = std::thread::Builder::new().name("quarantine".into()).spawn(move || me.prepare(id, early));
-        if let Err(e) = started {
+        if let Err(e) = self.spawn("quarantine", move || me.prepare(id, early)) {
             let mut s = self.shared.lock().unwrap();
             s.quarantine.preparing = None;
-            s.quarantine.last_change = Some(Change::NotProven(PresenceError::HelloFailed { detail: e.to_string() }));
+            s.quarantine.last_change = Some(Change::NotStarted(e.to_string()));
         }
     }
 
@@ -331,13 +339,13 @@ impl AppCore {
     /// marked busy.
     fn run_change(self: &Arc<Self>, change: impl FnOnce(&AppCore) -> Change + Send + 'static) {
         let me = self.clone();
-        let started = std::thread::Builder::new().name("quarantine".into()).spawn(move || {
+        let started = self.spawn("quarantine", move || {
             let _frees = Unbusy(&me);
             let done = change(&me);
             me.finish_change(done);
         });
         if let Err(e) = started {
-            self.finish_change(Change::NotProven(PresenceError::HelloFailed { detail: e.to_string() }));
+            self.finish_change(Change::NotStarted(e.to_string()));
         }
         self.ctx.request_repaint();
     }

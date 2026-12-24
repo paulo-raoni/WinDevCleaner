@@ -40,6 +40,9 @@ messages! {
     AppUnseenMove =>
         "{n} of {m} items not shown yet. If you approve now, all the items wait 7 days in the quarantine before they can be deleted.",
         "{n} de {m} itens ainda não apareceram. Se aprovar agora, todos os itens esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppNotStarted =>
+        "It could not start ({detail}). Nothing was changed.",
+        "Não foi possível começar ({detail}). Nada foi alterado.";
     AppHelloWillShow =>
         "Windows Hello will show: {act}",
         "O Windows Hello vai mostrar: {act}";

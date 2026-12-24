@@ -12,7 +12,7 @@ messages! {
         "Apagar caches e sobras agora";
     AppConfirmDelete =>
         "Delete {n} items for good ({size})? This cannot be undone.",
-        "Apagar {n} itens de vez ({size})? Isto não pode ser desfeito.";
+        "Apagar de vez {n} itens ({size})? Isto não pode ser desfeito.";
     AppDeleteForGood =>
         "Delete for good",
         "Apagar de vez";
@@ -28,12 +28,15 @@ messages! {
     AppNothingToDelete =>
         "Nothing to delete yet: items wait 7 days in the quarantine. Only caches and leftovers can go earlier, and only if their whole list was on screen when they were approved.",
         "Ainda não há o que apagar: os itens esperam 7 dias na quarentena. Só caches e sobras podem sair antes, e só se a lista inteira apareceu na tela na aprovação.";
+    AppNothingDeleted =>
+        "Nothing was deleted.",
+        "Nada foi apagado.";
     AppNotDeleted =>
         "Not deleted: {path}: {why}",
         "Não apagado: {path}: {why}";
     AppNotAsListed =>
         "it was no longer there as listed",
-        "já não estava lá como foi listado";
+        "já não estava lá como na lista";
     AppWaitsUnseen =>
         "Its list was not all on screen when it was approved: it waits the 7 days.",
         "A lista dele não apareceu inteira na aprovação: ele espera os 7 dias.";

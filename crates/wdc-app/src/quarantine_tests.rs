@@ -828,6 +828,66 @@ fn a_list_read_before_a_change_finished_never_replaces_the_one_it_left() {
 }
 
 #[test]
+fn a_deletion_that_deletes_nothing_says_so_with_the_reasons() {
+    for (lang, sentence) in [(Lang::En, "Nothing was deleted."), (Lang::PtBr, "Nada foi apagado.")] {
+        let change = Change::Deleted { deleted: 0, bytes: 0, left: vec![("demo".into(), None)] };
+        assert_eq!(change.text(lang), sentence);
+        assert_eq!(change.details(lang).len(), 1);
+    }
+}
+
+#[test]
+fn a_thread_that_cannot_start_is_not_blamed_on_windows_hello() {
+    let f = Fixture::new("quarantine-no-thread");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let said = Change::NotStarted("no more threads".into());
+    let check = |what: &str| {
+        assert_eq!(last(&f), Some(said.clone()), "{what}");
+        assert!(!busy(&f) && !f.core.shared.lock().unwrap().held(), "{what}");
+    };
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.fake.no_threads.store(true, Ordering::SeqCst);
+    f.core.confirm_delete(c.id);
+    check("the deletion");
+    f.core.start_restore(&held[0].id);
+    check("the restore");
+    f.core.start_delete(false);
+    check("the preparation");
+    assert!(!said.text(Lang::En).contains("Hello"));
+    assert!(f.core.fake.messages().is_empty());
+
+    // Nor on the approval card.
+    let cache = f.cache("GPUCache");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    let card = f.card().expect("still open");
+    assert!(!card.busy && card.error.is_none() && card.not_started.is_some());
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows("It could not start (no more threads)") && !window.shows("did not verify"), "{:#?}", window.widgets);
+    f.core.reject(id);
+    assert!(agent.result().is_ok());
+}
+
+#[test]
+fn nothing_to_delete_is_forgotten_when_the_person_leaves_the_screen() {
+    let f = Fixture::new("quarantine-forgotten");
+    open_screen(&f);
+    f.core.start_delete(false);
+    until("the sentence", || last(&f) == Some(Change::NothingToDelete));
+    f.core.set_view(View::Space);
+    assert_eq!(last(&f), None);
+}
+
+#[test]
 fn the_arrow_and_page_keys_scroll_the_confirmation_and_skip_no_row() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
         let f = Fixture::new(&format!("quarantine-keys-{width}"));

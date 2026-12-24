@@ -34,6 +34,9 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     if let Some(e) = &a.error {
         texts.push(RichText::new(e.text(lang)).color(RED));
     }
+    if let Some(detail) = &a.not_started {
+        texts.push(RichText::new(lang.fmt(Msg::AppNotStarted, &[("detail", detail)])).color(RED));
+    }
     let approve = RichText::new(lang.t(if a.hello { Msg::AppApproveHello } else { Msg::AppApproveClick })).strong();
     let bar = Bar {
         texts,

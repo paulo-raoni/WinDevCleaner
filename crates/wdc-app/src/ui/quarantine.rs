@@ -99,7 +99,7 @@ impl Screen {
             let title = lang.fmt(Msg::AppConfirmDelete, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(ORANGE));
             ui.separator();
-            for e in &c.items {
+            for e in c.items.iter() {
                 let (size, rule) = size_and_rule(e, lang);
                 ui.add_space(4.0);
                 ui.label(RichText::new(&e.original).monospace());

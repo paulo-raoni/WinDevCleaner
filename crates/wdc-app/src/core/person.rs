@@ -25,6 +25,11 @@ impl AppCore {
         wdc_core::presence::foreground_window()
     }
 
+    /// Starts a thread for a question to the person or a change.
+    pub(super) fn spawn(&self, name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        std::thread::Builder::new().name(name.into()).spawn(work).map(drop)
+    }
+
     /// The machine as the rules see it now.
     pub(super) fn with_context<R>(&self, f: impl FnOnce(&Context) -> R) -> R {
         f(&Context::system())
@@ -69,6 +74,8 @@ mod fake {
         /// The machine the rules see. Empty until a test sets its fixture's.
         pub context: Mutex<Context>,
         pub timeout: Mutex<Duration>,
+        /// No thread can be started.
+        pub no_threads: AtomicBool,
         /// The next look at the machine panics, as a change that breaks half-way does.
         pub breaks: AtomicBool,
         /// An approved apply has reached the change lock.
@@ -85,6 +92,7 @@ mod fake {
                 asked: Mutex::default(),
                 context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
                 timeout: Mutex::new(Duration::from_secs(300)),
+                no_threads: AtomicBool::new(false),
                 breaks: AtomicBool::new(false),
                 waiting_for_change: AtomicBool::new(false),
                 start: Instant::now(),
@@ -123,6 +131,13 @@ mod fake {
 
         pub(in crate::core) fn foreground_window(&self) -> isize {
             0
+        }
+
+        pub(in crate::core) fn spawn(&self, name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+            if self.fake.no_threads.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("no more threads"));
+            }
+            std::thread::Builder::new().name(name.into()).spawn(work).map(drop)
         }
 
         pub(in crate::core) fn with_context<R>(&self, f: impl FnOnce(&Context) -> R) -> R {
