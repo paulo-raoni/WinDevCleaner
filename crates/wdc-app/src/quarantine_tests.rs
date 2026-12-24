@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use eframe::egui::{self, Key};
@@ -18,7 +19,7 @@ use crate::core::notice::{Asked, Who, Why};
 use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm, Place};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
-use crate::testing::{until, Agent, Fixture, Window};
+use crate::testing::{until, Agent, Fixture, Window, WAIT};
 
 const DAY: u64 = 24 * 3600;
 
@@ -1105,4 +1106,77 @@ fn a_move_of_more_than_one_point_restarts_the_wait_and_less_does_not() {
     f.core.list_drawn(listing, Place { top: 101.0, ..base });
     f.core.start_restore(&held[0].id);
     assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+}
+
+#[test]
+fn a_deletion_that_failed_half_way_does_not_say_that_nothing_was_deleted() {
+    let failed = Some(PurgeRefusal::DeleteFailed { error: "access denied".into() });
+    let left = vec![("demo".to_string(), failed), ("other".to_string(), None)];
+    for (lang, sentence, line) in [
+        (Lang::En, "No item was deleted completely.", "demo: could not be deleted completely; part of it may be gone (access denied)."),
+        (
+            Lang::PtBr,
+            "Nenhum item foi apagado por completo.",
+            "demo: não foi possível apagar por completo; parte pode já ter sido apagada (access denied).",
+        ),
+    ] {
+        let none = Change::Deleted { deleted: 0, bytes: 0, left: left.clone() };
+        assert_eq!(none.text(lang), sentence);
+        assert_eq!(none.details(lang)[0], line);
+        assert!(none.details(lang)[1].contains("other"));
+        // With some deleted whole, the count of those stands, and the line stays.
+        let some = Change::Deleted { deleted: 1, bytes: 10, left: left.clone() };
+        assert!(some.text(lang) != sentence && some.details(lang)[0] == line);
+    }
+}
+
+#[test]
+fn a_change_that_finishes_while_a_confirmation_is_prepared_is_not_lost() {
+    let f = Fixture::new("quarantine-prepare-change");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    open_screen(&f);
+    let (reached, has_read) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    *f.core.fake.after_read.lock().unwrap() = Some((reached, released));
+    let id = f.core.test_begin_prepare().expect("prepares");
+    let core = f.core.clone();
+    let preparing = std::thread::spawn(move || core.test_prepare(id, false));
+    has_read.recv_timeout(WAIT).expect("the quarantine was read");
+
+    // An apply finishes between the reading and the storing.
+    let cache = f.cache("GPUCache");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let request = f.settle();
+    f.core.approve(request);
+    assert!(agent.result().is_ok());
+    release.send(()).unwrap();
+    preparing.join().unwrap();
+
+    let s = f.core.shared.lock().unwrap();
+    assert_eq!(s.quarantine.items.as_ref().map(|i| i.len()), Some(2), "the older list replaced the newer one");
+    assert!(s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id && c.items.len() == 1));
+}
+
+#[test]
+fn a_change_whose_thread_cannot_start_waits_for_no_lock_and_reads_no_disk() {
+    let f = Fixture::new("quarantine-no-thread-still");
+    let held = hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    hold(&f, &["GPUCache"], true);
+    f.core.fake.no_threads.store(true, Ordering::SeqCst);
+    // Another change holds the lock.
+    let other = f.core.hold_changes();
+    let core = f.core.clone();
+    let id = held[0].id.clone();
+    let click = std::thread::spawn(move || core.start_restore(&id));
+    until("the click to return", || click.is_finished());
+    drop(other);
+    click.join().unwrap();
+    assert!(!busy(&f));
+    assert_eq!(last(&f), Some(Change::NotStarted("no more threads".into())));
+    assert_eq!(f.core.shared.lock().unwrap().quarantine.items.as_ref().map(|i| i.len()), Some(1), "the list was read again");
 }

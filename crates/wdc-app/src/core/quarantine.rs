@@ -83,6 +83,9 @@ impl Change {
             Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
             Change::NotProven(e) => e.text(lang),
             Change::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
+            Change::Deleted { deleted: 0, left, .. } if left.iter().any(|(_, why)| matches!(why, Some(PurgeRefusal::DeleteFailed { .. }))) => {
+                lang.t(Msg::AppNoneDeletedCompletely).into()
+            }
             Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
             Change::Deleted { deleted, bytes, .. } => {
                 lang.fmt(Msg::CliPurged, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
@@ -96,6 +99,10 @@ impl Change {
         let Change::Deleted { left, .. } = self else { return Vec::new() };
         left.iter()
             .map(|(path, why)| {
+                // A deletion that failed half-way may have removed part of the item.
+                if let Some(PurgeRefusal::DeleteFailed { error }) = why {
+                    return lang.fmt(Msg::AppDeletedInPart, &[("path", path), ("why", error)]);
+                }
                 let why = why.as_ref().map_or_else(|| lang.t(Msg::AppNotAsListed).to_string(), |w| w.text(lang));
                 lang.fmt(Msg::AppNotDeleted, &[("path", path), ("why", &why)])
             })
@@ -173,7 +180,8 @@ impl Drop for Preparation<'_> {
     }
 }
 
-/// Frees the quarantine if the change it watches over panics.
+/// Frees the quarantine if the change it watches over panics. The released program ends on a
+/// panic, so this holds for builds that unwind.
 struct Unbusy<'a>(&'a AppCore);
 
 impl Drop for Unbusy<'_> {
@@ -274,6 +282,8 @@ impl AppCore {
         let _ends = Preparation(self, id);
         let hello = self.hello_available();
         let Read { finished, items: held } = self.read_quarantine();
+        #[cfg(test)]
+        self.after_read();
         let now = now_secs();
         let listed: Vec<QEntry> = held.iter().filter(|e| deletable(e, early, now)).cloned().collect();
         {
@@ -365,7 +375,11 @@ impl AppCore {
             me.finish_change(done);
         });
         if let Err(e) = started {
-            self.finish_change(Change::NotStarted(e.to_string()));
+            // Nothing changed, and this is the drawing thread: no change lock and no disk.
+            let mut s = self.shared.lock().unwrap();
+            s.quarantine.busy = false;
+            s.quarantine.asking = false;
+            s.quarantine.last_change = Some(Change::NotStarted(e.to_string()));
         }
         self.ctx.request_repaint();
     }

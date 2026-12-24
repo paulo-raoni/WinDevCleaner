@@ -78,6 +78,9 @@ mod fake {
         pub no_threads: AtomicBool,
         /// The next look at the machine panics, as a change that breaks half-way does.
         pub breaks: AtomicBool,
+        /// Where a preparation waits once it has read the quarantine: it says it got there, then
+        /// waits to be released.
+        pub after_read: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
         /// An approved apply has reached the change lock.
         pub waiting_for_change: AtomicBool,
         start: Instant,
@@ -94,6 +97,7 @@ mod fake {
                 timeout: Mutex::new(Duration::from_secs(300)),
                 no_threads: AtomicBool::new(false),
                 breaks: AtomicBool::new(false),
+                after_read: Mutex::default(),
                 waiting_for_change: AtomicBool::new(false),
                 start: Instant::now(),
                 passed: Mutex::default(),
@@ -127,6 +131,14 @@ mod fake {
             let (reply, answer) = mpsc::channel();
             self.fake.asked.lock().unwrap().push(Ask { message: message.to_string(), reply });
             answer.recv_timeout(UNANSWERED).unwrap_or(Err(PresenceError::TimedOut))
+        }
+
+        pub(in crate::core) fn after_read(&self) {
+            let waits = self.fake.after_read.lock().unwrap().take();
+            if let Some((reached, release)) = waits {
+                let _ = reached.send(());
+                let _ = release.recv_timeout(UNANSWERED);
+            }
         }
 
         pub(in crate::core) fn foreground_window(&self) -> isize {

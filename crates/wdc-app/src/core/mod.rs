@@ -123,7 +123,8 @@ impl AppCore {
     }
 
     /// Takes the change lock. It guards no data of its own, so a change that panicked leaves it
-    /// as good as before.
+    /// as good as before. The released program ends on a panic, so this holds for builds that
+    /// unwind.
     fn change_lock(&self) -> MutexGuard<'_, ()> {
         self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }

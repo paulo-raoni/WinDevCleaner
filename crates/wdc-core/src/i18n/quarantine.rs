@@ -34,6 +34,12 @@ messages! {
     AppNotDeleted =>
         "Not deleted: {path}: {why}",
         "Não apagado: {path}: {why}";
+    AppNoneDeletedCompletely =>
+        "No item was deleted completely.",
+        "Nenhum item foi apagado por completo.";
+    AppDeletedInPart =>
+        "{path}: could not be deleted completely; part of it may be gone ({why}).",
+        "{path}: não foi possível apagar por completo; parte pode já ter sido apagada ({why}).";
     AppNotAsListed =>
         "it was no longer there as listed",
         "já não estava lá como na lista";
