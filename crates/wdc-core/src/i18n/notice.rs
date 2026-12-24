@@ -2,8 +2,8 @@
 
 messages! {
     NoticeAnnounce =>
-        "{client} waits for your answer ({time})",
-        "{client} espera sua resposta ({time})";
+        "The agent {client} waits for your answer ({time})",
+        "O agente {client} espera sua resposta ({time})";
     NoticeAnnounceYou =>
         "Your request waits for your answer ({time})",
         "Seu pedido espera sua resposta ({time})";
@@ -16,6 +16,12 @@ messages! {
     NoticeByYou =>
         "you",
         "você";
+    NoticeTheAgent =>
+        "The agent {client}",
+        "O agente {client}";
+    NoticeByAgent =>
+        "the agent {client}",
+        "o agente {client}";
     NoticeAsked =>
         "{who} asked: {act}.",
         "{who} pediu: {act}.";
@@ -44,8 +50,8 @@ messages! {
         "It failed: {why} Nothing was changed.",
         "Falhou: {why} Nada foi alterado.";
     NoticeChanged =>
-        "While you decide, other screens changed: {list}.",
-        "Enquanto você decide, outras telas mudaram: {list}.";
+        "While you were deciding, other screens changed: {list}.",
+        "Enquanto você decidia, outras telas mudaram: {list}.";
     NoticeDismiss =>
         "Dismiss",
         "Dispensar";

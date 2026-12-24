@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 use wdc_core::i18n::{Lang, Msg};
 
 use super::shared::{clock_text, ORANGE};
-use crate::core::notice::Who;
+use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
 /// The most height the panel takes; more scrolls.
@@ -52,7 +52,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                 ui.horizontal_wrapped(|ui| {
                     let time = clock_text(*left);
                     let text = match agent {
-                        Some(client) => lang.fmt(Msg::NoticeAnnounce, &[("client", client), ("time", &time)]),
+                        Some(client) => lang.fmt(Msg::NoticeAnnounce, &[("time", &time), ("client", &shown_name(client))]),
                         None => lang.fmt(Msg::NoticeAnnounceYou, &[("time", &time)]),
                     };
                     ui.label(RichText::new(text).strong().color(ORANGE));
@@ -76,13 +76,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                 ui.horizontal_wrapped(|ui| {
                     let list: Vec<String> = changed
                         .iter()
-                        .map(|(v, who)| {
-                            let who = match who {
-                                Who::You => lang.t(Msg::NoticeByYou),
-                                Who::Agent(name) => name,
-                            };
-                            format!("{} ({who})", lang.t(tab(*v)))
-                        })
+                        .map(|(v, who)| format!("{} ({})", lang.t(tab(*v)), who.inline(lang)))
                         .collect();
                     ui.label(lang.fmt(Msg::NoticeChanged, &[("list", &list.join(", "))]));
                     if ui.push_id("changed", |ui| ui.button(lang.t(Msg::NoticeDismiss))).inner.clicked() {

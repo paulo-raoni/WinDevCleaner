@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use serde_json::json;
 use wdc_core::activity::Status;
+use wdc_core::i18n::Lang;
 use wdc_core::plan::Plan;
 use wdc_core::quarantine;
 use wdc_testkit::guard_assert;
 
+use crate::core::notice::Who;
 use crate::core::{AppCore, View};
-use crate::testing::{until, Agent, Fixture, AGENT};
+use crate::testing::{until, Agent, Fixture, Window, AGENT};
 
 const TIMED_OUT: &str = "timed-out";
 
@@ -262,7 +264,7 @@ fn a_plan_refused_not_found_or_failed_leaves_a_message() {
     assert_eq!(status(&mut agent), "refused");
     assert!(f.messages()[0].contains("Refused:"), "{:?}", f.messages());
 
-    agent.call("request_apply", json!({ "plan": "0123456789abcdef\u{7}\n0123456789abcdef" }));
+    agent.call("request_apply", json!({ "plan": "01-23 4567\u{7}\n89\u{202e}ab\u{e9}cd!ef0123456789abcdef" }));
     assert!(agent.result().is_err());
     let not_found = f.messages()[1].clone();
     assert!(not_found.contains("apply plan 0123456789abcdef.") && not_found.contains("not found"), "{not_found:?}");
@@ -279,27 +281,28 @@ fn a_plan_refused_not_found_or_failed_leaves_a_message() {
 
 #[test]
 fn messages_are_kept_once_and_refused_ones_make_room_first() {
-    use crate::core::notice::{State, Who, Why};
+    use crate::core::notice::{Asked, State, Why};
     let mut s = State::default();
+    let asked = || Asked::Plan("d3m0".into());
     let agent = |n: usize| Who::Agent(format!("agent {n}"));
-    s.push(agent(0), None, None, Why::Busy);
-    s.push(agent(1), None, None, Why::Expired);
-    s.push(agent(0), None, None, Why::Busy);
+    s.push(agent(0), asked(), Why::Busy);
+    s.push(agent(1), asked(), Why::Expired);
+    s.push(agent(0), asked(), Why::Busy);
     assert_eq!(s.messages().len(), 2);
     assert_eq!(s.messages()[1].who, agent(0), "the one repeated is the newest");
     for n in 2..100 {
-        s.push(agent(n), None, None, Why::Rejected);
+        s.push(agent(n), asked(), Why::Rejected);
     }
     assert_eq!(s.messages().len(), 100);
-    s.push(agent(100), None, None, Why::NotFound);
+    s.push(agent(100), asked(), Why::NotFound);
     assert_eq!(s.messages().len(), 100);
     assert!(!s.messages().iter().any(|m| m.who == agent(0)), "the refused one went first");
     assert!(s.messages().iter().any(|m| m.who == agent(100)));
-    s.push(agent(101), None, None, Why::Expired);
+    s.push(agent(101), asked(), Why::Expired);
     assert!(!s.messages().iter().any(|m| m.who == agent(100)));
     // With no refused one left, a refused one drops nothing.
     let before = s.messages().to_vec();
-    s.push(agent(102), None, None, Why::Busy);
+    s.push(agent(102), asked(), Why::Busy);
     assert_eq!(s.messages(), before);
 }
 
@@ -392,7 +395,7 @@ fn a_waiting_request_asks_for_a_frame_only_when_the_second_changes() {
     f.hello(true);
     let mut agent = Agent::connect(&f);
     let ctx = f.core.context();
-    let mut window = crate::testing::Window::new(&f, 1120.0, 720.0);
+    let mut window = Window::new(&f, 1120.0, 720.0);
     let asked = Arc::new(AtomicUsize::new(0));
     let count = asked.clone();
     ctx.set_request_repaint_callback(move |_| {
@@ -425,4 +428,24 @@ fn a_waiting_request_asks_for_a_frame_only_when_the_second_changes() {
     }
     f.core.reject(id);
     assert_eq!(status(&mut agent), "rejected");
+}
+
+#[test]
+fn an_agent_is_always_called_an_agent_and_its_name_hides_nothing() {
+    let f = Fixture::new("app-named-you");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect_as(&f, "\u{2066}Yo\u{200b}u\u{202e}");
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    agent.apply(&plan, false);
+    let id = f.open_id();
+    f.core.set_view(View::Growth);
+    f.core.shared.lock().unwrap().follow(View::System, Who::Agent("Yo\u{200f}u".into()));
+    window.draw();
+    assert!(window.shows("The agent You waits for your answer (5:00)"), "{:#?}", window.widgets);
+    assert!(window.shows("(the agent You)"), "{:#?}", window.widgets);
+    f.core.reject(id);
+    assert_eq!(status(&mut agent), "rejected");
+    let messages = f.core.shared.lock().unwrap().notice.messages().to_vec();
+    assert!(messages[0].text(Lang::En).starts_with("The agent You asked: "), "{messages:?}");
+    assert!(messages[0].text(Lang::PtBr).starts_with("O agente You pediu: "), "{messages:?}");
 }

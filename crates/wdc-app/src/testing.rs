@@ -169,6 +169,11 @@ pub const AGENT: &str = "Demo Agent";
 
 impl Agent {
     pub fn connect(f: &Fixture) -> Agent {
+        Agent::connect_as(f, AGENT)
+    }
+
+    /// An agent whose client reports this name.
+    pub fn connect_as(f: &Fixture, name: &str) -> Agent {
         let (to_app, from_agent) = mpsc::channel();
         let (to_agent, from_app) = mpsc::channel();
         let core = f.core.clone();
@@ -176,7 +181,7 @@ impl Agent {
             serve_session(&mut Lines { from_agent, to_agent }, &core.control, core.as_ref());
         });
         let mut agent = Agent { to_app: Some(to_app), from_app, session: Some(session), calls: 0 };
-        agent.send(json!({ "type": "hello", "client": AGENT, "client_version": "0" }));
+        agent.send(json!({ "type": "hello", "client": name, "client_version": "0" }));
         assert!(matches!(agent.reply(), ServerMsg::Welcome { .. }));
         agent
     }

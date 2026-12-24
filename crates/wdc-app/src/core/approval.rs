@@ -15,7 +15,7 @@ use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
 use super::act::Act;
-use super::notice::{Who, Why};
+use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
 use super::{now_secs, AppCore, Shared, View};
 
@@ -375,7 +375,7 @@ impl AppCore {
 
     fn human_apply(&self, plan: Arc<Plan>, purge_now: bool) {
         let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(Who::You, Some(act.clone()), None, why);
+        let note = |why| self.leave_message(Who::You, Asked::Act(act.clone()), why);
         let Some(w) = self.open_request(plan.clone(), purge_now, None) else {
             note(Why::Busy);
             return;
@@ -400,12 +400,12 @@ impl AppCore {
         let plan = match Plan::find_in(&self.data_dir, &hash) {
             Ok(p) => p,
             Err(e) => {
-                self.leave_message(who, None, Some(&hash), Why::NotFound);
+                self.leave_message(who, Asked::Plan(shown_hash(&hash)), Why::NotFound);
                 return Err(e);
             }
         };
         let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(who.clone(), Some(act.clone()), Some(&hash), why);
+        let note = |why| self.leave_message(who.clone(), Asked::Act(act.clone()), why);
         if let Some(r) = plan.refusal(now_secs()) {
             let result = serde_json::json!({ "status": "refused", "reason": &r, "changed": false });
             note(Why::Refused(r));

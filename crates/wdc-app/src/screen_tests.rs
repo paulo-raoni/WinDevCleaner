@@ -253,7 +253,7 @@ fn a_click_meant_for_one_request_never_answers_the_next() {
 
 #[test]
 fn with_three_notices_the_small_window_keeps_the_list_and_the_answers() {
-    use crate::core::notice::{Who, Why};
+    use crate::core::notice::{Asked, Who, Why};
     for lang in [Lang::En, Lang::PtBr] {
         let f = Fixture::new(&format!("screen-notices-{}", lang.tag()));
         *f.core.lang.lock().unwrap() = lang;
@@ -265,8 +265,8 @@ fn with_three_notices_the_small_window_keeps_the_list_and_the_answers() {
         let mut window = Window::new(&f, 640.0, 400.0);
         {
             let mut s = f.core.shared.lock().unwrap();
-            s.notice.push(Who::You, None, None, Why::Expired);
-            s.notice.push(Who::Agent("Demo Agent".into()), None, None, Why::Busy);
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+            s.notice.push(Who::Agent("Demo Agent".into()), Asked::Plan("d3m0".into()), Why::Busy);
             s.follow(View::Growth, Who::You);
             s.approval.approval.as_mut().unwrap().error = Some(wdc_core::presence::PresenceError::Canceled);
         }

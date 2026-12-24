@@ -23,6 +23,43 @@ impl From<Option<&str>> for Who {
     }
 }
 
+impl Who {
+    /// Who asked, as the start of a sentence. An agent is always called one, so that no name
+    /// reads as the person.
+    pub(crate) fn subject(&self, lang: Lang) -> String {
+        match self {
+            Who::You => lang.t(Msg::NoticeYou).into(),
+            Who::Agent(name) => lang.fmt(Msg::NoticeTheAgent, &[("client", &shown_name(name))]),
+        }
+    }
+
+    /// Who wanted a screen, inside a sentence.
+    pub(crate) fn inline(&self, lang: Lang) -> String {
+        match self {
+            Who::You => lang.t(Msg::NoticeByYou).into(),
+            Who::Agent(name) => lang.fmt(Msg::NoticeByAgent, &[("client", &shown_name(name))]),
+        }
+    }
+}
+
+/// An agent's name without control and invisible format characters, which could reorder or
+/// hide the words around it.
+pub(crate) fn shown_name(name: &str) -> String {
+    let invisible = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    name.chars().filter(|&c| !c.is_control() && !invisible(c)).collect()
+}
+
+/// What was asked, as a message names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Act(Act),
+    /// Only the plan an agent named is known, made safe to show.
+    Plan(String),
+}
+
 /// Why a request ended without being applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -64,22 +101,17 @@ impl Why {
 pub struct Message {
     pub id: u64,
     pub who: Who,
-    pub act: Option<Act>,
-    /// The plan an agent named, made safe to show.
-    pub hash: Option<String>,
+    pub asked: Asked,
     pub why: Why,
 }
 
 impl Message {
     pub fn text(&self, lang: Lang) -> String {
-        let who = match &self.who {
-            Who::You => lang.t(Msg::NoticeYou),
-            Who::Agent(name) => name,
-        };
-        let asked = match (&self.act, &self.hash) {
-            (Some(act), _) => lang.fmt(Msg::NoticeAsked, &[("who", who), ("act", &act.text(lang))]),
-            (None, Some(hash)) => lang.fmt(Msg::NoticeAskedPlan, &[("who", who), ("hash", hash)]),
-            (None, None) => String::new(),
+        let who = self.who.subject(lang);
+        // The name goes in last: nothing is filled into it.
+        let asked = match &self.asked {
+            Asked::Act(act) => lang.fmt(Msg::NoticeAsked, &[("act", &act.text(lang)), ("who", &who)]),
+            Asked::Plan(hash) => lang.fmt(Msg::NoticeAskedPlan, &[("hash", hash), ("who", &who)]),
         };
         format!("{asked} {}", self.why.text(lang))
     }
@@ -104,8 +136,8 @@ impl State {
         &self.changed
     }
 
-    pub fn push(&mut self, who: Who, act: Option<Act>, hash: Option<String>, why: Why) {
-        let same = |m: &Message| m.who == who && m.act == act && m.hash == hash && m.why == why;
+    pub fn push(&mut self, who: Who, asked: Asked, why: Why) {
+        let same = |m: &Message| m.who == who && m.asked == asked && m.why == why;
         if let Some(at) = self.messages.iter().position(same) {
             // Kept once, as the newest.
             let m = self.messages.remove(at);
@@ -124,7 +156,7 @@ impl State {
             }
         }
         self.last_id += 1;
-        self.messages.push(Message { id: self.last_id, who, act, hash, why });
+        self.messages.push(Message { id: self.last_id, who, asked, why });
     }
 
     pub(crate) fn dismiss(&mut self, id: u64) {
@@ -136,9 +168,9 @@ impl State {
     }
 }
 
-/// An agent's hash, without control characters and no longer than the short hash.
+/// An agent's hash: its ASCII letters and digits only, no longer than the short hash.
 pub(crate) fn shown_hash(hash: &str) -> String {
-    hash.chars().filter(|c| !c.is_control()).take(16).collect()
+    hash.chars().filter(char::is_ascii_alphanumeric).take(16).collect()
 }
 
 impl Shared {
@@ -177,8 +209,8 @@ impl AppCore {
         Who::Agent(self.control.state().client.unwrap_or_default())
     }
 
-    pub(super) fn leave_message(&self, who: Who, act: Option<Act>, hash: Option<&str>, why: Why) {
-        self.shared.lock().unwrap().notice.push(who, act, hash.map(shown_hash), why);
+    pub(super) fn leave_message(&self, who: Who, asked: Asked, why: Why) {
+        self.shared.lock().unwrap().notice.push(who, asked, why);
         self.ctx.request_repaint();
     }
 

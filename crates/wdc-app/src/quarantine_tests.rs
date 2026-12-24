@@ -13,7 +13,7 @@ use wdc_core::quarantine::{self, Entry, PurgeRefusal};
 use wdc_core::rules::{Class, RuleSet};
 use wdc_testkit::guard_assert;
 
-use crate::core::notice::{Who, Why};
+use crate::core::notice::{Asked, Who, Why};
 use crate::core::quarantine::{Change, Confirm};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
@@ -393,7 +393,7 @@ fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
         let c = ask_to_delete(&f, false);
         {
             let mut s = f.core.shared.lock().unwrap();
-            s.notice.push(Who::You, None, None, Why::Expired);
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
             s.follow(View::Growth, Who::You);
         }
         let mut window = Window::new(&f, 640.0, 400.0);
