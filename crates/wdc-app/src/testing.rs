@@ -280,6 +280,8 @@ impl Window {
         self.widgets = update
             .nodes
             .iter()
+            // A text run repeats the text of the widget it belongs to.
+            .filter(|(_, n)| n.role() != egui::accesskit::Role::TextRun)
             .filter_map(|(_, n)| {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
@@ -302,6 +304,18 @@ impl Window {
             }
         }
         panic!("the window never settles");
+    }
+
+    /// Draws until egui asks for no more frames, and counts them.
+    pub fn frames_until_still(&mut self) -> usize {
+        (1..=30).find(|_| self.frame(Vec::new()) == Duration::MAX).expect("the window never settles")
+    }
+
+    /// The widgets with exactly this text, top to bottom.
+    pub fn all(&self, text: &str) -> Vec<Widget> {
+        let mut found: Vec<Widget> = self.widgets.iter().filter(|w| w.text == text).cloned().collect();
+        found.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        found
     }
 
     pub fn find(&self, text: &str) -> Option<&Widget> {

@@ -420,8 +420,8 @@ fn a_waiting_request_asks_for_a_frame_only_when_the_second_changes() {
         f.core.fake.advance(Duration::from_secs(1));
         until("the new time", || f.card().is_some_and(|c| c.left_secs <= 300 - second));
         std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "one frame for one second");
-        window.draw();
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "one frame asked for one second");
+        assert_eq!(window.frames_until_still(), 1, "one frame drawn for one second");
     }
     f.core.reject(id);
     assert_eq!(status(&mut agent), "rejected");

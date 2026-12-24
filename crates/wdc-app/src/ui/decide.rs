@@ -18,9 +18,17 @@ pub(super) struct Scroll {
     offset: f32,
     content: f32,
     view: f32,
+    /// The part of the list the latest frame showed.
+    #[cfg(test)]
+    visible: Option<Rect>,
 }
 
 impl Scroll {
+    #[cfg(test)]
+    pub(super) fn visible(&self) -> Rect {
+        self.visible.unwrap_or(Rect::NOTHING)
+    }
+
     #[cfg(test)]
     pub(super) fn height(&self) -> f32 {
         self.view
@@ -139,6 +147,10 @@ pub(super) fn screen(
             scroll.offset = shown.state.unclamped_offset().y;
             scroll.content = shown.content_size.y;
             scroll.view = shown.inner_rect.height();
+            #[cfg(test)]
+            {
+                scroll.visible = Some(out.visible);
+            }
         });
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(texts), |ui| {

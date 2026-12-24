@@ -63,6 +63,29 @@ fn a_long_list_in_both_sizes_and_languages_is_seen_by_scrolling_it() {
 }
 
 #[test]
+fn the_first_frame_counts_only_the_items_shown_above_the_answers() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("screen-first-frame-{width}"));
+        let plan = f.long_plan(48);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, true);
+        f.open_id();
+        let mut window = Window::new(&f, width, height);
+        window.frame(Vec::new());
+        let bar = window.widgets.iter().find(|w| w.text.starts_with("Time left")).expect("the bar").rect.top();
+        // The cost is an item's last row: all its rows end above the bar when that one does.
+        let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", "")]);
+        let costs: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(&cost)).collect();
+        assert_eq!(costs.len(), 48);
+        let above = costs.iter().filter(|w| w.rect.bottom() <= bar).count();
+        assert!(above < 48, "{width}: {above}");
+        assert_eq!(48 - unseen(&f), above, "{width}");
+        f.core.disconnect_agent();
+        assert!(agent.result().is_err());
+    }
+}
+
+#[test]
 fn the_end_and_a_jump_over_the_middle_are_not_enough() {
     let f = Fixture::new("screen-jump");
     let plan = f.long_plan(48);

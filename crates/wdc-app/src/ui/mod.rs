@@ -65,6 +65,11 @@ impl WdcApp {
     pub(crate) fn confirm_height(&self) -> f32 {
         self.quarantine.list_height()
     }
+
+    /// The part of the open confirmation's list the latest frame showed.
+    pub(crate) fn confirm_visible(&self) -> egui::Rect {
+        self.quarantine.list_visible()
+    }
 }
 
 impl eframe::App for WdcApp {

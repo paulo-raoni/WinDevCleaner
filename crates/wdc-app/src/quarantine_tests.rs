@@ -15,7 +15,7 @@ use wdc_testkit::guard_assert;
 
 use crate::core::notice::{Who, Why};
 use crate::core::quarantine::{Change, Confirm};
-use crate::core::View;
+use crate::core::{Seen, View};
 use crate::testing::{until, Agent, Fixture, Window};
 
 const DAY: u64 = 24 * 3600;
@@ -446,4 +446,87 @@ fn the_buttons_wait_for_windows_hello_and_the_screen_says_when_a_click_approves(
     assert!(!window.widget(delete).disabled && !window.widget("Restore").disabled);
     assert!(window.shows(Lang::En.t(Msg::AppClickRestores)));
     assert_eq!(window.frame(Vec::new()), Duration::MAX, "nothing asks for more frames");
+}
+
+#[test]
+fn a_press_on_one_button_and_a_release_on_another_changes_nothing() {
+    let f = Fixture::new("quarantine-drag");
+    listed_only(&f, 2, true);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let restores = window.all("Restore");
+    assert_eq!(restores.len(), 2);
+    let (first, second) = (restores[0].rect.center(), restores[1].rect.center());
+    window.pointer(first, true);
+    window.pointer(second, false);
+    window.draw();
+    assert!(!busy(&f) && last(&f).is_none() && f.core.fake.messages().is_empty(), "nothing was restored");
+
+    let a = ask_to_delete(&f, false);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    let delete = window.widget("Delete for good").rect.center();
+    let cancel = window.widget("Cancel").rect.center();
+    let untouched = |id: u64| confirm(&f).is_some_and(|c| c.id == id) && !busy(&f);
+    window.pointer(delete, true);
+    window.pointer(cancel, false);
+    window.draw();
+    assert!(untouched(a.id), "pressed on Delete for good");
+    window.pointer(cancel, true);
+    window.pointer(delete, false);
+    window.draw();
+    assert!(untouched(a.id), "released on Delete for good");
+
+    // Pressed on this confirmation's button, released on the next one's.
+    window.pointer(delete, true);
+    f.core.cancel_delete(a.id);
+    let b = ask_to_delete(&f, false);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.pointer(delete, false);
+    window.draw();
+    assert!(untouched(b.id), "the release answered nothing");
+    assert!(f.core.fake.messages().is_empty());
+}
+
+#[test]
+fn the_arrow_and_page_keys_scroll_the_confirmation_and_skip_no_row() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("quarantine-keys-{width}"));
+        listed_only(&f, 48, true);
+        f.hello(true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        // Each item is its path with the line of its size and rule below it. A row counts once
+        // what was shown of it, over the key presses, covers it without a gap.
+        let report = |window: &Window, seen: &mut Seen| {
+            let mut list: Vec<_> = window.widgets.iter().filter(|w| w.text.contains("demo-cache-") || w.text.contains("  \u{b7}  ")).collect();
+            list.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+            assert_eq!(list.len(), 96);
+            for (i, w) in list.iter().enumerate() {
+                seen.report(i / 2, i % 2, w.rect, window.app.confirm_visible());
+            }
+        };
+        for (from, key) in [(Key::Home, Key::ArrowDown), (Key::Home, Key::PageDown), (Key::End, Key::ArrowUp), (Key::End, Key::PageUp)] {
+            window.key(from);
+            let mut seen = Seen::new([2; 48]);
+            report(&window, &mut seen);
+            assert!(seen.unseen() > 0, "{width}: the list does not fit");
+            let mut top = f32::NAN;
+            for _ in 0..500 {
+                window.key(key);
+                report(&window, &mut seen);
+                let now = window.widgets.iter().find(|w| w.text.ends_with("-00")).expect("the first item").rect.top();
+                if now == top {
+                    break;
+                }
+                top = now;
+            }
+            assert_eq!(seen.unseen(), 0, "{width} {key:?}: part of a row was skipped");
+        }
+    }
 }

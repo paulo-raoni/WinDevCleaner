@@ -41,6 +41,11 @@ impl Screen {
         self.scroll.height()
     }
 
+    #[cfg(test)]
+    pub(super) fn list_visible(&self) -> Rect {
+        self.scroll.visible()
+    }
+
     /// "Quarantine": the open confirmation alone when one waits, else what is held. `area` is the
     /// central area, which the tabs may have widened past the window.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, area: Rect) {
