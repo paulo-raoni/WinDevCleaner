@@ -15,7 +15,7 @@ use wdc_core::rules::{Class, RuleSet};
 use wdc_testkit::guard_assert;
 
 use crate::core::notice::{Asked, Who, Why};
-use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm};
+use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm, Place};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
 use crate::testing::{until, Agent, Fixture, Window};
@@ -108,7 +108,7 @@ fn settle(f: &Fixture, id: u64) {
 /// Lets the list be on screen long enough for a click that is its own proof to count.
 fn settle_list(f: &Fixture) {
     let listing = f.core.shared.lock().unwrap().quarantine.listing();
-    f.core.list_drawn(listing);
+    f.core.list_drawn(listing, Place::default());
     f.core.fake.advance(Duration::from_millis(500));
 }
 
@@ -650,9 +650,9 @@ fn a_click_that_approves_a_restore_counts_only_on_a_list_that_stood_still() {
     f.core.start_restore(&id);
     assert!(untouched(), "never drawn");
     let listing = f.core.shared.lock().unwrap().quarantine.listing();
-    f.core.list_drawn(listing.clone());
+    f.core.list_drawn(listing.clone(), Place::default());
     f.core.fake.advance(Duration::from_millis(499));
-    f.core.list_drawn(listing);
+    f.core.list_drawn(listing, Place::default());
     f.core.start_restore(&id);
     assert!(untouched(), "drawn too recently");
     // Left and opened again: it starts over.
@@ -1023,4 +1023,86 @@ fn a_scroll_bar_marks_what_does_not_fit_in_a_confirmation() {
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     assert_eq!(window.app.confirm_bars(), (0.0, 0.0));
+}
+
+#[test]
+fn a_click_that_approves_a_restore_waits_again_when_the_list_moves() {
+    let f = Fixture::new("quarantine-restore-moved");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    let before = window.widget("Restore").rect;
+    // A message arrives above the list and pushes it down.
+    f.core.shared.lock().unwrap().notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+    window.draw();
+    assert!(window.widget("Restore").rect.top() > before.top() + 1.0);
+    window.click("Restore");
+    assert!(!busy(&f) && last(&f).is_none() && PathBuf::from(&held[0].stored).exists(), "the list had just moved");
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click("Restore");
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+}
+
+#[test]
+fn scrolling_the_list_makes_a_click_that_approves_a_restore_wait_again() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("quarantine-restore-scrolled-{width}"));
+        listed_only(&f, 48, true);
+        open_screen(&f);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        f.core.fake.advance(Duration::from_millis(500));
+        let buttons = window.all("Restore");
+        let first = buttons[0].rect;
+        window.frame(vec![
+            egui::Event::PointerMoved(first.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -10.0),
+                modifiers: Default::default(),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]);
+        window.draw();
+        let moved = window.all("Restore");
+        assert!(moved[0].rect.top() < first.top() - 1.0, "{width}: the list did not scroll");
+        let at = moved[0].rect.center();
+        window.click_at(at);
+        assert!(!busy(&f) && last(&f).is_none(), "{width}: the list had just moved: {:?}", last(&f));
+        f.core.fake.advance(Duration::from_millis(500));
+        window.click_at(at);
+        // These entries have nothing stored: the engine's refusal shows the click counted.
+        assert!(matches!(done(&f), Change::RestoreRefused(_) | Change::NotAsListed), "{width}");
+    }
+}
+
+#[test]
+fn a_move_of_more_than_one_point_restarts_the_wait_and_less_does_not() {
+    let f = Fixture::new("quarantine-restore-place");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    let listing = f.core.shared.lock().unwrap().quarantine.listing();
+    let base = Place { top: 100.0, left: 10.0, width: 300.0, offset: 0.0 };
+    let untouched = || !busy(&f) && last(&f).is_none() && PathBuf::from(&held[0].stored).exists();
+    let moved = [
+        Place { top: 101.5, ..base },
+        Place { left: 11.5, ..base },
+        Place { width: 298.5, ..base },
+        Place { offset: 1.5, ..base },
+    ];
+    for place in moved {
+        f.core.list_drawn(listing.clone(), base);
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.list_drawn(listing.clone(), place);
+        f.core.start_restore(&held[0].id);
+        assert!(untouched(), "{place:?}");
+    }
+    f.core.list_drawn(listing.clone(), base);
+    f.core.fake.advance(Duration::from_millis(500));
+    f.core.list_drawn(listing, Place { top: 101.0, ..base });
+    f.core.start_restore(&held[0].id);
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
 }

@@ -38,6 +38,26 @@ pub struct Listing {
     pub hello: Option<bool>,
 }
 
+/// Where the list of held items stands on screen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Place {
+    /// The top of its first item, which may be above the area that shows it.
+    pub top: f32,
+    pub left: f32,
+    pub width: f32,
+    /// How far it is scrolled.
+    pub offset: f32,
+}
+
+impl Place {
+    /// No measure differs by more than 1 point.
+    fn stood_still(&self, now: &Place) -> bool {
+        [(self.top, now.top), (self.left, now.left), (self.width, now.width), (self.offset, now.offset)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() <= 1.0)
+    }
+}
+
 /// What became of the latest restore or deletion.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -100,9 +120,9 @@ pub struct State {
     finished: u64,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
-    /// The list as it was last drawn, and since when it has looked like that. None once the
-    /// screen was left or a confirmation covered it.
-    listed: Option<(Listing, Instant)>,
+    /// The list as it was last drawn, where it stood, and since when it has looked like that
+    /// there. None once the screen was left or a confirmation covered it.
+    listed: Option<(Listing, Place, Instant)>,
 }
 
 impl State {
@@ -298,13 +318,13 @@ impl AppCore {
         }
     }
 
-    /// The interface drew the list of held items for the person.
-    pub(crate) fn list_drawn(&self, listing: Listing) {
+    /// The interface drew the list of held items for the person, at `place`.
+    pub(crate) fn list_drawn(&self, listing: Listing, place: Place) {
         let now = self.clock();
         let mut s = self.shared.lock().unwrap();
         let q = &mut s.quarantine;
-        if q.listed.as_ref().is_none_or(|(l, _)| *l != listing) {
-            q.listed = Some((listing, now));
+        if q.listed.as_ref().is_none_or(|(l, p, _)| *l != listing || !p.stood_still(&place)) {
+            q.listed = Some((listing, place, now));
         }
     }
 
@@ -413,7 +433,7 @@ impl AppCore {
     }
 
     /// The Restore button of the entry `id`. Where the click itself is the proof, it counts only
-    /// on a list that has looked the same for a moment.
+    /// on a list that has looked the same, in the same place, for a moment.
     pub(crate) fn start_restore(self: &Arc<Self>, id: &str) {
         let now = self.clock();
         let lang = self.lang();
@@ -422,7 +442,7 @@ impl AppCore {
             let q = &mut s.quarantine;
             let Some(hello) = q.hello else { return };
             let listing = q.listing();
-            let settled = q.listed.as_ref().is_some_and(|(l, since)| *l == listing && now.saturating_duration_since(*since) >= SETTLE);
+            let settled = q.listed.as_ref().is_some_and(|(l, _, since)| *l == listing && now.saturating_duration_since(*since) >= SETTLE);
             if q.busy || q.confirm.is_some() || !(hello || settled) {
                 return;
             }

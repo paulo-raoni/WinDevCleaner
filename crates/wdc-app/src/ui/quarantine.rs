@@ -11,7 +11,7 @@ use wdc_core::quarantine::Entry;
 use super::decide::{self, Bar, Out, Scroll};
 use super::shared::{rule_of, ORANGE};
 use crate::core::act::Act;
-use crate::core::quarantine::{waits_unseen, Confirm, Listing};
+use crate::core::quarantine::{waits_unseen, Confirm, Listing, Place};
 use crate::core::AppCore;
 
 /// Under this height the whole screen scrolls, not the list alone.
@@ -65,6 +65,7 @@ impl Screen {
         }
         let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
         let clip = ui.clip_rect().intersect(area.expand(2.0));
+        let mut place = Place::default();
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.set_clip_rect(clip);
             // Above everything that scrolls: it is on screen whenever a Restore button is.
@@ -72,18 +73,25 @@ impl Screen {
                 ui.add(egui::Label::new(lang.t(Msg::AppClickRestores)).wrap());
             }
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
-            if area.height() < SHORT {
+            let mut list = |ui: &mut egui::Ui| {
+                place.top = ui.cursor().top();
+                entries(ui, lang, core, &held);
+            };
+            let shown = if area.height() < SHORT {
                 scroll.show(ui, |ui| {
                     head(ui, lang, core, &held);
-                    entries(ui, lang, core, &held);
-                });
+                    list(ui);
+                })
             } else {
                 head(ui, lang, core, &held);
-                scroll.show(ui, |ui| entries(ui, lang, core, &held));
-            }
+                scroll.show(ui, list)
+            };
+            place.left = shown.inner_rect.left();
+            place.width = shown.inner_rect.width();
+            place.offset = shown.state.unclamped_offset().y;
         });
         if Out::reached_the_person(ui) {
-            core.list_drawn(held.listing);
+            core.list_drawn(held.listing, place);
         }
     }
 
