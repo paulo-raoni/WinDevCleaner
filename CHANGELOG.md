@@ -6,6 +6,21 @@ All notable changes to WinDevCleaner are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The app shows the time left to answer a request, and announces a waiting request on every screen and in the taskbar.
+- A request that expires, is withdrawn, is rejected, is refused or fails leaves a message that stays until you dismiss it.
+- A deletion from the quarantine asks first: it names each item and deletes only those, still as listed.
+- Where Windows Hello is not set up, the approval, the deletion and the restore screens say that the click itself approves.
+- The quarantine says which items wait the 7 days because their list was not all on screen when they were approved.
+
+### Changed
+
+- While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
+- When a request deletes right away, Approve is enabled only after the whole list has been on screen. Items are recorded as explained only if it was.
+- Windows Hello's text names the act: move, delete for good, or restore.
+- While you decide, the agent's calls do not switch the screen; a notice says which screens changed.
+
 ## [1.0.0] - 2026-11-29
 
 The first stable release. It is the same code as `1.0.0-rc.2`; nothing is listed again here, see the
