@@ -29,7 +29,7 @@ impl Screen {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&e.clock).monospace().weak());
                         fitted(ui, RichText::new(&e.client).strong());
-                        fitted(ui, RichText::new(describe(lang, e)));
+                        ui.label(describe(lang, e));
                         ui.label(RichText::new(status).color(color));
                         if let Some(r) = &e.result {
                             fitted(ui, RichText::new(r).weak());
