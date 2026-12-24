@@ -617,12 +617,21 @@ watched in Task Manager for CPU and memory.
   plan, apply, restore) and the MCP contract are not changed. A slice that seems to need it stops
   and asks the owner.
 - **Motion** has a purpose: a line that draws itself, items that enter in sequence, a figure that
-  counts, an immediate answer to a press. It runs only during a transition or real work, at most 30
-  frames per second in long-running work, and then drawing stops completely. A waiting request
-  redraws at most once a second for its countdown. The reduced-motion setting of Windows is
-  respected, also when it changes while the app is open. On the approval screen all the content is
-  there from the first frame, the buttons never move, and nothing draws the eye to Approve; Approve
-  and Reject have comparable weight.
+  counts, an immediate answer to a press. It runs only during a transition or real work: transitions
+  are short (under one second), nothing moves continuously, and then drawing stops completely. A
+  waiting request redraws at most once a second for its countdown. The reduced-motion setting of
+  Windows is respected, also when it changes while the app is open. On the approval screen all the
+  content is there from the first frame, the buttons never move, and nothing draws the eye to
+  Approve; Approve and Reject have comparable weight.
+- **Motion and the software renderer.** Measured on 2026-12-23 on the `windows-latest` runner (4
+  processors, no graphics card, Windows' software renderer), 5 runs each, medians: a test program
+  with the new look used 0.00% CPU at rest and drew no frame, with 16.1 to 20.5 MiB of private
+  working set (the present app's approval: 18.0 MiB). While something moved, it used 321% of one
+  processor and drew about 4.5 frames per second; the present scanning view used 305% at about 8. A
+  computer with a graphics card was not measured. So: where Windows draws without a graphics card,
+  the app shows final states with no motion, as it does with reduced motion; and the scanning screen
+  has no endless animation on any computer: it redraws when its figures change, at most 4 times per
+  second.
 - **Weight.** The app budget of section 6.4 stays: about 0% CPU idle, at most 80 MB. Each slice
   records the budget check before and after.
 - **Access.** Keyboard only, visible focus, a name and role for each custom widget, text contrast of
@@ -679,11 +688,11 @@ two acts apart.
 |---|---|---|
 | 9. **See every screen without opening the app** | automatic screenshots of the present interface in its states, both languages and themes; under them, the app's code split by screen with the look and behaviour unchanged | images made before and after the split are identical pixel by pixel, clock masked; a planted one-pixel change is caught; the released executable gains no demonstration code and no dependency |
 | 10. **An answer means exactly what I saw** | the guarantees of 11.3 in the present look: the answer bound to its request, the time left, Windows Hello's text naming the act, evidence recorded as seen only when it was, lasting messages, a view that stays while a request is open, a deletion from the quarantine that asks first | tests with a replaceable Windows Hello: an answer to one request never approves another, also after a time-out and after a disconnection; Approve disabled until the list was seen when deleting; an unseen list is not recorded as explained; only listed ids are deleted; an expired, refused or failed request leaves its message. The binding and the seen evidence are guards in `ci/guard-check.sh` |
-| 11. **Decide with confidence** | the new look (colours, fonts, components, motion, navigation, both themes, high contrast, reduced motion) with the plan, approval and result screens; the other screens keep their content inside the new frame | the order of 11.3 at 1120x720; both answers and the unseen sign inside 640x400 with 48 items; Pause, Disconnect and the last call on every screen; with no request, scan or Hello prompt open, zero frames are drawn after the motion ends; with reduced motion, no motion frame; the budget check |
-| 12. **Where is my space, and what grew?** | the disk screen, the first run, the scan as it advances, and growth | the segments add up to the scan's total less the quarantine; the ring works by keyboard and has names for a screen reader; the budget tool measures the app's CPU during a scan for this version and for 1.0.0 in the same run, and this version uses no more |
+| 11. **Decide with confidence** | the new look (colours, fonts, components, motion, navigation, both themes, high contrast, reduced motion) with the plan, approval and result screens; the other screens keep their content inside the new frame | the order of 11.3 at 1120x720; both answers and the unseen sign inside 640x400 with 48 items; Pause, Disconnect and the last call on every screen; with no request, scan or Hello prompt open, zero frames are drawn after the motion ends; with reduced motion, no motion frame; the budget check; with the software renderer, no motion frame |
+| 12. **Where is my space, and what grew?** | the disk screen, the first run, the scan as it advances, and growth | the segments add up to the scan's total less the quarantine; the ring works by keyboard and has names for a screen reader; the budget tool measures the app's CPU during a scan for this version and for 1.0.0 in the same run, and this version uses no more; at most 4 frames per second while scanning |
 | 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or from which day; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
-| 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0 |
+| 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
 
 **What slice 9 also does.** `ui.rs` and `core.rs` are split by subject; `wdc-app` gets a library
 target with a thin `main.rs`, so that tests and the screenshot tool can reach the app; the messages
