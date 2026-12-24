@@ -47,7 +47,7 @@ messages! {
         "it was no longer there as listed",
         "já não estava lá como na lista";
     AppHeldTwice =>
-        "the quarantine holds more than one item with its id, so neither was touched",
+        "the quarantine holds more than one item with its id, so none was touched",
         "a quarentena guarda mais de um item com o id dele, então nenhum foi alterado";
     AppWaitsUnseen =>
         "Its list was not all on screen when it was approved: it waits the 7 days.",

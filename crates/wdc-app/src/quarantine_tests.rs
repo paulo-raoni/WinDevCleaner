@@ -233,7 +233,7 @@ fn an_id_the_quarantine_holds_twice_is_not_deleted_and_is_named() {
     let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
     assert_eq!((*deleted, left.as_slice()), (1, &[(twice.original.clone(), Left::HeldTwice)][..]), "{change:?}");
     for (lang, line) in [
-        (Lang::En, "the quarantine holds more than one item with its id, so neither was touched"),
+        (Lang::En, "the quarantine holds more than one item with its id, so none was touched"),
         (Lang::PtBr, "a quarentena guarda mais de um item com o id dele, então nenhum foi alterado"),
     ] {
         let said = &change.details(lang)[0];
@@ -275,7 +275,7 @@ fn an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_butto
     let change = done(&f);
     let untouched = held.iter().all(|e| PathBuf::from(&e.stored).exists() && !PathBuf::from(&e.original).exists());
     guard_assert!("restore-once", change == Change::HeldTwice && untouched, "a repeated id was restored: {change:?}");
-    assert_eq!(change.text(Lang::En), "Refused: the quarantine holds more than one item with its id, so neither was touched");
+    assert_eq!(change.text(Lang::En), "Refused: the quarantine holds more than one item with its id, so none was touched");
     assert_eq!(change.text(Lang::PtBr), "Recusado: a quarentena guarda mais de um item com o id dele, então nenhum foi alterado");
 }
 
