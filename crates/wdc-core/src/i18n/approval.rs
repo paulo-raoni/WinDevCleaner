@@ -21,16 +21,16 @@ messages! {
         "Espaço livre em {volume}: {before} antes, {after} depois.";
     AppActDelete =>
         "Delete {n} items ({size}) of WinDevCleaner plan {hash} for good",
-        "Apagar {n} itens ({size}) do plano {hash} do WinDevCleaner de vez";
+        "Apagar de vez {n} itens ({size}) do plano {hash} do WinDevCleaner";
     AppActDeleteSome =>
         "Delete {d} of {n} items of WinDevCleaner plan {hash} for good and move the others to quarantine",
-        "Apagar {d} de {n} itens do plano {hash} do WinDevCleaner de vez e mover os outros para a quarentena";
+        "Apagar de vez {d} de {n} itens do plano {hash} do WinDevCleaner e mover os outros para a quarentena";
     AppActRestore =>
         "Restore {path} from the WinDevCleaner quarantine",
         "Restaurar {path} da quarentena do WinDevCleaner";
     AppActDeleteHeld =>
         "Delete {n} items ({size}) from the WinDevCleaner quarantine for good",
-        "Apagar {n} itens ({size}) da quarentena do WinDevCleaner de vez";
+        "Apagar de vez {n} itens ({size}) da quarentena do WinDevCleaner";
     AppTimeLeft =>
         "Time left to answer: {time}",
         "Tempo para responder: {time}";
