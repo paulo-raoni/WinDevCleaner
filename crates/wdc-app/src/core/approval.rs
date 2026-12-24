@@ -373,10 +373,10 @@ impl AppCore {
             _ => return,
         };
         let me = self.clone();
-        std::thread::Builder::new()
-            .name("apply".into())
-            .spawn(move || me.human_apply(plan, purge_now))
-            .ok();
+        let act = Act::for_plan(&plan, purge_now);
+        if let Err(e) = self.spawn("apply", move || me.human_apply(plan, purge_now)) {
+            self.leave_message(Who::You, Asked::Act(act), Why::NotStarted(e.to_string()));
+        }
     }
 
     fn human_apply(&self, plan: Arc<Plan>, purge_now: bool) {

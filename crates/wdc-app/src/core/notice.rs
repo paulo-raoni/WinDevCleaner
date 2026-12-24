@@ -75,6 +75,8 @@ pub enum Why {
     NotFound,
     /// Approved, and the engine refused the plan.
     Failed(PlanRefusal),
+    /// The thread for the request could not be started, with the system's reason.
+    NotStarted(String),
 }
 
 impl Why {
@@ -92,6 +94,7 @@ impl Why {
             Why::Busy => lang.t(Msg::NoticeBusy).into(),
             Why::NotFound => lang.t(Msg::NoticeNotFound).into(),
             Why::Failed(r) => lang.fmt(Msg::NoticeFailed, &[("why", &r.text(lang))]),
+            Why::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
         }
     }
 }

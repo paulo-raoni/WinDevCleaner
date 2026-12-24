@@ -181,6 +181,21 @@ fn a_second_request_is_refused_and_both_sides_are_told() {
 }
 
 #[test]
+fn a_move_of_the_persons_that_cannot_start_leaves_a_message() {
+    let f = Fixture::new("app-apply-not-started");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan, not_included: vec![] })));
+    f.core.fake.no_threads.store(true, Ordering::SeqCst);
+    f.core.start_human_apply(false);
+    let messages = f.messages();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].starts_with("You asked: Move 1 items"), "{messages:?}");
+    assert!(messages[0].ends_with("It could not start (no more threads). Nothing was changed."), "{messages:?}");
+    assert!(f.card().is_none() && cache.exists());
+}
+
+#[test]
 fn a_disconnected_agent_gets_nothing_applied() {
     let f = Fixture::new("app-disconnect");
     let cache = f.cache("CachedData");
