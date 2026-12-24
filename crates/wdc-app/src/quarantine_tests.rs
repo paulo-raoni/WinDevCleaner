@@ -279,6 +279,48 @@ fn an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_butto
     assert_eq!(change.text(Lang::PtBr), "Recusado: a quarentena guarda mais de um item com o id dele, então nenhum foi alterado");
 }
 
+/// The entry `id` changes and a second one, with a stored folder of its own, takes its id.
+fn change_and_repeat(f: &Fixture, id: &str) -> Entry {
+    let other = hold(f, &["Cache"], true);
+    age(f, &other, 8);
+    alter(f, id, |e| e.bytes_on_disk += 1);
+    alter(f, &other[0].id, |e| e.id = id.to_string());
+    other[0].clone()
+}
+
+#[test]
+fn an_item_both_changed_and_held_twice_is_said_to_be_held_twice_by_a_deletion() {
+    let f = Fixture::new("quarantine-changed-repeated");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    let other = change_and_repeat(&f, &held[0].id);
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
+    assert_eq!((*deleted, left.as_slice()), (0, &[(held[0].original.clone(), Left::HeldTwice)][..]), "{change:?}");
+    assert!(PathBuf::from(&held[0].stored).exists() && PathBuf::from(&other.stored).exists());
+}
+
+#[test]
+fn an_item_both_changed_and_held_twice_is_said_to_be_held_twice_by_a_restore() {
+    let f = Fixture::new("quarantine-restore-changed-repeated");
+    let held = hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    f.core.start_restore(&held[0].id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    let other = change_and_repeat(&f, &held[0].id);
+    f.core.fake.answer(0, true);
+    assert_eq!(done(&f), Change::HeldTwice);
+    assert!(PathBuf::from(&held[0].stored).exists() && PathBuf::from(&other.stored).exists());
+}
+
 #[test]
 fn windows_hello_known_as_set_up_is_asked_to_restore_even_when_gone_at_the_click() {
     let f = Fixture::new("quarantine-restore-gone");
