@@ -10,13 +10,23 @@ use wdc_core::i18n::{Lang, Msg};
 use crate::core::notice::shown_hash;
 use crate::core::AppCore;
 
+/// The width the panel starts with.
+const WIDTH: f32 = 380.0;
+
 #[derive(Default)]
 pub(super) struct Screen {}
 
 impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         // Activity panel.
-        egui::Panel::right("activity").default_size(380.0).show(ui, |ui| {
+        // While the person decides, nothing in the history takes room from what they decide on:
+        // the panel is no wider than it starts, and every line of it stays inside.
+        let held = core.shared.lock().unwrap().held();
+        let mut panel = egui::Panel::right("activity").default_size(WIDTH);
+        if held {
+            panel = panel.max_size(WIDTH);
+        }
+        panel.show(ui, |ui| {
             ui.heading(lang.t(Msg::AppActivity));
             ui.separator();
             let entries = core.log.entries();
@@ -29,7 +39,11 @@ impl Screen {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&e.clock).monospace().weak());
                         fitted(ui, RichText::new(&e.client).strong());
-                        ui.label(describe(lang, e));
+                        if held {
+                            fitted(ui, RichText::new(describe(lang, e)));
+                        } else {
+                            ui.label(describe(lang, e));
+                        }
                         ui.label(RichText::new(status).color(color));
                         if let Some(r) = &e.result {
                             fitted(ui, RichText::new(r).weak());

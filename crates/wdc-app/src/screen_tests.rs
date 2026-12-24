@@ -371,3 +371,40 @@ fn a_long_client_name_or_failure_does_not_widen_the_activity_panel() {
         }
     }
 }
+
+#[test]
+fn a_long_path_in_the_history_leaves_the_request_its_room() {
+    use wdc_core::activity::{Status, What};
+    for lang in [Lang::En, Lang::PtBr] {
+        for drawn_before in [false, true] {
+            let f = Fixture::new(&format!("screen-history-{}-{drawn_before}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.hello(true);
+            // Where the panel begins with an empty history.
+            let mut empty = Window::new(&f, 640.0, 400.0);
+            empty.draw();
+            let begins = empty.widget(lang.t(Msg::AppActivity)).rect.left();
+            let path = format!(r"C:\{}", "y".repeat(297));
+            let entry = f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: path.clone() }, Status::Running);
+            f.core.log.update(entry, Status::Done, None, None);
+            let mut window = Window::new(&f, 640.0, 400.0);
+            if drawn_before {
+                window.draw();
+            }
+            let plan = f.long_plan(48);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, false);
+            f.open_id();
+            window.draw();
+            let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
+            let now = window.widget(lang.t(Msg::AppActivity)).rect.left();
+            assert!((now - begins).abs() < 0.5, "{lang:?} {drawn_before}: the panel begins at {now}, not {begins}");
+            let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
+            assert!(line.left() >= now - 0.5 && line.right() <= window.size.x, "{lang:?} {drawn_before}: {line:?}");
+            assert!(inside(&window, approve) && inside(&window, reject), "{lang:?} {drawn_before}: {:#?}", window.widgets);
+            assert!(window.app.list_height() >= 80.0, "{lang:?} {drawn_before}: {}", window.app.list_height());
+            f.core.disconnect_agent();
+            assert!(agent.result().is_err());
+        }
+    }
+}
