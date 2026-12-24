@@ -176,7 +176,8 @@ pub(crate) fn shown_hash(hash: &str) -> String {
 impl Shared {
     /// The person is deciding: only they change the screen.
     pub(crate) fn held(&self) -> bool {
-        self.approval.approval.is_some() || self.quarantine.confirm.is_some() || self.quarantine.busy
+        let quarantine = &self.quarantine;
+        self.approval.approval.is_some() || quarantine.confirm.is_some() || quarantine.preparing() || quarantine.busy
     }
 
     fn show_view(&mut self, view: View) {

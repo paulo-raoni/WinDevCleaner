@@ -337,7 +337,7 @@ impl AppCore {
         #[cfg(test)]
         self.fake.waiting_for_change.store(true, Ordering::SeqCst);
         // Held until the screen has the new list, so that an older one never replaces it.
-        let _one_change = self.changes.lock().unwrap();
+        let _one_change = self.change_lock();
         // The agent may have left while this waited for another change to finish.
         // GUARD-BEGIN(approval-cancel)
         if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
@@ -356,7 +356,7 @@ impl AppCore {
             if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
             }
-            s.quarantine.items = Some(held);
+            s.quarantine.changed(held);
         }
         self.ctx.request_repaint();
         r

@@ -2,6 +2,7 @@
 //! was listed. Over real folders, with the fake Windows Hello.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Key};
@@ -745,6 +746,85 @@ fn a_restore_button_stays_whole_after_a_long_path() {
             }
         }
     }
+}
+
+#[test]
+fn a_change_that_panics_leaves_the_quarantine_ready_for_the_next() {
+    let f = Fixture::new("quarantine-panic");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    settle_list(&f);
+    // It panics with the change lock held.
+    f.core.fake.breaks.store(true, Ordering::SeqCst);
+    f.core.start_restore(&held[0].id);
+    until("the quarantine to be free", || !busy(&f));
+    assert!(last(&f).is_none() && PathBuf::from(&held[0].stored).exists());
+    f.core.start_restore(&held[0].id);
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+}
+
+#[test]
+fn an_agent_call_while_a_confirmation_is_prepared_does_not_cancel_it() {
+    let f = Fixture::new("quarantine-preparing");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let mut agent = Agent::connect(&f);
+    let id = f.core.test_begin_prepare().expect("prepares");
+    agent.call("system_items", json!({}));
+    let _ = agent.result();
+    assert!(f.core.shared.lock().unwrap().view == View::Quarantine);
+    f.core.test_prepare(id, false);
+    assert!(confirm(&f).is_some_and(|c| c.id == id));
+}
+
+#[test]
+fn a_preparation_that_opens_nothing_holds_the_screen_no_longer() {
+    let f = Fixture::new("quarantine-prepared");
+    open_screen(&f);
+    let held = || f.core.shared.lock().unwrap().held();
+    // Nothing to delete.
+    let id = f.core.test_begin_prepare().expect("prepares");
+    assert!(held());
+    f.core.test_prepare(id, false);
+    assert!(!held());
+    // Another screen is up by the time the list is ready.
+    let id = f.core.test_begin_prepare().expect("prepares");
+    f.core.shared.lock().unwrap().view = View::Space;
+    f.core.test_prepare(id, false);
+    assert!(!held());
+}
+
+#[test]
+fn a_list_read_before_a_change_finished_never_replaces_the_one_it_left() {
+    let f = Fixture::new("quarantine-older");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    let count = || f.core.shared.lock().unwrap().quarantine.items.as_ref().map(|i| i.len());
+
+    // A restore finishes between the read and the store.
+    let older = f.core.read_quarantine();
+    settle_list(&f);
+    f.core.start_restore(&held[0].id);
+    assert!(matches!(done(&f), Change::Restored(_)));
+    f.core.show_quarantine(older);
+    assert_eq!(count(), Some(0));
+
+    // So does an apply.
+    let older = f.core.read_quarantine();
+    let cache = f.cache("GPUCache");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    assert!(agent.result().is_ok());
+    f.core.show_quarantine(older);
+    assert_eq!(count(), Some(1));
+
+    // With no change in between, what was read is shown.
+    hold(&f, &["Cache"], true);
+    f.core.refresh_quarantine();
+    assert_eq!(count(), Some(2));
 }
 
 #[test]

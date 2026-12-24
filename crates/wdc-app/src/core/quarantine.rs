@@ -91,6 +91,8 @@ pub struct State {
     pub confirm: Option<Confirm>,
     /// The confirmation being prepared.
     preparing: Option<u64>,
+    /// How many changes have finished and stored their list.
+    finished: u64,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
     /// The list as it was last drawn, and since when it has looked like that. None once the
@@ -106,8 +108,55 @@ impl State {
         self.listed = None;
     }
 
+    /// A confirmation is being prepared.
+    pub(super) fn preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
+
+    /// Stores the list a change left behind.
+    pub(super) fn changed(&mut self, items: Arc<Vec<QEntry>>) {
+        self.finished += 1;
+        self.items = Some(items);
+    }
+
     pub(crate) fn listing(&self) -> Listing {
         Listing { items: self.items.clone().unwrap_or_default(), last_change: self.last_change.clone(), hello: self.hello }
+    }
+}
+
+/// The list as the disk held it.
+pub(crate) struct Read {
+    /// The changes that had finished before it was read.
+    finished: u64,
+    items: Vec<QEntry>,
+}
+
+/// Ends the preparation `id` however it is left.
+struct Preparation<'a>(&'a AppCore, u64);
+
+impl Drop for Preparation<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.0.shared.lock() {
+            if s.quarantine.preparing == Some(self.1) {
+                s.quarantine.preparing = None;
+            }
+        }
+    }
+}
+
+/// Frees the quarantine if the change it watches over panics.
+struct Unbusy<'a>(&'a AppCore);
+
+impl Drop for Unbusy<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        if let Ok(mut s) = self.0.shared.lock() {
+            s.quarantine.busy = false;
+            s.quarantine.asking = false;
+        }
+        self.0.ctx.request_repaint();
     }
 }
 
@@ -142,8 +191,24 @@ fn outcome(listed: &[QEntry], r: &PurgeReport) -> Change {
 
 impl AppCore {
     pub(crate) fn refresh_quarantine(&self) {
-        let items = Arc::new(quarantine::list(&self.data_dir));
-        self.shared.lock().unwrap().quarantine.items = Some(items);
+        let read = self.read_quarantine();
+        self.show_quarantine(read);
+    }
+
+    /// Reads the disk, holding no lock while it does.
+    pub(crate) fn read_quarantine(&self) -> Read {
+        let finished = self.shared.lock().unwrap().quarantine.finished;
+        Read { finished, items: quarantine::list(&self.data_dir) }
+    }
+
+    /// Shows what was read, unless a change has finished since: it stored a newer list.
+    pub(crate) fn show_quarantine(&self, read: Read) {
+        {
+            let mut s = self.shared.lock().unwrap();
+            if s.quarantine.finished == read.finished {
+                s.quarantine.items = Some(Arc::new(read.items));
+            }
+        }
         self.ctx.request_repaint();
     }
 
@@ -177,8 +242,9 @@ impl AppCore {
 
     /// Lists what would be deleted and opens the confirmation, unless the person moved on.
     fn prepare(&self, id: u64, early: bool) {
+        let _ends = Preparation(self, id);
         let hello = self.hello_available();
-        let held = quarantine::list(&self.data_dir);
+        let Read { finished, items: held } = self.read_quarantine();
         let now = now_secs();
         let listed: Vec<QEntry> = held.iter().filter(|e| deletable(e, early, now)).cloned().collect();
         {
@@ -188,7 +254,9 @@ impl AppCore {
             }
             let q = &mut s.quarantine;
             q.preparing = None;
-            q.items = Some(Arc::new(held));
+            if q.finished == finished {
+                q.items = Some(Arc::new(held));
+            }
             q.hello = Some(hello);
             if listed.is_empty() {
                 q.last_change = Some(Change::NothingToDelete);
@@ -264,6 +332,7 @@ impl AppCore {
     fn run_change(self: &Arc<Self>, change: impl FnOnce(&AppCore) -> Change + Send + 'static) {
         let me = self.clone();
         let started = std::thread::Builder::new().name("quarantine".into()).spawn(move || {
+            let _frees = Unbusy(&me);
             let done = change(&me);
             me.finish_change(done);
         });
@@ -275,14 +344,14 @@ impl AppCore {
 
     fn finish_change(&self, done: Change) {
         // Held until the screen has the list, so that an older one never replaces it.
-        let _one_change = self.changes.lock().unwrap();
+        let _one_change = self.change_lock();
         let items = Arc::new(quarantine::list(&self.data_dir));
         {
             let mut s = self.shared.lock().unwrap();
             s.quarantine.busy = false;
             s.quarantine.asking = false;
             s.quarantine.last_change = Some(done);
-            s.quarantine.items = Some(items);
+            s.quarantine.changed(items);
         }
         self.ctx.request_repaint();
     }
@@ -319,7 +388,7 @@ impl AppCore {
     #[allow(unused_mut, unused_assignments, unused_variables)]
     fn delete_listed(&self, listed: &[QEntry], early: bool, proof: &Proof) -> Change {
         let r = {
-            let _one_change = self.changes.lock().unwrap();
+            let _one_change = self.change_lock();
             let held = quarantine::list(&self.data_dir);
             let mut ids: Vec<String> = held.iter().map(|e| e.id.clone()).collect();
             // GUARD-BEGIN(purge-listed)
@@ -364,7 +433,7 @@ impl AppCore {
     }
 
     fn restore_listed(&self, entry: &QEntry, proof: &Proof) -> Change {
-        let _one_change = self.changes.lock().unwrap();
+        let _one_change = self.change_lock();
         if !quarantine::list(&self.data_dir).contains(entry) {
             return Change::NotAsListed;
         }

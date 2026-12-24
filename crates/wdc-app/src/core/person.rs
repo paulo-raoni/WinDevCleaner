@@ -69,6 +69,8 @@ mod fake {
         /// The machine the rules see. Empty until a test sets its fixture's.
         pub context: Mutex<Context>,
         pub timeout: Mutex<Duration>,
+        /// The next look at the machine panics, as a change that breaks half-way does.
+        pub breaks: AtomicBool,
         /// An approved apply has reached the change lock.
         pub waiting_for_change: AtomicBool,
         start: Instant,
@@ -83,6 +85,7 @@ mod fake {
                 asked: Mutex::default(),
                 context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
                 timeout: Mutex::new(Duration::from_secs(300)),
+                breaks: AtomicBool::new(false),
                 waiting_for_change: AtomicBool::new(false),
                 start: Instant::now(),
                 passed: Mutex::default(),
@@ -123,6 +126,7 @@ mod fake {
         }
 
         pub(in crate::core) fn with_context<R>(&self, f: impl FnOnce(&Context) -> R) -> R {
+            assert!(!self.fake.breaks.swap(false, Ordering::SeqCst), "the change breaks, as the test asked");
             f(&self.fake.context.lock().unwrap())
         }
 

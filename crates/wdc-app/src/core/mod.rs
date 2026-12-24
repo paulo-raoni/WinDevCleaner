@@ -25,7 +25,7 @@ pub use space::{Loaded, ScanBy, ScanProgress};
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eframe::egui;
 
@@ -122,10 +122,16 @@ impl AppCore {
         self.ctx.clone()
     }
 
+    /// Takes the change lock. It guards no data of its own, so a change that panicked leaves it
+    /// as good as before.
+    fn change_lock(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Holds the change lock, as an apply, restore or purge under way does.
     #[cfg(test)]
-    pub(crate) fn hold_changes(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.changes.lock().unwrap()
+    pub(crate) fn hold_changes(&self) -> MutexGuard<'_, ()> {
+        self.change_lock()
     }
 
     pub(crate) fn lang(&self) -> Lang {
