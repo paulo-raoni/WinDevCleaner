@@ -4,6 +4,7 @@
 //! One file per subject: its part of [`Shared`], what the person starts and what the agent's
 //! tool call does.
 
+pub mod act;
 pub mod agent;
 pub mod approval;
 pub mod explain;
@@ -11,6 +12,7 @@ pub mod growth;
 pub mod plan;
 pub mod programs;
 pub mod quarantine;
+pub mod seen;
 pub mod space;
 pub mod system;
 
