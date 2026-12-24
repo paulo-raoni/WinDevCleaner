@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use serde_json::json;
 use wdc_core::activity::Status;
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::Plan;
+use wdc_core::presence::Method;
 use wdc_core::quarantine;
 use wdc_testkit::guard_assert;
 
@@ -47,6 +48,7 @@ fn a_list_not_on_screen_is_not_recorded_as_explained() {
     agent.apply(&plan, false);
     let id = f.settle();
     f.core.approve(id);
+    until("the answer", || f.card().is_none());
     // A second answer finds nothing open.
     f.core.reject(id);
     assert_eq!(status(&mut agent), "approved");
@@ -102,6 +104,65 @@ fn windows_hello_is_asked_once_and_told_the_act() {
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[0].starts_with("Move 1 items") && asked[0].contains(plan.short_hash()), "{asked:?}");
     assert!(!cache.exists());
+}
+
+/// The method of the proof the latest apply was made with.
+fn proven_by(f: &Fixture) -> Method {
+    f.core.shared.lock().unwrap().approval.last_apply.as_ref().expect("an apply").proof.method
+}
+
+#[test]
+fn windows_hello_that_appears_by_the_click_is_asked_to_approve() {
+    let f = Fixture::new("app-hello-appears");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    assert!(!f.card().unwrap().hello);
+    f.hello(true);
+    f.core.approve(id);
+    until("the question, or an approval without one", || !f.core.fake.messages().is_empty() || f.card().is_none());
+    let asked = f.core.fake.messages().len() == 1 && f.card().is_some_and(|c| c.id == id && c.hello && c.busy);
+    if !asked {
+        let _ = agent.result();
+    }
+    guard_assert!("click-proof", asked, "the click approved with Windows Hello set up");
+    // Refused: nothing is approved and the request stays open.
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| c.id == id && !c.busy && c.error.is_some()));
+    assert!(cache.exists() && f.card().is_some_and(|c| c.hello));
+    f.core.approve(id);
+    until("the second question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, true);
+    assert_eq!(status(&mut agent), "approved");
+    assert_eq!(proven_by(&f), Method::WindowsHello);
+    assert!(!cache.exists());
+}
+
+#[test]
+fn without_windows_hello_at_the_click_the_click_approves_once() {
+    let f = Fixture::new("app-click-proof");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    let looks = f.core.fake.checks.load(Ordering::SeqCst);
+    // The check for Windows Hello is under way while the second click arrives.
+    let check = f.core.fake.hold_check.lock().unwrap();
+    f.core.approve(id);
+    assert!(f.card().is_some_and(|c| c.id == id && c.busy && !c.hello));
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.widget("Approve").disabled);
+    assert!(!window.shows(Lang::En.t(Msg::PresenceHelloPrompt)), "nothing asks yet");
+    f.core.approve(id);
+    drop(check);
+    assert_eq!(status(&mut agent), "approved");
+    assert_eq!(f.core.fake.checks.load(Ordering::SeqCst), looks + 1);
+    assert_eq!(proven_by(&f), Method::AppApproval);
+    assert!(f.core.fake.messages().is_empty() && !cache.exists());
 }
 
 #[test]
@@ -237,7 +298,7 @@ fn an_agent_disconnected_while_another_change_runs_gets_nothing_moved() {
     let id = f.settle();
     let change = f.core.hold_changes();
     f.core.approve(id);
-    assert!(f.card().is_none(), "the answer was accepted");
+    until("the answer to be accepted", || f.card().is_none());
     until("the apply to wait for the change lock", || f.core.fake.waiting_for_change.load(Ordering::SeqCst));
     f.core.disconnect_agent();
     drop(change);

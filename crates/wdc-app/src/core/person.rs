@@ -6,10 +6,32 @@
 
 use std::time::{Duration, Instant};
 
-use wdc_core::presence::{PresenceError, Proof};
+use wdc_core::presence::{Method, PresenceError, Proof};
 use wdc_core::rules::Context;
 
 use super::AppCore;
+
+impl AppCore {
+    /// The proof for an approval, a restore or a deletion, on the thread that runs it. The click
+    /// is the proof only when the screen said so and Windows Hello is still not set up.
+    /// `asking` is told when Windows Hello starts and stops asking.
+    #[allow(unused_mut, unused_assignments, unused_variables)]
+    pub(super) fn prove(&self, hwnd: isize, message: &str, click_said: bool, asking: impl Fn(bool)) -> Result<Proof, PresenceError> {
+        if click_said {
+            let mut still_unavailable = true;
+            // GUARD-BEGIN(click-proof)
+            still_unavailable = !self.hello_available();
+            // GUARD-END(click-proof)
+            if still_unavailable {
+                return Ok(Proof::new(Method::AppApproval));
+            }
+        }
+        asking(true);
+        let answer = self.hello(hwnd, message);
+        asking(false);
+        answer
+    }
+}
 
 #[cfg(not(test))]
 impl AppCore {
@@ -51,7 +73,7 @@ pub(crate) use fake::Fake;
 
 #[cfg(test)]
 mod fake {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{mpsc, Mutex};
 
     use wdc_core::presence::Method;
@@ -70,6 +92,10 @@ mod fake {
     pub(crate) struct Fake {
         /// Windows Hello is set up.
         pub available: AtomicBool,
+        /// How many times the app asked whether Windows Hello is set up.
+        pub checks: AtomicUsize,
+        /// While a test holds this, that question gets no answer.
+        pub hold_check: Mutex<()>,
         asked: Mutex<Vec<Ask>>,
         /// The machine the rules see. Empty until a test sets its fixture's.
         pub context: Mutex<Context>,
@@ -92,6 +118,8 @@ mod fake {
         fn default() -> Fake {
             Fake {
                 available: AtomicBool::new(false),
+                checks: AtomicUsize::new(0),
+                hold_check: Mutex::default(),
                 asked: Mutex::default(),
                 context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
                 timeout: Mutex::new(Duration::from_secs(300)),
@@ -124,6 +152,8 @@ mod fake {
 
     impl AppCore {
         pub(in crate::core) fn hello_available(&self) -> bool {
+            self.fake.checks.fetch_add(1, Ordering::SeqCst);
+            let _held = self.fake.hold_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             self.fake.available.load(Ordering::SeqCst)
         }
 

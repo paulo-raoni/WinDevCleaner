@@ -1287,3 +1287,24 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
     assert_eq!(unseen(&f), 0);
     assert!(!window.widget("Delete for good").disabled);
 }
+
+#[test]
+fn a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click() {
+    let f = Fixture::new("quarantine-hello-appears");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    assert!(!c.hello);
+    settle(&f, c.id);
+    f.hello(true);
+    f.core.confirm_delete(c.id);
+    until("the question, or a deletion without one", || !f.core.fake.messages().is_empty() || !busy(&f));
+    let asked = f.core.fake.messages().len() == 1;
+    if asked {
+        f.core.fake.answer(0, false);
+    }
+    let change = done(&f);
+    guard_assert!("click-proof", asked && held_ids(&f).len() == 1, "the click deleted with Windows Hello set up: {change:?}");
+    assert!(matches!(change, Change::NotProven(_)), "{change:?}");
+}

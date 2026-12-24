@@ -9,7 +9,7 @@ use eframe::egui;
 use serde_json::Value;
 
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::presence::{Method, PresenceError, Proof};
+use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine::{self, Entry as QEntry, PurgeRefusal, PurgeReport, RestoreRefusal, PURGE_AFTER_SECS};
 use wdc_core::tools;
 
@@ -397,18 +397,6 @@ impl AppCore {
         self.ctx.request_repaint();
     }
 
-    /// The proof for a change. The click is the proof only when the screen said so and Windows
-    /// Hello is still not set up.
-    fn prove(&self, hwnd: isize, message: &str, click_said: bool) -> Result<Proof, PresenceError> {
-        if click_said && !self.hello_available() {
-            return Ok(Proof::new(Method::AppApproval));
-        }
-        self.set_asking(true);
-        let answer = self.hello(hwnd, message);
-        self.set_asking(false);
-        answer
-    }
-
     fn set_asking(&self, asking: bool) {
         self.shared.lock().unwrap().quarantine.asking = asking;
         self.ctx.request_repaint();
@@ -475,7 +463,7 @@ impl AppCore {
         let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
         let message = Act::DeleteHeld { items: confirm.items.len(), bytes }.text(lang);
         let hwnd = self.foreground_window();
-        self.run_change(move |me| match me.prove(hwnd, &message, !confirm.hello) {
+        self.run_change(move |me| match me.prove(hwnd, &message, !confirm.hello, |asking| me.set_asking(asking)) {
             Ok(proof) => me.delete_listed(&confirm.items, confirm.early, &proof),
             Err(e) => Change::NotProven(e),
         });
@@ -526,7 +514,7 @@ impl AppCore {
         };
         let message = Act::Restore { path: entry.original.clone() }.text(lang);
         let hwnd = self.foreground_window();
-        self.run_change(move |me| match me.prove(hwnd, &message, click_said) {
+        self.run_change(move |me| match me.prove(hwnd, &message, click_said, |asking| me.set_asking(asking)) {
             Ok(proof) => me.restore_listed(&entry, &proof),
             Err(e) => Change::NotProven(e),
         });

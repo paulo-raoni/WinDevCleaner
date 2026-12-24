@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use wdc_core::apply::ApplyReport;
 use wdc_core::plan::{Plan, PlanRefusal};
-use wdc_core::presence::{Method, PresenceError, Proof};
+use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine;
 use wdc_core::rules::RuleSet;
 use wdc_core::tools;
@@ -55,12 +55,13 @@ pub struct Approval {
     pub purge_now: bool,
     /// The agent that asked, or None when the person started it.
     pub agent: Option<String>,
-    /// Windows Hello is set up: the card approves with it, else with the click itself.
+    /// Windows Hello is set up: the card approves with it, else with the click itself. It turns
+    /// true when Windows Hello is found set up at the click on Approve.
     pub hello: bool,
-    /// Windows Hello is asking now.
+    /// An Approve is being answered: by Windows Hello, or by the check for it.
     pub busy: bool,
     pub error: Option<PresenceError>,
-    /// Why the thread that asks Windows Hello could not be started.
+    /// Why the thread that answers an Approve could not be started.
     pub not_started: Option<String>,
     /// Whole seconds left to answer, rounded up.
     pub left_secs: u64,
@@ -264,12 +265,13 @@ impl AppCore {
         a.seen.unseen() != before
     }
 
-    /// The card's Approve button: Windows Hello when set up, else the click is the proof.
+    /// The card's Approve button. Where the card says that the click approves, Windows Hello is
+    /// looked for again first, and asked if it is there by now.
     #[allow(unused_mut, unused_assignments)]
     pub(crate) fn approve(self: &Arc<Self>, id: u64) {
         let now = self.clock();
         let lang = self.lang();
-        let (hello, plan, purge_now) = {
+        let (click_said, plan, purge_now) = {
             let mut s = self.shared.lock().unwrap();
             let Some(a) = Self::open_approval(&mut s, id) else { return };
             let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
@@ -287,19 +289,24 @@ impl AppCore {
             if let Some(a) = s.approval.approval.as_mut() {
                 a.error = None;
                 a.not_started = None;
-                a.busy = hello;
+                a.busy = true;
             }
-            (hello, plan, purge_now)
+            (!hello, plan, purge_now)
         };
         self.ctx.request_repaint();
-        if !hello {
-            self.accept(id, Decision::Approve(Proof::new(Method::AppApproval)));
-            return;
-        }
         let message = Act::for_plan(&plan, purge_now).text(lang);
         let hwnd = self.foreground_window();
         let me = self.clone();
-        if let Err(e) = self.spawn("hello", move || me.hello_answered(id, me.hello(hwnd, &message))) {
+        // On its own thread: asking the system is not for the thread that draws.
+        let started = self.spawn("hello", move || {
+            let answer = me.prove(hwnd, &message, click_said, |asking| {
+                if asking {
+                    me.hello_asks(id);
+                }
+            });
+            me.hello_answered(id, answer);
+        });
+        if let Err(e) = started {
             if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
                 a.busy = false;
                 a.not_started = Some(e.to_string());
@@ -308,7 +315,15 @@ impl AppCore {
         }
     }
 
-    /// What Windows Hello answered for the request `id`.
+    /// Windows Hello is about to ask about the request `id`: its card says so.
+    fn hello_asks(&self, id: u64) {
+        if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
+            a.hello = true;
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// The proof, or why there is none, for the request `id`.
     fn hello_answered(&self, id: u64, answer: Result<Proof, PresenceError>) {
         match answer {
             Ok(p) => self.accept(id, Decision::Approve(p)),
@@ -491,6 +506,7 @@ mod tests {
 
     use eframe::egui;
     use wdc_core::i18n::Lang;
+    use wdc_core::presence::Method;
     use wdc_testkit::{fresh_dir, guard_assert, remove_tree};
 
     use super::*;

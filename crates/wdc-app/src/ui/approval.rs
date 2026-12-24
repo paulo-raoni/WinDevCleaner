@@ -29,7 +29,8 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     } else {
         lang.t(Msg::AppClickApproves).to_string()
     }));
-    if a.busy {
+    // Not while the card only looks for Windows Hello.
+    if a.busy && a.hello {
         texts.push(RichText::new(lang.t(Msg::PresenceHelloPrompt)).strong());
     }
     if let Some(e) = &a.error {
