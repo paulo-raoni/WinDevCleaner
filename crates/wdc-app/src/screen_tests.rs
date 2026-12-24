@@ -373,6 +373,20 @@ fn a_long_client_name_or_failure_does_not_widen_the_activity_panel() {
 }
 
 #[test]
+fn the_title_of_the_request_shows_nothing_hidden_in_the_agents_name() {
+    let f = Fixture::new("screen-title");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect_as(&f, "De\u{202e}mo\u{200b} Agent");
+    agent.apply(&plan, false);
+    f.open_id();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows(&Lang::En.fmt(Msg::AppApprovalTitle, &[("client", "Demo Agent")])), "{:#?}", window.widgets);
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+}
+
+#[test]
 fn a_long_path_in_the_history_leaves_the_request_its_room() {
     use wdc_core::activity::{Status, What};
     for lang in [Lang::En, Lang::PtBr] {

@@ -12,6 +12,7 @@ use super::decide::{self, Bar, Out, Scroll};
 use super::plan::{plan_items, Rows};
 use super::shared::{clock_text, GREEN, ORANGE, RED};
 use crate::core::act::Act;
+use crate::core::notice::shown_name;
 use crate::core::{AppCore, Approval};
 
 /// The open request, in all of `area` below the tabs.
@@ -46,7 +47,7 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let mut rows: Rows = Vec::new();
     let out = decide::screen(ui, ("request", a.id), area, scroll, bar, |ui| {
         let title = match &a.agent {
-            Some(client) => lang.fmt(Msg::AppApprovalTitle, &[("client", client)]),
+            Some(client) => lang.fmt(Msg::AppApprovalTitle, &[("client", &shown_name(client))]),
             None => lang.t(Msg::AppApprovalTitleYou).to_string(),
         };
         ui.heading(RichText::new(title).color(ORANGE));
