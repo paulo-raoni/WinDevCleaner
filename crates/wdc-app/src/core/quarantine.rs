@@ -95,7 +95,7 @@ impl State {
 }
 
 /// Whether the engine would delete this entry now.
-fn deletable(e: &QEntry, early: bool, now: u64) -> bool {
+pub(crate) fn deletable(e: &QEntry, early: bool, now: u64) -> bool {
     now.saturating_sub(e.moved_at) >= PURGE_AFTER_SECS || (early && quarantine::early_purge_allowed(e, built_in()).is_ok())
 }
 
@@ -285,6 +285,8 @@ impl AppCore {
     }
 
     /// Deletes what was listed and is still in the quarantine exactly as listed, nothing else.
+    /// The engine deletes by id, so an id the quarantine holds more than once names no one item
+    /// and is left alone.
     #[allow(unused_mut, unused_assignments, unused_variables)]
     fn delete_listed(&self, listed: &[QEntry], early: bool, proof: &Proof) -> Change {
         let r = {
@@ -292,8 +294,12 @@ impl AppCore {
             let held = quarantine::list(&self.data_dir);
             let mut ids: Vec<String> = held.iter().map(|e| e.id.clone()).collect();
             // GUARD-BEGIN(purge-listed)
-            ids = listed.iter().filter(|l| held.contains(l)).map(|l| l.id.clone()).collect();
+            ids.retain(|id| listed.iter().any(|l| &l.id == id));
             // GUARD-END(purge-listed)
+            // GUARD-BEGIN(purge-unchanged)
+            ids.retain(|id| listed.iter().all(|l| &l.id != id || held.contains(l)));
+            // GUARD-END(purge-unchanged)
+            ids.retain(|id| held.iter().filter(|e| &e.id == id).count() == 1);
             quarantine::purge(&self.data_dir, Some(&ids), early, now_secs(), proof)
         };
         wdc_core::apply::log(&self.data_dir, "purge", &r);

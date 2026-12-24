@@ -104,6 +104,7 @@ CASES=(
   "approval-explained|wdc-app|lib|scenarios::a_list_not_on_screen_is_not_recorded_as_explained"
   "approval-seen|wdc-app|lib|core::seen::tests::a_row_counts_only_once_its_whole_height_was_shown"
   "purge-listed|wdc-app|lib|quarantine_tests::only_the_listed_items_are_deleted"
+  "purge-unchanged|wdc-app|lib|quarantine_tests::an_entry_that_changes_while_windows_hello_asks_is_not_deleted"
 )
 
 run_test() { # package target name log

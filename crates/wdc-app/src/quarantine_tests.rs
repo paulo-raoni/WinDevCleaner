@@ -14,7 +14,7 @@ use wdc_core::rules::{Class, RuleSet};
 use wdc_testkit::guard_assert;
 
 use crate::core::notice::{Asked, Who, Why};
-use crate::core::quarantine::{Change, Confirm};
+use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
 use crate::testing::{until, Agent, Fixture, Window};
@@ -162,6 +162,122 @@ fn an_item_that_changed_since_it_was_listed_stays_and_is_named() {
     assert!(change.details(Lang::En)[0].contains("no longer there as listed"));
     assert!(PathBuf::from(&restored.original).exists());
     assert_eq!(f.core.fake.messages().len(), 1, "a second click asked nothing");
+}
+
+/// Rewrites one field of the entry `id` in the index.
+fn alter(f: &Fixture, id: &str, change: impl FnOnce(&mut Entry)) {
+    let mut entries = quarantine::list(&f.data);
+    change(entries.iter_mut().find(|e| e.id == id).expect("held"));
+    std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&entries).unwrap()).unwrap();
+}
+
+#[test]
+fn an_entry_that_changes_while_windows_hello_asks_is_not_deleted() {
+    let f = Fixture::new("quarantine-altered");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    // Still the same stored folder and age: only the entry no longer reads as it was listed.
+    let altered = c.items[0].clone();
+    alter(&f, &altered.id, |e| e.bytes_on_disk += 1);
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    let kept = held_ids(&f) == [altered.id.clone()] && PathBuf::from(&altered.stored).exists();
+    guard_assert!("purge-unchanged", kept, "an item that changed since it was listed was deleted: {change:?}");
+    let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
+    assert_eq!((*deleted, left.as_slice()), (1, &[(altered.original.clone(), None)][..]), "{change:?}");
+}
+
+#[test]
+fn an_id_the_quarantine_holds_twice_is_not_deleted_and_is_named() {
+    let f = Fixture::new("quarantine-repeated");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    // A second entry under the first one's id, with a stored folder of its own.
+    let twice = c.items[0].clone();
+    let other = hold(&f, &["Cache"], true);
+    age(&f, &other, 8);
+    alter(&f, &other[0].id, |e| e.id = twice.id.clone());
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    assert!(PathBuf::from(&twice.stored).exists() && PathBuf::from(&other[0].stored).exists(), "{change:?}");
+    let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
+    assert_eq!((*deleted, left.as_slice()), (1, &[(twice.original.clone(), None)][..]), "{change:?}");
+    assert!(change.details(Lang::En)[0].contains(&twice.original));
+}
+
+#[test]
+fn an_entry_that_changes_while_windows_hello_asks_is_not_restored() {
+    let f = Fixture::new("quarantine-restore-altered");
+    let held = hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    f.core.start_restore(&held[0].id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    alter(&f, &held[0].id, |e| e.bytes_on_disk += 1);
+    f.core.fake.answer(0, true);
+    assert_eq!(done(&f), Change::NotAsListed);
+    assert!(!PathBuf::from(&held[0].original).exists() && PathBuf::from(&held[0].stored).exists());
+}
+
+#[test]
+fn windows_hello_known_as_set_up_is_asked_to_restore_even_when_gone_at_the_click() {
+    let f = Fixture::new("quarantine-restore-gone");
+    let held = hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    f.hello(false);
+    f.core.start_restore(&held[0].id);
+    until("the question, or a change without one", || !f.core.fake.messages().is_empty() || !busy(&f));
+    assert_eq!(f.core.fake.messages().len(), 1, "{:?}", last(&f));
+    f.core.fake.answer(0, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert!(!PathBuf::from(&held[0].original).exists());
+}
+
+#[test]
+fn a_young_explained_cache_is_not_offered_by_the_seven_day_button() {
+    let f = Fixture::new("quarantine-young");
+    hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    f.core.start_delete(false);
+    until("the sentence or a confirmation", || last(&f).is_some() || confirm(&f).is_some());
+    assert!(confirm(&f).is_none() && last(&f) == Some(Change::NothingToDelete));
+    // The other button does offer it.
+    assert_eq!(ask_to_delete(&f, true).items.len(), 1);
+}
+
+#[test]
+fn seven_days_are_over_at_the_second_they_end() {
+    let f = Fixture::new("quarantine-boundary");
+    listed_only(&f, 1, false);
+    let e = quarantine::list(&f.data).remove(0);
+    let ends = e.moved_at + quarantine::PURGE_AFTER_SECS;
+    assert!(deletable(&e, false, ends) && !deletable(&e, false, ends - 1));
+    assert!(waits_unseen(&e, ends - 1) && !waits_unseen(&e, ends));
+}
+
+#[test]
+fn only_an_unexplained_item_is_said_to_wait_because_its_list_was_not_seen() {
+    let f = Fixture::new("quarantine-explained");
+    hold(&f, &["CachedData"], true);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(!window.shows(Lang::En.t(Msg::AppWaitsUnseen)), "{:#?}", window.widgets);
 }
 
 #[test]
