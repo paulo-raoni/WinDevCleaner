@@ -29,8 +29,8 @@ fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn show(app: &AppCore, draft: Result<Draft, String>) {
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(demo::loaded());
-    s.draft = Some(draft.map(Arc::new));
+    s.space.loaded = Some(demo::loaded());
+    s.plan.draft = Some(draft.map(Arc::new));
     s.view = View::Plan;
 }
 

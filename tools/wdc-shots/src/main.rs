@@ -13,13 +13,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-// The product's own modules, unmodified.
-#[allow(dead_code)]
-#[path = "../../../crates/wdc-app/src/core.rs"]
-mod core;
-#[allow(dead_code)]
-#[path = "../../../crates/wdc-app/src/ui.rs"]
-mod ui;
+// The product's own code, from its library.
+use wdc_app::{core, ui};
 
 mod compare;
 mod demo;

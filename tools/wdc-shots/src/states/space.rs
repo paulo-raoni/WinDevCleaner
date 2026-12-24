@@ -29,7 +29,7 @@ fn no_scan(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 fn loaded(app: &Arc<AppCore>, _: Lang) -> Keep {
-    app.shared.lock().unwrap().loaded = Some(demo::loaded());
+    app.shared.lock().unwrap().space.loaded = Some(demo::loaded());
     None
 }
 
@@ -53,9 +53,9 @@ fn follows_agent(app: &Arc<AppCore>, _: Lang) -> Keep {
     let path = format!(r"{}\AppData\Local\demo-cache\demo-packages\demo-downloads", demo::HOME);
     app.log.push(demo::AGENT, What::Call { tool: tools::TREE.into(), target: path }, Status::Done);
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(tree.loaded(vec![]));
-    s.focus = Some(deep);
-    s.focus_seq = 1;
+    s.space.loaded = Some(tree.loaded(vec![]));
+    s.space.focus = Some(deep);
+    s.space.focus_seq = 1;
     drop(s);
     Some(agent)
 }
@@ -69,7 +69,7 @@ fn unreadable_root(app: &Arc<AppCore>, _: Lang) -> Keep {
         is_link: false,
         error: Some("demonstration: access is denied".into()),
     };
-    app.shared.lock().unwrap().loaded = Some(Tree::new().loaded(vec![root]));
+    app.shared.lock().unwrap().space.loaded = Some(Tree::new().loaded(vec![root]));
     None
 }
 
@@ -90,9 +90,9 @@ fn many_children(app: &Arc<AppCore>, _: Lang) -> Keep {
         tree.add(&format!("demo-archive-{i:02}"), home, (100 - i) * MIB, 10);
     }
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(tree.loaded(vec![]));
-    s.focus = Some(last_shown);
-    s.focus_seq = 1;
+    s.space.loaded = Some(tree.loaded(vec![]));
+    s.space.focus = Some(last_shown);
+    s.space.focus_seq = 1;
     None
 }
 
@@ -107,7 +107,7 @@ fn progress(by: ScanBy, current: &str) -> ScanProgress {
 /// No folder reported yet: the line shows what is being scanned.
 fn scan_by_person(app: &Arc<AppCore>, lang: Lang) -> Keep {
     loaded(app, lang);
-    app.shared.lock().unwrap().scanning = Some(progress(ScanBy::Human, ""));
+    app.shared.lock().unwrap().space.scanning = Some(progress(ScanBy::Human, ""));
     None
 }
 
@@ -116,6 +116,6 @@ fn scan_by_agent(app: &Arc<AppCore>, lang: Lang) -> Keep {
     loaded(app, lang);
     app.log.push(demo::AGENT, What::Call { tool: tools::SCAN.into(), target: demo::HOME.into() }, Status::Running);
     let current = format!(r"{}\demo-projects", demo::HOME);
-    app.shared.lock().unwrap().scanning = Some(progress(ScanBy::Agent(demo::AGENT.into()), &current));
+    app.shared.lock().unwrap().space.scanning = Some(progress(ScanBy::Agent(demo::AGENT.into()), &current));
     Some(agent)
 }

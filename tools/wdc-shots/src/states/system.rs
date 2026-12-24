@@ -49,7 +49,7 @@ fn items(app: &Arc<AppCore>, _: Lang) -> Keep {
         item(Kind::SystemRestore, None, None, Status::Absent),
     ];
     let mut s = app.shared.lock().unwrap();
-    s.system = Some(Arc::new(list));
+    s.system.items = Some(Arc::new(list));
     s.view = View::System;
     None
 }

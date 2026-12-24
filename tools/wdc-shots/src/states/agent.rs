@@ -20,7 +20,7 @@ pub fn states() -> Vec<State> {
 }
 
 fn no_activity(app: &Arc<AppCore>, _: Lang) -> Keep {
-    app.shared.lock().unwrap().loaded = Some(demo::loaded());
+    app.shared.lock().unwrap().space.loaded = Some(demo::loaded());
     None
 }
 

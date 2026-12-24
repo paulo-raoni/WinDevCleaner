@@ -29,9 +29,9 @@ pub fn states() -> Vec<State> {
 
 fn card(app: &AppCore, approval: Approval) {
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(demo::loaded());
-    s.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));
-    s.approval = Some(approval);
+    s.space.loaded = Some(demo::loaded());
+    s.plan.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));
+    s.approval.approval = Some(approval);
     s.view = View::Plan;
 }
 
@@ -106,9 +106,9 @@ fn report(purge: Option<PurgeReport>) -> ApplyReport {
 
 fn show(app: &AppCore, report: ApplyReport) {
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(demo::loaded());
-    s.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));
-    s.last_apply = Some(Arc::new(report));
+    s.space.loaded = Some(demo::loaded());
+    s.plan.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));
+    s.approval.last_apply = Some(Arc::new(report));
     s.view = View::Plan;
 }
 

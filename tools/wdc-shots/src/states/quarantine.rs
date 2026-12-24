@@ -16,9 +16,9 @@ pub fn states() -> Vec<State> {
 
 fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<String>, busy: bool) {
     let mut s = app.shared.lock().unwrap();
-    s.quarantine = Some(Arc::new(items));
-    s.last_change = last_change;
-    s.busy = busy;
+    s.quarantine.items = Some(Arc::new(items));
+    s.quarantine.last_change = last_change;
+    s.quarantine.busy = busy;
     s.view = View::Quarantine;
 }
 

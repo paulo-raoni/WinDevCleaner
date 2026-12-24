@@ -16,6 +16,7 @@ eframe = { version = "=0.37.0", default-features = false, features = ["accesskit
 egui_kittest = { version = "=0.37.0", default-features = false, features = ["wgpu", "eframe"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
+wdc-app = { path = "../../crates/wdc-app" }
 wdc-core = { path = "../../crates/wdc-core" }
 
 # Rebuilt often: no link-time optimisation. Panics unwind, so the demo folder is removed.

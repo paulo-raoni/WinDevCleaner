@@ -28,7 +28,7 @@ fn not_read(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn show(app: &AppCore, report: Report) {
     let mut s = app.shared.lock().unwrap();
-    s.programs = Some(Arc::new(report));
+    s.programs.report = Some(Arc::new(report));
     s.view = View::Programs;
 }
 

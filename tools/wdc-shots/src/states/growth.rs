@@ -37,8 +37,8 @@ fn show(app: &AppCore, delta_bytes: i64, dirs: Vec<DirChange>, files: Vec<FileCh
         min_bytes: MIB,
     };
     let mut s = app.shared.lock().unwrap();
-    s.loaded = Some(demo::loaded());
-    s.diff = Some(Ok(Arc::new(diff)));
+    s.space.loaded = Some(demo::loaded());
+    s.growth.diff = Some(Ok(Arc::new(diff)));
     s.view = View::Growth;
 }
 

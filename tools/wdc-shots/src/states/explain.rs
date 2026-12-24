@@ -35,7 +35,7 @@ fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn show(app: &AppCore, e: Explanation) {
     let mut s = app.shared.lock().unwrap();
-    s.explanation = Some(Arc::new(e));
+    s.explain.explanation = Some(Arc::new(e));
     s.view = View::Explain;
 }
 
