@@ -21,12 +21,20 @@ pub(super) struct Scroll {
     /// The part of the list the latest frame showed.
     #[cfg(test)]
     visible: Option<Rect>,
+    /// The width the scroll bars of the list and of the bar's texts took in the latest frame.
+    #[cfg(test)]
+    bars: (f32, f32),
 }
 
 impl Scroll {
     #[cfg(test)]
     pub(super) fn visible(&self) -> Rect {
         self.visible.unwrap_or(Rect::NOTHING)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bars(&self) -> (f32, f32) {
+        self.bars
     }
 
     #[cfg(test)]
@@ -80,6 +88,20 @@ pub(super) fn button_size(ui: &egui::Ui, text: &RichText, width: f32) -> egui::V
     vec2(size.x, size.y.max(ui.spacing().interact_size.y))
 }
 
+/// In a wrapping row, ends the row where a button with this text would not fit whole: the
+/// button's own scope does not wrap with the row.
+pub(super) fn keep_button_whole(ui: &mut egui::Ui, text: &str) {
+    if ui.available_size_before_wrap().x < button_size(ui, &RichText::new(text), f32::INFINITY).x {
+        ui.end_row();
+    }
+}
+
+/// A scroll bar that takes its own width and shows whenever something does not fit, so that
+/// nothing is cut without a sign. For `ui` and what is drawn inside it only.
+pub(super) fn solid_scroll_bar(ui: &mut egui::Ui) {
+    ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+}
+
 /// What the bar holds.
 pub(super) struct Bar {
     /// The lines above the answers.
@@ -121,6 +143,7 @@ pub(super) fn screen(
     ui.scope_builder(egui::UiBuilder::new().id_salt((kind, id)).max_rect(area), |ui| {
         ui.set_clip_rect(clip);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        solid_scroll_bar(ui);
         ui.painter().rect_stroke(area, 4.0, egui::Stroke::new(2.0, ORANGE), egui::StrokeKind::Inside);
         let inner = area.shrink(6.0);
         let gap = ui.spacing().item_spacing;
@@ -134,10 +157,11 @@ pub(super) fn screen(
 
         // The texts above them.
         let wanted: f32 = bar.texts.iter().map(|t| height_of(ui, t, inner.width()) + gap.y).sum();
-        let most = (area.height() * TEXTS).min(inner.height() - buttons_height - LIST - 2.0 * gap.y).max(line);
+        let most = (area.height() * TEXTS).min(inner.height() - buttons_height - LIST - 3.0 * gap.y).max(line);
         let height = wanted.min(most);
         let texts = Rect::from_min_size(pos2(inner.left(), buttons.top() - gap.y - height), vec2(inner.width(), height));
-        let list_rect = Rect::from_min_max(inner.min, pos2(inner.right(), texts.top() - gap.y));
+        // Two gaps under the list, for the line between it and the bar.
+        let list_rect = Rect::from_min_max(inner.min, pos2(inner.right(), texts.top() - 2.0 * gap.y));
 
         if scroll.id != id {
             *scroll = Scroll { id, ..Scroll::default() };
@@ -158,15 +182,23 @@ pub(super) fn screen(
             #[cfg(test)]
             {
                 scroll.visible = Some(out.visible);
+                scroll.bars.0 = list_rect.width() - shown.inner_rect.width();
             }
         });
 
+        ui.painter().hline(inner.x_range(), texts.top() - gap.y, ui.visuals().widgets.noninteractive.bg_stroke);
+
         ui.scope_builder(egui::UiBuilder::new().max_rect(texts), |ui| {
-            egui::ScrollArea::vertical().id_salt("bar").max_height(height).min_scrolled_height(height).auto_shrink([false, false]).show(ui, |ui| {
+            let area = egui::ScrollArea::vertical().id_salt("bar").max_height(height).min_scrolled_height(height).auto_shrink([false, false]);
+            let _shown = area.show(ui, |ui| {
                 for t in bar.texts {
                     ui.label(t);
                 }
             });
+            #[cfg(test)]
+            {
+                scroll.bars.1 = texts.width() - _shown.inner_rect.width();
+            }
         });
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {

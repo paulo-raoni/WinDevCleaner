@@ -19,6 +19,11 @@ pub(super) struct Screen {
 
 impl Screen {
     #[cfg(test)]
+    pub(super) fn bars(&self) -> (f32, f32) {
+        self.scroll.bars()
+    }
+
+    #[cfg(test)]
     pub(super) fn list_height(&self) -> f32 {
         self.scroll.height()
     }

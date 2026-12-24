@@ -1002,3 +1002,25 @@ fn no_frame_is_asked_for_while_windows_hello_asks() {
     drop(other);
     assert!(matches!(done(&f), Change::Restored(_)));
 }
+
+#[test]
+fn a_scroll_bar_marks_what_does_not_fit_in_a_confirmation() {
+    let f = Fixture::new("quarantine-bars");
+    listed_only(&f, 48, true);
+    f.hello(true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    assert!(window.app.confirm_bars().0 > 0.0, "the list: {:?}", window.app.confirm_bars());
+
+    // One item and one sentence fit: no bar.
+    let f = Fixture::new("quarantine-no-bars");
+    listed_only(&f, 1, true);
+    f.hello(true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert_eq!(window.app.confirm_bars(), (0.0, 0.0));
+}

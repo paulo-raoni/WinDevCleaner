@@ -422,3 +422,80 @@ fn a_long_path_in_the_history_leaves_the_request_its_room() {
         }
     }
 }
+
+#[test]
+fn a_scroll_bar_marks_what_does_not_fit_in_the_request_and_the_notices() {
+    use crate::core::notice::{Asked, Who, Why};
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("screen-bars-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        f.hello(true);
+        let plan = f.long_plan(48);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, true);
+        f.open_id();
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+            s.follow(View::Growth, Who::You);
+        }
+        let mut window = Window::new(&f, 640.0, 400.0);
+        window.draw();
+        let (list, texts) = window.app.request_bars();
+        assert!(list > 0.0 && texts > 0.0, "{lang:?}: {list} {texts}");
+        assert!(window.notice_bar().is_some_and(|w| w > 0.0), "{lang:?}: {:?}", window.notice_bar());
+        f.core.disconnect_agent();
+        assert!(agent.result().is_err());
+    }
+    // Where everything fits there is no bar.
+    let f = Fixture::new("screen-no-bars");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.open_id();
+    f.core.shared.lock().unwrap().notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert_eq!(window.app.request_bars(), (0.0, 0.0));
+    assert_eq!(window.notice_bar(), Some(0.0));
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+}
+
+#[test]
+fn a_button_of_the_notice_panel_is_never_narrower_than_its_text() {
+    use crate::core::notice::{Asked, Who, Why};
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("screen-notice-buttons-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let plan = f.long_plan(1);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, false);
+            f.open_id();
+            let mut window = Window::new(&f, width, height);
+            let mut narrow = Vec::new();
+            // Names of growing length move where each text ends, past the right edge and on.
+            for n in 1..=160 {
+                let name = "i".repeat(n);
+                {
+                    let mut s = f.core.shared.lock().unwrap();
+                    s.view = View::Space;
+                    s.approval.approval.as_mut().unwrap().agent = Some(name.clone());
+                    s.notice = Default::default();
+                    s.notice.push(Who::Agent(name.clone()), Asked::Plan("d3m0".into()), Why::Rejected);
+                    s.follow(View::Growth, Who::Agent(name));
+                }
+                window.draw();
+                let edge = window.size.x;
+                let mut buttons = window.all(lang.t(Msg::NoticeOpenPlan));
+                buttons.extend(window.all(lang.t(Msg::NoticeDismiss)));
+                assert_eq!(buttons.len(), 3, "{width} {lang:?} {n}: {:#?}", window.widgets);
+                narrow.extend(buttons.into_iter().filter(|b| b.rect.height() > 24.0 || b.rect.right() > edge).map(|b| (n, b)));
+            }
+            assert!(narrow.is_empty(), "{width} {lang:?}: {:?}", &narrow[..narrow.len().min(5)]);
+            f.core.disconnect_agent();
+            assert!(agent.result().is_err());
+        }
+    }
+}

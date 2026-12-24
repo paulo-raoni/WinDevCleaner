@@ -66,6 +66,21 @@ impl WdcApp {
         self.quarantine.list_height()
     }
 
+    /// The width the scroll bars of the open request's list and bar texts took.
+    pub(crate) fn request_bars(&self) -> (f32, f32) {
+        self.plan.bars()
+    }
+
+    /// The same for the open confirmation.
+    pub(crate) fn confirm_bars(&self) -> (f32, f32) {
+        self.quarantine.bars()
+    }
+
+    /// The width the notice panel's scroll bar took, when the panel was drawn.
+    pub(crate) fn notice_bar(&self, ctx: &egui::Context) -> Option<f32> {
+        ctx.data(|d| d.get_temp(egui::Id::unique(notice::BAR_TAKEN)))
+    }
+
     /// The part of the open confirmation's list the latest frame showed.
     pub(crate) fn confirm_visible(&self) -> egui::Rect {
         self.quarantine.list_visible()

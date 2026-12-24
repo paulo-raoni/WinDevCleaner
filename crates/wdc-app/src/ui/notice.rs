@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText};
 
 use wdc_core::i18n::{Lang, Msg};
 
+use super::decide::{keep_button_whole, solid_scroll_bar};
 use super::shared::{clock_text, ORANGE};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
@@ -15,6 +16,10 @@ use crate::core::{AppCore, View};
 const MOST: f32 = 100.0;
 /// What a request or a confirmation on screen needs below the panel: tabs, texts, buttons and 80 points of list.
 const REQUEST_NEEDS: f32 = 330.0;
+
+/// Where a test reads the width the panel's scroll bar took.
+#[cfg(test)]
+pub(super) const BAR_TAKEN: &str = "notice-bar-taken";
 
 fn tab(view: View) -> Msg {
     match view {
@@ -47,7 +52,11 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         MOST
     };
     egui::Panel::top("notice").show(ui, |ui| {
-        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        solid_scroll_bar(ui);
+        let area = egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
+        #[cfg(test)]
+        let outer = ui.available_width();
+        let _shown = area.show(ui, |ui| {
             if let Some((agent, left)) = announced {
                 ui.horizontal_wrapped(|ui| {
                     let time = clock_text(*left);
@@ -56,6 +65,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                         None => lang.fmt(Msg::NoticeAnnounceYou, &[("time", &time)]),
                     };
                     ui.label(RichText::new(text).strong().color(ORANGE));
+                    keep_button_whole(ui, lang.t(Msg::NoticeOpenPlan));
                     if ui.button(lang.t(Msg::NoticeOpenPlan)).clicked() {
                         core.set_view(View::Plan);
                     }
@@ -67,6 +77,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                     if more > 0 {
                         ui.label(RichText::new(lang.fmt(Msg::NoticeMore, &[("n", &more.to_string())])).weak());
                     }
+                    keep_button_whole(ui, lang.t(Msg::NoticeDismiss));
                     if ui.push_id(m.id, |ui| ui.button(lang.t(Msg::NoticeDismiss))).inner.clicked() {
                         core.dismiss_message(m.id);
                     }
@@ -79,11 +90,14 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                         .map(|(v, who)| format!("{} ({})", lang.t(tab(*v)), who.inline(lang)))
                         .collect();
                     ui.label(lang.fmt(Msg::NoticeChanged, &[("list", &list.join(", "))]));
+                    keep_button_whole(ui, lang.t(Msg::NoticeDismiss));
                     if ui.push_id("changed", |ui| ui.button(lang.t(Msg::NoticeDismiss))).inner.clicked() {
                         core.dismiss_changed();
                     }
                 });
             }
         });
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(BAR_TAKEN), outer - _shown.inner_rect.width()));
     });
 }

@@ -353,6 +353,11 @@ impl Window {
         self.click_at(at);
     }
 
+    /// The width the notice panel's scroll bar took.
+    pub fn notice_bar(&self) -> Option<f32> {
+        self.app.notice_bar(&self.ctx)
+    }
+
     pub fn focused(&self) -> Option<egui::Id> {
         self.ctx.memory(|m| m.focused())
     }

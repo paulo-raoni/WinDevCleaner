@@ -36,6 +36,11 @@ fn size_and_rule(e: &Entry, lang: Lang) -> (String, String) {
 
 impl Screen {
     #[cfg(test)]
+    pub(super) fn bars(&self) -> (f32, f32) {
+        self.scroll.bars()
+    }
+
+    #[cfg(test)]
     pub(super) fn list_height(&self) -> f32 {
         self.scroll.height()
     }
@@ -163,11 +168,7 @@ fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
             ui.label(RichText::new(&e.id).monospace().weak());
             ui.label(format!("{size:>10}"));
             ui.label(RichText::new(&e.original).monospace());
-            // The button's own scope below does not wrap with the row: start a new one where the
-            // button would not fit whole.
-            if ui.available_size_before_wrap().x < decide::button_size(ui, &RichText::new(lang.t(Msg::AppRestore)), f32::INFINITY).x {
-                ui.end_row();
-            }
+            decide::keep_button_whole(ui, lang.t(Msg::AppRestore));
             // Salted with the entry: a press on one item's button never restores another.
             ui.push_id(&e.id, |ui| {
                 if ui.add_enabled(!held.busy && held.listing.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
