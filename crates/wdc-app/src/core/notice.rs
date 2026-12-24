@@ -192,7 +192,7 @@ impl Shared {
 
     /// A worker or an agent wants `view` shown. While the person decides it is not, and they are
     /// told instead.
-    pub(crate) fn follow(&mut self, view: View, who: Who) {
+    pub fn follow(&mut self, view: View, who: Who) {
         if self.held() {
             self.notice.changed.retain(|(v, _)| *v != view);
             self.notice.changed.push((view, who));

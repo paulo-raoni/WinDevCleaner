@@ -102,6 +102,15 @@ pub fn plan() -> Plan {
     )
 }
 
+/// A plan of `n` items with invented names, by a rule that has evidence and cost.
+pub fn long_plan(n: usize) -> Plan {
+    let item = |i: usize| {
+        let path = format!(r"{HOME}\AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{i:02}");
+        plan_item(&path, "vscode-caches", "VS Code caches", 64 * MIB)
+    };
+    Plan::new((1..=n).map(item).collect(), T0)
+}
+
 /// Waits, for a limited time, for something a worker thread does.
 pub fn wait(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);

@@ -1,7 +1,9 @@
-//! The approval card and the result of an apply, both on the plan screen. Nobody waits for the
-//! card's answer: its buttons do nothing here.
+//! The approval card and the result of an apply, both on the plan screen, and the announcement of
+//! a waiting request. Nobody waits for the card's answer: its buttons do nothing here.
 
 use std::sync::Arc;
+
+use eframe::egui::{pos2, vec2, Rect};
 
 use wdc_core::activity::{Status, What};
 use wdc_core::apply::{ApplyReport, ItemOutcome, Skip};
@@ -24,6 +26,14 @@ pub fn states() -> Vec<State> {
         State::new("card-error", card_error),
         State::new("result", result).size(1120.0, 900.0),
         State::new("result-purged", result_purged).size(1120.0, 900.0),
+        State::new("unseen-move", unseen_move),
+        State::new("unseen-move-small", unseen_move).size(640.0, 400.0),
+        State::new("unseen-delete", unseen_delete),
+        State::new("unseen-delete-small", unseen_delete).size(640.0, 400.0),
+        State::new("seen-delete", seen_delete),
+        State::new("click-approves-small", click_approves).size(640.0, 400.0),
+        State::new("announced", announced),
+        State::new("announced-own", announced_own),
     ]
 }
 
@@ -66,6 +76,56 @@ fn hello_asking(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn card_error(app: &Arc<AppCore>, _: Lang) -> Keep {
     asked_by_agent(app, |a| a.error = Some(PresenceError::Canceled))
+}
+
+/// A request of 48 items, of which only what fits in the window has been seen.
+fn long_request(app: &Arc<AppCore>, purge_now: bool) -> Keep {
+    let agent = demo::connect_agent(app);
+    let mut approval = Approval::new(1, Arc::new(demo::long_plan(48)), purge_now, Some(demo::AGENT.into()), true);
+    approval.left_secs = 272;
+    card(app, approval);
+    Some(agent)
+}
+
+fn unseen_move(app: &Arc<AppCore>, _: Lang) -> Keep {
+    long_request(app, false)
+}
+
+fn unseen_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
+    long_request(app, true)
+}
+
+/// The same deletion once every row has been on screen.
+fn seen_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
+    asked_by_agent(app, |a| {
+        a.plan = Arc::new(demo::long_plan(48));
+        a.purge_now = true;
+        a.seen = Approval::new(1, a.plan.clone(), true, None, true).seen;
+        let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0));
+        for item in 0..a.seen.len() {
+            for row in 0..4 {
+                a.seen.report(item, row, shown, shown);
+            }
+        }
+    })
+}
+
+fn click_approves(app: &Arc<AppCore>, _: Lang) -> Keep {
+    card(app, Approval::new(1, Arc::new(demo::long_plan(48)), false, None, false));
+    None
+}
+
+/// A request waits while the person is on another screen.
+fn announced(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let keep = asked_by_agent(app, |a| a.left_secs = 272);
+    app.shared.lock().unwrap().view = View::Space;
+    keep
+}
+
+fn announced_own(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    person_click(app, lang);
+    app.shared.lock().unwrap().view = View::Space;
+    None
 }
 
 fn volume(volume: &str, free_before: Option<u64>, free_after: Option<u64>) -> VolumeMeasure {

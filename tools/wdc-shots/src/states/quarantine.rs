@@ -7,12 +7,66 @@ use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
 
 use super::{Keep, State};
-use crate::core::quarantine::Change;
+use crate::core::quarantine::{Change, Confirm};
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
 pub fn states() -> Vec<State> {
-    vec![State::new("empty", empty), State::new("held", held), State::new("busy", busy), State::new("after-change", after_change)]
+    vec![
+        State::new("empty", empty),
+        State::new("held", held),
+        State::new("busy", busy),
+        State::new("after-change", after_change),
+        State::new("confirm-hello", confirm_hello),
+        State::new("confirm-click", confirm_click),
+        State::new("confirm-small", confirm_small).size(640.0, 400.0),
+        State::new("not-explained", not_explained),
+        State::new("nothing-to-delete", nothing_to_delete),
+        State::new("no-hello", no_hello),
+        State::new("no-hello-small", no_hello).size(640.0, 400.0),
+    ]
+}
+
+/// The open confirmation of a deletion of `items`.
+fn confirm(app: &AppCore, items: Vec<Entry>, hello: bool) {
+    show(app, items.clone(), None, false);
+    let mut s = app.shared.lock().unwrap();
+    s.quarantine.hello = Some(hello);
+    s.quarantine.confirm = Some(Confirm { id: 1, items: Arc::new(items), early: true, hello });
+}
+
+fn confirm_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
+    confirm(app, entries(), true);
+    None
+}
+
+fn confirm_click(app: &Arc<AppCore>, _: Lang) -> Keep {
+    confirm(app, entries(), false);
+    None
+}
+
+fn confirm_small(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let item = |n| entry(n, &format!(r"AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{n:02}"), "vscode-caches", 64 * MIB);
+    confirm(app, (1..=48).map(item).collect(), true);
+    None
+}
+
+fn not_explained(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let mut items = entries();
+    items[0].explained = false;
+    show(app, items, None, false);
+    None
+}
+
+fn nothing_to_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, entries(), Some(Change::NothingToDelete), false);
+    None
+}
+
+fn no_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, entries(), None, false);
+    app.shared.lock().unwrap().quarantine.hello = Some(false);
+    None
 }
 
 fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<Change>, busy: bool) {
