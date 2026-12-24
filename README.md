@@ -297,6 +297,11 @@ check (`ci/guard-check.sh`), which removes each guarding line of the product cod
 tests that depend on it to fail. The plan is [docs/rebuild-plan.md](docs/rebuild-plan.md); the
 working rules are in [AGENTS.md](AGENTS.md).
 
+`tools/wdc-shots` draws every screen and state of the app offscreen with fictional data and compares
+two sets of images pixel by pixel. From its folder, `cargo run --release -- render OUT` writes the
+images and `cargo run --release -- compare BEFORE AFTER --diff DIR` compares them; the `ui-shots`
+workflow does both on `windows-latest`.
+
 Workspace:
 
 | Crate | What |
@@ -306,6 +311,7 @@ Workspace:
 | `crates/wdc-app` | `WinDevCleaner.exe` (egui) |
 | `crates/wdc-testkit` | Windows fixtures and measurement helpers for tests (not shipped) |
 | `tools/wdc-bench` | the budget check (not shipped) |
+| `tools/wdc-shots` | images of the interface with demonstration data, in its own workspace (not shipped) |
 | `rules` | the rule base (TOML), compiled into the engine |
 | `installer` | the WiX v5 MSI definition |
 

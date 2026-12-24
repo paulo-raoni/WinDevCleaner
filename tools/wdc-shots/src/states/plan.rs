@@ -1,0 +1,74 @@
+//! "Plan": the drafted plan, with what was left out.
+
+use std::sync::Arc;
+
+use wdc_core::explain::WhyNot;
+use wdc_core::i18n::Lang;
+use wdc_core::plan::{Draft, NotIncluded, Plan};
+
+use super::{Keep, State};
+use crate::core::{AppCore, View};
+use crate::demo;
+
+pub fn states() -> Vec<State> {
+    vec![
+        State::new("none", none),
+        State::new("drafted", drafted),
+        State::new("left-out", left_out).size(1120.0, 900.0),
+        State::new("left-out-many", left_out_many).size(1120.0, 1400.0),
+        State::new("nothing-to-clean", nothing_to_clean),
+        State::new("error", error),
+    ]
+}
+
+fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
+    demo::mark(app);
+    app.shared.lock().unwrap().view = View::Plan;
+    None
+}
+
+fn show(app: &AppCore, draft: Result<Draft, String>) {
+    let mut s = app.shared.lock().unwrap();
+    s.loaded = Some(demo::loaded());
+    s.draft = Some(draft.map(Arc::new));
+    s.view = View::Plan;
+}
+
+fn out(path: &str, why_not: Vec<WhyNot>) -> NotIncluded {
+    NotIncluded { path: format!(r"{}\{path}", demo::HOME), rule_id: None, why_not }
+}
+
+fn reasons() -> Vec<NotIncluded> {
+    vec![
+        out(r".vscode\extensions\demo.editor-2.0.0", vec![WhyNot::ReportOnly, WhyNot::AppManaged]),
+        out(r"demo-projects\demo-link", vec![WhyNot::IsLink]),
+        out(r"AppData\Local\demo-cache", vec![WhyNot::NothingToFree]),
+    ]
+}
+
+fn drafted(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: demo::plan(), not_included: vec![] }));
+    None
+}
+
+fn left_out(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: demo::plan(), not_included: reasons() }));
+    None
+}
+
+/// More items left out than the view lists.
+fn left_out_many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let many = (0..52).map(|i| out(&format!(r"demo-projects\demo-project-{i:02}"), vec![WhyNot::NoRule])).collect();
+    show(app, Ok(Draft { plan: demo::plan(), not_included: many }));
+    None
+}
+
+fn nothing_to_clean(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: Plan::new(vec![], demo::T0), not_included: reasons() }));
+    None
+}
+
+fn error(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Err("demonstration: the plan could not be saved".into()));
+    None
+}
