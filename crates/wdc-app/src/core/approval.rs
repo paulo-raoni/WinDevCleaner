@@ -102,7 +102,7 @@ pub struct State {
 }
 
 /// How long after a request is first drawn an Approve counts.
-const SETTLE: Duration = Duration::from_millis(500);
+pub(super) const SETTLE: Duration = Duration::from_millis(500);
 /// How often a waiting request looks at the clock and at the agent.
 const TICK: Duration = Duration::from_millis(250);
 

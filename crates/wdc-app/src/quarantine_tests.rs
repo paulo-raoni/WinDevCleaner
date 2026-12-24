@@ -1,0 +1,449 @@
+//! A deletion from the quarantine and a restore: asked first, proven, and covering exactly what
+//! was listed. Over real folders, with the fake Windows Hello.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use eframe::egui::{self, Key};
+use serde_json::json;
+use wdc_core::apply::ApplyOptions;
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::presence::{Method, Proof};
+use wdc_core::quarantine::{self, Entry, PurgeRefusal};
+use wdc_core::rules::{Class, RuleSet};
+use wdc_testkit::guard_assert;
+
+use crate::core::notice::{Who, Why};
+use crate::core::quarantine::{Change, Confirm};
+use crate::core::View;
+use crate::testing::{until, Agent, Fixture, Window};
+
+const DAY: u64 = 24 * 3600;
+
+fn now() -> u64 {
+    wdc_core::time::now_unix_ms() / 1000
+}
+
+/// Moves real cache folders to quarantine with the engine.
+fn hold(f: &Fixture, names: &[&str], explained: bool) -> Vec<Entry> {
+    let paths: Vec<PathBuf> = names.iter().map(|n| f.cache(n)).collect();
+    let plan = f.plan(&paths.iter().collect::<Vec<_>>());
+    let opts = ApplyOptions { purge_now: false, explained };
+    let context = f.core.fake.context.lock().unwrap();
+    let report = wdc_core::apply::apply(&plan, &RuleSet::built_in(), &context, &f.data, &opts, &Proof::new(Method::AppApproval), now())
+        .expect("applies");
+    assert_eq!(report.moved, names.len(), "{:#?}", report.items);
+    report.items.into_iter().filter_map(|i| i.moved).collect()
+}
+
+/// Rewrites the index as if these entries had been moved `days` ago. The others stay as they
+/// are.
+fn age(f: &Fixture, these: &[Entry], days: u64) {
+    let mut entries = quarantine::list(&f.data);
+    for e in entries.iter_mut().filter(|e| these.iter().any(|t| t.id == e.id)) {
+        e.moved_at = now() - days * DAY;
+    }
+    std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&entries).unwrap()).unwrap();
+}
+
+/// Entries with nothing stored behind them: for what the screen shows.
+fn listed_only(f: &Fixture, n: usize, explained: bool) {
+    let entry = |i: usize| Entry {
+        id: format!("d3m0d3m0-{i}"),
+        plan_hash: "d3m0".into(),
+        original: format!(r"C:\Users\demo\AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{i:02}"),
+        stored: format!(r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine\d3m0\q\{i}"),
+        file_id: i.to_string(),
+        is_dir: true,
+        rule_id: "vscode-caches".into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: 1_000_000,
+        expected_freed_bytes: 1_000_000,
+        moved_at: now() - 8 * DAY,
+        explained,
+    };
+    quarantine::record(&f.data, &(0..n).map(entry).collect::<Vec<_>>()).unwrap();
+}
+
+/// The person opens the quarantine screen, and the app has learnt about Windows Hello.
+fn open_screen(f: &Fixture) {
+    f.core.shared.lock().unwrap().quarantine.hello = None;
+    f.core.set_view(View::Quarantine);
+    until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+    f.core.refresh_quarantine();
+}
+
+fn confirm(f: &Fixture) -> Option<Confirm> {
+    f.core.shared.lock().unwrap().quarantine.confirm.clone()
+}
+
+fn last(f: &Fixture) -> Option<Change> {
+    f.core.shared.lock().unwrap().quarantine.last_change.clone()
+}
+
+fn busy(f: &Fixture) -> bool {
+    f.core.shared.lock().unwrap().quarantine.busy
+}
+
+fn done(f: &Fixture) -> Change {
+    until("the change to end", || !busy(f));
+    last(f).expect("a result")
+}
+
+/// Presses a delete button and waits for the confirmation.
+fn ask_to_delete(f: &Fixture, early: bool) -> Confirm {
+    f.core.start_delete(early);
+    until("the confirmation", || confirm(f).is_some());
+    confirm(f).unwrap()
+}
+
+/// Lets the confirmation be on screen long enough for a click to count.
+fn settle(f: &Fixture, id: u64) {
+    f.core.confirm_drawn(id);
+    f.core.fake.advance(Duration::from_millis(500));
+}
+
+fn held_ids(f: &Fixture) -> Vec<String> {
+    quarantine::list(&f.data).into_iter().map(|e| e.id).collect()
+}
+
+#[test]
+fn only_the_listed_items_are_deleted() {
+    let f = Fixture::new("quarantine-listed");
+    let listed = hold(&f, &["CachedData"], true);
+    age(&f, &listed, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    assert_eq!(c.items.len(), 1);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    // Another item arrives, old enough to go, while Windows Hello asks.
+    let arrived = hold(&f, &["GPUCache"], true);
+    age(&f, &arrived, 8);
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    let kept = held_ids(&f) == [arrived[0].id.clone()] && PathBuf::from(&arrived[0].stored).exists();
+    guard_assert!("purge-listed", kept, "an item that was not listed was deleted: {change:?}");
+    assert!(!PathBuf::from(&listed[0].stored).exists());
+    assert!(matches!(&change, Change::Deleted { deleted: 1, left, .. } if left.is_empty()), "{change:?}");
+    let asked = f.core.fake.messages();
+    assert!(asked[0].starts_with("Delete 1 items") && asked[0].contains("quarantine for good"), "{asked:?}");
+}
+
+#[test]
+fn an_item_that_changed_since_it_was_listed_stays_and_is_named() {
+    let f = Fixture::new("quarantine-changed");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    // One is restored meanwhile; an agent reads the quarantine.
+    let restored = c.items[0].clone();
+    {
+        let context = f.core.fake.context.lock().unwrap();
+        quarantine::restore(&f.data, &restored.id, &context, &Proof::new(Method::AppApproval)).expect("restored");
+    }
+    let mut agent = Agent::connect(&f);
+    agent.call("quarantine", json!({}));
+    assert!(agent.result().is_ok());
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
+    assert_eq!((*deleted, left.len()), (1, 1), "{change:?}");
+    assert_eq!(left[0], (restored.original.clone(), None));
+    assert!(change.details(Lang::En)[0].contains("no longer there as listed"));
+    assert!(PathBuf::from(&restored.original).exists());
+    assert_eq!(f.core.fake.messages().len(), 1, "a second click asked nothing");
+}
+
+#[test]
+fn a_refused_question_deletes_nothing_and_a_missing_hello_takes_the_click() {
+    let f = Fixture::new("quarantine-proof");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert_eq!(held_ids(&f).len(), 1);
+
+    // Hello was set up when the list was made and is gone at the click: it is still asked.
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.hello(false);
+    f.core.confirm_delete(c.id);
+    until("the question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert_eq!(held_ids(&f).len(), 1);
+
+    // Not set up when the list was made, set up at the click: asked.
+    let c = ask_to_delete(&f, false);
+    assert!(!c.hello);
+    settle(&f, c.id);
+    f.hello(true);
+    f.core.confirm_delete(c.id);
+    until("the question", || f.core.fake.messages().len() == 3);
+    f.core.fake.answer(2, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert_eq!(held_ids(&f).len(), 1);
+
+    // Not set up at either time: the click is the proof.
+    f.hello(false);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    assert!(matches!(done(&f), Change::Deleted { deleted: 1, .. }));
+    assert!(held_ids(&f).is_empty());
+    assert_eq!(f.core.fake.messages().len(), 3);
+}
+
+#[test]
+fn a_click_counts_only_on_the_confirmation_on_screen_long_enough() {
+    let f = Fixture::new("quarantine-settle");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let first = ask_to_delete(&f, false);
+    let untouched = |id: u64| confirm(&f).is_some_and(|c| c.id == id) && !busy(&f);
+    f.core.confirm_delete(first.id);
+    assert!(untouched(first.id), "never drawn");
+    f.core.confirm_drawn(first.id);
+    f.core.fake.advance(Duration::from_millis(499));
+    f.core.confirm_drawn(first.id);
+    f.core.confirm_delete(first.id);
+    assert!(untouched(first.id), "drawn too recently");
+    // Cancel does not wait.
+    f.core.cancel_delete(first.id);
+    assert!(confirm(&f).is_none());
+
+    let second = ask_to_delete(&f, false);
+    assert_ne!(first.id, second.id);
+    settle(&f, second.id);
+    f.core.cancel_delete(first.id);
+    f.core.confirm_delete(first.id);
+    assert!(untouched(second.id), "an earlier confirmation's click");
+    assert_eq!(held_ids(&f).len(), 1);
+}
+
+#[test]
+fn an_unseen_list_is_never_deleted_early_and_the_screen_says_why() {
+    let f = Fixture::new("quarantine-unseen");
+    let held = hold(&f, &["CachedData"], false);
+    f.hello(true);
+    open_screen(&f);
+    f.core.start_delete(true);
+    until("the sentence", || last(&f).is_some());
+    assert_eq!(last(&f), Some(Change::NothingToDelete));
+    assert!(confirm(&f).is_none());
+
+    // The engine refuses it too, called directly.
+    let r = quarantine::purge(&f.data, Some(&[held[0].id.clone()]), true, now(), &Proof::new(Method::AppApproval));
+    assert_eq!(r.items[0].refused, Some(PurgeRefusal::NotExplained));
+    assert_eq!(held_ids(&f).len(), 1);
+
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows(Lang::En.t(Msg::AppWaitsUnseen)) && window.shows("Nothing to delete yet"), "{:#?}", window.widgets);
+    assert!(f.core.fake.messages().is_empty());
+}
+
+#[test]
+fn leaving_the_screen_cancels_the_confirmation_and_its_preparation() {
+    let f = Fixture::new("quarantine-leave");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    f.core.set_view(View::Space);
+    assert!(confirm(&f).is_none());
+
+    open_screen(&f);
+    let id = f.core.test_begin_prepare().expect("prepares");
+    f.core.set_view(View::Space);
+    f.core.set_view(View::Quarantine);
+    f.core.test_prepare(id, false);
+    assert!(confirm(&f).is_none(), "the preparation was cancelled");
+
+    // A later preparation replaces an earlier one.
+    let old = f.core.test_begin_prepare().expect("prepares");
+    let new = f.core.test_begin_prepare().expect("prepares");
+    f.core.test_prepare(old, false);
+    assert!(confirm(&f).is_none());
+    f.core.test_prepare(new, false);
+    assert!(confirm(&f).is_some_and(|c| c.id == new));
+}
+
+#[test]
+fn a_restore_names_its_act_and_changes_nothing_without_proof() {
+    let f = Fixture::new("quarantine-restore");
+    let held = hold(&f, &["CachedData"], true);
+    let (id, original) = (held[0].id.clone(), PathBuf::from(&held[0].original));
+    f.core.refresh_quarantine();
+    f.core.start_restore(&id);
+    assert!(!busy(&f), "nothing is known about Windows Hello yet");
+
+    f.hello(true);
+    open_screen(&f);
+    f.core.start_restore(&id);
+    f.core.start_restore(&id);
+    f.core.start_delete(true);
+    until("the question", || !f.core.fake.messages().is_empty());
+    assert!(confirm(&f).is_none(), "nothing else starts while busy");
+    f.core.fake.answer(0, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert!(!original.exists());
+    let asked = f.core.fake.messages();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0], Lang::En.fmt(Msg::AppActRestore, &[("path", &held[0].original)]));
+
+    // The screen said the click approves, and Hello is there by the click: it is asked.
+    f.hello(false);
+    open_screen(&f);
+    f.hello(true);
+    f.core.start_restore(&id);
+    until("the question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, false);
+    assert!(matches!(done(&f), Change::NotProven(_)));
+    assert!(!original.exists());
+
+    f.hello(false);
+    open_screen(&f);
+    f.core.start_restore(&id);
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+    assert!(original.exists() && held_ids(&f).is_empty());
+    assert_eq!(f.core.fake.messages().len(), 2);
+}
+
+#[test]
+fn while_the_person_decides_or_a_change_runs_no_agent_changes_the_screen() {
+    let f = Fixture::new("quarantine-held");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    let cache = f.cache("GPUCache");
+    let plan = f.plan(&[&cache]);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    let mut agent = Agent::connect(&f);
+    let view = || f.core.shared.lock().unwrap().view;
+    let calls = [("system_items", json!({})), ("diff", json!({})), ("plan", json!({ "paths": [cache.to_string_lossy()] }))];
+    for (tool, args) in calls {
+        agent.call(tool, args);
+        let _ = agent.result();
+        assert_eq!(view(), View::Quarantine, "{tool}");
+    }
+    assert!(!f.core.shared.lock().unwrap().notice.changed().is_empty());
+
+    // A request that opens meanwhile does not switch either.
+    agent.apply(&plan, false);
+    let request = f.open_id();
+    assert_eq!(view(), View::Quarantine);
+    assert!(confirm(&f).is_some_and(|x| x.id == c.id));
+    f.core.reject(request);
+    assert!(agent.result().is_ok());
+
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    agent.call("system_items", json!({}));
+    let _ = agent.result();
+    assert_eq!(view(), View::Quarantine, "while busy");
+    f.core.fake.answer(0, true);
+    done(&f);
+    agent.call("system_items", json!({}));
+    let _ = agent.result();
+    assert_eq!(view(), View::System);
+}
+
+#[test]
+fn an_agent_that_shows_the_quarantine_makes_the_app_learn_about_windows_hello() {
+    let f = Fixture::new("quarantine-agent-view");
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.call("quarantine", json!({}));
+    assert!(agent.result().is_ok());
+    let s = f.core.shared.lock().unwrap();
+    assert_eq!((s.view, s.quarantine.hello), (View::Quarantine, Some(true)));
+}
+
+fn inside(window: &Window, text: &str) -> bool {
+    let w = window.widget(text);
+    egui::Rect::from_min_size(egui::Pos2::ZERO, window.size).contains_rect(w.rect)
+}
+
+#[test]
+fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-small-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 48, true);
+        f.hello(true);
+        open_screen(&f);
+        let c = ask_to_delete(&f, false);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.notice.push(Who::You, None, None, Why::Expired);
+            s.follow(View::Growth, Who::You);
+        }
+        let mut window = Window::new(&f, 640.0, 400.0);
+        window.draw();
+        assert!(window.app.confirm_height() >= 80.0, "{lang:?}: {}", window.app.confirm_height());
+        let (yes, no) = (lang.t(Msg::AppDeleteForGood), lang.t(Msg::AppCancel));
+        assert!(inside(&window, yes) && inside(&window, no), "{lang:?}: {:#?}", window.widgets);
+        assert!(!window.widget(yes).disabled);
+        let last_item = "demo-cache-with-a-rather-long-name-47";
+        window.key(Key::End);
+        let shown = window.widgets.iter().find(|w| w.text.ends_with(last_item)).expect("the last item");
+        assert!(shown.rect.right() <= window.size.x && shown.rect.left() >= 0.0, "{lang:?}: {shown:?}");
+        window.click(no);
+        assert!(confirm(&f).is_none(), "Cancel closed confirmation {}", c.id);
+    }
+}
+
+#[test]
+fn a_double_click_on_a_delete_button_deletes_nothing() {
+    let f = Fixture::new("quarantine-double");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let opener = window.widget(Lang::En.t(Msg::AppPurgeOld)).rect.center();
+    window.click_at(opener);
+    until("the confirmation", || confirm(&f).is_some());
+    window.draw();
+    let at = window.widget("Delete for good").rect.center();
+    window.click_at(at);
+    assert!(confirm(&f).is_some() && !busy(&f), "too soon to count");
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    assert!(matches!(done(&f), Change::Deleted { deleted: 1, .. }));
+}
+
+#[test]
+fn the_buttons_wait_for_windows_hello_and_the_screen_says_when_a_click_approves() {
+    let f = Fixture::new("quarantine-hello");
+    listed_only(&f, 1, true);
+    f.core.refresh_quarantine();
+    f.core.shared.lock().unwrap().view = View::Quarantine;
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let delete = Lang::En.t(Msg::AppPurgeOld);
+    assert!(window.widget(delete).disabled && window.widget("Restore").disabled);
+    assert!(!window.shows("click on Restore"));
+    f.core.set_view(View::Quarantine);
+    until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+    window.draw();
+    assert!(!window.widget(delete).disabled && !window.widget("Restore").disabled);
+    assert!(window.shows(Lang::En.t(Msg::AppClickRestores)));
+    assert_eq!(window.frame(Vec::new()), Duration::MAX, "nothing asks for more frames");
+}

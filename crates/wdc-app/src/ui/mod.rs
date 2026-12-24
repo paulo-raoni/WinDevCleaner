@@ -60,6 +60,11 @@ impl WdcApp {
     pub(crate) fn list_height(&self) -> f32 {
         self.plan.list_height()
     }
+
+    /// The height the open confirmation's list was drawn with.
+    pub(crate) fn confirm_height(&self) -> f32 {
+        self.quarantine.list_height()
+    }
 }
 
 impl eframe::App for WdcApp {
@@ -95,7 +100,7 @@ impl WdcApp {
                 View::Programs => self.programs.show(ui, lang, &core),
                 View::Explain => self.explain.show(ui, lang, &core),
                 View::Plan => self.plan.show(ui, lang, &core, area),
-                View::Quarantine => self.quarantine.show(ui, lang, &core),
+                View::Quarantine => self.quarantine.show(ui, lang, &core, area),
                 View::Space => self.space.show(ui, lang, &core),
             }
         });

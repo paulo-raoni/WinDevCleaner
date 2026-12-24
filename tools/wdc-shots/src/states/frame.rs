@@ -31,7 +31,8 @@ fn no_agent(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn wide_window(app: &Arc<AppCore>, lang: Lang) -> Keep {
     demo::mark(app);
     no_agent(app, lang);
-    app.set_view(View::Quarantine);
+    // Set as data: opening the screen would ask the system about Windows Hello.
+    app.shared.lock().unwrap().view = View::Quarantine;
     None
 }
 

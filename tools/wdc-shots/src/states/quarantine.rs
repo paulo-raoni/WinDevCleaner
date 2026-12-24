@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use wdc_core::i18n::{Lang, Msg};
+use wdc_core::i18n::Lang;
 use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
 
 use super::{Keep, State};
+use crate::core::quarantine::Change;
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
@@ -14,11 +15,12 @@ pub fn states() -> Vec<State> {
     vec![State::new("empty", empty), State::new("held", held), State::new("busy", busy), State::new("after-change", after_change)]
 }
 
-fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<String>, busy: bool) {
+fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<Change>, busy: bool) {
     let mut s = app.shared.lock().unwrap();
     s.quarantine.items = Some(Arc::new(items));
     s.quarantine.last_change = last_change;
     s.quarantine.busy = busy;
+    s.quarantine.hello = Some(true);
     s.view = View::Quarantine;
 }
 
@@ -65,8 +67,8 @@ fn busy(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn after_change(app: &Arc<AppCore>, lang: Lang) -> Keep {
+fn after_change(app: &Arc<AppCore>, _: Lang) -> Keep {
     let path = format!(r"{}\AppData\Local\demo-cache", demo::HOME);
-    show(app, entries(), Some(lang.fmt(Msg::CliRestored, &[("path", &path)])), false);
+    show(app, entries(), Some(Change::Restored(path)), false);
     None
 }

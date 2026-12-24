@@ -1,75 +1,326 @@
-//! "Quarantine": what is held, restore and purge.
+//! "Quarantine": what is held, restore, and a deletion that asks first and covers exactly what
+//! it listed.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::Value;
 
-use wdc_core::i18n::Msg;
-use wdc_core::presence::{Method, Proof};
-use wdc_core::quarantine::{self, Entry as QEntry};
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::presence::{Method, PresenceError, Proof};
+use wdc_core::quarantine::{self, Entry as QEntry, PurgeRefusal, PurgeReport, RestoreRefusal, PURGE_AFTER_SECS};
 use wdc_core::tools;
 
+use super::act::{built_in, Act};
+use super::approval::SETTLE;
 use super::{now_secs, AppCore, View};
+
+/// A deletion that waits for the person: exactly the entries it would delete now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Confirm {
+    /// Unique for the life of the process; a click names the confirmation it is for.
+    pub id: u64,
+    pub items: Vec<QEntry>,
+    /// Caches and leftovers younger than 7 days are among what may go.
+    pub early: bool,
+    /// Windows Hello was set up when the list was made.
+    pub hello: bool,
+}
+
+/// What became of the latest restore or deletion.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Restored(String),
+    RestoreRefused(RestoreRefusal),
+    /// The item is not in the quarantine as it was listed.
+    NotAsListed,
+    NotProven(PresenceError),
+    /// `left` is each listed item that was not deleted, with why, or none when it was no
+    /// longer there as listed.
+    Deleted { deleted: usize, bytes: u64, left: Vec<(String, Option<PurgeRefusal>)> },
+    NothingToDelete,
+}
+
+impl Change {
+    /// The result in one sentence.
+    pub fn text(&self, lang: Lang) -> String {
+        match self {
+            Change::Restored(path) => lang.fmt(Msg::CliRestored, &[("path", path)]),
+            Change::RestoreRefused(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
+            Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
+            Change::NotProven(e) => e.text(lang),
+            Change::Deleted { deleted, bytes, .. } => {
+                lang.fmt(Msg::CliPurged, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
+            }
+            Change::NothingToDelete => lang.t(Msg::AppNothingToDelete).into(),
+        }
+    }
+
+    /// A line for each listed item that was not deleted.
+    pub fn details(&self, lang: Lang) -> Vec<String> {
+        let Change::Deleted { left, .. } = self else { return Vec::new() };
+        left.iter()
+            .map(|(path, why)| {
+                let why = why.as_ref().map_or_else(|| lang.t(Msg::AppNotAsListed).to_string(), |w| w.text(lang));
+                lang.fmt(Msg::AppNotDeleted, &[("path", path), ("why", &why)])
+            })
+            .collect()
+    }
+}
 
 #[derive(Default)]
 pub struct State {
     pub items: Option<Arc<Vec<QEntry>>>,
-    /// The result of the latest restore or purge, as a sentence.
-    pub last_change: Option<String>,
-    /// A plan, restore or purge is running.
+    pub last_change: Option<Change>,
+    /// A restore or a deletion is running.
     pub busy: bool,
+    /// Windows Hello is set up, once that is known.
+    pub hello: Option<bool>,
+    pub confirm: Option<Confirm>,
+    /// The confirmation being prepared.
+    preparing: Option<u64>,
+    /// When the open confirmation was first drawn.
+    drawn: Option<Instant>,
+}
+
+impl State {
+    /// The person left the screen: nothing that was being asked there stands.
+    pub(super) fn leave(&mut self) {
+        self.preparing = None;
+        self.confirm = None;
+    }
+}
+
+/// Whether the engine would delete this entry now.
+fn deletable(e: &QEntry, early: bool, now: u64) -> bool {
+    now.saturating_sub(e.moved_at) >= PURGE_AFTER_SECS || (early && quarantine::early_purge_allowed(e, built_in()).is_ok())
+}
+
+/// Whether this entry waits the 7 days only because its list was not all on screen when it was
+/// approved.
+pub(crate) fn waits_unseen(e: &QEntry, now: u64) -> bool {
+    now.saturating_sub(e.moved_at) < PURGE_AFTER_SECS
+        && !e.explained
+        && quarantine::early_purge_allowed(&QEntry { explained: true, ..e.clone() }, built_in()).is_ok()
+}
+
+/// What a deletion did with each listed item.
+fn outcome(listed: &[QEntry], r: &PurgeReport) -> Change {
+    let (mut deleted, mut bytes, mut left) = (0, 0, Vec::new());
+    for l in listed {
+        match r.items.iter().find(|i| i.id == l.id) {
+            Some(i) if i.purged => {
+                deleted += 1;
+                bytes += i.bytes_on_disk;
+            }
+            Some(i) => left.push((l.original.clone(), i.refused.clone())),
+            None => left.push((l.original.clone(), None)),
+        }
+    }
+    Change::Deleted { deleted, bytes, left }
 }
 
 impl AppCore {
     pub(crate) fn refresh_quarantine(&self) {
-        self.shared.lock().unwrap().quarantine.items = Some(Arc::new(quarantine::list(&self.data_dir)));
+        let items = Arc::new(quarantine::list(&self.data_dir));
+        self.shared.lock().unwrap().quarantine.items = Some(items);
         self.ctx.request_repaint();
     }
 
-    /// Restore or purge from the quarantine view. The click is made by the person in the app;
-    /// Windows Hello is asked too when it is set up.
-    pub(crate) fn start_quarantine_change(self: &Arc<Self>, restore: Option<String>, early: bool) {
+    /// Asks the system whether Windows Hello is set up. Never on the drawing thread.
+    fn learn_hello(&self) {
+        let available = self.hello_available();
+        self.shared.lock().unwrap().quarantine.hello = Some(available);
+        self.ctx.request_repaint();
+    }
+
+    pub(super) fn start_learning_hello(self: &Arc<Self>) {
         let me = self.clone();
+        let started = std::thread::Builder::new().name("hello-check".into()).spawn(move || me.learn_hello());
+        if started.is_err() {
+            // Unknown counts as set up: then a click is never the proof.
+            self.shared.lock().unwrap().quarantine.hello = Some(true);
+        }
+    }
+
+    /// Takes the right to prepare a confirmation, and names it.
+    fn begin_prepare(&self) -> Option<u64> {
+        let id = self.next_approval.fetch_add(1, Ordering::SeqCst);
+        let mut s = self.shared.lock().unwrap();
+        let q = &mut s.quarantine;
+        if q.busy || q.confirm.is_some() || q.hello.is_none() {
+            return None;
+        }
+        q.preparing = Some(id);
+        Some(id)
+    }
+
+    /// Lists what would be deleted and opens the confirmation, unless the person moved on.
+    fn prepare(&self, id: u64, early: bool) {
+        let hello = self.hello_available();
+        let held = quarantine::list(&self.data_dir);
+        let now = now_secs();
+        let listed: Vec<QEntry> = held.iter().filter(|e| deletable(e, early, now)).cloned().collect();
+        {
+            let mut s = self.shared.lock().unwrap();
+            if s.view != View::Quarantine || s.quarantine.busy || s.quarantine.preparing != Some(id) {
+                return;
+            }
+            let q = &mut s.quarantine;
+            q.preparing = None;
+            q.items = Some(Arc::new(held));
+            q.hello = Some(hello);
+            if listed.is_empty() {
+                q.last_change = Some(Change::NothingToDelete);
+            } else {
+                q.last_change = None;
+                q.drawn = None;
+                q.confirm = Some(Confirm { id, items: listed, early, hello });
+            }
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// One of the two delete buttons: it asks first.
+    pub(crate) fn start_delete(self: &Arc<Self>, early: bool) {
+        let Some(id) = self.begin_prepare() else { return };
+        let me = self.clone();
+        let started = std::thread::Builder::new().name("quarantine".into()).spawn(move || me.prepare(id, early));
+        if let Err(e) = started {
+            let mut s = self.shared.lock().unwrap();
+            s.quarantine.preparing = None;
+            s.quarantine.last_change = Some(Change::NotProven(PresenceError::HelloFailed { detail: e.to_string() }));
+        }
+    }
+
+    /// The interface drew the confirmation `id` for the person.
+    pub(crate) fn confirm_drawn(&self, id: u64) {
+        let now = self.clock();
+        let mut s = self.shared.lock().unwrap();
+        if s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id) {
+            s.quarantine.drawn.get_or_insert(now);
+        }
+    }
+
+    pub(crate) fn cancel_delete(&self, id: u64) {
+        let mut s = self.shared.lock().unwrap();
+        if s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id) {
+            s.quarantine.confirm = None;
+        }
+        drop(s);
+        self.ctx.request_repaint();
+    }
+
+    /// The proof for a change. The click is the proof only when the screen said so and Windows
+    /// Hello is still not set up.
+    fn prove(&self, hwnd: isize, message: &str, click_said: bool) -> Result<Proof, PresenceError> {
+        if click_said && !self.hello_available() {
+            Ok(Proof::new(Method::AppApproval))
+        } else {
+            self.hello(hwnd, message)
+        }
+    }
+
+    /// Runs a change on its own thread and shows what became of it. The quarantine is already
+    /// marked busy.
+    fn run_change(self: &Arc<Self>, change: impl FnOnce(&AppCore) -> Change + Send + 'static) {
+        let me = self.clone();
+        let started = std::thread::Builder::new().name("quarantine".into()).spawn(move || {
+            let done = change(&me);
+            me.finish_change(done);
+        });
+        if let Err(e) = started {
+            self.finish_change(Change::NotProven(PresenceError::HelloFailed { detail: e.to_string() }));
+        }
+        self.ctx.request_repaint();
+    }
+
+    fn finish_change(&self, done: Change) {
+        let items = Arc::new(quarantine::list(&self.data_dir));
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.quarantine.busy = false;
+            s.quarantine.last_change = Some(done);
+            s.quarantine.items = Some(items);
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// "Delete for good" on the confirmation `id`.
+    pub(crate) fn confirm_delete(self: &Arc<Self>, id: u64) {
+        let now = self.clock();
+        let lang = self.lang();
+        let confirm = {
+            let mut s = self.shared.lock().unwrap();
+            let q = &mut s.quarantine;
+            let settled = q.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
+            if q.busy || !settled || q.confirm.as_ref().is_none_or(|c| c.id != id) {
+                return;
+            }
+            let Some(confirm) = q.confirm.take() else { return };
+            q.busy = true;
+            confirm
+        };
+        let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
+        let message = Act::DeleteHeld { items: confirm.items.len(), bytes }.text(lang);
         let hwnd = self.foreground_window();
-        self.shared.lock().unwrap().quarantine.busy = true;
-        std::thread::Builder::new()
-            .name("quarantine".into())
-            .spawn(move || {
-                let lang = me.lang();
-                let proof = if me.hello_available() {
-                    me.hello(hwnd, lang.t(Msg::AppTabQuarantine))
-                } else {
-                    Ok(Proof::new(Method::AppApproval))
-                };
-                let text = match proof {
-                    Err(e) => e.text(lang),
-                    Ok(proof) => match &restore {
-                        Some(id) => {
-                            let _one_change = me.changes.lock().unwrap();
-                            let r = me.with_context(|ctx| quarantine::restore(&me.data_dir, id, ctx, &proof));
-                            wdc_core::apply::log(&me.data_dir, "restore", &serde_json::json!({ "id": id, "result": r.as_ref().map(|e| &e.original) }));
-                            match r {
-                                Ok(e) => lang.fmt(Msg::CliRestored, &[("path", &e.original)]),
-                                Err(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
-                            }
-                        }
-                        None => {
-                            let _one_change = me.changes.lock().unwrap();
-                            let r = quarantine::purge(&me.data_dir, None, early, now_secs(), &proof);
-                            wdc_core::apply::log(&me.data_dir, "purge", &r);
-                            let n = r.items.iter().filter(|i| i.purged).count();
-                            lang.fmt(Msg::CliPurged, &[("n", &n.to_string()), ("size", &wdc_core::fmt::bytes(r.purged_bytes))])
-                        }
-                    },
-                };
-                let mut s = me.shared.lock().unwrap();
-                s.quarantine.busy = false;
-                s.quarantine.last_change = Some(text);
-                s.quarantine.items = Some(Arc::new(quarantine::list(&me.data_dir)));
-                drop(s);
-                me.ctx.request_repaint();
-            })
-            .ok();
+        self.run_change(move |me| match me.prove(hwnd, &message, !confirm.hello) {
+            Ok(proof) => me.delete_listed(&confirm.items, confirm.early, &proof),
+            Err(e) => Change::NotProven(e),
+        });
+    }
+
+    /// Deletes what was listed and is still in the quarantine exactly as listed, nothing else.
+    #[allow(unused_mut, unused_assignments, unused_variables)]
+    fn delete_listed(&self, listed: &[QEntry], early: bool, proof: &Proof) -> Change {
+        let r = {
+            let _one_change = self.changes.lock().unwrap();
+            let held = quarantine::list(&self.data_dir);
+            let mut ids: Vec<String> = held.iter().map(|e| e.id.clone()).collect();
+            // GUARD-BEGIN(purge-listed)
+            ids = listed.iter().filter(|l| held.contains(l)).map(|l| l.id.clone()).collect();
+            // GUARD-END(purge-listed)
+            quarantine::purge(&self.data_dir, Some(&ids), early, now_secs(), proof)
+        };
+        wdc_core::apply::log(&self.data_dir, "purge", &r);
+        outcome(listed, &r)
+    }
+
+    /// The Restore button of the entry `id`.
+    pub(crate) fn start_restore(self: &Arc<Self>, id: &str) {
+        let lang = self.lang();
+        let (entry, click_said) = {
+            let mut s = self.shared.lock().unwrap();
+            let q = &mut s.quarantine;
+            let Some(hello) = q.hello else { return };
+            if q.busy || q.confirm.is_some() {
+                return;
+            }
+            let Some(entry) = q.items.as_ref().and_then(|i| i.iter().find(|e| e.id == id)).cloned() else { return };
+            q.busy = true;
+            q.preparing = None;
+            (entry, !hello)
+        };
+        let message = Act::Restore { path: entry.original.clone() }.text(lang);
+        let hwnd = self.foreground_window();
+        self.run_change(move |me| match me.prove(hwnd, &message, click_said) {
+            Ok(proof) => me.restore_listed(&entry, &proof),
+            Err(e) => Change::NotProven(e),
+        });
+    }
+
+    fn restore_listed(&self, entry: &QEntry, proof: &Proof) -> Change {
+        let _one_change = self.changes.lock().unwrap();
+        if !quarantine::list(&self.data_dir).contains(entry) {
+            return Change::NotAsListed;
+        }
+        let r = self.with_context(|ctx| quarantine::restore(&self.data_dir, &entry.id, ctx, proof));
+        wdc_core::apply::log(&self.data_dir, "restore", &serde_json::json!({ "id": entry.id, "result": r.as_ref().map(|e| &e.original) }));
+        match r {
+            Ok(e) => Change::Restored(e.original),
+            Err(why) => Change::RestoreRefused(why),
+        }
     }
 
     /// The agent's `quarantine` call.
@@ -77,8 +328,28 @@ impl AppCore {
         let value = tools::run_quarantine(&self.data_dir);
         self.refresh_quarantine();
         let who = self.who_is_the_agent();
-        self.shared.lock().unwrap().follow(View::Quarantine, who);
+        let shown = {
+            let mut s = self.shared.lock().unwrap();
+            s.follow(View::Quarantine, who);
+            s.view == View::Quarantine
+        };
+        if shown {
+            // This call runs on the agent's thread, so it may ask the system itself.
+            self.learn_hello();
+        }
         self.ctx.request_repaint();
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+impl AppCore {
+    /// The two halves of a delete button, for tests that act between them.
+    pub(crate) fn test_begin_prepare(&self) -> Option<u64> {
+        self.begin_prepare()
+    }
+
+    pub(crate) fn test_prepare(&self, id: u64, early: bool) {
+        self.prepare(id, early);
     }
 }

@@ -13,7 +13,7 @@ use crate::core::{AppCore, View};
 
 /// The most height the panel takes; more scrolls.
 const MOST: f32 = 100.0;
-/// What a request on screen needs below the panel: tabs, texts, buttons and 80 points of list.
+/// What a request or a confirmation on screen needs below the panel: tabs, texts, buttons and 80 points of list.
 const REQUEST_NEEDS: f32 = 330.0;
 
 fn tab(view: View) -> Msg {
@@ -29,18 +29,19 @@ fn tab(view: View) -> Msg {
 }
 
 pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-    let (view, waiting, message, more, changed) = {
+    let (view, waiting, confirming, message, more, changed) = {
         let s = core.shared.lock().unwrap();
         let waiting = s.approval.approval.as_ref().map(|a| (a.agent.clone(), a.left_secs));
         let messages = s.notice.messages();
-        (s.view, waiting, messages.last().cloned(), messages.len().saturating_sub(1), s.notice.changed().to_vec())
+        (s.view, waiting, s.quarantine.confirm.is_some(), messages.last().cloned(), messages.len().saturating_sub(1), s.notice.changed().to_vec())
     };
     let announced = waiting.as_ref().filter(|_| view != View::Plan);
     if announced.is_none() && message.is_none() && changed.is_empty() {
         return;
     }
     let line = ui.spacing().interact_size.y;
-    let room = if view == View::Plan && waiting.is_some() {
+    let deciding = (view == View::Plan && waiting.is_some()) || (view == View::Quarantine && confirming);
+    let room = if deciding {
         (ui.available_height() - REQUEST_NEEDS).clamp(line, MOST)
     } else {
         MOST

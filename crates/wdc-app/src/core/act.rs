@@ -60,12 +60,15 @@ impl Act {
     }
 }
 
+/// The built-in rules. Read once: a card and a list ask for them every frame.
+pub(super) fn built_in() -> &'static RuleSet {
+    static RULES: OnceLock<RuleSet> = OnceLock::new();
+    RULES.get_or_init(RuleSet::built_in)
+}
+
 /// How many of the plan's items the engine would delete right after moving them, once their
 /// list was seen.
 fn deleted_now(plan: &Plan) -> usize {
-    // Read once: the card names its act every frame.
-    static RULES: OnceLock<RuleSet> = OnceLock::new();
-    let built_in = RULES.get_or_init(RuleSet::built_in);
     plan.items
         .iter()
         .filter(|i| {
@@ -83,7 +86,7 @@ fn deleted_now(plan: &Plan) -> usize {
                 moved_at: 0,
                 explained: true,
             };
-            quarantine::early_purge_allowed(&entry, built_in).is_ok()
+            quarantine::early_purge_allowed(&entry, built_in()).is_ok()
         })
         .count()
 }

@@ -10,4 +10,31 @@ messages! {
     AppPurgeNow =>
         "Delete caches and leftovers now",
         "Apagar caches e sobras agora";
+    AppConfirmDelete =>
+        "Delete {n} items for good ({size})? This cannot be undone.",
+        "Apagar {n} itens de vez ({size})? Isto não pode ser desfeito.";
+    AppDeleteForGood =>
+        "Delete for good",
+        "Apagar de vez";
+    AppCancel =>
+        "Cancel",
+        "Cancelar";
+    AppClickDeletes =>
+        "Windows Hello is not set up on this PC: the click on Delete for good itself approves.",
+        "O Windows Hello não está configurado neste PC: o próprio clique em Apagar de vez aprova.";
+    AppClickRestores =>
+        "Windows Hello is not set up on this PC: the click on Restore itself approves.",
+        "O Windows Hello não está configurado neste PC: o próprio clique em Restaurar aprova.";
+    AppNothingToDelete =>
+        "Nothing to delete yet: items wait 7 days in the quarantine. Only caches and leftovers can go earlier, and only if their whole list was on screen when they were approved.",
+        "Ainda não há o que apagar: os itens esperam 7 dias na quarentena. Só caches e sobras podem sair antes, e só se a lista inteira apareceu na tela na aprovação.";
+    AppNotDeleted =>
+        "Not deleted: {path}: {why}",
+        "Não apagado: {path}: {why}";
+    AppNotAsListed =>
+        "it was no longer there as listed",
+        "já não estava lá como foi listado";
+    AppWaitsUnseen =>
+        "Its list was not all on screen when it was approved: it waits the 7 days.",
+        "A lista dele não apareceu inteira na aprovação: ele espera os 7 dias.";
 }

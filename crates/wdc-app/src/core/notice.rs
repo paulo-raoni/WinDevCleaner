@@ -144,7 +144,14 @@ pub(crate) fn shown_hash(hash: &str) -> String {
 impl Shared {
     /// The person is deciding: only they change the screen.
     pub(crate) fn held(&self) -> bool {
-        self.approval.approval.is_some()
+        self.approval.approval.is_some() || self.quarantine.confirm.is_some() || self.quarantine.busy
+    }
+
+    fn show_view(&mut self, view: View) {
+        self.view = view;
+        if view != View::Quarantine {
+            self.quarantine.leave();
+        }
     }
 
     /// A worker or an agent wants `view` shown. While the person decides it is not, and they are
@@ -154,13 +161,13 @@ impl Shared {
             self.notice.changed.retain(|(v, _)| *v != view);
             self.notice.changed.push((view, who));
         } else {
-            self.view = view;
+            self.show_view(view);
         }
     }
 
     /// The person opens a screen: it has nothing left to tell them.
     pub(super) fn open_screen(&mut self, view: View) {
-        self.view = view;
+        self.show_view(view);
         self.notice.changed.retain(|(v, _)| *v != view);
     }
 }

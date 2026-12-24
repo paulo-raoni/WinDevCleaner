@@ -1,64 +1,168 @@
-//! "Quarantine".
+//! "Quarantine": what is held, or the confirmation of a deletion.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, pos2, Rect, RichText};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
+use wdc_core::quarantine::Entry;
 
-use super::shared::rule_of;
+use super::decide::{self, Bar, Out, Scroll};
+use super::shared::{rule_of, ORANGE};
+use crate::core::act::Act;
+use crate::core::quarantine::{waits_unseen, Change, Confirm};
 use crate::core::AppCore;
 
+/// Under this height the whole screen scrolls, not the list alone.
+const SHORT: f32 = 360.0;
+
 #[derive(Default)]
-pub(super) struct Screen {}
+pub(super) struct Screen {
+    scroll: Scroll,
+}
+
+/// What the screen shows of the shared state.
+struct Held {
+    items: Arc<Vec<Entry>>,
+    last: Option<Change>,
+    busy: bool,
+    hello: Option<bool>,
+}
+
+fn size_and_rule(e: &Entry, lang: Lang) -> (String, String) {
+    let title = rule_of(&e.rule_id).map(|r| r.title(lang).to_string()).unwrap_or_else(|| e.rule_id.clone());
+    (fmt::bytes(e.bytes_on_disk), title)
+}
 
 impl Screen {
-    /// "Quarantine": what is held, with restore and purge.
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let (items, last, busy) = {
+    #[cfg(test)]
+    pub(super) fn list_height(&self) -> f32 {
+        self.scroll.height()
+    }
+
+    /// "Quarantine": the open confirmation alone when one waits, else what is held. `area` is the
+    /// central area, which the tabs may have widened past the window.
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, area: Rect) {
+        let (held, confirm) = {
             let s = core.shared.lock().unwrap();
-            (s.quarantine.items.clone().unwrap_or_default(), s.quarantine.last_change.clone(), s.quarantine.busy)
+            let q = &s.quarantine;
+            let held = Held { items: q.items.clone().unwrap_or_default(), last: q.last_change.clone(), busy: q.busy, hello: q.hello };
+            (held, q.confirm.clone())
         };
-        let held: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
-        ui.label(
-            RichText::new(if items.is_empty() {
-                lang.t(Msg::CliQuarantineEmpty).to_string()
-            } else {
-                lang.fmt(Msg::CliQuarantineHeld, &[("size", &fmt::bytes(held)), ("n", &items.len().to_string())])
-            })
-            .strong(),
-        );
-        if let Some(t) = last {
-            ui.label(t);
+        if let Some(confirm) = confirm {
+            self.confirmation(ui, lang, core, confirm, area);
+            return;
         }
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!busy && !items.is_empty(), egui::Button::new(lang.t(Msg::AppPurgeOld))).clicked() {
-                core.start_quarantine_change(None, false);
-            }
-            if ui.add_enabled(!busy && !items.is_empty(), egui::Button::new(lang.t(Msg::AppPurgeNow))).clicked() {
-                core.start_quarantine_change(None, true);
-            }
-            if busy {
-                ui.spinner();
-            }
-        });
-        ui.separator();
-        let now = wdc_core::time::now_unix_ms() / 1000;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for e in items.iter() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&e.id).monospace().weak());
-                    ui.label(format!("{:>10}", fmt::bytes(e.bytes_on_disk)));
-                    ui.label(RichText::new(&e.original).monospace());
-                    if ui.add_enabled(!busy, egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
-                        core.start_quarantine_change(Some(e.id.clone()), false);
-                    }
+        let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
+        let clip = ui.clip_rect().intersect(area.expand(2.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            ui.set_clip_rect(clip);
+            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            if area.height() < SHORT {
+                scroll.show(ui, |ui| {
+                    head(ui, lang, core, &held);
+                    entries(ui, lang, core, &held);
                 });
-                let title = rule_of(&e.rule_id).map(|r| r.title(lang).to_string()).unwrap_or_else(|| e.rule_id.clone());
-                let days = now.saturating_sub(e.moved_at) / 86_400;
-                ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &title), ("days", &days.to_string()), ("stored", &e.stored)])).weak());
+            } else {
+                head(ui, lang, core, &held);
+                scroll.show(ui, |ui| entries(ui, lang, core, &held));
             }
         });
+    }
+
+    fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: Confirm, area: Rect) {
+        let count = c.items.len();
+        let bytes = c.items.iter().map(|e| e.bytes_on_disk).sum();
+        let approves = if c.hello {
+            lang.fmt(Msg::AppHelloWillShow, &[("act", &Act::DeleteHeld { items: count, bytes }.text(lang))])
+        } else {
+            lang.t(Msg::AppClickDeletes).to_string()
+        };
+        let bar = Bar {
+            texts: vec![RichText::new(approves)],
+            yes: (RichText::new(lang.t(Msg::AppDeleteForGood)).strong(), true),
+            no: (RichText::new(lang.t(Msg::AppCancel)), true),
+        };
+        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, |ui| {
+            let title = lang.fmt(Msg::AppConfirmDelete, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
+            ui.heading(RichText::new(title).color(ORANGE));
+            ui.separator();
+            for e in &c.items {
+                let (size, rule) = size_and_rule(e, lang);
+                ui.add_space(4.0);
+                ui.label(RichText::new(&e.original).monospace());
+                ui.label(format!("{size}  ·  {rule}"));
+            }
+        });
+        if out.yes {
+            core.confirm_delete(c.id);
+        }
+        if out.no {
+            core.cancel_delete(c.id);
+        }
+        if Out::reached_the_person(ui) {
+            core.confirm_drawn(c.id);
+        }
+    }
+}
+
+/// How much is held, the latest result and the two delete buttons.
+fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
+    let items = &held.items;
+    let bytes: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
+    ui.label(
+        RichText::new(if items.is_empty() {
+            lang.t(Msg::CliQuarantineEmpty).to_string()
+        } else {
+            lang.fmt(Msg::CliQuarantineHeld, &[("size", &fmt::bytes(bytes)), ("n", &items.len().to_string())])
+        })
+        .strong(),
+    );
+    if let Some(change) = &held.last {
+        ui.label(change.text(lang));
+    }
+    if held.hello == Some(false) && !items.is_empty() {
+        ui.label(lang.t(Msg::AppClickRestores));
+    }
+    let may = !held.busy && held.hello.is_some() && !items.is_empty();
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(may, egui::Button::new(lang.t(Msg::AppPurgeOld))).clicked() {
+            core.start_delete(false);
+        }
+        if ui.add_enabled(may, egui::Button::new(lang.t(Msg::AppPurgeNow))).clicked() {
+            core.start_delete(true);
+        }
+        if held.busy {
+            ui.spinner();
+        }
+    });
+    ui.separator();
+}
+
+/// What the latest deletion left, then every item held.
+fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
+    for line in held.last.iter().flat_map(|c| c.details(lang)) {
+        ui.label(RichText::new(line).color(ORANGE));
+    }
+    let now = wdc_core::time::now_unix_ms() / 1000;
+    for e in held.items.iter() {
+        let (size, rule) = size_and_rule(e, lang);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&e.id).monospace().weak());
+            ui.label(format!("{size:>10}"));
+            ui.label(RichText::new(&e.original).monospace());
+            // Salted with the entry: a press on one item's button never restores another.
+            ui.push_id(&e.id, |ui| {
+                if ui.add_enabled(!held.busy && held.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
+                    core.start_restore(&e.id);
+                }
+            });
+        });
+        let days = now.saturating_sub(e.moved_at) / 86_400;
+        ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &e.stored)])).weak());
+        if waits_unseen(e, now) {
+            ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(ORANGE));
+        }
     }
 }

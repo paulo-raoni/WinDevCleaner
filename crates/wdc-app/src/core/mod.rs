@@ -75,7 +75,7 @@ pub struct AppCore {
     /// One change to the quarantine at a time: apply, restore and purge. Taken only once the
     /// proof exists, and always before `shared`.
     changes: Mutex<()>,
-    /// The id of the next approval request.
+    /// The id of the next approval request or confirmation.
     next_approval: AtomicU64,
     #[cfg(test)]
     pub(crate) fake: person::Fake,
@@ -129,8 +129,11 @@ impl AppCore {
     }
 
     /// The person opens a screen.
-    pub fn set_view(&self, v: View) {
+    pub fn set_view(self: &Arc<Self>, v: View) {
         self.shared.lock().unwrap().open_screen(v);
+        if v == View::Quarantine {
+            self.start_learning_hello();
+        }
         self.ctx.request_repaint();
     }
 }
