@@ -239,6 +239,7 @@ pub struct Widget {
 /// The app's window, drawn by hand.
 pub struct Window {
     pub app: WdcApp,
+    app_core: Arc<AppCore>,
     ctx: egui::Context,
     pub size: egui::Vec2,
     pub focused: bool,
@@ -254,6 +255,7 @@ impl Window {
         ctx.enable_accesskit();
         Window {
             app: WdcApp::new(f.core.clone()),
+            app_core: f.core.clone(),
             ctx,
             size: egui::vec2(width, height),
             focused: true,
@@ -301,8 +303,21 @@ impl Window {
         delay
     }
 
-    /// Draws until egui asks for no more frames.
+    /// Draws until egui asks for no more frames. While a change of the quarantine runs the
+    /// spinner asks for one every time: those frames are not counted, and the change is waited
+    /// for.
     pub fn draw(&mut self) {
+        let core = self.app_core.clone();
+        let changing = || {
+            let s = core.shared.lock().unwrap();
+            s.quarantine.busy && !s.quarantine.asking
+        };
+        let end = Instant::now() + WAIT;
+        while changing() {
+            assert!(Instant::now() < end, "gave up waiting for the change to end");
+            self.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(5));
+        }
         for _ in 0..30 {
             if self.frame(Vec::new()) == Duration::MAX {
                 return;
