@@ -20,11 +20,12 @@ impl AppCore {
         let opts = tools::parse_diff_args(args)?;
         let result = tools::run_diff(&self.data_dir, opts).map(Arc::new);
         let value = result.as_ref().map(|d| serde_json::to_value(d.as_ref()).unwrap_or(Value::Null)).map_err(|e| e.clone());
+        let who = self.who_is_the_agent();
         {
             // The window shows the comparison the agent is reading.
             let mut s = self.shared.lock().unwrap();
             s.growth.diff = Some(result);
-            s.view = View::Growth;
+            s.follow(View::Growth, who);
         }
         self.ctx.request_repaint();
         value

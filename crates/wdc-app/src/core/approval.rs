@@ -1,17 +1,22 @@
-//! The approval card, the person's answer, and the apply that follows it.
+//! The approval request, the person's answer to it, and the apply that follows.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use eframe::egui;
 use serde_json::Value;
 
-use wdc_core::i18n::Msg;
-use wdc_core::plan::Plan;
-use wdc_core::presence::{self, Method, PresenceError, Proof};
+use wdc_core::apply::ApplyReport;
+use wdc_core::plan::{Plan, PlanRefusal};
+use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine;
+use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
+use super::act::Act;
+use super::notice::{shown_hash, Asked, Who, Why};
+use super::seen::Seen;
 use super::{now_secs, AppCore, Shared, View};
 
 /// The person's answer on the approval card.
@@ -20,7 +25,29 @@ pub enum Decision {
     Reject,
 }
 
-/// A plan waiting for the person's approval (plan, sections 4.6 and 7).
+/// An accepted answer, with whether the whole list had been on screen when it was given.
+pub(super) struct Answer {
+    decision: Decision,
+    explained: bool,
+}
+
+/// How a request stopped waiting.
+pub(super) enum Ended {
+    Answered(Answer),
+    Expired,
+    /// The agent that asked was disconnected.
+    Withdrawn,
+}
+
+/// What became of an approved request.
+enum Applied {
+    Done(Arc<ApplyReport>),
+    Withdrawn,
+    Refused(PlanRefusal),
+}
+
+/// A plan waiting for the person's approval (plan, sections 4.6 and 7): what the card draws.
+#[derive(Clone)]
 pub struct Approval {
     /// Unique for the life of the process; an answer names the request it is for.
     pub id: u64,
@@ -28,66 +55,180 @@ pub struct Approval {
     pub purge_now: bool,
     /// The agent that asked, or None when the person started it.
     pub agent: Option<String>,
-    /// Windows Hello is set up: the card approves with it, else with the click itself.
+    /// Windows Hello is set up: the card approves with it, else with the click itself. It turns
+    /// true when Windows Hello is found set up at the click on Approve.
     pub hello: bool,
-    /// Windows Hello is asking now.
+    /// An Approve is being answered: by Windows Hello, or by the check for it.
     pub busy: bool,
-    pub error: Option<String>,
+    pub error: Option<PresenceError>,
+    /// Why the thread that answers an Approve could not be started.
+    pub not_started: Option<String>,
+    /// Whole seconds left to answer, rounded up.
+    pub left_secs: u64,
+    /// Which items have been on screen.
+    pub seen: Seen,
+}
+
+impl Approval {
+    pub fn new(id: u64, plan: Arc<Plan>, purge_now: bool, agent: Option<String>, hello: bool) -> Approval {
+        let built_in = RuleSet::built_in();
+        // Path, then size and rule; a known rule adds its evidence and its cost.
+        let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
+        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen }
+    }
+}
+
+/// The open request, as far as deciding it goes.
+struct Open {
+    id: u64,
+    answer: mpsc::Sender<Answer>,
+    deadline: Instant,
+    /// When the request was first drawn.
+    drawn: Option<Instant>,
+    /// Whether the whole list had been on screen at the latest click on Approve.
+    explained: bool,
+}
+
+/// A request that has opened and waits for its answer.
+pub(super) struct Waiting {
+    pub(super) id: u64,
+    answers: mpsc::Receiver<Answer>,
+    deadline: Instant,
 }
 
 #[derive(Default)]
 pub struct State {
     pub approval: Option<Approval>,
-    pub last_apply: Option<Arc<wdc_core::apply::ApplyReport>>,
+    /// Goes with `approval`, under the same lock.
+    open: Option<Open>,
+    pub last_apply: Option<Arc<ApplyReport>>,
 }
 
-/// How long an approval card waits for the person.
-fn approval_timeout() -> Duration {
-    let secs = std::env::var("WDC_APPROVAL_TIMEOUT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300u64);
-    Duration::from_secs(secs.clamp(1, 3600))
+/// How long after a request is first drawn an Approve counts.
+pub(super) const SETTLE: Duration = Duration::from_millis(500);
+/// How often a waiting request looks at the clock and at the agent.
+const TICK: Duration = Duration::from_millis(250);
+
+fn whole_secs(left: Duration) -> u64 {
+    left.as_millis().div_ceil(1000) as u64
+}
+
+/// Whether an answer given at `now` is in time.
+#[allow(unused_mut, unused_assignments, unused_variables)]
+fn in_time(now: Instant, deadline: Instant) -> bool {
+    let mut ok = true;
+    // GUARD-BEGIN(approval-deadline)
+    ok = now < deadline;
+    // GUARD-END(approval-deadline)
+    ok
+}
+
+/// Whether the waiter `waiter` writes the time it has left on the card of the request `card`.
+#[allow(unused_mut, unused_assignments, unused_variables)]
+fn writes_time(card: u64, waiter: u64) -> bool {
+    let mut own = true;
+    // GUARD-BEGIN(approval-own-time)
+    own = card == waiter;
+    // GUARD-END(approval-own-time)
+    own
+}
+
+/// Whether the waiter `waiter`, ending, clears the open request `open`.
+#[allow(unused_mut, unused_assignments, unused_variables)]
+fn clears(open: u64, waiter: u64) -> bool {
+    let mut own = true;
+    // GUARD-BEGIN(approval-own-card)
+    own = open == waiter;
+    // GUARD-END(approval-own-card)
+    own
 }
 
 impl AppCore {
-    /// Shows the approval card and waits for the person, the timeout, or the agent leaving.
-    /// None when nobody answered.
-    fn ask_approval(&self, plan: Arc<Plan>, purge_now: bool, agent: Option<String>, cancel: Option<&AtomicBool>) -> Result<Option<Decision>, String> {
-        let (tx, rx) = mpsc::channel();
+    /// Opens the card, unless another request is open.
+    pub(super) fn open_request(&self, plan: Arc<Plan>, purge_now: bool, agent: Option<String>) -> Option<Waiting> {
         let id = self.next_approval.fetch_add(1, Ordering::SeqCst);
-        {
-            let mut d = self.decision.lock().unwrap();
-            if d.is_some() {
-                return Err("another approval is already waiting for the person".into());
-            }
-            *d = Some((id, tx));
-        }
-        let hello = presence::hello_available();
+        let hello = self.hello_available();
+        let timeout = self.approval_timeout();
+        let mut card = Approval::new(id, plan, purge_now, agent, hello);
+        card.left_secs = whole_secs(timeout);
+        let who = Who::from(card.agent.as_deref());
+        let (answer, answers) = mpsc::channel();
+        let deadline = self.clock() + timeout;
         {
             let mut s = self.shared.lock().unwrap();
-            s.approval.approval = Some(Approval { id, plan, purge_now, agent, hello, busy: false, error: None });
-            s.view = View::Plan;
+            if s.approval.open.is_some() {
+                return None;
+            }
+            // Before the card is there: opening it is not stopped by the request itself.
+            s.follow(View::Plan, who);
+            s.approval.approval = Some(card);
+            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false });
         }
+        self.ask_attention();
         self.ctx.request_repaint();
-        let deadline = Instant::now() + approval_timeout();
-        let answer = loop {
-            if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) || Instant::now() >= deadline {
-                break None;
+        Some(Waiting { id, answers, deadline })
+    }
+
+    /// Waits for the person, the time-out, or the agent leaving.
+    pub(super) fn wait_request(&self, w: Waiting, cancel: Option<&AtomicBool>) -> Ended {
+        let cancelled = || cancel.is_some_and(|c| c.load(Ordering::SeqCst));
+        let mut accepted = None;
+        loop {
+            let now = self.clock();
+            if cancelled() || now >= w.deadline {
+                break;
             }
-            match rx.recv_timeout(Duration::from_millis(250)) {
-                Ok(d) => break Some(d),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            let left = w.deadline - now;
+            let mut changed = false;
+            if let Some(a) = self.shared.lock().unwrap().approval.approval.as_mut().filter(|a| writes_time(a.id, w.id)) {
+                changed = a.left_secs != whole_secs(left);
+                a.left_secs = whole_secs(left);
             }
-        };
-        *self.decision.lock().unwrap() = None;
-        {
-            // Another request may already have opened; its card stays.
+            if changed {
+                // One frame: an immediate repaint request would draw two.
+                self.ctx.request_repaint_after(Duration::from_millis(1));
+            }
+            match w.answers.recv_timeout(left.min(TICK)) {
+                Ok(a) => {
+                    accepted = Some(a);
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let closed = {
             let mut s = self.shared.lock().unwrap();
-            if s.approval.approval.as_ref().is_some_and(|a| a.id == id) {
+            let still_open = s.approval.open.as_ref().is_some_and(|o| clears(o.id, w.id));
+            if still_open {
+                s.approval.open = None;
                 s.approval.approval = None;
             }
+            still_open
+        };
+        if closed {
+            self.ask_attention();
+            self.ctx.request_repaint();
         }
-        self.ctx.request_repaint();
-        Ok(answer)
+        // An answer may have been accepted while this thread stopped waiting.
+        match accepted.or_else(|| w.answers.try_recv().ok()) {
+            Some(a) if matches!(a.decision, Decision::Approve(_)) && cancelled() => Ended::Withdrawn,
+            Some(a) => Ended::Answered(a),
+            None if cancelled() => Ended::Withdrawn,
+            None => Ended::Expired,
+        }
+    }
+
+    /// Asks for the person's eyes in the taskbar while a request is open, and stops asking when
+    /// none is. A minimised window draws nothing, but it still runs this.
+    fn ask_attention(&self) {
+        // Deciding and sending go together: a request that ends while another opens cannot
+        // leave the taskbar in the older state.
+        let _latest = self.attention.lock().unwrap();
+        let open = self.shared.lock().unwrap().approval.open.is_some();
+        let kind = if open { egui::UserAttentionType::Critical } else { egui::UserAttentionType::Reset };
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(kind));
+        self.ctx.request_repaint_after(Duration::from_millis(1));
     }
 
     /// The open approval request with this id, or none when that request is no longer open.
@@ -104,44 +245,88 @@ impl AppCore {
         }
     }
 
-    /// The card's Approve button: Windows Hello when set up, else the click is the proof.
-    pub(crate) fn approve(self: &Arc<Self>, id: u64) {
-        let (hello, message) = {
-            let mut s = self.shared.lock().unwrap();
-            let Some(a) = Self::open_approval(&mut s, id) else { return };
-            if a.busy {
-                return;
-            }
-            a.error = None;
-            a.busy = a.hello;
-            let lang = *self.lang.lock().unwrap();
-            let msg = lang.fmt(
-                Msg::CliApplyWhat,
-                &[("n", &a.plan.items.len().to_string()), ("size", &wdc_core::fmt::bytes(a.plan.bytes_on_disk())), ("hash", a.plan.short_hash())],
-            );
-            (a.hello, msg)
-        };
-        if !hello {
-            self.send_decision(id, Decision::Approve(Proof::new(Method::AppApproval)));
-            return;
+    /// The interface drew the request `id` for the person.
+    pub(crate) fn request_drawn(&self, id: u64) {
+        let now = self.clock();
+        if let Some(o) = self.shared.lock().unwrap().approval.open.as_mut().filter(|o| o.id == id) {
+            o.drawn.get_or_insert(now);
         }
-        let hwnd = presence::foreground_window();
-        let me = self.clone();
-        std::thread::Builder::new()
-            .name("hello".into())
-            .spawn(move || me.hello_answered(id, presence::hello(hwnd, &message)))
-            .ok();
     }
 
-    /// What Windows Hello answered for the request `id`.
+    /// The interface drew these rows (item, row, rectangle) of the request `id`, of which
+    /// `visible` was on screen. True when the count of unseen items changed.
+    pub(crate) fn rows_shown(&self, id: u64, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
+        let mut s = self.shared.lock().unwrap();
+        let Some(a) = Self::open_approval(&mut s, id) else { return false };
+        let before = a.seen.unseen();
+        for &(item, row, rect) in rows {
+            a.seen.report(item, row, rect, visible);
+        }
+        a.seen.unseen() != before
+    }
+
+    /// The card's Approve button. Where the card says that the click approves, Windows Hello is
+    /// looked for again first, and asked if it is there by now.
+    #[allow(unused_mut, unused_assignments)]
+    pub(crate) fn approve(self: &Arc<Self>, id: u64) {
+        let now = self.clock();
+        let lang = self.lang();
+        let (click_said, plan, purge_now) = {
+            let mut s = self.shared.lock().unwrap();
+            let Some(a) = Self::open_approval(&mut s, id) else { return };
+            let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
+            let plan = a.plan.clone();
+            let Some(open) = s.approval.open.as_mut() else { return };
+            let settled = open.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
+            let mut may_delete = true;
+            // GUARD-BEGIN(approval-delete-seen)
+            may_delete = !purge_now || seen_all;
+            // GUARD-END(approval-delete-seen)
+            if busy || !settled || !may_delete || !in_time(now, open.deadline) {
+                return;
+            }
+            open.explained = seen_all;
+            if let Some(a) = s.approval.approval.as_mut() {
+                a.error = None;
+                a.not_started = None;
+                a.busy = true;
+            }
+            (!hello, plan, purge_now)
+        };
+        self.ctx.request_repaint();
+        let message = Act::for_plan(&plan, purge_now).text(lang);
+        let hwnd = self.foreground_window();
+        let me = self.clone();
+        // On its own thread: asking the system is not for the thread that draws.
+        let started = self.spawn("hello", move || {
+            let answer = me.prove(hwnd, &message, click_said, |asking| !asking || me.hello_asks(id));
+            me.hello_answered(id, answer);
+        });
+        if let Err(e) = started {
+            if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
+                a.busy = false;
+                a.not_started = Some(e.to_string());
+            }
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Windows Hello is about to ask about the request `id`: its card says so. False when that
+    /// request is no longer open, and then it is not to ask.
+    fn hello_asks(&self, id: u64) -> bool {
+        let open = Self::open_approval(&mut self.shared.lock().unwrap(), id).map(|a| a.hello = true).is_some();
+        self.ctx.request_repaint();
+        open
+    }
+
+    /// The proof, or why there is none, for the request `id`.
     fn hello_answered(&self, id: u64, answer: Result<Proof, PresenceError>) {
         match answer {
-            Ok(p) => self.send_decision(id, Decision::Approve(p)),
+            Ok(p) => self.accept(id, Decision::Approve(p)),
             Err(e) => {
-                let lang = self.lang();
                 if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
                     a.busy = false;
-                    a.error = Some(e.text(lang));
+                    a.error = Some(e);
                 }
                 self.ctx.request_repaint();
             }
@@ -149,37 +334,64 @@ impl AppCore {
     }
 
     pub(crate) fn reject(&self, id: u64) {
-        self.send_decision(id, Decision::Reject);
+        self.accept(id, Decision::Reject);
     }
 
-    /// Hands the answer to the request `id`, only while that request is the open one.
+    /// Takes an answer to the request `id`, only while that request is the open one and in
+    /// time. Card and request go away with it, so nothing else can answer.
     #[allow(unused_mut, unused_assignments, unused_variables)]
-    fn send_decision(&self, id: u64, d: Decision) {
-        if let Some((open, tx)) = self.decision.lock().unwrap().as_ref() {
-            let mut ok = true;
-            // GUARD-BEGIN(approval-answer)
-            ok = *open == id;
-            // GUARD-END(approval-answer)
-            if ok {
-                let _ = tx.send(d);
-            }
-        }
-    }
-
-    fn run_apply(&self, plan: &Plan, purge_now: bool, proof: &Proof) -> Result<Arc<wdc_core::apply::ApplyReport>, String> {
-        let _background = wdc_core::background::ThreadBackground::enter();
-        let opts = wdc_core::apply::ApplyOptions { purge_now, explained: true };
-        let rules = wdc_core::rules::RuleSet::built_in();
-        let ctx = wdc_core::rules::Context::system();
-        let r = wdc_core::apply::apply(plan, &rules, &ctx, &self.data_dir, &opts, proof, now_secs())
-            .map(Arc::new)
-            .map_err(|r| r.0.text(self.lang()));
+    fn accept(&self, id: u64, decision: Decision) {
+        let now = self.clock();
         {
             let mut s = self.shared.lock().unwrap();
-            if let Ok(rep) = &r {
+            let Some(open) = s.approval.open.as_ref() else { return };
+            let mut ok = true;
+            // GUARD-BEGIN(approval-answer)
+            ok = open.id == id;
+            // GUARD-END(approval-answer)
+            if !ok || !in_time(now, open.deadline) {
+                return;
+            }
+            let Some(open) = s.approval.open.take() else { return };
+            s.approval.approval = None;
+            let _ = open.answer.send(Answer { decision, explained: open.explained });
+        }
+        self.ask_attention();
+        self.ctx.request_repaint();
+    }
+
+    #[allow(unused_mut, unused_assignments, unused_variables)]
+    fn run_apply(&self, plan: &Plan, purge_now: bool, explained: bool, proof: &Proof, cancel: Option<&AtomicBool>) -> Applied {
+        let _background = wdc_core::background::ThreadBackground::enter();
+        let mut shown = true;
+        // GUARD-BEGIN(approval-explained)
+        shown = explained;
+        // GUARD-END(approval-explained)
+        let opts = wdc_core::apply::ApplyOptions { purge_now, explained: shown };
+        let rules = RuleSet::built_in();
+        #[cfg(test)]
+        self.fake.waiting_for_change.store(true, Ordering::SeqCst);
+        // Held until the screen has the new list, so that an older one never replaces it.
+        let _one_change = self.change_lock();
+        // The agent may have left while this waited for another change to finish.
+        // GUARD-BEGIN(approval-cancel)
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Applied::Withdrawn;
+        }
+        // GUARD-END(approval-cancel)
+        let now = now_secs();
+        let r = self.with_context(|ctx| wdc_core::apply::apply(plan, &rules, ctx, &self.data_dir, &opts, proof, now));
+        let r = match r {
+            Ok(report) => Applied::Done(Arc::new(report)),
+            Err(refused) => Applied::Refused(refused.0),
+        };
+        let held = Arc::new(quarantine::list(&self.data_dir));
+        {
+            let mut s = self.shared.lock().unwrap();
+            if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
             }
-            s.quarantine.items = Some(Arc::new(quarantine::list(&self.data_dir)));
+            s.quarantine.changed(held);
         }
         self.ctx.request_repaint();
         r
@@ -192,42 +404,93 @@ impl AppCore {
             _ => return,
         };
         let me = self.clone();
-        std::thread::Builder::new()
-            .name("apply".into())
-            .spawn(move || {
-                if let Ok(Some(Decision::Approve(proof))) = me.ask_approval(plan.clone(), purge_now, None, None) {
-                    let _ = me.run_apply(&plan, purge_now, &proof);
+        let act = Act::for_plan(&plan, purge_now);
+        if let Err(e) = self.spawn("apply", move || me.human_apply(plan, purge_now)) {
+            self.leave_message(Who::You, Asked::Act(act), Why::NotStarted(e.to_string()));
+        }
+    }
+
+    fn human_apply(&self, plan: Arc<Plan>, purge_now: bool) {
+        let act = Act::for_plan(&plan, purge_now);
+        let note = |why| self.leave_message(Who::You, Asked::Act(act.clone()), why);
+        let Some(w) = self.open_request(plan.clone(), purge_now, None) else {
+            note(Why::Busy);
+            return;
+        };
+        match self.wait_request(w, None) {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
+                if let Applied::Refused(r) = self.run_apply(&plan, purge_now, explained, &proof, None) {
+                    note(Why::Failed(r));
                 }
-            })
-            .ok();
+            }
+            Ended::Answered(Answer { decision: Decision::Reject, .. }) => note(Why::Rejected),
+            Ended::Expired => note(Why::Expired),
+            Ended::Withdrawn => note(Why::Withdrawn),
+        }
     }
 
     /// The agent's `request_apply` call.
     pub(super) fn agent_request_apply(&self, args: &Value, cancel: &AtomicBool) -> Result<Value, String> {
         let (hash, purge_now) = tools::parse_request_apply_args(args)?;
-        let plan = Plan::find_in(&self.data_dir, &hash)?;
+        let client = self.control.state().client.unwrap_or_default();
+        let who = Who::Agent(client.clone());
+        let plan = match Plan::find_in(&self.data_dir, &hash) {
+            Ok(p) => p,
+            Err(e) => {
+                self.leave_message(who, Asked::Plan(shown_hash(&hash)), Why::NotFound);
+                return Err(e);
+            }
+        };
+        let act = Act::for_plan(&plan, purge_now);
+        let note = |why| self.leave_message(who.clone(), Asked::Act(act.clone()), why);
         if let Some(r) = plan.refusal(now_secs()) {
-            return Ok(serde_json::json!({ "status": "refused", "reason": r, "changed": false }));
+            let result = serde_json::json!({ "status": "refused", "reason": &r, "changed": false });
+            note(Why::Refused(r));
+            return Ok(result);
         }
         let plan = Arc::new(plan);
-        let client = self.control.state().client.unwrap_or_default();
+        let timed_out = || Ok(serde_json::json!({ "status": "timed-out", "changed": false }));
+        let Some(w) = self.open_request(plan.clone(), purge_now, Some(client)) else {
+            note(Why::Busy);
+            return Err("another approval is already waiting for the person".into());
+        };
         // The agent waits here while the person decides on the card.
-        match self.ask_approval(plan.clone(), purge_now, Some(client), Some(cancel))? {
-            Some(Decision::Approve(proof)) => {
-                let report = self.run_apply(&plan, purge_now, &proof)?;
-                Ok(serde_json::json!({
-                    "status": "approved",
-                    "changed": report.moved > 0,
-                    "moved": report.moved,
-                    "moved_bytes": report.moved_bytes,
-                    "skipped": report.skipped,
-                    "skipped_bytes": report.skipped_bytes,
-                    "purged_bytes": report.purged_bytes,
-                    "report": report.as_ref(),
-                }))
+        match self.wait_request(w, Some(cancel)) {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
+                match self.run_apply(&plan, purge_now, explained, &proof, Some(cancel)) {
+                    Applied::Done(report) => Ok(serde_json::json!({
+                        "status": "approved",
+                        "changed": report.moved > 0,
+                        "moved": report.moved,
+                        "moved_bytes": report.moved_bytes,
+                        "skipped": report.skipped,
+                        "skipped_bytes": report.skipped_bytes,
+                        "purged_bytes": report.purged_bytes,
+                        "report": report.as_ref(),
+                    })),
+                    Applied::Withdrawn => {
+                        note(Why::Withdrawn);
+                        timed_out()
+                    }
+                    Applied::Refused(r) => {
+                        let error = r.text(self.lang());
+                        note(Why::Failed(r));
+                        Err(error)
+                    }
+                }
             }
-            Some(Decision::Reject) => Ok(serde_json::json!({ "status": "rejected", "changed": false })),
-            None => Ok(serde_json::json!({ "status": "timed-out", "changed": false })),
+            Ended::Answered(Answer { decision: Decision::Reject, .. }) => {
+                note(Why::Rejected);
+                Ok(serde_json::json!({ "status": "rejected", "changed": false }))
+            }
+            Ended::Expired => {
+                note(Why::Expired);
+                timed_out()
+            }
+            Ended::Withdrawn => {
+                note(Why::Withdrawn);
+                timed_out()
+            }
         }
     }
 }
@@ -239,14 +502,13 @@ mod tests {
 
     use eframe::egui;
     use wdc_core::i18n::Lang;
+    use wdc_core::presence::Method;
     use wdc_testkit::{fresh_dir, guard_assert, remove_tree};
 
     use super::*;
 
     /// How long a test waits for another thread before it gives up.
     const WAIT: Duration = Duration::from_secs(10);
-    /// How long an answer that was sent has to reach its request.
-    const DELIVERY: Duration = Duration::from_secs(2);
 
     /// A request waiting on its own thread, as `ask_approval` leaves it.
     struct Request {
@@ -259,7 +521,13 @@ mod tests {
         fn open(core: &Arc<AppCore>) -> Request {
             let cancel = Arc::new(AtomicBool::new(false));
             let (me, stop) = (core.clone(), cancel.clone());
-            let thread = std::thread::spawn(move || me.ask_approval(Arc::new(Plan::new(Vec::new(), 0)), false, None, Some(&stop)));
+            let thread = std::thread::spawn(move || {
+                let w = me.open_request(Arc::new(Plan::new(Vec::new(), 0)), false, None).ok_or("another request is open")?;
+                Ok(match me.wait_request(w, Some(&stop)) {
+                    Ended::Answered(a) => Some(a.decision),
+                    Ended::Expired | Ended::Withdrawn => None,
+                })
+            });
             let deadline = Instant::now() + WAIT;
             loop {
                 if let Some(id) = core.shared.lock().unwrap().approval.approval.as_ref().map(|a| a.id) {
@@ -280,13 +548,16 @@ mod tests {
             self.thread.join().expect("request thread").expect("request")
         }
 
-        /// Gives an answer already sent the time to arrive, then ends the request.
-        fn received(self) -> Option<Decision> {
-            let deadline = Instant::now() + DELIVERY;
-            while !self.thread.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
+        /// Returns what the request received. An accepted answer takes the card away before
+        /// the call that gave it returns: then the thread ends by itself, however long it takes.
+        /// A request whose card is still there got none, and is ended.
+        fn received(self, core: &AppCore) -> Option<Decision> {
+            let open = core.shared.lock().unwrap().approval.approval.as_ref().is_some_and(|a| a.id == self.id);
+            if open {
+                self.end()
+            } else {
+                self.thread.join().expect("request thread").expect("request")
             }
-            self.end()
         }
     }
 
@@ -310,11 +581,11 @@ mod tests {
         let new = b.id;
         core.hello_answered(old, Ok(proof()));
         core.reject(old);
-        let late = b.received();
+        let late = b.received(&core);
 
         let c = Request::open(&core);
         core.hello_answered(c.id, Ok(proof()));
-        let own = c.received();
+        let own = c.received(&core);
         remove_tree(&dir);
 
         guard_assert!("approval-answer", late.is_none(), "an answer to an earlier request reached the open one");
@@ -331,8 +602,11 @@ mod tests {
         a.end();
 
         let b = Request::open(&core);
+        // Drawn long enough ago for a click to count on it.
+        core.request_drawn(b.id);
+        core.fake.advance(Duration::from_secs(1));
         let state = || core.shared.lock().unwrap().approval.approval.as_ref().map(|a| (a.busy, a.error.clone()));
-        let set = |busy: bool, error: Option<String>| {
+        let set = |busy: bool, error: Option<PresenceError>| {
             if let Some(a) = core.shared.lock().unwrap().approval.approval.as_mut() {
                 a.busy = busy;
                 a.error = error;
@@ -342,14 +616,67 @@ mod tests {
         core.hello_answered(old, Err(PresenceError::Canceled));
         let after_failure = state();
         // A click clears the error of the request it is for, so one set here shows a touch.
-        set(false, Some("kept".into()));
+        set(false, Some(PresenceError::NoInput));
         core.approve(old);
         let after_click = state();
-        let decision = b.received();
+        let decision = b.received(&core);
         remove_tree(&dir);
 
         guard_assert!("approval-request", after_failure == Some((true, None)), "a late failure changed the open request: {after_failure:?}");
-        guard_assert!("approval-request", after_click == Some((false, Some("kept".into()))), "a late click changed the open request: {after_click:?}");
+        guard_assert!("approval-request", after_click == Some((false, Some(PresenceError::NoInput))), "a late click changed the open request: {after_click:?}");
         assert!(decision.is_none());
+    }
+
+    #[test]
+    fn an_answer_after_the_deadline_is_not_taken_even_before_the_waiter_wakes() {
+        let (core, dir) = app("approval-deadline");
+        // Opened and not waited on: nothing closes it but the answer.
+        let w = core.open_request(Arc::new(Plan::new(Vec::new(), 0)), false, None).expect("opens");
+        core.fake.advance(Duration::from_secs(300));
+        core.reject(w.id);
+        core.hello_answered(w.id, Ok(proof()));
+        let taken = w.answers.try_recv().is_ok();
+        let open = core.shared.lock().unwrap().approval.approval.is_some();
+        remove_tree(&dir);
+        guard_assert!("approval-deadline", !taken && open, "a late answer was taken");
+    }
+
+    /// A request A, answered but not yet waited for, and a request B opened 100 s later.
+    fn answered_then_another(core: &AppCore) -> (Waiting, Waiting) {
+        let open = || core.open_request(Arc::new(Plan::new(Vec::new(), 0)), false, None).expect("opens");
+        let a = open();
+        core.reject(a.id);
+        core.fake.advance(Duration::from_secs(100));
+        (a, open())
+    }
+
+    #[test]
+    fn a_request_that_ends_leaves_another_requests_card_open() {
+        let (core, dir) = app("approval-own-card");
+        let (a, b) = answered_then_another(&core);
+        let ended = core.wait_request(a, None);
+        let (card, open) = {
+            let s = core.shared.lock().unwrap();
+            (s.approval.approval.as_ref().map(|c| c.id), s.approval.open.as_ref().map(|o| o.id))
+        };
+        core.reject(b.id);
+        let received = matches!(b.answers.try_recv(), Ok(Answer { decision: Decision::Reject, .. }));
+        remove_tree(&dir);
+        guard_assert!("approval-own-card", card == Some(b.id) && open == Some(b.id) && received, "an ending request closed another: card {card:?}, open {open:?}, answer received {received}");
+        assert!(matches!(ended, Ended::Answered(Answer { decision: Decision::Reject, .. })), "A returns its own answer");
+    }
+
+    #[test]
+    fn a_waiter_writes_its_time_left_only_on_its_own_card() {
+        let (core, dir) = app("approval-own-time");
+        let (a, _b) = answered_then_another(&core);
+        let left = || core.shared.lock().unwrap().approval.approval.as_ref().map(|c| c.left_secs);
+        let before = left();
+        let ended = core.wait_request(a, None);
+        let after = left();
+        remove_tree(&dir);
+        guard_assert!("approval-own-time", after == before, "another request's time left went from {before:?} to {after:?}");
+        assert_eq!(before, Some(300));
+        assert!(matches!(ended, Ended::Answered(Answer { decision: Decision::Reject, .. })), "A returns its own answer");
     }
 }

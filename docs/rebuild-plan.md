@@ -1,7 +1,8 @@
 # WinDevCleaner rebuild plan
 
 Status: **section 11 (interface redesign) approved by the owner on 2026-12-23, together with the
-start of slice 9.** Plan first written on 2026-11-07.
+start of slice 9.** What slice 10 decided is recorded in section 11.4. Plan first written on
+2026-11-07.
 
 ## 1. Why rebuild
 
@@ -703,6 +704,46 @@ follow. The screenshot tool lives in its own workspace, because as a development
 turn on more renderer features in the executable that is packaged; it has one state file per screen,
 runs on Linux locally and on the Windows runner by hand (`workflow_dispatch`), and every later slice
 runs it.
+
+**What slice 10 decided.**
+
+- **The answer bar is fixed** against the bottom of the screen, so the time, the unseen sign and both
+  answers are always in the window, however long the list.
+- **Only the request is on screen** while it is open. A second list in the same scroll (the last
+  result, a draft) could be taken for the request.
+- **A row counts as seen only in a focused window** that is not minimised: a request that opens
+  behind another window has not been seen.
+- **Seen is all or nothing** for a plan: the answer covers the whole plan, and the engine records
+  one value for it.
+- **A click counts 500 ms after its request or confirmation was first drawn,** so the second click
+  of a double click never lands on something that has just appeared. Reject and Cancel are not
+  delayed.
+- **A Restore whose click is the proof counts only on a list that stood still** for 500 ms: what
+  it shows did not change, and it did not move or scroll by more than 1 point.
+- **A deletion from the quarantine needs its whole list seen:** "Delete for good" counts only once
+  every item of the confirmation has been on screen, as for a request.
+- **Windows Hello is looked for again at the click on Approve** where the card says that the click
+  approves. If it is set up by then, it is asked and only its answer counts.
+- **Nothing is cut without a sign:** the lists of a request and of a confirmation, the texts above
+  their answers and the notice panel show a solid scroll bar whenever something does not fit.
+- **A deletion that failed half-way says so:** part of the item may be gone, so the result never
+  says that nothing was deleted.
+- **The waiting request keeps its own countdown** and asks for one frame per second, so the
+  interface needs no timer and draws nothing else while it waits.
+- **Leaving the Quarantine screen cancels a confirmation:** what is deleted is what the person is
+  looking at.
+- **A rejection by the person also leaves a message.** "Refused" in section 11.3 covers both the
+  person's refusal and the app's.
+- **The view does not change while the person decides,** though content under a notice may.
+- **An id the quarantine holds more than once is neither deleted nor restored:** the engine acts by
+  id, and such an id names no one item.
+
+Known limits:
+
+- A focused window covered by an always-on-top one counts as on screen: Windows does not tell.
+- An agent whose process dies without being disconnected is noticed only when its request ends.
+- With the interface enlarged by Ctrl+Plus at the smallest window (150% at 640x400), the answers no
+  longer fit.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner

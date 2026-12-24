@@ -1,0 +1,398 @@
+//! What the tests of the app share: a fixture on disk with the fake Windows Hello, an agent
+//! connected through the real session code, and the window drawn without a window.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use serde_json::{json, Value};
+use wdc_core::i18n::Lang;
+use wdc_core::link::{serve_session, LineConn, ServerMsg};
+use wdc_core::plan::{draft, DraftOptions, Plan, PlanItem};
+use wdc_core::rules::{Class, Context, RuleSet};
+use wdc_testkit::{fresh_dir, remove_tree};
+
+use crate::core::{AppCore, Approval};
+use crate::ui::WdcApp;
+
+/// How long a test waits for another thread before it gives up.
+pub const WAIT: Duration = Duration::from_secs(10);
+
+pub fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < end, "gave up waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn now() -> u64 {
+    wdc_core::time::now_unix_ms() / 1000
+}
+
+/// The app over a fake user's folder, removed when dropped.
+pub struct Fixture {
+    pub core: Arc<AppCore>,
+    pub base: PathBuf,
+    pub data: PathBuf,
+}
+
+/// A fake user (profile, AppData and Temp inside `base`) with no program running.
+fn context(base: &Path) -> Context {
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let env: HashMap<String, String> = [
+        ("USERPROFILE", s(base.join("u"))),
+        ("APPDATA", s(base.join("u").join("AppData").join("Roaming"))),
+        ("LOCALAPPDATA", s(base.join("u").join("AppData").join("Local"))),
+        ("TEMP", s(base.join("u").join("AppData").join("Local").join("Temp"))),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    Context::new(env, Some(Default::default()), None)
+}
+
+impl Fixture {
+    pub fn new(name: &str) -> Fixture {
+        let base = fresh_dir(name);
+        let data = base.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(base.join("u").join("AppData").join("Local").join("Temp")).unwrap();
+        let core = Arc::new(AppCore::new(egui::Context::default(), data.clone(), Lang::En));
+        *core.fake.context.lock().unwrap() = context(&base);
+        Fixture { core, base, data }
+    }
+
+    /// A VS Code cache folder, something `apply` can move.
+    pub fn cache(&self, name: &str) -> PathBuf {
+        let cache = self.base.join("u").join("AppData").join("Roaming").join("Code").join(name);
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("data.bin"), vec![7u8; 5000]).unwrap();
+        cache
+    }
+
+    /// Drafts and saves a plan of these folders.
+    pub fn plan(&self, paths: &[&PathBuf]) -> Plan {
+        let opts = DraftOptions { paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(), ..Default::default() };
+        let d = draft(&opts, &RuleSet::built_in(), &context(&self.base), Some(&self.data.to_string_lossy()), now());
+        assert_eq!(d.plan.items.len(), paths.len(), "{:#?}", d.not_included);
+        d.plan.save_in(&self.data).unwrap();
+        d.plan
+    }
+
+    /// A saved plan of `n` made-up items: for what the card shows, not for applying.
+    pub fn long_plan(&self, n: usize) -> Plan {
+        let item = |i: usize| PlanItem {
+            path: format!(r"C:\Users\demo\AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{i:02}"),
+            file_id: i.to_string(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "vscode-caches".into(),
+            rule_title: "VS Code caches".into(),
+            class: Class::RegenerableCache,
+            bytes_on_disk: 1_000_000,
+            expected_freed_bytes: 1_000_000,
+            files: 1,
+            measured_at: now(),
+        };
+        let plan = Plan::new((0..n).map(item).collect(), now());
+        plan.save_in(&self.data).unwrap();
+        plan
+    }
+
+    pub fn card(&self) -> Option<Approval> {
+        self.core.shared.lock().unwrap().approval.approval.clone()
+    }
+
+    /// The id of the open request, once there is one.
+    pub fn open_id(&self) -> u64 {
+        until("a request to open", || self.card().is_some());
+        self.card().unwrap().id
+    }
+
+    /// Lets the open request be on screen long enough for a click to count, without any row.
+    pub fn settle(&self) -> u64 {
+        let id = self.open_id();
+        self.core.request_drawn(id);
+        self.core.fake.advance(Duration::from_millis(500));
+        id
+    }
+
+    pub fn hello(&self, set_up: bool) {
+        self.core.fake.available.store(set_up, Ordering::SeqCst);
+    }
+
+    /// The lasting messages, oldest first, in English.
+    pub fn messages(&self) -> Vec<String> {
+        self.core.shared.lock().unwrap().notice.messages().iter().map(|m| m.text(Lang::En)).collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        remove_tree(&self.base);
+    }
+}
+
+struct Lines {
+    from_agent: mpsc::Receiver<String>,
+    to_agent: mpsc::Sender<String>,
+}
+
+impl LineConn for Lines {
+    fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+        match self.from_agent.recv_timeout(timeout) {
+            Ok(l) => Ok(Some(l)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+
+    fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+        self.to_agent.send(line.to_string()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+/// An agent connected to the app.
+pub struct Agent {
+    to_app: Option<mpsc::Sender<String>>,
+    from_app: mpsc::Receiver<String>,
+    session: Option<JoinHandle<()>>,
+    calls: u64,
+}
+
+pub const AGENT: &str = "Demo Agent";
+
+impl Agent {
+    pub fn connect(f: &Fixture) -> Agent {
+        Agent::connect_as(f, AGENT)
+    }
+
+    /// An agent whose client reports this name.
+    pub fn connect_as(f: &Fixture, name: &str) -> Agent {
+        let (to_app, from_agent) = mpsc::channel();
+        let (to_agent, from_app) = mpsc::channel();
+        let core = f.core.clone();
+        let session = std::thread::spawn(move || {
+            serve_session(&mut Lines { from_agent, to_agent }, &core.control, core.as_ref());
+        });
+        let mut agent = Agent { to_app: Some(to_app), from_app, session: Some(session), calls: 0 };
+        agent.send(json!({ "type": "hello", "client": name, "client_version": "0" }));
+        assert!(matches!(agent.reply(), ServerMsg::Welcome { .. }));
+        agent
+    }
+
+    fn send(&mut self, v: Value) {
+        self.to_app.as_ref().unwrap().send(v.to_string()).unwrap();
+    }
+
+    fn reply(&mut self) -> ServerMsg {
+        serde_json::from_str(&self.from_app.recv_timeout(WAIT).expect("a reply from the app")).unwrap()
+    }
+
+    /// Sends a call without waiting for its result.
+    pub fn call(&mut self, tool: &str, args: Value) {
+        self.calls += 1;
+        let id = self.calls;
+        self.send(json!({ "type": "call", "id": id, "tool": tool, "args": args }));
+    }
+
+    pub fn apply(&mut self, plan: &Plan, purge_now: bool) {
+        self.call("request_apply", json!({ "plan": plan.hash, "purge_now": purge_now }));
+    }
+
+    /// The result of the oldest unanswered call, or the error it got.
+    pub fn result(&mut self) -> Result<Value, String> {
+        match self.reply() {
+            ServerMsg::Result { ok: true, result, .. } => Ok(result),
+            ServerMsg::Result { error, .. } => Err(error.unwrap_or_default()),
+            ServerMsg::Disconnected { reason } => Err(reason),
+            other => Err(format!("{other:?}")),
+        }
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.to_app = None;
+        // A test that failed may leave a call waiting; do not hang on it.
+        if !std::thread::panicking() {
+            if let Some(s) = self.session.take() {
+                let _ = s.join();
+            }
+        }
+    }
+}
+
+/// A widget as a screen reader sees it.
+#[derive(Clone, Debug)]
+pub struct Widget {
+    pub text: String,
+    pub rect: egui::Rect,
+    pub disabled: bool,
+}
+
+/// The app's window, drawn by hand.
+pub struct Window {
+    pub app: WdcApp,
+    app_core: Arc<AppCore>,
+    ctx: egui::Context,
+    pub size: egui::Vec2,
+    pub focused: bool,
+    pub minimised: bool,
+    time: f64,
+    pub widgets: Vec<Widget>,
+    pub commands: Vec<egui::ViewportCommand>,
+}
+
+impl Window {
+    pub fn new(f: &Fixture, width: f32, height: f32) -> Window {
+        let ctx = f.core.context();
+        ctx.enable_accesskit();
+        Window {
+            app: WdcApp::new(f.core.clone()),
+            app_core: f.core.clone(),
+            ctx,
+            size: egui::vec2(width, height),
+            focused: true,
+            minimised: false,
+            time: 0.0,
+            widgets: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
+    /// Draws one frame and says when egui wants the next one.
+    pub fn frame(&mut self, events: Vec<egui::Event>) -> Duration {
+        self.time += 0.1;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            focused: self.focused,
+            events,
+            ..Default::default()
+        };
+        let view = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        view.native_pixels_per_point = Some(1.0);
+        view.focused = Some(self.focused);
+        view.minimized = Some(self.minimised);
+        view.occluded = Some(false);
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(input, |ui| app.draw(ui));
+        let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
+        self.widgets = update
+            .nodes
+            .iter()
+            // A text run repeats the text of the widget it belongs to.
+            .filter(|(_, n)| n.role() != egui::accesskit::Role::TextRun)
+            .filter_map(|(_, n)| {
+                let text = n.label().or_else(|| n.value())?.to_string();
+                let b = n.bounds()?;
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                Some(Widget { text, rect, disabled: n.is_disabled() })
+            })
+            .collect();
+        let root = &out.viewport_output[&egui::ViewportId::ROOT];
+        self.commands.extend(root.commands.iter().cloned());
+        let delay = root.repaint_delay;
+        out.drop_without_applying_deltas();
+        delay
+    }
+
+    /// Draws until egui asks for no more frames. While a change of the quarantine runs the
+    /// spinner asks for one every time: those frames are not counted, and the change is waited
+    /// for.
+    pub fn draw(&mut self) {
+        let core = self.app_core.clone();
+        let changing = || {
+            let s = core.shared.lock().unwrap();
+            s.quarantine.busy && !s.quarantine.asking
+        };
+        let end = Instant::now() + WAIT;
+        while changing() {
+            assert!(Instant::now() < end, "gave up waiting for the change to end");
+            self.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..30 {
+            if self.frame(Vec::new()) == Duration::MAX {
+                return;
+            }
+        }
+        panic!("the window never settles");
+    }
+
+    /// Draws until egui asks for no more frames, and counts them.
+    pub fn frames_until_still(&mut self) -> usize {
+        (1..=30).find(|_| self.frame(Vec::new()) == Duration::MAX).expect("the window never settles")
+    }
+
+    /// The widgets with exactly this text, top to bottom.
+    pub fn all(&self, text: &str) -> Vec<Widget> {
+        let mut found: Vec<Widget> = self.widgets.iter().filter(|w| w.text == text).cloned().collect();
+        found.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        found
+    }
+
+    pub fn find(&self, text: &str) -> Option<&Widget> {
+        self.widgets.iter().find(|w| w.text == text)
+    }
+
+    pub fn widget(&self, text: &str) -> Widget {
+        self.find(text).unwrap_or_else(|| panic!("no widget {text:?} in {:#?}", self.widgets)).clone()
+    }
+
+    pub fn shows(&self, part: &str) -> bool {
+        self.widgets.iter().any(|w| w.text.contains(part))
+    }
+
+    pub fn pointer(&mut self, at: egui::Pos2, pressed: bool) {
+        self.frame(vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() },
+        ]);
+    }
+
+    pub fn click_at(&mut self, at: egui::Pos2) {
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.pointer(at, true);
+        self.pointer(at, false);
+    }
+
+    pub fn click(&mut self, text: &str) {
+        let at = self.widget(text).rect.center();
+        self.click_at(at);
+    }
+
+    /// The width the notice panel's scroll bar took.
+    pub fn notice_bar(&self) -> Option<f32> {
+        self.app.notice_bar(&self.ctx)
+    }
+
+    pub fn focused(&self) -> Option<egui::Id> {
+        self.ctx.memory(|m| m.focused())
+    }
+
+    /// Presses Tab until the widget at `at` has the focus.
+    pub fn tab_to(&mut self, at: egui::Pos2) -> egui::Id {
+        for _ in 0..60 {
+            self.key(egui::Key::Tab);
+            let response = self.focused().and_then(|id| self.ctx.read_response(id));
+            if let Some(r) = response.filter(|r| r.rect.contains(at)) {
+                return r.id;
+            }
+        }
+        panic!("the focus never reached {at:?}");
+    }
+
+    pub fn key(&mut self, key: egui::Key) {
+        for pressed in [true, false] {
+            self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
+        }
+        self.draw();
+    }
+}

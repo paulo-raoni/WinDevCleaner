@@ -32,11 +32,12 @@ impl AppCore {
     pub(super) fn agent_programs(&self) -> Result<Value, String> {
         let _background = wdc_core::background::ThreadBackground::enter();
         let (report, value) = tools::run_programs(&self.data_dir);
+        let who = self.who_is_the_agent();
         {
             // The window shows the list the agent is reading.
             let mut s = self.shared.lock().unwrap();
             s.programs.report = Some(Arc::new(report));
-            s.view = View::Programs;
+            s.follow(View::Programs, who);
         }
         self.ctx.request_repaint();
         Ok(value)

@@ -33,10 +33,11 @@ impl AppCore {
         let _background = wdc_core::background::ThreadBackground::enter();
         let items = wdc_core::system::system_items();
         let value = tools::system_items_value(&items);
+        let who = self.who_is_the_agent();
         {
             let mut s = self.shared.lock().unwrap();
             s.system.items = Some(Arc::new(items));
-            s.view = View::System;
+            s.follow(View::System, who);
         }
         self.ctx.request_repaint();
         Ok(value)

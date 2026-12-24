@@ -98,6 +98,19 @@ CASES=(
   "top-limits-lists|wdc-cli|rc2_polish|top_n_limits_the_folders_and_the_files_of_the_human_output"
   "approval-answer|wdc-app|lib|core::approval::tests::a_late_answer_never_approves_another_request"
   "approval-request|wdc-app|lib|core::approval::tests::a_late_failure_or_click_never_touches_another_request"
+  "approval-deadline|wdc-app|lib|core::approval::tests::an_answer_after_the_deadline_is_not_taken_even_before_the_waiter_wakes"
+  "approval-own-time|wdc-app|lib|core::approval::tests::a_waiter_writes_its_time_left_only_on_its_own_card"
+  "approval-own-card|wdc-app|lib|core::approval::tests::a_request_that_ends_leaves_another_requests_card_open"
+  "approval-delete-seen|wdc-app|lib|scenarios::deleting_needs_the_whole_list_seen_also_past_the_button"
+  "approval-cancel|wdc-app|lib|scenarios::an_agent_disconnected_while_another_change_runs_gets_nothing_moved"
+  "approval-explained|wdc-app|lib|scenarios::a_list_not_on_screen_is_not_recorded_as_explained"
+  "approval-seen|wdc-app|lib|core::seen::tests::a_row_counts_only_once_its_whole_height_was_shown"
+  "purge-seen|wdc-app|lib|quarantine_tests::a_deletion_needs_its_whole_list_seen_also_past_the_button"
+  "click-proof|wdc-app|lib|scenarios::windows_hello_that_appears_by_the_click_is_asked_to_approve"
+  "click-proof|wdc-app|lib|quarantine_tests::a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click"
+  "purge-listed|wdc-app|lib|quarantine_tests::only_the_listed_items_are_deleted"
+  "purge-unchanged|wdc-app|lib|quarantine_tests::an_entry_that_changes_while_windows_hello_asks_is_not_deleted"
+  "restore-once|wdc-app|lib|quarantine_tests::an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button"
 )
 
 run_test() { # package target name log

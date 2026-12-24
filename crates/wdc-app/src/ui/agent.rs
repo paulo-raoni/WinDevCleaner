@@ -7,7 +7,11 @@ use eframe::egui::{self, Color32, RichText};
 use wdc_core::activity::{Entry, Status, What};
 use wdc_core::i18n::{Lang, Msg};
 
+use crate::core::notice::shown_hash;
 use crate::core::AppCore;
+
+/// The width the panel starts with.
+const WIDTH: f32 = 380.0;
 
 #[derive(Default)]
 pub(super) struct Screen {}
@@ -15,7 +19,14 @@ pub(super) struct Screen {}
 impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         // Activity panel.
-        egui::Panel::right("activity").default_size(380.0).show(ui, |ui| {
+        // While the person decides, nothing in the history takes room from what they decide on:
+        // the panel is no wider than it starts, and every line of it stays inside.
+        let held = core.shared.lock().unwrap().held();
+        let mut panel = egui::Panel::right("activity").default_size(WIDTH);
+        if held {
+            panel = panel.max_size(WIDTH);
+        }
+        panel.show(ui, |ui| {
             ui.heading(lang.t(Msg::AppActivity));
             ui.separator();
             let entries = core.log.entries();
@@ -27,16 +38,39 @@ impl Screen {
                     let (status, color) = status_text(lang, e.status);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&e.clock).monospace().weak());
-                        ui.label(RichText::new(&e.client).strong());
-                        ui.label(describe(lang, e));
+                        fitted(ui, RichText::new(&e.client).strong());
+                        if held {
+                            fitted(ui, RichText::new(describe(lang, e)));
+                        } else {
+                            ui.label(describe(lang, e));
+                        }
                         ui.label(RichText::new(status).color(color));
                         if let Some(r) = &e.result {
-                            ui.label(RichText::new(r).weak());
+                            fitted(ui, RichText::new(r).weak());
                         }
                     });
                 }
             });
         });
+    }
+}
+
+/// A label that stays inside the panel. A text with a word too long for a whole line breaks
+/// anywhere: left to break between words, such a word can widen the panel.
+fn fitted(ui: &mut egui::Ui, text: RichText) {
+    let room = ui.available_width();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let too_long = text
+        .text()
+        .split(|c: char| c.is_whitespace() && c != '\u{a0}')
+        .any(|word| ui.fonts_mut(|f| f.layout_no_wrap(word.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x) > room);
+    if too_long {
+        let job = egui::WidgetText::from(text).into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Center);
+        let mut job = Arc::unwrap_or_clone(job);
+        job.wrap.break_anywhere = true;
+        ui.label(job);
+    } else {
+        ui.label(text);
     }
 }
 
@@ -65,7 +99,7 @@ fn describe(lang: Lang, e: &Entry) -> String {
             wdc_core::tools::EXPLAIN => lang.fmt(Msg::AppActExplain, &[("path", target)]),
             wdc_core::tools::PLAN => lang.t(Msg::AppActPlan).to_string(),
             wdc_core::tools::QUARANTINE => lang.t(Msg::AppActQuarantine).to_string(),
-            wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", target)]),
+            wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", &shown_hash(target))]),
             other => format!("{other} {target}"),
         },
     }

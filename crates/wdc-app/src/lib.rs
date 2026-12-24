@@ -4,6 +4,15 @@
 pub mod core;
 pub mod ui;
 
+#[cfg(test)]
+mod quarantine_tests;
+#[cfg(test)]
+mod scenarios;
+#[cfg(test)]
+mod screen_tests;
+#[cfg(test)]
+mod testing;
+
 use std::sync::Arc;
 
 use wdc_core::i18n::Lang;

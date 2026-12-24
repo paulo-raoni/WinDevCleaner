@@ -5,9 +5,11 @@
 
 mod agent;
 mod approval;
+mod decide;
 mod explain;
 mod frame;
 mod growth;
+mod notice;
 mod plan;
 mod programs;
 mod quarantine;
@@ -52,13 +54,54 @@ impl WdcApp {
     }
 }
 
+#[cfg(test)]
+impl WdcApp {
+    /// The height the open request's list was drawn with.
+    pub(crate) fn list_height(&self) -> f32 {
+        self.plan.list_height()
+    }
+
+    /// The height the open confirmation's list was drawn with.
+    pub(crate) fn confirm_height(&self) -> f32 {
+        self.quarantine.list_height()
+    }
+
+    /// The width the scroll bars of the open request's list and bar texts took.
+    pub(crate) fn request_bars(&self) -> (f32, f32) {
+        self.plan.bars()
+    }
+
+    /// The same for the open confirmation.
+    pub(crate) fn confirm_bars(&self) -> (f32, f32) {
+        self.quarantine.bars()
+    }
+
+    /// The width the notice panel's scroll bar took, when the panel was drawn.
+    pub(crate) fn notice_bar(&self, ctx: &egui::Context) -> Option<f32> {
+        ctx.data(|d| d.get_temp(egui::Id::unique(notice::BAR_TAKEN)))
+    }
+
+    /// The part of the open confirmation's list the latest frame showed.
+    pub(crate) fn confirm_visible(&self) -> egui::Rect {
+        self.quarantine.list_visible()
+    }
+}
+
 impl eframe::App for WdcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl WdcApp {
+    /// Draws the window into `ui`.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
 
         // Toolbar and agent banner.
         self.frame.show(ui, lang, &core);
+        notice::show(ui, lang, &core);
 
         // Status line.
         egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));
@@ -69,14 +112,15 @@ impl eframe::App for WdcApp {
         // Where is my space?
         egui::CentralPanel::default_margins().show(ui, |ui| {
             let view = core.shared.lock().unwrap().view;
+            let area = ui.max_rect();
             frame::tabs(ui, lang, &core, view);
             match view {
                 View::Growth => self.growth.show(ui, lang, &core),
                 View::System => self.system.show(ui, lang, &core),
                 View::Programs => self.programs.show(ui, lang, &core),
                 View::Explain => self.explain.show(ui, lang, &core),
-                View::Plan => self.plan.show(ui, lang, &core),
-                View::Quarantine => self.quarantine.show(ui, lang, &core),
+                View::Plan => self.plan.show(ui, lang, &core, area),
+                View::Quarantine => self.quarantine.show(ui, lang, &core, area),
                 View::Space => self.space.show(ui, lang, &core),
             }
         });

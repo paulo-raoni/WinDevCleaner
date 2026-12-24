@@ -116,6 +116,26 @@ wdc purge --now                  # earlier, only caches and install leftovers
 - Free space on each affected volume is measured before and after `apply` and `purge`, and shown
   against what was expected.
 
+### Approving and undoing in the app
+
+While a request waits, the Plan screen shows only that request: every item with its evidence, the
+time left to answer, what Windows Hello will show, and Approve and Reject fixed at the bottom. A
+waiting request is announced on the other screens and in the taskbar.
+
+- When the request also deletes right away, Approve is enabled only after the whole list has been
+  on screen, in a focused window. When it only moves, Approve is always enabled, but items whose
+  list was not all shown wait the 7 days before they can be deleted, and the app says so.
+- Where the card says that the click approves, Windows Hello is looked for again at that click; if
+  it is set up by then, it is asked and only its answer counts.
+- A request that expires, is withdrawn, is rejected, is refused or fails leaves a message that
+  stays until you dismiss it.
+- While you decide, only you change the screen. What the agent does meanwhile is listed in a notice.
+
+On the Quarantine screen, the two delete buttons first show every item they would delete, and then
+delete only those, still as listed; "Delete for good" is enabled only after that whole list has been
+on screen, in a focused window. Restore and deletion ask Windows Hello, naming the act; where Hello
+is not set up the screen says that the click itself approves.
+
 ### What is installed: `programs`
 
 ```
@@ -226,8 +246,9 @@ claude mcp add windevcleaner -- wdc mcp
 
 Codex and other MCP clients take the same command. Tools: `scan`, `tree` (drill into a folder of
 the latest scan), `diff` (what grew), `system_items`, `programs`, `explain`, `plan`, `quarantine`
-and `request_apply`. The app's view follows the agent: it shows the scan, the folder, the
-comparison, the system items, the programs or the plan the agent is reading. With the app open,
+and `request_apply`. The app's view follows the agent, except while you are deciding: it shows the
+scan, the folder, the comparison, the system items, the programs or the plan the agent is reading.
+With the app open,
 every call runs in the app while you watch, with "Agent connected: <name>", every call live in the
 activity panel and "Pause agent" / "Disconnect agent" buttons. With it closed, `wdc mcp` runs
 headless (`wdc mcp --show` opens the app first). Every tool result says which it is, in a top-level
