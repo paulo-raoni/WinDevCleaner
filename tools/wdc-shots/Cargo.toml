@@ -1,0 +1,41 @@
+# Images of the real interface with demonstration data. Its own workspace and lockfile ON PURPOSE:
+# as a dev-dependency of wdc-app, egui_kittest would switch on wgpu's Vulkan, OpenGL and Metal
+# backends in the WinDevCleaner.exe that `cargo test` leaves in target/release.
+[workspace]
+
+[package]
+name = "wdc-shots"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "shots"
+path = "src/shots.rs"
+
+[[bin]]
+name = "window"
+path = "src/window.rs"
+
+[[bin]]
+name = "compare"
+path = "src/compare.rs"
+
+[dependencies]
+eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "default_fonts", "wgpu_no_default_features", "x11"] }
+egui_kittest = { version = "=0.37.0", default-features = false, features = ["wgpu", "eframe"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+wdc-core = { path = "../../crates/wdc-core" }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "dx12"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "gles"] }
+
+# No link-time optimisation: it makes a build take minutes. Unwinding, so that a panic while
+# drawing still removes the temporary data folder.
+[profile.release]
+opt-level = 3
+panic = "unwind"
