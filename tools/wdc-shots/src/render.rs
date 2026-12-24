@@ -1,6 +1,6 @@
 //! Draws each state offscreen in both languages and both themes. Two runs give identical
 //! files: a fixed number of frames with a fixed time step (spinners stop at the same angle),
-//! scale 1, no pointer, and the activity clock painted over.
+//! motion ended, the state's scale, no pointer, and the activity clock painted over.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,8 +12,9 @@ use egui_kittest::{Harness, HarnessBuilder};
 use image::{Rgba, RgbaImage};
 use wdc_core::i18n::Lang;
 
-use crate::core::AppCore;
+use crate::core::{AppCore, View};
 use crate::states::{self, State};
+use wdc_app::platform::Settings;
 use crate::ui::WdcApp;
 
 /// Frames drawn before the image, a quarter of a second of interface time each.
@@ -69,7 +70,7 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
     let mut filled = None;
     let mut harness: Harness<'_, WdcApp> = HarnessBuilder::default()
         .with_size(state.size)
-        .with_pixels_per_point(1.0)
+        .with_pixels_per_point(state.scale)
         .with_theme(theme)
         .with_os(egui::os::OperatingSystem::Windows)
         .with_render_cursor(false)
@@ -85,6 +86,8 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
                 *adapter = Some(format!("{} / {:?} / {:?} / {}", i.name, i.backend, i.device_type, i.driver_info));
             }
             let app = Arc::new(AppCore::new(cc.egui_ctx.clone(), data.to_path_buf(), lang));
+            // Every image is of the end of a transition, and not of this machine's settings.
+            app.platform.replace(Some(Settings { animations: false, contrast: None, software: false }));
             let keep = (state.fill)(&app, lang);
             filled = Some((app.clone(), keep));
             WdcApp::new(app)
@@ -120,7 +123,12 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, img: &mut RgbaImage
             found += 1;
         }
     }
-    if found != entries.len() {
+    // An open request has the window to itself: there is no activity panel to paint over.
+    let on_request = {
+        let s = app.shared.lock().unwrap();
+        s.view == View::Plan && s.approval.approval.is_some()
+    };
+    if found != if on_request { 0 } else { entries.len() } {
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())

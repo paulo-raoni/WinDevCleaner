@@ -3,18 +3,20 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{pos2, vec2, Rect};
+use eframe::egui::{pos2, vec2, Color32, Rect};
 
 use wdc_core::activity::{Status, What};
 use wdc_core::apply::{ApplyReport, ItemOutcome, Skip};
+use wdc_core::explain::WhyNot;
 use wdc_core::i18n::Lang;
-use wdc_core::plan::Draft;
+use wdc_core::plan::{Draft, NotIncluded, Plan};
 use wdc_core::presence::{Method, PresenceError, Proof};
 use wdc_core::quarantine::{PurgeReport, VolumeMeasure};
 use wdc_core::tools;
 
 use super::{Keep, State};
-use crate::core::{AppCore, Approval, View};
+use wdc_app::platform::{Settings, SystemColors};
+use crate::core::{AppCore, Approval, Snapshot, View};
 use crate::demo::{self, GIB, MIB};
 
 pub fn states() -> Vec<State> {
@@ -34,13 +36,127 @@ pub fn states() -> Vec<State> {
         State::new("click-approves-small", click_approves).size(640.0, 400.0),
         State::new("announced", announced),
         State::new("announced-own", announced_own),
+        State::new("move", move_items),
+        State::new("delete", delete_items),
+        State::new("delete-some", delete_some),
+        State::new("own-click", own_click),
+        State::new("half-second", half_second),
+        State::new("unknown-rule", agent_hello),
+        State::new("high-contrast", high_contrast),
+        State::new("no-scan", no_scan),
+        State::new("left-out", left_out),
+        State::new("move-small", move_items).size(640.0, 400.0),
+        State::new("delete-small", delete_items).size(640.0, 400.0),
+        State::new("move-48-150", unseen_move).scaled(1.5),
+        State::new("move-48-200", unseen_move).scaled(2.0),
+        State::new("delete-48-200", unseen_delete).scaled(2.0),
     ]
 }
 
-fn card(app: &AppCore, approval: Approval) {
+/// The demonstration plan of items whose rules are all known.
+fn known_plan() -> Plan {
+    let item = |path: &str, rule: &str, bytes| demo::plan_item(&format!(r"{}\{path}", demo::HOME), rule, rule, bytes);
+    Plan::new(
+        vec![
+            item(r"AppData\Local\pip\Cache", "pip-cache", 2 * GIB + 310 * MIB),
+            item(r"AppData\Local\uv\cache", "uv-cache", GIB + 87 * MIB),
+            item(r"AppData\Roaming\Code\CachedData", "vscode-caches", 412 * MIB),
+        ],
+        demo::T0,
+    )
+}
+
+/// A request of the agent's for `plan`, with what the card shows besides it.
+fn request(app: &Arc<AppCore>, plan: Plan, change: impl FnOnce(&mut Approval)) -> Keep {
+    let agent = demo::connect_agent(app);
+    let call = What::Call { tool: tools::REQUEST_APPLY.into(), target: plan.short_hash().into() };
+    app.log.push(demo::AGENT, call, Status::Running);
+    let mut approval = Approval::new(1, Arc::new(plan), false, Some(demo::AGENT.into()), true);
+    change(&mut approval);
+    card(app, approval);
+    Some(agent)
+}
+
+fn move_items(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, known_plan(), |_| {})
+}
+
+/// Every row has been on screen.
+fn all_seen(a: &mut Approval) {
+    let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0));
+    for item in 0..a.seen.len() {
+        for row in 0..4 {
+            a.seen.report(item, row, shown, shown);
+        }
+    }
+}
+
+fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, known_plan(), |a| {
+        a.purge_now = true;
+        all_seen(a);
+    })
+}
+
+fn delete_some(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::plan(), |a| {
+        a.purge_now = true;
+        all_seen(a);
+    })
+}
+
+fn own_click(app: &Arc<AppCore>, _: Lang) -> Keep {
+    card(app, Approval::new(1, Arc::new(known_plan()), false, None, false));
+    None
+}
+
+fn half_second(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, known_plan(), |a| a.half_second = true)
+}
+
+fn no_scan(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    let mut s = app.shared.lock().unwrap();
+    s.space.loaded = None;
+    if let Some(a) = s.approval.approval.as_mut() {
+        a.snapshot = Arc::default();
+    }
+    drop(s);
+    keep
+}
+
+fn left_out(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    let path = format!(r"{}\AppData\Local\npm-cache", demo::HOME);
+    let left = NotIncluded { path, rule_id: Some("npm-cache".into()), why_not: vec![WhyNot::NotFullyReadable] };
+    let draft = Draft { plan: known_plan(), not_included: vec![left] };
+    let mut s = app.shared.lock().unwrap();
+    if let Some(a) = s.approval.approval.as_mut() {
+        a.snapshot = Arc::new(Snapshot::of(&a.plan, Some(&draft), Some(&demo::loaded()), &[]));
+    }
+    drop(s);
+    keep
+}
+
+/// Windows' "High contrast black" colours, whichever theme the image is named after.
+fn high_contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let system = SystemColors {
+        window: Color32::BLACK,
+        window_text: Color32::WHITE,
+        highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+        highlight_text: Color32::BLACK,
+        hotlight: Color32::from_rgb(0xff, 0xff, 0x00),
+        gray_text: Color32::from_rgb(0x3f, 0xf2, 0x3f),
+    };
+    app.platform.replace(Some(Settings { animations: false, contrast: Some(system), software: false }));
+    delete_some(app, lang)
+}
+
+fn card(app: &AppCore, mut approval: Approval) {
     let mut s = app.shared.lock().unwrap();
     s.space.loaded = Some(demo::loaded());
     s.plan.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));
+    approval.snapshot = Arc::new(Snapshot::of(&approval.plan, None, s.space.loaded.as_ref(), &[]));
     s.approval.approval = Some(approval);
     s.view = View::Plan;
 }

@@ -30,17 +30,26 @@ pub struct State {
     pub name: &'static str,
     /// The window, in points.
     pub size: [f32; 2],
+    /// Pixels per point: the window's scale.
+    pub scale: f32,
     pub fill: Fill,
 }
 
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], fill }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill }
     }
 
     pub fn size(mut self, width: f32, height: f32) -> State {
         self.size = [width, height];
+        self
+    }
+
+    /// The image of a 640x400 window at this scale.
+    pub fn scaled(mut self, scale: f32) -> State {
+        self.size = [(640.0 / scale).round(), (400.0 / scale).round()];
+        self.scale = scale;
         self
     }
 }
