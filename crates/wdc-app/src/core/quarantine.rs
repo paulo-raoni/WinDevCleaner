@@ -237,6 +237,8 @@ impl AppCore {
     }
 
     fn finish_change(&self, done: Change) {
+        // Held until the screen has the list, so that an older one never replaces it.
+        let _one_change = self.changes.lock().unwrap();
         let items = Arc::new(quarantine::list(&self.data_dir));
         {
             let mut s = self.shared.lock().unwrap();

@@ -199,6 +199,9 @@ impl AppCore {
     /// Asks for the person's eyes in the taskbar while a request is open, and stops asking when
     /// none is. A minimised window draws nothing, but it still runs this.
     fn ask_attention(&self) {
+        // Deciding and sending go together: a request that ends while another opens cannot
+        // leave the taskbar in the older state.
+        let _latest = self.attention.lock().unwrap();
         let open = self.shared.lock().unwrap().approval.open.is_some();
         let kind = if open { egui::UserAttentionType::Critical } else { egui::UserAttentionType::Reset };
         self.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(kind));
@@ -331,19 +334,18 @@ impl AppCore {
         // GUARD-END(approval-explained)
         let opts = wdc_core::apply::ApplyOptions { purge_now, explained: shown };
         let rules = RuleSet::built_in();
-        let r = {
-            #[cfg(test)]
-            self.fake.waiting_for_change.store(true, Ordering::SeqCst);
-            let _one_change = self.changes.lock().unwrap();
-            // The agent may have left while this waited for another change to finish.
-            // GUARD-BEGIN(approval-cancel)
-            if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-                return Applied::Withdrawn;
-            }
-            // GUARD-END(approval-cancel)
-            let now = now_secs();
-            self.with_context(|ctx| wdc_core::apply::apply(plan, &rules, ctx, &self.data_dir, &opts, proof, now))
-        };
+        #[cfg(test)]
+        self.fake.waiting_for_change.store(true, Ordering::SeqCst);
+        // Held until the screen has the new list, so that an older one never replaces it.
+        let _one_change = self.changes.lock().unwrap();
+        // The agent may have left while this waited for another change to finish.
+        // GUARD-BEGIN(approval-cancel)
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Applied::Withdrawn;
+        }
+        // GUARD-END(approval-cancel)
+        let now = now_secs();
+        let r = self.with_context(|ctx| wdc_core::apply::apply(plan, &rules, ctx, &self.data_dir, &opts, proof, now));
         let r = match r {
             Ok(report) => Applied::Done(Arc::new(report)),
             Err(refused) => Applied::Refused(refused.0),

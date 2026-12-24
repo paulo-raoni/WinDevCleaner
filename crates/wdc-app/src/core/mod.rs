@@ -75,6 +75,9 @@ pub struct AppCore {
     /// One change to the quarantine at a time: apply, restore and purge. Taken only once the
     /// proof exists, and always before `shared`.
     changes: Mutex<()>,
+    /// One taskbar request at a time, so that the last one sent is the latest state. Taken
+    /// before `shared`, and by nobody who holds it.
+    attention: Mutex<()>,
     /// The id of the next approval request or confirmation.
     next_approval: AtomicU64,
     #[cfg(test)]
@@ -96,6 +99,7 @@ impl AppCore {
             control: LinkControl::new(),
             scan_lock: Mutex::new(()),
             changes: Mutex::new(()),
+            attention: Mutex::new(()),
             next_approval: AtomicU64::new(1),
             #[cfg(test)]
             fake: Default::default(),
