@@ -638,9 +638,9 @@ fn plan_view(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let card = {
             let s = core.shared.lock().unwrap();
-            s.approval.as_ref().map(|a| (a.plan.clone(), a.purge_now, a.agent.clone(), a.hello, a.busy, a.error.clone()))
+            s.approval.as_ref().map(|a| (a.plan.clone(), a.purge_now, a.agent.clone(), a.hello, a.busy, a.error.clone(), a.id))
         };
-        if let Some((plan, purge_now, agent, hello, busy, error)) = card {
+        if let Some((plan, purge_now, agent, hello, busy, error, id)) = card {
             egui::Frame::group(ui.style()).stroke(egui::Stroke::new(2.0, ORANGE)).show(ui, |ui| {
                 let title = match &agent {
                     Some(a) => lang.fmt(Msg::AppApprovalTitle, &[("client", a)]),
@@ -654,10 +654,10 @@ fn plan_view(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                 ui.horizontal(|ui| {
                     let label = lang.t(if hello { Msg::AppApproveHello } else { Msg::AppApproveClick });
                     if ui.add_enabled(!busy, egui::Button::new(RichText::new(label).strong())).clicked() {
-                        core.approve();
+                        core.approve(id);
                     }
                     if ui.add_enabled(!busy, egui::Button::new(lang.t(Msg::AppReject))).clicked() {
-                        core.reject();
+                        core.reject(id);
                     }
                     if busy {
                         ui.spinner();

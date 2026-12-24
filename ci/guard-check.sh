@@ -17,7 +17,7 @@ REPORT="${REPORT:-ci-out/guard-check.md}"
 LOGS="${LOGS:-ci-out/guard-logs}"
 mkdir -p "$(dirname "$REPORT")" "$LOGS"
 
-# guard | package | test target | test name
+# guard | package | test target (bin:<name> for a binary's unit tests) | test name
 CASES=(
   "hardlink-dedup|wdc-core|fixtures|hard_link_with_both_names_inside_the_root_counts_once"
   "hardlink-dedup|wdc-core|fixtures|hard_link_with_a_name_outside_the_root_counts_once_and_reports_both_names"
@@ -96,10 +96,14 @@ CASES=(
   "programs-keys-unreadable|wdc-core|rc2_polish|programs_say_why_the_leftovers_were_not_checked"
   "inside-allowed-root|wdc-core|rc2_polish|the_verdict_tells_a_root_itself_from_a_place_inside_one"
   "top-limits-lists|wdc-cli|rc2_polish|top_n_limits_the_folders_and_the_files_of_the_human_output"
+  "approval-answer|wdc-app|bin:WinDevCleaner|core::tests::a_late_answer_never_approves_another_request"
+  "approval-request|wdc-app|bin:WinDevCleaner|core::tests::a_late_failure_or_click_never_touches_another_request"
 )
 
 run_test() { # package target name log
-  cargo test --profile "$PROFILE" --locked -p "$1" --test "$2" -- --include-ignored --exact "$3" --nocapture >"$4" 2>&1
+  local target=(--test "$2")
+  case "$2" in bin:*) target=(--bin "${2#bin:}") ;; esac
+  cargo test --profile "$PROFILE" --locked -p "$1" "${target[@]}" -- --include-ignored --exact "$3" --nocapture >"$4" 2>&1
 }
 
 status=0
@@ -114,7 +118,7 @@ echo "### Baseline (unchanged code): every test passes" >>"$REPORT"
 echo >>"$REPORT"
 for c in $(printf '%s\n' "${CASES[@]}" | cut -d'|' -f2-4 | sort -u); do
   IFS='|' read -r pkg target name <<<"$c"
-  log="$LOGS/baseline-$name.log"
+  log="$LOGS/baseline-${name//:/_}.log"
   if run_test "$pkg" "$target" "$name" "$log"; then
     echo "- \`$name\`: passes" >>"$REPORT"
   else
@@ -152,7 +156,7 @@ for guard in $(printf '%s\n' "${CASES[@]}" | cut -d'|' -f1 | awk '!seen[$0]++');
   for c in "${CASES[@]}"; do
     IFS='|' read -r g pkg target name <<<"$c"
     [ "$g" = "$guard" ] || continue
-    log="$LOGS/$guard-$name.log"
+    log="$LOGS/$guard-${name//:/_}.log"
     if run_test "$pkg" "$target" "$name" "$log"; then
       echo "| $guard | $where | \`$name\` | **still passes (guard survived)** |" >>"$REPORT"
       status=1

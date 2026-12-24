@@ -5,7 +5,7 @@
 //! activity panel, and "Pause agent" / "Disconnect agent" buttons. It redraws only when
 //! something changes, so it uses no CPU while idle, and runs only while open.
 
-#![windows_subsystem = "windows"]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod core;
 mod ui;
