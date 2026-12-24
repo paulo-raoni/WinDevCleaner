@@ -161,19 +161,47 @@ fn a_deletion_can_be_read_and_approved_with_the_keyboard_alone() {
     page_to_the_end(&f, &mut window);
     assert_eq!(unseen(&f), 0);
     f.core.fake.advance(Duration::from_millis(500));
-    let ctx = f.core.context();
-    let wanted = window.widget(APPROVE).rect.center();
-    for _ in 0..60 {
-        window.key(Key::Tab);
-        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
-        if focused.is_some_and(|r| r.rect.contains(wanted)) {
-            break;
-        }
-    }
+    window.tab_to(window.widget(APPROVE).rect.center());
     window.key(Key::Enter);
     assert_eq!(agent.result().expect("approved")["status"], "approved");
     assert!(!one.exists() && !two.exists());
     assert!(quarantine::list(&f.data).is_empty(), "deleted for good");
+}
+
+/// With the focus on each answer in turn, Down and Up move the list and leave the focus there;
+/// Tab moves it.
+pub(crate) fn arrows_scroll_and_keep_the_focus(window: &mut Window, answers: [&str; 2], in_the_list: &str) {
+    let top = |window: &Window| window.widgets.iter().find(|w| w.text.ends_with(in_the_list)).expect("in the list").rect.top();
+    for answer in answers {
+        let focused = window.tab_to(window.widget(answer).rect.center());
+        let start = top(window);
+        for _ in 0..3 {
+            window.key(Key::ArrowDown);
+            assert_eq!(window.focused(), Some(focused), "Down left {answer}");
+        }
+        assert!(top(window) < start, "Down did not scroll with the focus on {answer}");
+        for _ in 0..3 {
+            window.key(Key::ArrowUp);
+            assert_eq!(window.focused(), Some(focused), "Up left {answer}");
+        }
+        assert_eq!(top(window), start, "Up did not scroll back with the focus on {answer}");
+        window.key(Key::Tab);
+        assert_ne!(window.focused(), Some(focused), "Tab did not leave {answer}");
+    }
+}
+
+#[test]
+fn up_and_down_scroll_the_request_and_leave_the_focus_on_the_answer() {
+    let f = Fixture::new("screen-arrows");
+    let plan = f.long_plan(48);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.open_id();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    arrows_scroll_and_keep_the_focus(&mut window, [APPROVE, REJECT], "name-00");
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
 }
 
 #[test]
@@ -210,14 +238,7 @@ fn a_click_meant_for_one_request_never_answers_the_next() {
     assert!(f.card().is_some_and(|c| c.id == third), "the second click answered nothing");
 
     // A focus on this request's button is not one on the next's.
-    let ctx = f.core.context();
-    for _ in 0..60 {
-        window.key(Key::Tab);
-        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
-        if focused.is_some_and(|r| r.rect.contains(at)) {
-            break;
-        }
-    }
+    window.tab_to(at);
     f.core.reject(third);
     assert!(agent.result().is_ok());
     agent.apply(&plan, false);

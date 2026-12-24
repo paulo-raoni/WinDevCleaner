@@ -58,6 +58,14 @@ impl Scroll {
     }
 }
 
+/// Up and Down scroll the list: they never take the focus off an answer. Tab does.
+fn keep_focus(ui: &egui::Ui, answer: &egui::Response) {
+    if answer.has_focus() {
+        let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(answer.id, filter));
+    }
+}
+
 /// The height a text takes at this width.
 fn height_of(ui: &egui::Ui, text: &RichText, width: f32) -> f32 {
     let galley = egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body);
@@ -166,8 +174,12 @@ pub(super) fn screen(
             ui.push_id(id, |ui| {
                 let direction = if fits { egui::Layout::left_to_right(egui::Align::Min) } else { egui::Layout::top_down(egui::Align::Min) };
                 ui.with_layout(direction, |ui| {
-                    out.yes = ui.add_enabled(bar.yes.1, egui::Button::new(bar.yes.0).wrap()).clicked();
-                    out.no = ui.add_enabled(bar.no.1, egui::Button::new(bar.no.0).wrap()).clicked();
+                    let yes = ui.add_enabled(bar.yes.1, egui::Button::new(bar.yes.0).wrap());
+                    let no = ui.add_enabled(bar.no.1, egui::Button::new(bar.no.0).wrap());
+                    keep_focus(ui, &yes);
+                    keep_focus(ui, &no);
+                    out.yes = yes.clicked();
+                    out.no = no.clicked();
                 });
             });
         });

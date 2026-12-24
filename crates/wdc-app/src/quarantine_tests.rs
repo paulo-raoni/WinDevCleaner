@@ -16,6 +16,7 @@ use wdc_testkit::guard_assert;
 use crate::core::notice::{Who, Why};
 use crate::core::quarantine::{Change, Confirm};
 use crate::core::{Seen, View};
+use crate::screen_tests::arrows_scroll_and_keep_the_focus;
 use crate::testing::{until, Agent, Fixture, Window};
 
 const DAY: u64 = 24 * 3600;
@@ -529,4 +530,17 @@ fn the_arrow_and_page_keys_scroll_the_confirmation_and_skip_no_row() {
             assert_eq!(seen.unseen(), 0, "{width} {key:?}: part of a row was skipped");
         }
     }
+}
+
+#[test]
+fn up_and_down_scroll_the_confirmation_and_leave_the_focus_on_the_answer() {
+    let f = Fixture::new("quarantine-arrows");
+    listed_only(&f, 48, true);
+    f.hello(true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    arrows_scroll_and_keep_the_focus(&mut window, ["Delete for good", "Cancel"], "name-00");
+    assert!(f.core.fake.messages().is_empty());
 }

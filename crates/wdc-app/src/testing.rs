@@ -348,6 +348,22 @@ impl Window {
         self.click_at(at);
     }
 
+    pub fn focused(&self) -> Option<egui::Id> {
+        self.ctx.memory(|m| m.focused())
+    }
+
+    /// Presses Tab until the widget at `at` has the focus.
+    pub fn tab_to(&mut self, at: egui::Pos2) -> egui::Id {
+        for _ in 0..60 {
+            self.key(egui::Key::Tab);
+            let response = self.focused().and_then(|id| self.ctx.read_response(id));
+            if let Some(r) = response.filter(|r| r.rect.contains(at)) {
+                return r.id;
+            }
+        }
+        panic!("the focus never reached {at:?}");
+    }
+
     pub fn key(&mut self, key: egui::Key) {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
