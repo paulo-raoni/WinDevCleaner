@@ -1,0 +1,164 @@
+//! Fictional demonstration data and the helpers more than one screen uses. Nothing here fills
+//! the app's shared state: the state files do that.
+
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use wdc_core::activity::{Status, What};
+use wdc_core::link::{self, AgentHandler, LineConn, LinkControl};
+use wdc_core::plan::{Plan, PlanItem};
+use wdc_core::rules::Class;
+use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
+
+use crate::core::{AppCore, Loaded};
+
+pub const GIB: u64 = 1 << 30;
+pub const MIB: u64 = 1 << 20;
+/// 2030-01-02 03:04:05 UTC: visibly not a real date.
+pub const T0: u64 = 1_893_553_445;
+pub const AGENT: &str = "Demo Agent";
+pub const HOME: &str = r"C:\Users\demo";
+
+/// A scanned tree under [`HOME`], built node by node.
+pub struct Tree(pub Vec<DirNode>);
+
+impl Tree {
+    /// The demonstration tree. Node 0 is the home folder.
+    pub fn new() -> Tree {
+        let mut t = Tree(Vec::new());
+        let home = t.add(HOME, NO_PARENT, 61 * GIB, 412_345);
+        let app_data = t.add("AppData", home, 38 * GIB, 301_222);
+        t.add("Local", app_data, 27 * GIB, 210_001);
+        t.add("Roaming", app_data, 11 * GIB, 91_221);
+        t.add("demo-projects", home, 14 * GIB, 98_000);
+        t.add(".cargo", home, 5 * GIB, 11_002);
+        t.add(".vscode", home, 3 * GIB, 2_100);
+        t.add("Saved Games", home, 900 * MIB, 21);
+        t
+    }
+
+    pub fn add(&mut self, name: &str, parent: u32, bytes: u64, files: u64) -> u32 {
+        let depth = if parent == NO_PARENT { 0 } else { self.0[parent as usize].depth + 1 };
+        self.0.push(DirNode { name: name.into(), parent, depth, bytes, files, own_bytes: 0, own_files: 0 });
+        self.0.len() as u32 - 1
+    }
+
+    /// The node with this name.
+    pub fn node(&self, name: &str) -> u32 {
+        self.0.iter().position(|d| d.name == name).expect("a demo folder") as u32
+    }
+
+    /// The scan report, with `more_roots` after the home folder, ready for the tree view.
+    pub fn loaded(self, more_roots: Vec<RootReport>) -> Loaded {
+        let home = RootReport { path: HOME.into(), node: Some(0), bytes_on_disk: 61 * GIB, files: 412_345, is_link: false, error: None };
+        let report = ScanReport {
+            started_unix_ms: T0 * 1000,
+            duration_ms: 12_300,
+            roots: std::iter::once(home).chain(more_roots).collect(),
+            totals: Totals { bytes_on_disk: 61 * GIB, files: 412_345, dirs: 38_201, ..Default::default() },
+            dirs: self.0,
+            top_files: vec![],
+            links: vec![],
+            errors: vec![],
+            excluded: vec![],
+            cancelled: false,
+            large_files: vec![],
+        };
+        let children = report.children_index();
+        Loaded { report: Arc::new(report), children: Arc::new(children) }
+    }
+}
+
+/// The demonstration scan, as loaded.
+pub fn loaded() -> Loaded {
+    Tree::new().loaded(vec![])
+}
+
+pub fn plan_item(path: &str, rule: &str, title: &str, bytes: u64) -> PlanItem {
+    PlanItem {
+        path: path.into(),
+        file_id: "0:0".into(),
+        is_dir: true,
+        large_files: vec![],
+        rule_id: rule.into(),
+        rule_title: title.into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: bytes,
+        expected_freed_bytes: bytes,
+        files: 1200,
+        measured_at: T0,
+    }
+}
+
+/// A plan of three items, one of them by a rule the built-in set does not have.
+pub fn plan() -> Plan {
+    Plan::new(
+        vec![
+            plan_item(r"C:\Users\demo\AppData\Local\pip\Cache", "pip-cache", "pip download and wheel cache", 2 * GIB + 310 * MIB),
+            plan_item(r"C:\Users\demo\AppData\Local\uv\cache", "uv-cache", "uv cache", GIB + 87 * MIB),
+            plan_item(r"C:\Users\demo\demo-projects\build-output", "demo-unknown-rule", "Demo build output", 412 * MIB),
+        ],
+        T0,
+    )
+}
+
+/// Waits, for a limited time, for something a worker thread does.
+pub fn wait(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// An in-memory line connection, so [`AGENT`] connects through the product's own protocol on
+/// any system, with no pipe or socket.
+struct Line(mpsc::Receiver<String>, mpsc::Sender<String>);
+
+impl LineConn for Line {
+    fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+        match self.0.recv_timeout(timeout) {
+            Ok(line) => Ok(Some(line)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    }
+    fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+        self.1.send(line.to_string()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+/// The connected demonstration agent. It leaves when dropped.
+pub struct Agent {
+    client: link::Client<Box<dyn LineConn>>,
+    control: Arc<LinkControl>,
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.client.bye();
+        let control = self.control.clone();
+        if !std::thread::panicking() {
+            wait("the agent to leave", || control.state().client.is_none());
+        }
+    }
+}
+
+/// Connects [`AGENT`] to the app and waits until the app has logged it.
+pub fn connect_agent(app: &Arc<AppCore>) -> Agent {
+    let ((to_app, from_agent), (to_agent, from_app)) = (mpsc::channel(), mpsc::channel());
+    let mut server = Line(from_agent, to_agent);
+    let (control, handler) = (app.control.clone(), app.clone() as Arc<dyn AgentHandler>);
+    std::thread::spawn(move || link::serve_session(&mut server, &control, handler.as_ref()));
+    let conn: Box<dyn LineConn> = Box::new(Line(from_app, to_app));
+    let client = link::Client::handshake(conn, AGENT).expect("the app welcomes the demo agent");
+    wait("the connection in the log", || app.log.entries().iter().any(|e| e.what == What::Connected));
+    Agent { client, control: app.control.clone() }
+}
+
+/// An activity line saying that what the window shows is demonstration data, for the states
+/// whose screen has no demo path or name of its own.
+pub fn mark(app: &AppCore) {
+    app.log.push(AGENT, What::Connected, Status::Info);
+    app.log.push(AGENT, What::Disconnected { reason: "demonstration data".into() }, Status::Info);
+}

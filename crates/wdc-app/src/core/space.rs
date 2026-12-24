@@ -1,0 +1,132 @@
+//! The scan and the tree of where the space is.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use wdc_core::scan::{Progress, ScanReport};
+use wdc_core::tools;
+
+use super::{AppCore, View};
+
+/// Threads of a scan started with the "Scan faster" switch.
+const FASTER_JOBS: usize = wdc_core::scan::MAX_JOBS;
+
+/// Who started the scan in progress.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScanBy {
+    Human,
+    Agent(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanProgress {
+    pub by: ScanBy,
+    pub target: String,
+    pub progress: Progress,
+}
+
+/// The latest scan and the index the tree view needs.
+pub struct Loaded {
+    pub report: Arc<ScanReport>,
+    pub children: Arc<Vec<Vec<u32>>>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub loaded: Option<Loaded>,
+    pub scanning: Option<ScanProgress>,
+    /// Folder the view should show, and a counter so the view knows it changed. When an agent
+    /// looks at a folder, the view follows it.
+    pub focus: Option<u32>,
+    pub focus_seq: u64,
+}
+
+impl AppCore {
+    /// Runs a scan on the calling thread, in background mode for this thread only, and shows
+    /// its result in the window.
+    pub(crate) fn scan(&self, by: ScanBy, args: &tools::ScanArgs, cancel: Option<&AtomicBool>) -> Value {
+        let _one_at_a_time = self.scan_lock.lock().unwrap();
+        let _background = wdc_core::background::ThreadBackground::enter();
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.space.scanning = Some(ScanProgress { by: by.clone(), target: args.target.clone(), progress: Progress::default() });
+        }
+        self.ctx.request_repaint();
+        let ctx = self.ctx.clone();
+        let mut on_progress = |p: &Progress| {
+            if let Some(sp) = self.shared.lock().unwrap().space.scanning.as_mut() {
+                sp.progress = p.clone();
+            }
+            ctx.request_repaint();
+        };
+        let (report, summary) = tools::run_scan(args, &self.data_dir, Some(&mut on_progress), cancel);
+        let children = report.children_index();
+        // What grew since the previous scan of the same folders, ready in the growth view.
+        let diff = tools::run_diff(&self.data_dir, wdc_core::diff::DiffOptions::default()).map(Arc::new);
+        let system: Option<Vec<wdc_core::system::SystemItem>> =
+            summary.get("system_items").and_then(|v| serde_json::from_value(v.clone()).ok());
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.space.scanning = None;
+            s.view = View::Space;
+            s.growth.diff = Some(diff);
+            if let Some(items) = system {
+                s.system.items = Some(Arc::new(items));
+            }
+            s.space.focus = report.roots.iter().find_map(|r| r.node);
+            s.space.focus_seq += 1;
+            s.space.loaded = Some(Loaded { report: Arc::new(report), children: Arc::new(children) });
+        }
+        self.ctx.request_repaint();
+        summary
+    }
+
+    /// Starts a scan of the default read scope for the human (the Scan button). With `faster`
+    /// (the "Scan faster" switch) the scan walks with [`FASTER_JOBS`] threads, each in
+    /// background mode, and returns the same report.
+    pub(crate) fn start_human_scan(self: &Arc<Self>, faster: bool) {
+        if self.shared.lock().unwrap().space.scanning.is_some() {
+            return;
+        }
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("scan".into())
+            .spawn(move || {
+                if let Ok(mut args) = tools::parse_scan_args(&Value::Null) {
+                    if faster {
+                        args.options.jobs = FASTER_JOBS;
+                    }
+                    me.scan(ScanBy::Human, &args, None);
+                }
+            })
+            .ok();
+    }
+
+    /// The agent's `scan` call.
+    pub(super) fn agent_scan(&self, args: &Value, cancel: &AtomicBool) -> Result<Value, String> {
+        let parsed = tools::parse_scan_args(args)?;
+        let client = self.control.state().client.unwrap_or_default();
+        Ok(self.scan(ScanBy::Agent(client), &parsed, Some(cancel)))
+    }
+
+    /// The agent's `tree` call.
+    pub(super) fn agent_tree(&self, args: &Value) -> Result<Value, String> {
+        let (path, limit) = tools::parse_tree_args(args)?;
+        let mut s = self.shared.lock().unwrap();
+        let result = {
+            let report = s.space.loaded.as_ref().map(|l| l.report.clone());
+            tools::run_tree(report.as_deref(), &path, limit)
+        };
+        if result.is_ok() {
+            // The view follows the agent to the folder it is looking at.
+            let node = s.space.loaded.as_ref().and_then(|l| l.report.find_dir(&path));
+            s.space.focus = node;
+            s.space.focus_seq += 1;
+        }
+        drop(s);
+        self.ctx.request_repaint();
+        result
+    }
+}

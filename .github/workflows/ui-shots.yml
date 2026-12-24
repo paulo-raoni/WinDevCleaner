@@ -1,0 +1,104 @@
+name: ui-shots
+
+# Images of every screen and state of the app (tools/wdc-shots), from this commit ("after") and
+# from another one ("before"), compared pixel by pixel. A difference is reported, not a failure:
+# slices that change the look change the images on purpose.
+#
+# GitHub can start a workflow by hand only once its file is on `main`; until then a pull request
+# that changes this file runs it.
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: "Commit or branch to compare with (empty: the commit that added the tool)"
+        required: false
+  pull_request:
+    paths:
+      - ".github/workflows/ui-shots.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  shots:
+    name: draw and compare the interface
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        # bash runs with -e and pipefail: a failing native command fails the step.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Tests of the tool
+        working-directory: tools/wdc-shots
+        run: cargo test --release --locked
+      - name: Build the tool
+        working-directory: tools/wdc-shots
+        run: cargo build --release --locked
+      - name: Draw "after", twice, and require the same images
+        run: |
+          tool=tools/wdc-shots/target/release/wdc-shots.exe
+          "$tool" render out/after
+          "$tool" render out/after-again
+          "$tool" compare out/after out/after-again
+      - name: Draw "before" with its own copy of the tool
+        env:
+          BEFORE: ${{ inputs.before }}
+        run: |
+          if [ -n "$BEFORE" ]; then
+            sha=$(git rev-parse --verify --quiet --end-of-options "origin/$BEFORE^{commit}") ||
+              sha=$(git rev-parse --verify --quiet --end-of-options "$BEFORE^{commit}") ||
+              { echo "::error::no commit or branch named '$BEFORE'"; exit 1; }
+          else
+            sha=$(git log --diff-filter=A --format=%H -1 -- tools/wdc-shots/Cargo.toml)
+          fi
+          git cat-file -e "$sha:tools/wdc-shots/Cargo.toml" ||
+            { echo "::error::commit $sha has no tools/wdc-shots/Cargo.toml"; exit 1; }
+          echo "BEFORE_SHA=$sha" >> "$GITHUB_ENV"
+          git worktree add --detach before-src "$sha"
+          (cd before-src/tools/wdc-shots && cargo build --release --locked)
+          before-src/tools/wdc-shots/target/release/wdc-shots.exe render out/before
+      - name: Compare
+        run: |
+          code=0
+          tools/wdc-shots/target/release/wdc-shots.exe compare out/before out/after --diff out/diff > out/report.txt || code=$?
+          cat out/report.txt
+          {
+            echo "## Interface images"
+            echo
+            echo "before: \`$BEFORE_SHA\`, after: \`$GITHUB_SHA\`"
+            echo
+            echo '```'
+            cat out/report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+            echo "::error::the images could not be compared (exit code $code)"
+            exit 1
+          fi
+      - name: Upload the images and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots
+          path: |
+            out/before
+            out/after
+            out/after-again
+            out/diff
+            out/report.txt
+          if-no-files-found: ignore
+          retention-days: 30

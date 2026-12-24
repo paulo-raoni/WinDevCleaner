@@ -1,0 +1,84 @@
+//! The window. It reads the shared state each frame; egui redraws only on input or when a
+//! worker asks for it, so an idle window uses no CPU.
+//!
+//! One file per screen; this one lays out the panels and chooses the screen.
+
+mod agent;
+mod approval;
+mod explain;
+mod frame;
+mod growth;
+mod plan;
+mod programs;
+mod quarantine;
+mod shared;
+mod space;
+mod system;
+
+use std::sync::Arc;
+
+use eframe::egui;
+
+use crate::core::{AppCore, View};
+
+pub struct WdcApp {
+    core: Arc<AppCore>,
+    // One per screen, so that a screen can keep interface state without editing this file.
+    frame: frame::Screen,
+    space: space::Screen,
+    growth: growth::Screen,
+    explain: explain::Screen,
+    plan: plan::Screen,
+    quarantine: quarantine::Screen,
+    system: system::Screen,
+    programs: programs::Screen,
+    agent: agent::Screen,
+}
+
+impl WdcApp {
+    pub fn new(core: Arc<AppCore>) -> WdcApp {
+        WdcApp {
+            core,
+            frame: Default::default(),
+            space: Default::default(),
+            growth: Default::default(),
+            explain: Default::default(),
+            plan: Default::default(),
+            quarantine: Default::default(),
+            system: Default::default(),
+            programs: Default::default(),
+            agent: Default::default(),
+        }
+    }
+}
+
+impl eframe::App for WdcApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let core = self.core.clone();
+        let lang = core.lang();
+
+        // Toolbar and agent banner.
+        self.frame.show(ui, lang, &core);
+
+        // Status line.
+        egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));
+
+        // Activity panel.
+        self.agent.show(ui, lang, &core);
+
+        // Where is my space?
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            let view = core.shared.lock().unwrap().view;
+            frame::tabs(ui, lang, &core, view);
+            match view {
+                View::Growth => self.growth.show(ui, lang, &core),
+                View::System => self.system.show(ui, lang, &core),
+                View::Programs => self.programs.show(ui, lang, &core),
+                View::Explain => self.explain.show(ui, lang, &core),
+                View::Plan => self.plan.show(ui, lang, &core),
+                View::Quarantine => self.quarantine.show(ui, lang, &core),
+                View::Space => self.space.show(ui, lang, &core),
+            }
+        });
+    }
+}

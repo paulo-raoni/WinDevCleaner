@@ -1,7 +1,7 @@
 # WinDevCleaner rebuild plan
 
-Status: **draft, waiting for the owner's approval.** No code is written until this plan is approved
-or changed. Date: 2026-11-07.
+Status: **section 11 (interface redesign) approved by the owner on 2026-12-23, together with the
+start of slice 9.** Plan first written on 2026-11-07.
 
 ## 1. Why rebuild
 
@@ -256,6 +256,7 @@ A window with: where the space is (tree with sizes and growth since the last sca
 grouped by class with their evidence, the plan with a checkbox per item, apply with a live
 free-space readout, and the quarantine with restore. It redraws only when something changes, so it
 uses no CPU while idle, and it runs only while open: no service, no tray process.
+Section 11 redesigns this interface.
 
 ### 4.6 Agent mode: the agent drives the app, the human watches
 
@@ -570,6 +571,8 @@ watched in Task Manager for CPU and memory.
    which any agent can drive the whole app while the human watches every step in it (section 4.3).
    The terminal UI of the first draft is dropped.
 8. **Vertical slices,** never layers (section 8).
+9. **Interface redesign (2026-12-23):** the owner chose direction A, Disk, for the desktop app,
+   among three shown as a clickable prototype; egui stays (section 11).
 
 ## 10. Definition of done for the rebuild
 
@@ -579,3 +582,139 @@ watched in Task Manager for CPU and memory.
    Obliterate deletion) are listed in the README with the reason.
 3. The README is rewritten for the new tool.
 4. **Final step: delete the `legacy/` folder** in its own commit.
+
+## 11. Interface redesign
+
+### 11.1 Direction
+
+- The app's icon is the stage: a disk drawn as a ring, one numbered segment per top folder of what
+  was scanned, and the free space of the volume written in the centre. The ring stands for the
+  scanned space, not for the whole disk, and says so: the default scan never reads the whole disk
+  (the default read scope, `scope.rs`). An inner ring is the quarantine, whose bytes are not counted
+  in the outer ring.
+- What can leave is an amber slice. It appears once a plan is drafted, because a scan alone does not
+  know it; before that the screen offers to draft one.
+- Moving to quarantine takes the slice from the outer ring to the inner ring: it still takes space.
+  Deleting for good takes it out of both, in red with a hatch pattern, so colour is never the only
+  sign.
+- One subject per screen, a large title, little text, detail on request. A navigation bar at the
+  bottom with Space, Growth, Explain, Plan, Quarantine, System, Programs, Agent. The agent's name,
+  Pause or Resume, Disconnect, "Allow agents" after a disconnection, the link error, and the agent's
+  current or last call with its status stay visible on every screen (section 4.6); the Agent screen
+  holds the full activity list.
+- Font Inter, embedded, with fixed-width figures; paths in a monospace font.
+  - Dark: backgrounds #0b0f1a, #111827, #1f2937; text #f9fafb, #cbd5e1, #9ca3af; border #374151;
+    blue #3b82f6 and #60a5fa, button fill #2563eb; teal #2dd4bf; amber #fbbf24; red text #f87171,
+    red fill #b91c1c. On #1f2937, blue text is #60a5fa, never #3b82f6.
+  - Light: backgrounds #f4f7fb, #ffffff, #eef2f8; text #13203a, #33415c, #566175; border #d3dbe8;
+    blue #2563eb; teal #0f766e; amber text #8a5a00; red #b91c1c.
+  - The theme follows Windows; a change made in the app lasts while it is open, like the language.
+
+### 11.2 Rules every slice keeps
+
+- **Safety.** Section 7 is unchanged: nothing is deleted without a person's approval, quarantine
+  comes before deletion, Windows Hello stays, an agent never approves. The engine (scan, rules,
+  plan, apply, restore) and the MCP contract are not changed. A slice that seems to need it stops
+  and asks the owner.
+- **Motion** has a purpose: a line that draws itself, items that enter in sequence, a figure that
+  counts, an immediate answer to a press. It runs only during a transition or real work: transitions
+  are short (under one second), nothing moves continuously, and then drawing stops completely. A
+  waiting request redraws at most once a second for its countdown. The reduced-motion setting of
+  Windows is respected, also when it changes while the app is open. On the approval screen all the
+  content is there from the first frame, the buttons never move, and nothing draws the eye to
+  Approve; Approve and Reject have comparable weight.
+- **Motion and the software renderer.** Measured on 2026-12-23 on the `windows-latest` runner (4
+  processors, no graphics card, Windows' software renderer), 5 runs each, medians: a test program
+  with the new look used 0.00% CPU at rest and drew no frame, with 16.1 to 20.5 MiB of private
+  working set (the present app's approval: 18.0 MiB). While something moved, it used 321% of one
+  processor and drew about 4.5 frames per second; the present scanning view used 305% at about 8. A
+  computer with a graphics card was not measured. So: where Windows draws without a graphics card,
+  the app shows final states with no motion, as it does with reduced motion; and the scanning screen
+  has no endless animation on any computer: it redraws when its figures change, at most 4 times per
+  second.
+- **Weight.** The app budget of section 6.4 stays: about 0% CPU idle, at most 80 MB. Each slice
+  records the budget check before and after.
+- **Access.** Keyboard only, visible focus, a name and role for each custom widget, text contrast of
+  at least 4.5:1, no meaning by colour alone, Windows' high-contrast mode, scales of 100% to 200%,
+  and the minimum window of 640x400 with nothing cut without a sign.
+- **Two languages** on every screen.
+- **Evidence.** Each pull request shows its screens before and after, in both themes and both
+  languages, with fictional demonstration data labelled as such. No real folder or user name.
+- egui cannot blur what is behind a layer; a translucent layer of 80 to 92% opacity stands in.
+
+### 11.3 The approval screen
+
+In this order, readable without scrolling at 1120x720:
+
+1. who asks (the agent's name, or you), and the time left to answer;
+2. the act in the title: "Move N items to quarantine" or "Delete N items for good";
+3. four answers:
+   - what leaves (and how many items were left out, only when the app's own draft has the same plan
+     hash; otherwise that is not known and not claimed);
+   - how much space returns and when (moving frees nothing now);
+   - what may happen, in plain words, from the class and the cost text of the rules;
+   - how to undo it in the app, or that it cannot be undone. A moved item can be restored until a
+     person deletes it: nothing is deleted by itself; from day 7 any item may be deleted, caches and
+     install leftovers earlier;
+4. the items, each with its evidence open, in short form; a sign says how many have not been seen
+   yet;
+5. what Windows Hello will show, then Reject and Approve, always in the window.
+
+Also:
+
+- The answer covers the whole plan: no check box suggests a partial approval.
+- Section 9, item 5 allows an early purge only once the person has seen the evidence. So, when
+  deleting right away, Approve is enabled only after the whole list has been on screen. When moving,
+  Approve is always enabled, but the items are recorded as explained only if the whole list was on
+  screen; otherwise they wait the 7 days, and both the approval and the quarantine say so.
+- A deletion from the quarantine asks first, names each item, and covers exactly the listed items:
+  only their ids are passed to the engine.
+- An approval counts only for the plan it was shown for, and only while that request is open.
+- Windows Hello's text names the act: move, delete for good, or restore.
+- Where Windows Hello is not set up, the screen says that the click itself approves.
+- A waiting request is announced on every screen and in the taskbar, and while a request or a
+  confirmation is open only the person changes the screen: what the agent does meanwhile is told in
+  a notice, not by switching the view. A request that expires, is withdrawn, is refused or fails
+  leaves a message that stays until it is dismissed.
+
+The result screen shows what was moved, what was skipped and why, what was deleted or refused and
+why, the free space before and after, and the bytes held in quarantine (section 5.2). The plan
+screen shows the drafted items in the same form as the approval, what was left out and why, and the
+two acts apart.
+
+### 11.4 Slices
+
+| Slice | What the owner can do or see after it | Proven by |
+|---|---|---|
+| 9. **See every screen without opening the app** | automatic screenshots of the present interface in its states, both languages and themes; under them, the app's code split by screen with the look and behaviour unchanged | images made before and after the split are identical pixel by pixel, clock masked; a planted one-pixel change is caught; the released executable gains no demonstration code and no dependency |
+| 10. **An answer means exactly what I saw** | the guarantees of 11.3 in the present look: the answer bound to its request, the time left, Windows Hello's text naming the act, evidence recorded as seen only when it was, lasting messages, a view that stays while a request is open, a deletion from the quarantine that asks first | tests with a replaceable Windows Hello: an answer to one request never approves another, also after a time-out and after a disconnection; Approve disabled until the list was seen when deleting; an unseen list is not recorded as explained; only listed ids are deleted; an expired, refused or failed request leaves its message. The binding and the seen evidence are guards in `ci/guard-check.sh` |
+| 11. **Decide with confidence** | the new look (colours, fonts, components, motion, navigation, both themes, high contrast, reduced motion) with the plan, approval and result screens; the other screens keep their content inside the new frame | the order of 11.3 at 1120x720; both answers and the unseen sign inside 640x400 with 48 items; Pause, Disconnect and the last call on every screen; with no request, scan or Hello prompt open, zero frames are drawn after the motion ends; with reduced motion, no motion frame; the budget check; with the software renderer, no motion frame |
+| 12. **Where is my space, and what grew?** | the disk screen, the first run, the scan as it advances, and growth | the segments add up to the scan's total less the quarantine; the ring works by keyboard and has names for a screen reader; the budget tool measures the app's CPU during a scan for this version and for 1.0.0 in the same run, and this version uses no more; at most 4 frames per second while scanning |
+| 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or from which day; restore gives the item back, seen in the app |
+| 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
+| 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
+
+**What slice 9 also does.** `ui.rs` and `core.rs` are split by subject; `wdc-app` gets a library
+target with a thin `main.rs`, so that tests and the screenshot tool can reach the app; the messages
+are split into one file per screen under `crates/wdc-core/src/i18n/`, with the command line's and
+engine's messages in their own files, still impossible to add in one language only and still all
+covered by the catalogue's tests; the sentences of `AGENTS.md` and `README.md` that name `i18n.rs`
+follow. The screenshot tool lives in its own workspace, because as a development dependency it would
+turn on more renderer features in the executable that is packaged; it has one state file per screen,
+runs on Linux locally and on the Windows runner by hand (`workflow_dispatch`), and every later slice
+runs it.
+
+**Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
+starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
+says he will merge. Slices 12 to 14 write only their own screen's files (interface, state, messages,
+screenshot states). A change to a shared file, such as the app's shared state or the list in
+`ci/guard-check.sh`, is made in slices 9 to 11; if one of the three still needs one, the
+coordinating session lands those slices one after the other.
+
+### 11.5 Not in the redesign
+
+- The agent's own reason for asking is not shown: it would need a change to the MCP contract.
+- The "checkbox per item" of section 4.5 does not exist in version 1.0.0 and is not built here: it
+  is a separate decision of the owner.
+- No new rule, no new cleaning case, no change of technology, no release: the release is the
+  owner's.
