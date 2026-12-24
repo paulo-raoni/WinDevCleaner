@@ -440,9 +440,19 @@ impl AppCore {
         });
     }
 
+    #[allow(unused_mut, unused_assignments)]
     fn restore_listed(&self, entry: &QEntry, proof: &Proof) -> Change {
         let _one_change = self.change_lock();
-        if !quarantine::list(&self.data_dir).contains(entry) {
+        let held = quarantine::list(&self.data_dir);
+        if !held.contains(entry) {
+            return Change::NotAsListed;
+        }
+        // The engine restores by id: one held more than once names no one item.
+        let mut once = true;
+        // GUARD-BEGIN(restore-once)
+        once = held.iter().filter(|e| e.id == entry.id).count() == 1;
+        // GUARD-END(restore-once)
+        if !once {
             return Change::NotAsListed;
         }
         let r = self.with_context(|ctx| quarantine::restore(&self.data_dir, &entry.id, ctx, proof));

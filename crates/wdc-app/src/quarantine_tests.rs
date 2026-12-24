@@ -240,6 +240,28 @@ fn an_entry_that_changes_while_windows_hello_asks_is_not_restored() {
 }
 
 #[test]
+fn an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button() {
+    let f = Fixture::new("quarantine-restore-repeated");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    alter(&f, &held[1].id, |e| e.id = held[0].id.clone());
+    f.hello(true);
+    open_screen(&f);
+    let mut w = Window::new(&f, 1120.0, 720.0);
+    w.draw();
+    let buttons = w.all(Lang::En.t(Msg::AppRestore));
+    assert_eq!(buttons.len(), 2, "each row has its own button: {buttons:#?}");
+    let ids = [w.tab_to(buttons[0].rect.center()), w.tab_to(buttons[1].rect.center())];
+    assert_ne!(ids[0], ids[1], "the two rows share a widget id");
+
+    w.click_at(buttons[0].rect.center());
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, true);
+    let change = done(&f);
+    let untouched = held.iter().all(|e| PathBuf::from(&e.stored).exists() && !PathBuf::from(&e.original).exists());
+    guard_assert!("restore-once", change == Change::NotAsListed && untouched, "a repeated id was restored: {change:?}");
+}
+
+#[test]
 fn windows_hello_known_as_set_up_is_asked_to_restore_even_when_gone_at_the_click() {
     let f = Fixture::new("quarantine-restore-gone");
     let held = hold(&f, &["CachedData"], true);
