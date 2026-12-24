@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, RichText};
 use wdc_core::activity::{Entry, Status, What};
 use wdc_core::i18n::{Lang, Msg};
 
+use crate::core::notice::shown_hash;
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -65,7 +66,7 @@ fn describe(lang: Lang, e: &Entry) -> String {
             wdc_core::tools::EXPLAIN => lang.fmt(Msg::AppActExplain, &[("path", target)]),
             wdc_core::tools::PLAN => lang.t(Msg::AppActPlan).to_string(),
             wdc_core::tools::QUARANTINE => lang.t(Msg::AppActQuarantine).to_string(),
-            wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", target)]),
+            wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", &shown_hash(target))]),
             other => format!("{other} {target}"),
         },
     }

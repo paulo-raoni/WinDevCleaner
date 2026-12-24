@@ -1,0 +1,424 @@
+//! An answer means exactly what was seen: requests made the way the person and an agent make
+//! them, answered through the fake Windows Hello, over real folders.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+use wdc_core::plan::Plan;
+use wdc_core::quarantine;
+use wdc_testkit::guard_assert;
+
+use crate::core::{AppCore, View};
+use crate::testing::{until, Agent, Fixture, AGENT};
+
+const TIMED_OUT: &str = "timed-out";
+
+fn status(agent: &mut Agent) -> String {
+    agent.result().expect("a result")["status"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn deleting_needs_the_whole_list_seen_also_past_the_button() {
+    let f = Fixture::new("app-delete-unseen");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, true);
+    let id = f.settle();
+    f.core.approve(id);
+    let still_open = f.card().is_some_and(|c| c.id == id);
+    f.core.reject(id);
+    let _ = agent.result();
+    guard_assert!("approval-delete-seen", still_open, "a deletion was approved with its list not seen");
+    assert!(cache.exists());
+}
+
+#[test]
+fn a_list_not_on_screen_is_not_recorded_as_explained() {
+    let f = Fixture::new("app-unexplained");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    // A second answer finds nothing open.
+    f.core.reject(id);
+    assert_eq!(status(&mut agent), "approved");
+    let held = quarantine::list(&f.data);
+    assert_eq!(held.len(), 1);
+    guard_assert!("approval-explained", !held[0].explained, "an unseen list was recorded as explained");
+    assert!(f.messages().is_empty());
+}
+
+#[test]
+fn a_click_before_the_request_was_drawn_long_enough_does_nothing() {
+    let f = Fixture::new("app-settle");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.open_id();
+    let untouched = || f.card().is_some_and(|c| c.id == id && !c.busy);
+    f.core.approve(id);
+    assert!(untouched(), "never drawn");
+    f.core.request_drawn(id);
+    f.core.fake.advance(Duration::from_millis(499));
+    // A later frame does not restart the count.
+    f.core.request_drawn(id);
+    f.core.approve(id);
+    assert!(untouched(), "drawn too recently");
+    // Reject does not wait.
+    f.core.reject(id);
+    assert_eq!(status(&mut agent), "rejected");
+    assert!(f.messages()[0].contains("You rejected it"), "{:?}", f.messages());
+}
+
+#[test]
+fn windows_hello_is_asked_once_and_told_the_act() {
+    let f = Fixture::new("app-act");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    assert!(f.card().unwrap().busy);
+    // A refused question leaves the request open, and a retry asks again.
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+    f.core.approve(id);
+    until("the second question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, true);
+    assert_eq!(status(&mut agent), "approved");
+    let asked = f.core.fake.messages();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].starts_with("Move 1 items") && asked[0].contains(plan.short_hash()), "{asked:?}");
+    assert!(!cache.exists());
+}
+
+#[test]
+fn an_expired_request_answers_nothing_and_leaves_a_message() {
+    let f = Fixture::new("app-expired");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.advance(Duration::from_secs(300));
+    assert_eq!(status(&mut agent), TIMED_OUT);
+    assert!(f.card().is_none());
+    assert!(f.messages()[0].contains("No answer in time") && f.messages()[0].contains(AGENT), "{:?}", f.messages());
+
+    // Windows Hello says yes to the request that is gone, with another one open.
+    agent.apply(&plan, false);
+    let next = f.settle();
+    f.core.fake.answer(0, true);
+    f.core.approve(id);
+    f.core.reject(id);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(f.card().is_some_and(|c| c.id == next && !c.busy && c.error.is_none()));
+    f.core.reject(next);
+    assert_eq!(status(&mut agent), "rejected");
+    assert!(cache.exists(), "nothing was moved");
+}
+
+#[test]
+fn an_approval_applies_its_own_plan_while_an_earlier_question_is_still_open() {
+    let f = Fixture::new("app-crossed");
+    let (one, two) = (f.cache("CachedData"), f.cache("GPUCache"));
+    let (a, b) = (f.plan(&[&one]), f.plan(&[&two]));
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&a, false);
+    let old = f.settle();
+    f.core.approve(old);
+    until("the first question", || f.core.fake.messages().len() == 1);
+    f.core.fake.advance(Duration::from_secs(300));
+    assert_eq!(status(&mut agent), TIMED_OUT);
+
+    agent.apply(&b, false);
+    let new = f.settle();
+    f.core.approve(new);
+    until("the second question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, true);
+    assert_eq!(status(&mut agent), "approved");
+    f.core.fake.answer(0, true);
+    assert!(one.exists() && !two.exists(), "only the approved plan was applied");
+}
+
+#[test]
+fn a_second_request_is_refused_and_both_sides_are_told() {
+    let f = Fixture::new("app-busy");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan: plan.clone(), not_included: vec![] })));
+    f.core.start_human_apply(false);
+    let id = f.open_id();
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    assert_eq!(agent.result().unwrap_err(), "another approval is already waiting for the person");
+    assert!(f.card().is_some_and(|c| c.id == id && c.agent.is_none()));
+    assert!(f.messages()[0].contains("already waiting"), "{:?}", f.messages());
+
+    // The person's second request, the same way.
+    f.core.start_human_apply(true);
+    until("the message", || f.messages().len() == 2);
+    assert!(f.messages()[1].starts_with("You asked: Delete 1 items"), "{:?}", f.messages());
+    f.core.reject(id);
+    until("the rejection", || f.messages().len() == 3);
+    assert!(cache.exists());
+}
+
+#[test]
+fn a_disconnected_agent_gets_nothing_applied() {
+    let f = Fixture::new("app-disconnect");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+    until("the request to close", || f.card().is_none());
+    f.core.fake.answer(0, true);
+    f.core.reject(id);
+    assert!(cache.exists());
+    assert!(f.messages()[0].contains("Withdrawn"), "{:?}", f.messages());
+    drop(agent);
+
+    // It connects again and asks again: a new request.
+    f.core.control.allow();
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    until("the new request", || f.card().is_some());
+    assert_ne!(f.settle(), id);
+    f.core.approve(f.open_id());
+    until("the question", || f.core.fake.messages().len() == 2);
+    f.core.fake.answer(1, true);
+    assert_eq!(status(&mut agent), "approved");
+}
+
+#[test]
+fn an_agent_disconnected_while_another_change_runs_gets_nothing_moved() {
+    let f = Fixture::new("app-lock");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    let change = f.core.hold_changes();
+    f.core.approve(id);
+    assert!(f.card().is_none(), "the answer was accepted");
+    f.core.disconnect_agent();
+    drop(change);
+    assert!(agent.result().is_err());
+    until("the message", || !f.messages().is_empty());
+    assert!(cache.exists(), "nothing moved");
+    assert!(quarantine::list(&f.data).is_empty());
+    assert!(f.messages()[0].contains("Withdrawn"), "{:?}", f.messages());
+}
+
+#[test]
+fn what_is_applied_stays_the_plan_that_was_shown() {
+    let f = Fixture::new("app-shown-plan");
+    let (one, two) = (f.cache("CachedData"), f.cache("GPUCache"));
+    let shown = f.plan(&[&one]);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&shown, false);
+    let id = f.settle();
+    // The draft and the plan file change while the card is open.
+    let other = f.plan(&[&two]);
+    std::fs::write(f.data.join("plans").join(format!("{}.json", shown.short_hash())), serde_json::to_vec(&other).unwrap()).unwrap();
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan: other, not_included: vec![] })));
+    assert_eq!(f.card().unwrap().plan.hash, shown.hash);
+    f.core.approve(id);
+    assert_eq!(status(&mut agent), "approved");
+    assert!(!one.exists() && two.exists());
+}
+
+#[test]
+fn a_plan_refused_not_found_or_failed_leaves_a_message() {
+    let f = Fixture::new("app-refused");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let mut agent = Agent::connect(&f);
+    let old = Plan::new(plan.items.clone(), plan.created_at - 3 * 24 * 3600);
+    old.save_in(&f.data).unwrap();
+    agent.apply(&old, false);
+    assert_eq!(status(&mut agent), "refused");
+    assert!(f.messages()[0].contains("Refused:"), "{:?}", f.messages());
+
+    agent.call("request_apply", json!({ "plan": "0123456789abcdef\u{7}\n0123456789abcdef" }));
+    assert!(agent.result().is_err());
+    let not_found = f.messages()[1].clone();
+    assert!(not_found.contains("apply plan 0123456789abcdef.") && not_found.contains("not found"), "{not_found:?}");
+
+    // The person's own plan, too old by the time it is applied.
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan: old, not_included: vec![] })));
+    f.core.start_human_apply(false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the failure", || f.messages().len() == 3);
+    assert!(f.messages()[2].contains("It failed:"), "{:?}", f.messages());
+    assert!(f.card().is_none() && cache.exists());
+}
+
+#[test]
+fn messages_are_kept_once_and_refused_ones_make_room_first() {
+    use crate::core::notice::{State, Who, Why};
+    let mut s = State::default();
+    let agent = |n: usize| Who::Agent(format!("agent {n}"));
+    s.push(agent(0), None, None, Why::Busy);
+    s.push(agent(1), None, None, Why::Expired);
+    s.push(agent(0), None, None, Why::Busy);
+    assert_eq!(s.messages().len(), 2);
+    assert_eq!(s.messages()[1].who, agent(0), "the one repeated is the newest");
+    for n in 2..100 {
+        s.push(agent(n), None, None, Why::Rejected);
+    }
+    assert_eq!(s.messages().len(), 100);
+    s.push(agent(100), None, None, Why::NotFound);
+    assert_eq!(s.messages().len(), 100);
+    assert!(!s.messages().iter().any(|m| m.who == agent(0)), "the refused one went first");
+    assert!(s.messages().iter().any(|m| m.who == agent(100)));
+    s.push(agent(101), None, None, Why::Expired);
+    assert!(!s.messages().iter().any(|m| m.who == agent(100)));
+    // With no refused one left, a refused one drops nothing.
+    let before = s.messages().to_vec();
+    s.push(agent(102), None, None, Why::Busy);
+    assert_eq!(s.messages(), before);
+}
+
+#[test]
+fn a_paused_agents_request_waits_and_opens_no_card() {
+    let f = Fixture::new("app-paused");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    f.core.pause_agent();
+    agent.apply(&plan, false);
+    until("the call", || f.core.log.entries().iter().any(|e| e.status == wdc_core::activity::Status::Waiting));
+    assert!(f.card().is_none());
+    f.core.control.resume();
+    let id = f.open_id();
+    // Pausing with the card open leaves it answerable.
+    f.core.pause_agent();
+    f.core.reject(id);
+    assert_eq!(status(&mut agent), "rejected");
+}
+
+#[test]
+fn while_a_request_is_open_only_the_person_changes_the_screen() {
+    let f = Fixture::new("app-held");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    let core: &Arc<AppCore> = &f.core;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let root = f.base.join("u").to_string_lossy().into_owned();
+    core.call_tool("scan", &json!({ "roots": [root] }), &cancel).unwrap();
+    let focus = || {
+        let s = core.shared.lock().unwrap();
+        (s.space.focus, s.space.focus_seq)
+    };
+    let waiting = core.clone();
+    let p = plan.hash.clone();
+    let request = std::thread::spawn(move || {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        waiting.call_tool("request_apply", &json!({ "plan": p }), &stop)
+    });
+    let id = f.open_id();
+    let view = || core.shared.lock().unwrap().view;
+    assert_eq!(view(), View::Plan);
+    core.set_view(View::Programs);
+    let calls = [
+        ("scan", json!({ "roots": [root] }), Some(View::Space)),
+        ("tree", json!({ "path": root }), Some(View::Space)),
+        ("diff", json!({}), Some(View::Growth)),
+        ("system_items", json!({}), Some(View::System)),
+        ("programs", json!({}), Some(View::Programs)),
+        ("explain", json!({ "path": root }), Some(View::Explain)),
+        ("plan", json!({ "paths": [cache.to_string_lossy()] }), Some(View::Plan)),
+        ("quarantine", json!({}), Some(View::Quarantine)),
+        ("request_apply", json!({ "plan": plan.hash }), None),
+    ];
+    for (tool, args, screen) in calls {
+        core.shared.lock().unwrap().notice.dismiss_changed();
+        let focused = focus();
+        let result = core.call_tool(tool, &args, &cancel);
+        assert_eq!(view(), View::Programs, "{tool} changed the screen");
+        if tool == "tree" {
+            result.unwrap();
+            assert_eq!(focus(), focused, "the tree did not move");
+        }
+        let changed: Vec<View> = core.shared.lock().unwrap().notice.changed().iter().map(|(v, _)| *v).collect();
+        assert_eq!(changed, screen.into_iter().collect::<Vec<_>>(), "{tool}");
+    }
+    assert!(f.messages()[0].contains("already waiting"));
+    // One entry per screen, and a screen the person opens leaves the list.
+    core.call_tool("plan", &json!({ "paths": [cache.to_string_lossy()] }), &cancel).unwrap();
+    core.call_tool("diff", &json!({}), &cancel).ok();
+    core.call_tool("plan", &json!({ "paths": [cache.to_string_lossy()] }), &cancel).unwrap();
+    let changed = || core.shared.lock().unwrap().notice.changed().iter().map(|(v, _)| *v).collect::<Vec<_>>();
+    assert_eq!(changed(), [View::Growth, View::Plan]);
+    core.set_view(View::Plan);
+    assert!(!changed().contains(&View::Plan));
+    core.reject(id);
+    assert_eq!(request.join().unwrap().unwrap()["status"], "rejected");
+    // Nothing is held any more.
+    core.call_tool("system_items", &json!({}), &cancel).unwrap();
+    assert_eq!(view(), View::System);
+}
+
+/// Counts the repaints asked for, so that a waiting app is known to stay still.
+#[test]
+fn a_waiting_request_asks_for_a_frame_only_when_the_second_changes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let f = Fixture::new("app-repaint");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    let ctx = f.core.context();
+    let mut window = crate::testing::Window::new(&f, 1120.0, 720.0);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    ctx.set_request_repaint_callback(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let still = |window: &mut crate::testing::Window| {
+        window.draw();
+        let before = asked.load(Ordering::SeqCst);
+        // Several turns of the waiter.
+        std::thread::sleep(Duration::from_millis(700));
+        asked.load(Ordering::SeqCst) - before
+    };
+    assert_eq!(still(&mut window), 0, "nothing is open");
+
+    agent.apply(&plan, false);
+    let id = f.settle();
+    // The card is there a moment before the opening has asked for its frames.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(still(&mut window), 0, "a second has not passed");
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    assert_eq!(still(&mut window), 0, "nor while Windows Hello asks");
+    for second in 1..4 {
+        let before = asked.load(Ordering::SeqCst);
+        f.core.fake.advance(Duration::from_secs(1));
+        until("the new time", || f.card().is_some_and(|c| c.left_secs <= 300 - second));
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "one frame for one second");
+        window.draw();
+    }
+    f.core.reject(id);
+    assert_eq!(status(&mut agent), "rejected");
+}

@@ -98,6 +98,10 @@ CASES=(
   "top-limits-lists|wdc-cli|rc2_polish|top_n_limits_the_folders_and_the_files_of_the_human_output"
   "approval-answer|wdc-app|lib|core::approval::tests::a_late_answer_never_approves_another_request"
   "approval-request|wdc-app|lib|core::approval::tests::a_late_failure_or_click_never_touches_another_request"
+  "approval-deadline|wdc-app|lib|core::approval::tests::an_answer_after_the_deadline_is_not_taken_even_before_the_waiter_wakes"
+  "approval-delete-seen|wdc-app|lib|scenarios::deleting_needs_the_whole_list_seen_also_past_the_button"
+  "approval-explained|wdc-app|lib|scenarios::a_list_not_on_screen_is_not_recorded_as_explained"
+  "approval-seen|wdc-app|lib|core::seen::tests::a_row_counts_only_once_its_whole_height_was_shown"
 )
 
 run_test() { # package target name log

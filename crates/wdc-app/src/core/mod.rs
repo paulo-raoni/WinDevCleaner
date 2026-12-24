@@ -9,6 +9,7 @@ pub mod agent;
 pub mod approval;
 pub mod explain;
 pub mod growth;
+pub mod notice;
 mod person;
 pub mod plan;
 pub mod programs;
@@ -19,11 +20,12 @@ pub mod system;
 
 pub(crate) use agent::start_agent_link;
 pub use approval::{Approval, Decision};
+pub use seen::Seen;
 pub use space::{Loaded, ScanBy, ScanProgress};
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
@@ -58,6 +60,7 @@ pub struct Shared {
     pub system: system::State,
     pub programs: programs::State,
     pub agent: agent::State,
+    pub notice: notice::State,
 }
 
 pub struct AppCore {
@@ -69,8 +72,9 @@ pub struct AppCore {
     pub control: Arc<LinkControl>,
     /// One scan at a time, whoever starts it.
     scan_lock: Mutex<()>,
-    /// The open request's id, and where the approval card sends the person's answer to it.
-    decision: Mutex<Option<(u64, mpsc::Sender<Decision>)>>,
+    /// One change to the quarantine at a time: apply, restore and purge. Taken only once the
+    /// proof exists, and always before `shared`.
+    changes: Mutex<()>,
     /// The id of the next approval request.
     next_approval: AtomicU64,
     #[cfg(test)]
@@ -91,19 +95,42 @@ impl AppCore {
             shared: Mutex::new(Shared::default()),
             control: LinkControl::new(),
             scan_lock: Mutex::new(()),
-            decision: Mutex::new(None),
+            changes: Mutex::new(()),
             next_approval: AtomicU64::new(1),
             #[cfg(test)]
             fake: Default::default(),
         }
     }
 
+    /// An agent's tool call, without a session.
+    #[cfg(test)]
+    pub(crate) fn call_tool(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<serde_json::Value, String> {
+        wdc_core::link::AgentHandler::call(self, tool, args, cancel)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn context(&self) -> egui::Context {
+        self.ctx.clone()
+    }
+
+    /// Holds the change lock, as an apply, restore or purge under way does.
+    #[cfg(test)]
+    pub(crate) fn hold_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changes.lock().unwrap()
+    }
+
     pub(crate) fn lang(&self) -> Lang {
         *self.lang.lock().unwrap()
     }
 
+    /// The person opens a screen.
     pub fn set_view(&self, v: View) {
-        self.shared.lock().unwrap().view = v;
+        self.shared.lock().unwrap().open_screen(v);
         self.ctx.request_repaint();
     }
 }

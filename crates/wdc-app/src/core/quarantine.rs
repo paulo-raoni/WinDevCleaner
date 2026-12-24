@@ -45,6 +45,7 @@ impl AppCore {
                     Err(e) => e.text(lang),
                     Ok(proof) => match &restore {
                         Some(id) => {
+                            let _one_change = me.changes.lock().unwrap();
                             let r = me.with_context(|ctx| quarantine::restore(&me.data_dir, id, ctx, &proof));
                             wdc_core::apply::log(&me.data_dir, "restore", &serde_json::json!({ "id": id, "result": r.as_ref().map(|e| &e.original) }));
                             match r {
@@ -53,6 +54,7 @@ impl AppCore {
                             }
                         }
                         None => {
+                            let _one_change = me.changes.lock().unwrap();
                             let r = quarantine::purge(&me.data_dir, None, early, now_secs(), &proof);
                             wdc_core::apply::log(&me.data_dir, "purge", &r);
                             let n = r.items.iter().filter(|i| i.purged).count();
@@ -74,7 +76,9 @@ impl AppCore {
     pub(super) fn agent_quarantine(&self) -> Result<Value, String> {
         let value = tools::run_quarantine(&self.data_dir);
         self.refresh_quarantine();
-        self.set_view(View::Quarantine);
+        let who = self.who_is_the_agent();
+        self.shared.lock().unwrap().follow(View::Quarantine, who);
+        self.ctx.request_repaint();
         Ok(value)
     }
 }

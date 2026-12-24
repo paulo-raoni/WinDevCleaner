@@ -7,7 +7,7 @@ use wdc_core::activity::{Status, What};
 use wdc_core::apply::{ApplyReport, ItemOutcome, Skip};
 use wdc_core::i18n::Lang;
 use wdc_core::plan::Draft;
-use wdc_core::presence::{Method, Proof};
+use wdc_core::presence::{Method, PresenceError, Proof};
 use wdc_core::quarantine::{PurgeReport, VolumeMeasure};
 use wdc_core::tools;
 
@@ -40,7 +40,7 @@ fn asked_by_agent(app: &Arc<AppCore>, change: impl FnOnce(&mut Approval)) -> Kee
     let plan = Arc::new(demo::plan());
     let call = What::Call { tool: tools::REQUEST_APPLY.into(), target: plan.short_hash().into() };
     app.log.push(demo::AGENT, call, Status::Running);
-    let mut approval = Approval { id: 1, plan, purge_now: false, agent: Some(demo::AGENT.into()), hello: true, busy: false, error: None };
+    let mut approval = Approval::new(1, plan, false, Some(demo::AGENT.into()), true);
     change(&mut approval);
     card(app, approval);
     Some(agent)
@@ -52,7 +52,7 @@ fn agent_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn person_click(app: &Arc<AppCore>, _: Lang) -> Keep {
     let plan = Arc::new(demo::plan());
-    card(app, Approval { id: 1, plan, purge_now: false, agent: None, hello: false, busy: false, error: None });
+    card(app, Approval::new(1, plan, false, None, false));
     None
 }
 
@@ -65,7 +65,7 @@ fn hello_asking(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 fn card_error(app: &Arc<AppCore>, _: Lang) -> Keep {
-    asked_by_agent(app, |a| a.error = Some("demonstration: Windows Hello was cancelled".into()))
+    asked_by_agent(app, |a| a.error = Some(PresenceError::Canceled))
 }
 
 fn volume(volume: &str, free_before: Option<u64>, free_after: Option<u64>) -> VolumeMeasure {

@@ -8,6 +8,7 @@ use serde_json::Value;
 use wdc_core::scan::{Progress, ScanReport};
 use wdc_core::tools;
 
+use super::notice::Who;
 use super::{AppCore, View};
 
 /// Threads of a scan started with the "Scan faster" switch.
@@ -70,7 +71,11 @@ impl AppCore {
         {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = None;
-            s.view = View::Space;
+            let who = match &by {
+                ScanBy::Human => Who::You,
+                ScanBy::Agent(client) => Who::Agent(client.clone()),
+            };
+            s.follow(View::Space, who);
             s.growth.diff = Some(diff);
             if let Some(items) = system {
                 s.system.items = Some(Arc::new(items));
@@ -114,12 +119,16 @@ impl AppCore {
     /// The agent's `tree` call.
     pub(super) fn agent_tree(&self, args: &Value) -> Result<Value, String> {
         let (path, limit) = tools::parse_tree_args(args)?;
+        let who = self.who_is_the_agent();
         let mut s = self.shared.lock().unwrap();
         let result = {
             let report = s.space.loaded.as_ref().map(|l| l.report.clone());
             tools::run_tree(report.as_deref(), &path, limit)
         };
-        if result.is_ok() {
+        if result.is_ok() && s.held() {
+            // The person is deciding: the tree stays where it is, and they are told.
+            s.follow(View::Space, who);
+        } else if result.is_ok() {
             // The view follows the agent to the folder it is looking at.
             let node = s.space.loaded.as_ref().and_then(|l| l.report.find_dir(&path));
             s.space.focus = node;

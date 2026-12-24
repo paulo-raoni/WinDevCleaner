@@ -1,6 +1,8 @@
 //! What an approval does, named: the same words for Windows Hello and for the messages that
 //! stay.
 
+use std::sync::OnceLock;
+
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::Plan;
 use wdc_core::quarantine::{self, Entry};
@@ -61,7 +63,9 @@ impl Act {
 /// How many of the plan's items the engine would delete right after moving them, once their
 /// list was seen.
 fn deleted_now(plan: &Plan) -> usize {
-    let built_in = RuleSet::built_in();
+    // Read once: the card names its act every frame.
+    static RULES: OnceLock<RuleSet> = OnceLock::new();
+    let built_in = RULES.get_or_init(RuleSet::built_in);
     plan.items
         .iter()
         .filter(|i| {
@@ -79,7 +83,7 @@ fn deleted_now(plan: &Plan) -> usize {
                 moved_at: 0,
                 explained: true,
             };
-            quarantine::early_purge_allowed(&entry, &built_in).is_ok()
+            quarantine::early_purge_allowed(&entry, built_in).is_ok()
         })
         .count()
 }

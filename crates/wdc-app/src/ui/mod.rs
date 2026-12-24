@@ -8,6 +8,7 @@ mod approval;
 mod explain;
 mod frame;
 mod growth;
+mod notice;
 mod plan;
 mod programs;
 mod quarantine;
@@ -52,13 +53,29 @@ impl WdcApp {
     }
 }
 
+#[cfg(test)]
+impl WdcApp {
+    /// The height the open request's list was drawn with.
+    pub(crate) fn list_height(&self) -> f32 {
+        self.plan.list_height()
+    }
+}
+
 impl eframe::App for WdcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl WdcApp {
+    /// Draws the window into `ui`.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
 
         // Toolbar and agent banner.
         self.frame.show(ui, lang, &core);
+        notice::show(ui, lang, &core);
 
         // Status line.
         egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));
@@ -69,13 +86,14 @@ impl eframe::App for WdcApp {
         // Where is my space?
         egui::CentralPanel::default_margins().show(ui, |ui| {
             let view = core.shared.lock().unwrap().view;
+            let area = ui.max_rect();
             frame::tabs(ui, lang, &core, view);
             match view {
                 View::Growth => self.growth.show(ui, lang, &core),
                 View::System => self.system.show(ui, lang, &core),
                 View::Programs => self.programs.show(ui, lang, &core),
                 View::Explain => self.explain.show(ui, lang, &core),
-                View::Plan => self.plan.show(ui, lang, &core),
+                View::Plan => self.plan.show(ui, lang, &core, area),
                 View::Quarantine => self.quarantine.show(ui, lang, &core),
                 View::Space => self.space.show(ui, lang, &core),
             }
