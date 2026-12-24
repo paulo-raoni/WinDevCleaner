@@ -9,6 +9,7 @@ pub mod agent;
 pub mod approval;
 pub mod explain;
 pub mod growth;
+mod person;
 pub mod plan;
 pub mod programs;
 pub mod quarantine;
@@ -72,6 +73,8 @@ pub struct AppCore {
     decision: Mutex<Option<(u64, mpsc::Sender<Decision>)>>,
     /// The id of the next approval request.
     next_approval: AtomicU64,
+    #[cfg(test)]
+    pub(crate) fake: person::Fake,
 }
 
 fn now_secs() -> u64 {
@@ -90,6 +93,8 @@ impl AppCore {
             scan_lock: Mutex::new(()),
             decision: Mutex::new(None),
             next_approval: AtomicU64::new(1),
+            #[cfg(test)]
+            fake: Default::default(),
         }
     }
 

@@ -1,0 +1,134 @@
+//! The app's only way to Windows Hello, and to what `apply` and `restore` read from the
+//! machine. It also tells the time an approval is measured by.
+//!
+//! In unit tests a fake stands in for all of it. Every item of the fake is compiled for tests
+//! only.
+
+use std::time::{Duration, Instant};
+
+use wdc_core::presence::{PresenceError, Proof};
+use wdc_core::rules::Context;
+
+use super::AppCore;
+
+#[cfg(not(test))]
+impl AppCore {
+    pub(super) fn hello_available(&self) -> bool {
+        wdc_core::presence::hello_available()
+    }
+
+    pub(super) fn hello(&self, hwnd: isize, message: &str) -> Result<Proof, PresenceError> {
+        wdc_core::presence::hello(hwnd, message)
+    }
+
+    pub(super) fn foreground_window(&self) -> isize {
+        wdc_core::presence::foreground_window()
+    }
+
+    /// The machine as the rules see it now.
+    pub(super) fn with_context<R>(&self, f: impl FnOnce(&Context) -> R) -> R {
+        f(&Context::system())
+    }
+
+    pub(super) fn clock(&self) -> Instant {
+        Instant::now()
+    }
+
+    /// How long a request waits for the person.
+    pub(super) fn approval_timeout(&self) -> Duration {
+        let secs = std::env::var("WDC_APPROVAL_TIMEOUT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300u64);
+        Duration::from_secs(secs.clamp(1, 3600))
+    }
+}
+
+#[cfg(test)]
+pub(crate) use fake::Fake;
+
+#[cfg(test)]
+mod fake {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Mutex};
+
+    use wdc_core::presence::Method;
+
+    use super::*;
+
+    /// How long a question to the fake Windows Hello stays open when no test answers it.
+    const UNANSWERED: Duration = Duration::from_secs(10);
+
+    /// One question the fake Windows Hello was asked. It waits for [`Fake::answer`].
+    struct Ask {
+        message: String,
+        reply: mpsc::Sender<Result<Proof, PresenceError>>,
+    }
+
+    pub(crate) struct Fake {
+        /// Windows Hello is set up.
+        pub available: AtomicBool,
+        asked: Mutex<Vec<Ask>>,
+        /// The machine the rules see. Empty until a test sets its fixture's.
+        pub context: Mutex<Context>,
+        pub timeout: Mutex<Duration>,
+        start: Instant,
+        /// How far the test has moved the clock. Real time does not move it.
+        passed: Mutex<Duration>,
+    }
+
+    impl Default for Fake {
+        fn default() -> Fake {
+            Fake {
+                available: AtomicBool::new(false),
+                asked: Mutex::default(),
+                context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
+                timeout: Mutex::new(Duration::from_secs(300)),
+                start: Instant::now(),
+                passed: Mutex::default(),
+            }
+        }
+    }
+
+    impl Fake {
+        pub fn advance(&self, by: Duration) {
+            *self.passed.lock().unwrap() += by;
+        }
+
+        /// The messages Windows Hello was asked with, in order.
+        pub fn messages(&self) -> Vec<String> {
+            self.asked.lock().unwrap().iter().map(|a| a.message.clone()).collect()
+        }
+
+        /// Answers question `n`, the first being 0.
+        pub fn answer(&self, n: usize, verified: bool) {
+            let answer = if verified { Ok(Proof::new(Method::WindowsHello)) } else { Err(PresenceError::Canceled) };
+            let _ = self.asked.lock().unwrap()[n].reply.send(answer);
+        }
+    }
+
+    impl AppCore {
+        pub(in crate::core) fn hello_available(&self) -> bool {
+            self.fake.available.load(Ordering::SeqCst)
+        }
+
+        pub(in crate::core) fn hello(&self, _hwnd: isize, message: &str) -> Result<Proof, PresenceError> {
+            let (reply, answer) = mpsc::channel();
+            self.fake.asked.lock().unwrap().push(Ask { message: message.to_string(), reply });
+            answer.recv_timeout(UNANSWERED).unwrap_or(Err(PresenceError::TimedOut))
+        }
+
+        pub(in crate::core) fn foreground_window(&self) -> isize {
+            0
+        }
+
+        pub(in crate::core) fn with_context<R>(&self, f: impl FnOnce(&Context) -> R) -> R {
+            f(&self.fake.context.lock().unwrap())
+        }
+
+        pub(in crate::core) fn clock(&self) -> Instant {
+            self.fake.start + *self.fake.passed.lock().unwrap()
+        }
+
+        pub(in crate::core) fn approval_timeout(&self) -> Duration {
+            *self.fake.timeout.lock().unwrap()
+        }
+    }
+}

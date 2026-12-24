@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use wdc_core::i18n::Msg;
 use wdc_core::plan::Plan;
-use wdc_core::presence::{self, Method, PresenceError, Proof};
+use wdc_core::presence::{Method, PresenceError, Proof};
 use wdc_core::quarantine;
 use wdc_core::tools;
 
@@ -41,12 +41,6 @@ pub struct State {
     pub last_apply: Option<Arc<wdc_core::apply::ApplyReport>>,
 }
 
-/// How long an approval card waits for the person.
-fn approval_timeout() -> Duration {
-    let secs = std::env::var("WDC_APPROVAL_TIMEOUT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300u64);
-    Duration::from_secs(secs.clamp(1, 3600))
-}
-
 impl AppCore {
     /// Shows the approval card and waits for the person, the timeout, or the agent leaving.
     /// None when nobody answered.
@@ -60,14 +54,14 @@ impl AppCore {
             }
             *d = Some((id, tx));
         }
-        let hello = presence::hello_available();
+        let hello = self.hello_available();
         {
             let mut s = self.shared.lock().unwrap();
             s.approval.approval = Some(Approval { id, plan, purge_now, agent, hello, busy: false, error: None });
             s.view = View::Plan;
         }
         self.ctx.request_repaint();
-        let deadline = Instant::now() + approval_timeout();
+        let deadline = Instant::now() + self.approval_timeout();
         let answer = loop {
             if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) || Instant::now() >= deadline {
                 break None;
@@ -125,11 +119,11 @@ impl AppCore {
             self.send_decision(id, Decision::Approve(Proof::new(Method::AppApproval)));
             return;
         }
-        let hwnd = presence::foreground_window();
+        let hwnd = self.foreground_window();
         let me = self.clone();
         std::thread::Builder::new()
             .name("hello".into())
-            .spawn(move || me.hello_answered(id, presence::hello(hwnd, &message)))
+            .spawn(move || me.hello_answered(id, me.hello(hwnd, &message)))
             .ok();
     }
 
@@ -170,8 +164,9 @@ impl AppCore {
         let _background = wdc_core::background::ThreadBackground::enter();
         let opts = wdc_core::apply::ApplyOptions { purge_now, explained: true };
         let rules = wdc_core::rules::RuleSet::built_in();
-        let ctx = wdc_core::rules::Context::system();
-        let r = wdc_core::apply::apply(plan, &rules, &ctx, &self.data_dir, &opts, proof, now_secs())
+        let now = now_secs();
+        let r = self
+            .with_context(|ctx| wdc_core::apply::apply(plan, &rules, ctx, &self.data_dir, &opts, proof, now))
             .map(Arc::new)
             .map_err(|r| r.0.text(self.lang()));
         {
