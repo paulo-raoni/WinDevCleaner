@@ -1245,6 +1245,20 @@ fn a_deletion_needs_its_whole_list_seen_also_past_the_button() {
 }
 
 #[test]
+fn rows_of_a_cancelled_confirmation_leave_the_open_one_unseen() {
+    let f = Fixture::new("quarantine-purge-old-rows");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let old = ask_to_delete(&f, false);
+    f.core.cancel_delete(old.id);
+    let open = ask_to_delete(&f, false);
+    assert_ne!(old.id, open.id);
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let changed = f.core.confirm_rows_shown(old.id, &[(0, 0, area), (0, 1, area)], area);
+    assert!(!changed && unseen(&f) == 1, "rows of a cancelled confirmation counted");
+}
+
+#[test]
 fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_alone() {
     for (lang, key) in [(Lang::En, Key::Enter), (Lang::PtBr, Key::Space)] {
         let f = Fixture::new(&format!("quarantine-purge-long-{}", lang.tag()));
