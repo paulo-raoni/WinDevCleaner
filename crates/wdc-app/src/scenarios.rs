@@ -1,10 +1,12 @@
 //! An answer means exactly what was seen: requests made the way the person and an agent make
 //! them, answered through the fake Windows Hello, over real folders.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
+use wdc_core::activity::Status;
 use wdc_core::plan::Plan;
 use wdc_core::quarantine;
 use wdc_testkit::guard_assert;
@@ -219,12 +221,14 @@ fn an_agent_disconnected_while_another_change_runs_gets_nothing_moved() {
     let change = f.core.hold_changes();
     f.core.approve(id);
     assert!(f.card().is_none(), "the answer was accepted");
+    until("the apply to wait for the change lock", || f.core.fake.waiting_for_change.load(Ordering::SeqCst));
     f.core.disconnect_agent();
     drop(change);
     assert!(agent.result().is_err());
-    until("the message", || !f.messages().is_empty());
-    assert!(cache.exists(), "nothing moved");
-    assert!(quarantine::list(&f.data).is_empty());
+    // The call is over once its line in the log is closed.
+    until("the call to end", || f.core.log.entries().iter().any(|e| e.status == Status::Failed));
+    let kept = cache.exists() && quarantine::list(&f.data).is_empty();
+    guard_assert!("approval-cancel", kept, "something was moved for an agent that had left");
     assert!(f.messages()[0].contains("Withdrawn"), "{:?}", f.messages());
 }
 

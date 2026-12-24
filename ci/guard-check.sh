@@ -100,6 +100,7 @@ CASES=(
   "approval-request|wdc-app|lib|core::approval::tests::a_late_failure_or_click_never_touches_another_request"
   "approval-deadline|wdc-app|lib|core::approval::tests::an_answer_after_the_deadline_is_not_taken_even_before_the_waiter_wakes"
   "approval-delete-seen|wdc-app|lib|scenarios::deleting_needs_the_whole_list_seen_also_past_the_button"
+  "approval-cancel|wdc-app|lib|scenarios::an_agent_disconnected_while_another_change_runs_gets_nothing_moved"
   "approval-explained|wdc-app|lib|scenarios::a_list_not_on_screen_is_not_recorded_as_explained"
   "approval-seen|wdc-app|lib|core::seen::tests::a_row_counts_only_once_its_whole_height_was_shown"
   "purge-listed|wdc-app|lib|quarantine_tests::only_the_listed_items_are_deleted"

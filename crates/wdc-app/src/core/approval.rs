@@ -332,11 +332,15 @@ impl AppCore {
         let opts = wdc_core::apply::ApplyOptions { purge_now, explained: shown };
         let rules = RuleSet::built_in();
         let r = {
+            #[cfg(test)]
+            self.fake.waiting_for_change.store(true, Ordering::SeqCst);
             let _one_change = self.changes.lock().unwrap();
             // The agent may have left while this waited for another change to finish.
+            // GUARD-BEGIN(approval-cancel)
             if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
                 return Applied::Withdrawn;
             }
+            // GUARD-END(approval-cancel)
             let now = now_secs();
             self.with_context(|ctx| wdc_core::apply::apply(plan, &rules, ctx, &self.data_dir, &opts, proof, now))
         };

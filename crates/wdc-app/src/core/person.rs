@@ -69,6 +69,8 @@ mod fake {
         /// The machine the rules see. Empty until a test sets its fixture's.
         pub context: Mutex<Context>,
         pub timeout: Mutex<Duration>,
+        /// An approved apply has reached the change lock.
+        pub waiting_for_change: AtomicBool,
         start: Instant,
         /// How far the test has moved the clock. Real time does not move it.
         passed: Mutex<Duration>,
@@ -81,6 +83,7 @@ mod fake {
                 asked: Mutex::default(),
                 context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
                 timeout: Mutex::new(Duration::from_secs(300)),
+                waiting_for_change: AtomicBool::new(false),
                 start: Instant::now(),
                 passed: Mutex::default(),
             }
