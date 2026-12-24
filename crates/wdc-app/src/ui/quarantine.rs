@@ -11,7 +11,7 @@ use wdc_core::quarantine::Entry;
 use super::decide::{self, Bar, Out, Scroll};
 use super::shared::{rule_of, ORANGE};
 use crate::core::act::Act;
-use crate::core::quarantine::{waits_unseen, Change, Confirm};
+use crate::core::quarantine::{waits_unseen, Confirm, Listing};
 use crate::core::AppCore;
 
 /// Under this height the whole screen scrolls, not the list alone.
@@ -24,11 +24,9 @@ pub(super) struct Screen {
 
 /// What the screen shows of the shared state.
 struct Held {
-    items: Arc<Vec<Entry>>,
-    last: Option<Change>,
+    listing: Listing,
     busy: bool,
     asking: bool,
-    hello: Option<bool>,
 }
 
 fn size_and_rule(e: &Entry, lang: Lang) -> (String, String) {
@@ -53,7 +51,7 @@ impl Screen {
         let (held, confirm) = {
             let s = core.shared.lock().unwrap();
             let q = &s.quarantine;
-            let held = Held { items: q.items.clone().unwrap_or_default(), last: q.last_change.clone(), busy: q.busy, asking: q.asking, hello: q.hello };
+            let held = Held { listing: q.listing(), busy: q.busy, asking: q.asking };
             (held, q.confirm.clone())
         };
         if let Some(confirm) = confirm {
@@ -64,6 +62,10 @@ impl Screen {
         let clip = ui.clip_rect().intersect(area.expand(2.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.set_clip_rect(clip);
+            // Above everything that scrolls: it is on screen whenever a Restore button is.
+            if held.listing.hello == Some(false) && !held.listing.items.is_empty() {
+                ui.add(egui::Label::new(lang.t(Msg::AppClickRestores)).wrap());
+            }
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if area.height() < SHORT {
                 scroll.show(ui, |ui| {
@@ -75,6 +77,9 @@ impl Screen {
                 scroll.show(ui, |ui| entries(ui, lang, core, &held));
             }
         });
+        if Out::reached_the_person(ui) {
+            core.list_drawn(held.listing);
+        }
     }
 
     fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: Confirm, area: Rect) {
@@ -115,7 +120,7 @@ impl Screen {
 
 /// How much is held, the latest result and the two delete buttons.
 fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
-    let items = &held.items;
+    let items = &held.listing.items;
     let bytes: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
     ui.label(
         RichText::new(if items.is_empty() {
@@ -125,13 +130,10 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
         })
         .strong(),
     );
-    if let Some(change) = &held.last {
+    if let Some(change) = &held.listing.last_change {
         ui.label(change.text(lang));
     }
-    if held.hello == Some(false) && !items.is_empty() {
-        ui.label(lang.t(Msg::AppClickRestores));
-    }
-    let may = !held.busy && held.hello.is_some() && !items.is_empty();
+    let may = !held.busy && held.listing.hello.is_some() && !items.is_empty();
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(may, egui::Button::new(lang.t(Msg::AppPurgeOld))).clicked() {
             core.start_delete(false);
@@ -151,19 +153,24 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
 
 /// What the latest deletion left, then every item held.
 fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
-    for line in held.last.iter().flat_map(|c| c.details(lang)) {
+    for line in held.listing.last_change.iter().flat_map(|c| c.details(lang)) {
         ui.label(RichText::new(line).color(ORANGE));
     }
     let now = wdc_core::time::now_unix_ms() / 1000;
-    for e in held.items.iter() {
+    for e in held.listing.items.iter() {
         let (size, rule) = size_and_rule(e, lang);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&e.id).monospace().weak());
             ui.label(format!("{size:>10}"));
             ui.label(RichText::new(&e.original).monospace());
+            // The button's own scope below does not wrap with the row: start a new one where the
+            // button would not fit whole.
+            if ui.available_size_before_wrap().x < decide::button_size(ui, &RichText::new(lang.t(Msg::AppRestore)), f32::INFINITY).x {
+                ui.end_row();
+            }
             // Salted with the entry: a press on one item's button never restores another.
             ui.push_id(&e.id, |ui| {
-                if ui.add_enabled(!held.busy && held.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
+                if ui.add_enabled(!held.busy && held.listing.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
                     core.start_restore(&e.id);
                 }
             });

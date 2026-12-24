@@ -104,6 +104,13 @@ fn settle(f: &Fixture, id: u64) {
     f.core.fake.advance(Duration::from_millis(500));
 }
 
+/// Lets the list be on screen long enough for a click that is its own proof to count.
+fn settle_list(f: &Fixture) {
+    let listing = f.core.shared.lock().unwrap().quarantine.listing();
+    f.core.list_drawn(listing);
+    f.core.fake.advance(Duration::from_millis(500));
+}
+
 fn held_ids(f: &Fixture) -> Vec<String> {
     quarantine::list(&f.data).into_iter().map(|e| e.id).collect()
 }
@@ -427,6 +434,7 @@ fn a_restore_names_its_act_and_changes_nothing_without_proof() {
     f.hello(false);
     open_screen(&f);
     f.hello(true);
+    settle_list(&f);
     f.core.start_restore(&id);
     until("the question", || f.core.fake.messages().len() == 2);
     f.core.fake.answer(1, false);
@@ -435,6 +443,7 @@ fn a_restore_names_its_act_and_changes_nothing_without_proof() {
 
     f.hello(false);
     open_screen(&f);
+    settle_list(&f);
     f.core.start_restore(&id);
     assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
     assert!(original.exists() && held_ids(&f).is_empty());
@@ -609,6 +618,136 @@ fn a_press_on_one_button_and_a_release_on_another_changes_nothing() {
 }
 
 #[test]
+fn a_click_that_approves_a_restore_counts_only_on_a_list_that_stood_still() {
+    let f = Fixture::new("quarantine-restore-settle");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    let id = held[0].id.clone();
+    let untouched = || !busy(&f) && last(&f).is_none() && PathBuf::from(&held[0].stored).exists();
+    f.core.start_restore(&id);
+    assert!(untouched(), "never drawn");
+    let listing = f.core.shared.lock().unwrap().quarantine.listing();
+    f.core.list_drawn(listing.clone());
+    f.core.fake.advance(Duration::from_millis(499));
+    f.core.list_drawn(listing);
+    f.core.start_restore(&id);
+    assert!(untouched(), "drawn too recently");
+    // Left and opened again: it starts over.
+    f.core.fake.advance(Duration::from_millis(1));
+    f.core.set_view(View::Space);
+    open_screen(&f);
+    f.core.start_restore(&id);
+    assert!(untouched(), "the screen was just opened");
+    // The items changed after it was drawn.
+    settle_list(&f);
+    hold(&f, &["GPUCache"], true);
+    f.core.refresh_quarantine();
+    f.core.start_restore(&id);
+    assert!(untouched(), "the list changed");
+    settle_list(&f);
+    f.core.start_restore(&id);
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+}
+
+#[test]
+fn a_double_click_on_restore_restores_one_item_only() {
+    let f = Fixture::new("quarantine-restore-double");
+    hold(&f, &["CachedData", "GPUCache"], true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    let at = window.all("Restore")[0].rect.center();
+    window.click_at(at);
+    window.click_at(at);
+    done(&f);
+    window.draw();
+    // The second click wherever the other item's button now is.
+    let topmost = window.all("Restore")[0].rect.center();
+    window.click_at(topmost);
+    assert!(!busy(&f));
+    assert_eq!(held_ids(&f).len(), 1);
+}
+
+#[test]
+fn a_second_click_on_cancel_restores_nothing() {
+    let f = Fixture::new("quarantine-cancel-twice");
+    listed_only(&f, 48, true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    ask_to_delete(&f, false);
+    window.draw();
+    let cancel = window.widget("Cancel").rect.center();
+    window.click_at(cancel);
+    window.click_at(cancel);
+    assert!(confirm(&f).is_none() && !busy(&f) && last(&f).is_none());
+    // Nor does it on whichever Restore button the list put under the pointer.
+    window.draw();
+    let topmost = window.all("Restore")[0].rect.center();
+    window.click_at(topmost);
+    assert!(!busy(&f) && last(&f).is_none(), "{:?}", last(&f));
+}
+
+#[test]
+fn the_sentence_that_a_click_approves_stays_in_the_small_window_with_the_restore_buttons() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-sentence-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 48, true);
+        open_screen(&f);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+        }
+        let mut window = Window::new(&f, 640.0, 400.0);
+        window.draw();
+        let sentence = lang.t(Msg::AppClickRestores);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+        let at_first = window.widget(sentence).rect;
+        for turn in 0..40 {
+            let rect = window.widget(sentence).rect;
+            assert!(screen.contains_rect(rect) && rect == at_first, "{lang:?} {turn}: {rect:?}");
+            window.frame(vec![
+                egui::Event::PointerMoved(egui::pos2(at_first.center().x, at_first.bottom() + 20.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -200.0),
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ]);
+            window.draw();
+        }
+        let restore = window.all(lang.t(Msg::AppRestore)).pop().expect("the last button");
+        assert!(screen.contains_rect(restore.rect) && restore.rect.top() >= at_first.bottom(), "{lang:?}: {:?}", restore.rect);
+    }
+}
+
+#[test]
+fn a_restore_button_stays_whole_after_a_long_path() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("quarantine-button-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            listed_only(&f, 3, true);
+            open_screen(&f);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            // The central area ends where the activity panel begins.
+            let edge = window.widget(lang.t(Msg::AppActivity)).rect.left();
+            let buttons = window.all(lang.t(Msg::AppRestore));
+            assert_eq!(buttons.len(), 3);
+            for b in buttons {
+                assert!(b.rect.right() <= edge && b.rect.width() > b.rect.height(), "{width} {lang:?}: {:?} (edge {edge})", b.rect);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_arrow_and_page_keys_scroll_the_confirmation_and_skip_no_row() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
         let f = Fixture::new(&format!("quarantine-keys-{width}"));
@@ -693,6 +832,7 @@ fn no_frame_is_asked_for_while_windows_hello_asks() {
     open_screen(&f);
     window.draw();
     let other = f.core.hold_changes();
+    settle_list(&f);
     f.core.start_restore(&held[0].id);
     assert_ne!(window.frame(Vec::new()), Duration::MAX);
     assert_ne!(window.frame(Vec::new()), Duration::MAX, "the spinner");

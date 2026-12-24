@@ -28,6 +28,15 @@ pub struct Confirm {
     pub hello: bool,
 }
 
+/// What the list of held items is drawn from: when any of it changes, its buttons move or mean
+/// something else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing {
+    pub items: Arc<Vec<QEntry>>,
+    pub last_change: Option<Change>,
+    pub hello: Option<bool>,
+}
+
 /// What became of the latest restore or deletion.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -84,6 +93,9 @@ pub struct State {
     preparing: Option<u64>,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
+    /// The list as it was last drawn, and since when it has looked like that. None once the
+    /// screen was left or a confirmation covered it.
+    listed: Option<(Listing, Instant)>,
 }
 
 impl State {
@@ -91,6 +103,11 @@ impl State {
     pub(super) fn leave(&mut self) {
         self.preparing = None;
         self.confirm = None;
+        self.listed = None;
+    }
+
+    pub(crate) fn listing(&self) -> Listing {
+        Listing { items: self.items.clone().unwrap_or_default(), last_change: self.last_change.clone(), hello: self.hello }
     }
 }
 
@@ -205,10 +222,21 @@ impl AppCore {
         }
     }
 
+    /// The interface drew the list of held items for the person.
+    pub(crate) fn list_drawn(&self, listing: Listing) {
+        let now = self.clock();
+        let mut s = self.shared.lock().unwrap();
+        let q = &mut s.quarantine;
+        if q.listed.as_ref().is_none_or(|(l, _)| *l != listing) {
+            q.listed = Some((listing, now));
+        }
+    }
+
     pub(crate) fn cancel_delete(&self, id: u64) {
         let mut s = self.shared.lock().unwrap();
         if s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id) {
             s.quarantine.confirm = None;
+            s.quarantine.listed = None;
         }
         drop(s);
         self.ctx.request_repaint();
@@ -273,6 +301,7 @@ impl AppCore {
             let Some(confirm) = q.confirm.take() else { return };
             q.busy = true;
             q.asking = confirm.hello;
+            q.listed = None;
             confirm
         };
         let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
@@ -306,14 +335,18 @@ impl AppCore {
         outcome(listed, &r)
     }
 
-    /// The Restore button of the entry `id`.
+    /// The Restore button of the entry `id`. Where the click itself is the proof, it counts only
+    /// on a list that has looked the same for a moment.
     pub(crate) fn start_restore(self: &Arc<Self>, id: &str) {
+        let now = self.clock();
         let lang = self.lang();
         let (entry, click_said) = {
             let mut s = self.shared.lock().unwrap();
             let q = &mut s.quarantine;
             let Some(hello) = q.hello else { return };
-            if q.busy || q.confirm.is_some() {
+            let listing = q.listing();
+            let settled = q.listed.as_ref().is_some_and(|(l, since)| *l == listing && now.saturating_duration_since(*since) >= SETTLE);
+            if q.busy || q.confirm.is_some() || !(hello || settled) {
                 return;
             }
             let Some(entry) = q.items.as_ref().and_then(|i| i.iter().find(|e| e.id == id)).cloned() else { return };

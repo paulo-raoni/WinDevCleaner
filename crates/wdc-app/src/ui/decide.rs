@@ -73,7 +73,7 @@ fn height_of(ui: &egui::Ui, text: &RichText, width: f32) -> f32 {
 }
 
 /// The size of a button with this text, wrapped where it is wider than `width`.
-fn button_size(ui: &egui::Ui, text: &RichText, width: f32) -> egui::Vec2 {
+pub(super) fn button_size(ui: &egui::Ui, text: &RichText, width: f32) -> egui::Vec2 {
     let pad = ui.spacing().button_padding;
     let galley = egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Wrap), width - 2.0 * pad.x, egui::TextStyle::Button);
     let size = galley.size() + 2.0 * pad;
