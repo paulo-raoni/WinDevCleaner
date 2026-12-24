@@ -32,7 +32,8 @@ fn deleting_needs_the_whole_list_seen_also_past_the_button() {
     agent.apply(&plan, true);
     let id = f.settle();
     f.core.approve(id);
-    let still_open = f.card().is_some_and(|c| c.id == id);
+    // An accepted click leaves the card busy, or gone.
+    let still_open = f.card().is_some_and(|c| c.id == id && !c.busy);
     f.core.reject(id);
     let _ = agent.result();
     guard_assert!("approval-delete-seen", still_open, "a deletion was approved with its list not seen");

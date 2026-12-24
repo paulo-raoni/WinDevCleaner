@@ -100,7 +100,7 @@ fn the_end_and_a_jump_over_the_middle_are_not_enough() {
     assert!(unseen(&f) > 30, "the middle was never shown");
     assert!(window.widget(APPROVE).disabled);
     window.click(APPROVE);
-    assert!(f.card().is_some(), "a click on the disabled button approves nothing");
+    assert!(f.card().is_some_and(|c| !c.busy), "a click on the disabled button approves nothing");
     f.core.disconnect_agent();
     assert!(agent.result().is_err());
 }
@@ -226,7 +226,7 @@ fn a_click_meant_for_one_request_never_answers_the_next() {
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
     window.pointer(at, false);
-    assert!(f.card().is_some_and(|c| c.id == second), "the release answered nothing");
+    assert!(f.card().is_some_and(|c| c.id == second && !c.busy), "the release answered nothing");
 
     // A double click: the first approves this request, the second finds the next one just shown.
     window.click_at(at);
@@ -235,7 +235,7 @@ fn a_click_meant_for_one_request_never_answers_the_next() {
     let third = f.open_id();
     window.draw();
     window.click_at(at);
-    assert!(f.card().is_some_and(|c| c.id == third), "the second click answered nothing");
+    assert!(f.card().is_some_and(|c| c.id == third && !c.busy), "the second click answered nothing");
 
     // A focus on this request's button is not one on the next's.
     window.tab_to(at);
@@ -246,7 +246,7 @@ fn a_click_meant_for_one_request_never_answers_the_next() {
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
     window.key(Key::Enter);
-    assert!(f.card().is_some_and(|c| c.id == fourth), "the key answered nothing");
+    assert!(f.card().is_some_and(|c| c.id == fourth && !c.busy), "the key answered nothing");
     f.core.disconnect_agent();
     assert!(agent.result().is_err());
 }
