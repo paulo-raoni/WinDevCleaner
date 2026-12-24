@@ -9,6 +9,7 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 
 use super::decide::{self, Bar, Out, Scroll};
+use super::plan::Rows;
 use super::shared::{rule_of, ORANGE};
 use crate::core::act::Act;
 use crate::core::quarantine::{waits_unseen, Confirm, Listing, Place};
@@ -103,20 +104,29 @@ impl Screen {
         } else {
             lang.t(Msg::AppClickDeletes).to_string()
         };
+        let unseen = c.seen.unseen();
+        let mut texts = Vec::new();
+        if unseen > 0 {
+            let sign = lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.seen.len().to_string())]);
+            texts.push(RichText::new(sign).color(ORANGE));
+        }
+        texts.push(RichText::new(approves));
         let bar = Bar {
-            texts: vec![RichText::new(approves)],
-            yes: (RichText::new(lang.t(Msg::AppDeleteForGood)).strong(), true),
+            texts,
+            yes: (RichText::new(lang.t(Msg::AppDeleteForGood)).strong(), unseen == 0),
             no: (RichText::new(lang.t(Msg::AppCancel)), true),
         };
+        let mut rows: Rows = Vec::new();
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, |ui| {
             let title = lang.fmt(Msg::AppConfirmDelete, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(ORANGE));
             ui.separator();
-            for e in c.items.iter() {
+            for (i, e) in c.items.iter().enumerate() {
                 let (size, rule) = size_and_rule(e, lang);
                 ui.add_space(4.0);
-                ui.label(RichText::new(&e.original).monospace());
-                ui.label(format!("{size}  ·  {rule}"));
+                let path = ui.label(RichText::new(&e.original).monospace());
+                let what = ui.label(format!("{size}  ·  {rule}"));
+                rows.extend([(i, 0, path.rect), (i, 1, what.rect)]);
             }
         });
         if out.yes {
@@ -127,6 +137,10 @@ impl Screen {
         }
         if Out::reached_the_person(ui) {
             core.confirm_drawn(c.id);
+            if ui.input(|i| i.focused) && core.confirm_rows_shown(c.id, &rows, out.visible) {
+                // The bar is laid out before the list: one more frame for the new count.
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
+            }
         }
     }
 }

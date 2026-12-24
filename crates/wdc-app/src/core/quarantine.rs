@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
+use eframe::egui;
 use serde_json::Value;
 
 use wdc_core::i18n::{Lang, Msg};
@@ -14,10 +15,11 @@ use wdc_core::tools;
 
 use super::act::{built_in, Act};
 use super::approval::SETTLE;
+use super::seen::Seen;
 use super::{now_secs, AppCore, View};
 
 /// A deletion that waits for the person: exactly the entries it would delete now.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Confirm {
     /// Unique for the life of the process; a click names the confirmation it is for.
     pub id: u64,
@@ -27,6 +29,16 @@ pub struct Confirm {
     pub early: bool,
     /// Windows Hello was set up when the list was made.
     pub hello: bool,
+    /// Which items have been on screen.
+    pub seen: Seen,
+}
+
+impl Confirm {
+    pub fn new(id: u64, items: Arc<Vec<QEntry>>, early: bool, hello: bool) -> Confirm {
+        // Path, then size and rule.
+        let seen = Seen::new(items.iter().map(|_| 2));
+        Confirm { id, items, early, hello, seen }
+    }
 }
 
 /// What the list of held items is drawn from: when any of it changes, its buttons move or mean
@@ -302,7 +314,7 @@ impl AppCore {
             } else {
                 q.last_change = None;
                 q.drawn = None;
-                q.confirm = Some(Confirm { id, items: Arc::new(listed), early, hello });
+                q.confirm = Some(Confirm::new(id, Arc::new(listed), early, hello));
             }
         }
         self.ctx.request_repaint();
@@ -336,6 +348,18 @@ impl AppCore {
         if q.listed.as_ref().is_none_or(|(l, p, _)| *l != listing || !p.stood_still(&place)) {
             q.listed = Some((listing, place, now));
         }
+    }
+
+    /// The interface drew these rows (item, row, rectangle) of the confirmation `id`, of which
+    /// `visible` was on screen. True when the count of unseen items changed.
+    pub(crate) fn confirm_rows_shown(&self, id: u64, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
+        let mut s = self.shared.lock().unwrap();
+        let Some(c) = s.quarantine.confirm.as_mut().filter(|c| c.id == id) else { return false };
+        let before = c.seen.unseen();
+        for &(item, row, rect) in rows {
+            c.seen.report(item, row, rect, visible);
+        }
+        c.seen.unseen() != before
     }
 
     pub(crate) fn cancel_delete(&self, id: u64) {
@@ -398,7 +422,9 @@ impl AppCore {
         self.ctx.request_repaint();
     }
 
-    /// "Delete for good" on the confirmation `id`.
+    /// "Delete for good" on the confirmation `id`. It counts only once the whole list has been
+    /// on screen.
+    #[allow(unused_mut, unused_assignments, unused_variables)]
     pub(crate) fn confirm_delete(self: &Arc<Self>, id: u64) {
         let now = self.clock();
         let lang = self.lang();
@@ -406,7 +432,13 @@ impl AppCore {
             let mut s = self.shared.lock().unwrap();
             let q = &mut s.quarantine;
             let settled = q.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
-            if q.busy || !settled || q.confirm.as_ref().is_none_or(|c| c.id != id) {
+            let Some(open) = q.confirm.as_ref().filter(|c| c.id == id) else { return };
+            let seen_all = open.seen.unseen() == 0;
+            let mut may_delete = true;
+            // GUARD-BEGIN(purge-seen)
+            may_delete = seen_all;
+            // GUARD-END(purge-seen)
+            if q.busy || !settled || !may_delete {
                 return;
             }
             let Some(confirm) = q.confirm.take() else { return };

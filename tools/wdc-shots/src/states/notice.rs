@@ -133,7 +133,7 @@ fn confirm_small(app: &Arc<AppCore>, lang: Lang) -> Keep {
     s.view = View::Quarantine;
     s.quarantine.hello = Some(true);
     s.quarantine.items = Some(items.clone());
-    s.quarantine.confirm = Some(Confirm { id: 2, items, early: true, hello: true });
+    s.quarantine.confirm = Some(Confirm::new(2, items, true, true));
     drop(s);
     keep
 }

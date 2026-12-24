@@ -100,8 +100,17 @@ fn ask_to_delete(f: &Fixture, early: bool) -> Confirm {
     confirm(f).unwrap()
 }
 
-/// Lets the confirmation be on screen long enough for a click to count.
+/// Reports every row of the confirmation as shown, as the screen does when it draws it.
+fn see_all(f: &Fixture, id: u64) {
+    let items = confirm(f).filter(|c| c.id == id).expect("the confirmation").seen.len();
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let rows: Vec<_> = (0..items).flat_map(|i| [(i, 0, area), (i, 1, area)]).collect();
+    f.core.confirm_rows_shown(id, &rows, area);
+}
+
+/// Lets the whole confirmation be on screen long enough for a click to count.
 fn settle(f: &Fixture, id: u64) {
+    see_all(f, id);
     f.core.confirm_drawn(id);
     f.core.fake.advance(Duration::from_millis(500));
 }
@@ -364,6 +373,8 @@ fn a_click_counts_only_on_the_confirmation_on_screen_long_enough() {
     open_screen(&f);
     let first = ask_to_delete(&f, false);
     let untouched = |id: u64| confirm(&f).is_some_and(|c| c.id == id) && !busy(&f);
+    // Every row was reported: what refuses here is the time alone.
+    see_all(&f, first.id);
     f.core.confirm_delete(first.id);
     assert!(untouched(first.id), "never drawn");
     f.core.confirm_drawn(first.id);
@@ -550,6 +561,7 @@ fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
         assert!(window.app.confirm_height() >= 80.0, "{lang:?}: {}", window.app.confirm_height());
         let (yes, no) = (lang.t(Msg::AppDeleteForGood), lang.t(Msg::AppCancel));
         assert!(inside(&window, yes) && inside(&window, no), "{lang:?}: {:#?}", window.widgets);
+        page_through(&f, &mut window);
         assert!(!window.widget(yes).disabled);
         let last_item = "demo-cache-with-a-rather-long-name-47";
         window.key(Key::End);
@@ -956,7 +968,8 @@ fn up_and_down_scroll_the_confirmation_and_leave_the_focus_on_the_answer() {
     listed_only(&f, 48, true);
     f.hello(true);
     open_screen(&f);
-    ask_to_delete(&f, false);
+    let c = ask_to_delete(&f, false);
+    see_all(&f, c.id);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     arrows_scroll_and_keep_the_focus(&mut window, ["Delete for good", "Cancel"], "name-00");
@@ -1179,4 +1192,90 @@ fn a_change_whose_thread_cannot_start_waits_for_no_lock_and_reads_no_disk() {
     assert!(!busy(&f));
     assert_eq!(last(&f), Some(Change::NotStarted("no more threads".into())));
     assert_eq!(f.core.shared.lock().unwrap().quarantine.items.as_ref().map(|i| i.len()), Some(1), "the list was read again");
+}
+
+/// How many items of the open confirmation were not shown yet.
+fn unseen(f: &Fixture) -> usize {
+    confirm(f).expect("a confirmation").seen.unseen()
+}
+
+/// Pages down, with the keyboard, until every item was shown.
+fn page_through(f: &Fixture, window: &mut Window) {
+    for _ in 0..200 {
+        if unseen(f) == 0 {
+            return;
+        }
+        window.key(Key::PageDown);
+    }
+    panic!("{} items were never shown", unseen(f));
+}
+
+#[test]
+fn a_deletion_needs_its_whole_list_seen_also_past_the_button() {
+    let f = Fixture::new("quarantine-purge-unseen");
+    listed_only(&f, 2, true);
+    f.hello(true);
+    open_screen(&f);
+    let c = ask_to_delete(&f, false);
+    // Drawn long enough ago, and only the first item was reported.
+    f.core.confirm_drawn(c.id);
+    f.core.fake.advance(Duration::from_millis(500));
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    f.core.confirm_rows_shown(c.id, &[(0, 0, area), (0, 1, area), (1, 0, area)], area);
+    f.core.confirm_delete(c.id);
+    let refused = confirm(&f).is_some_and(|x| x.id == c.id) && !busy(&f);
+    if !refused {
+        done(&f);
+    }
+    guard_assert!("purge-seen", refused && held_ids(&f).len() == 2, "a deletion was accepted with its list not seen");
+    f.core.confirm_rows_shown(c.id, &[(1, 1, area)], area);
+    f.core.confirm_delete(c.id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, true);
+    assert!(matches!(done(&f), Change::Deleted { deleted: 2, .. }));
+    assert!(held_ids(&f).is_empty());
+}
+
+#[test]
+fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_alone() {
+    for (lang, key) in [(Lang::En, Key::Enter), (Lang::PtBr, Key::Space)] {
+        let f = Fixture::new(&format!("quarantine-purge-long-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 48, true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        let mut window = Window::new(&f, 640.0, 400.0);
+        window.draw();
+        let yes = lang.t(Msg::AppDeleteForGood);
+        assert!(window.widget(yes).disabled && !window.widget(lang.t(Msg::AppCancel)).disabled);
+        let sign = |n: usize| lang.fmt(Msg::AppUnseenPurge, &[("n", &n.to_string()), ("m", "48")]);
+        assert!(unseen(&f) > 40);
+        assert!(inside(&window, &sign(unseen(&f))), "{lang:?}: the sign follows the count: {:#?}", window.widgets);
+
+        page_through(&f, &mut window);
+        assert!(!window.widget(yes).disabled);
+        assert!(!window.shows(&sign(1)) && !window.shows(&sign(0)));
+        f.core.fake.advance(Duration::from_millis(500));
+        window.tab_to(window.widget(yes).rect.center());
+        window.key(key);
+        assert!(matches!(done(&f), Change::Deleted { deleted: 48, .. }), "{lang:?}: {:?}", last(&f));
+        assert!(held_ids(&f).is_empty());
+    }
+}
+
+#[test]
+fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
+    let f = Fixture::new("quarantine-purge-unfocused");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.focused = false;
+    window.draw();
+    assert_eq!(unseen(&f), 1);
+    assert!(window.widget("Delete for good").disabled);
+    window.focused = true;
+    window.draw();
+    assert_eq!(unseen(&f), 0);
+    assert!(!window.widget("Delete for good").disabled);
 }

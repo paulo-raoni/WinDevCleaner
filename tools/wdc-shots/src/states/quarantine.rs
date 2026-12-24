@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use eframe::egui::{pos2, vec2, Rect};
 use wdc_core::i18n::Lang;
 use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
@@ -20,6 +21,7 @@ pub fn states() -> Vec<State> {
         State::new("confirm-hello", confirm_hello),
         State::new("confirm-click", confirm_click),
         State::new("confirm-small", confirm_small).size(640.0, 400.0),
+        State::new("confirm-unseen-small", confirm_unseen_small).size(640.0, 400.0),
         State::new("not-explained", not_explained),
         State::new("nothing-to-delete", nothing_to_delete),
         State::new("no-hello", no_hello),
@@ -32,7 +34,7 @@ fn confirm(app: &AppCore, items: Vec<Entry>, hello: bool) {
     show(app, items.clone(), None, false);
     let mut s = app.shared.lock().unwrap();
     s.quarantine.hello = Some(hello);
-    s.quarantine.confirm = Some(Confirm { id: 1, items: Arc::new(items), early: true, hello });
+    s.quarantine.confirm = Some(Confirm::new(1, Arc::new(items), true, hello));
 }
 
 fn confirm_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -45,7 +47,22 @@ fn confirm_click(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn confirm_small(app: &Arc<AppCore>, _: Lang) -> Keep {
+/// The long list once every row has been on screen.
+fn confirm_small(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    confirm_unseen_small(app, lang);
+    let mut s = app.shared.lock().unwrap();
+    if let Some(c) = s.quarantine.confirm.as_mut() {
+        let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0));
+        for item in 0..c.seen.len() {
+            for row in 0..2 {
+                c.seen.report(item, row, shown, shown);
+            }
+        }
+    }
+    None
+}
+
+fn confirm_unseen_small(app: &Arc<AppCore>, _: Lang) -> Keep {
     let item = |n| entry(n, &format!(r"AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{n:02}"), "vscode-caches", 64 * MIB);
     confirm(app, (1..=48).map(item).collect(), true);
     None

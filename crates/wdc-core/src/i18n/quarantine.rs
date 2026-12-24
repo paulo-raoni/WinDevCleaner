@@ -16,6 +16,9 @@ messages! {
     AppDeleteForGood =>
         "Delete for good",
         "Apagar de vez";
+    AppUnseenPurge =>
+        "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
+        "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
     AppCancel =>
         "Cancel",
         "Cancelar";
