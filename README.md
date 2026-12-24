@@ -125,13 +125,16 @@ waiting request is announced on the other screens and in the taskbar.
 - When the request also deletes right away, Approve is enabled only after the whole list has been
   on screen, in a focused window. When it only moves, Approve is always enabled, but items whose
   list was not all shown wait the 7 days before they can be deleted, and the app says so.
+- Where the card says that the click approves, Windows Hello is looked for again at that click; if
+  it is set up by then, it is asked and only its answer counts.
 - A request that expires, is withdrawn, is rejected, is refused or fails leaves a message that
   stays until you dismiss it.
 - While you decide, only you change the screen. What the agent does meanwhile is listed in a notice.
 
 On the Quarantine screen, the two delete buttons first show every item they would delete, and then
-delete only those, still as listed. Restore and deletion ask Windows Hello, naming the act; where
-Hello is not set up the screen says that the click itself approves.
+delete only those, still as listed; "Delete for good" is enabled only after that whole list has been
+on screen, in a focused window. Restore and deletion ask Windows Hello, naming the act; where Hello
+is not set up the screen says that the click itself approves.
 
 ### What is installed: `programs`
 

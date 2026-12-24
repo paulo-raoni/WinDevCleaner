@@ -11,6 +11,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - The app shows the time left to answer a request, and announces a waiting request on every screen and in the taskbar.
 - A request that expires, is withdrawn, is rejected, is refused or fails leaves a message that stays until you dismiss it.
 - A deletion from the quarantine asks first: it names each item and deletes only those, still as listed.
+- "Delete for good" is enabled only after the whole list of the confirmation has been on screen.
 - Where Windows Hello is not set up, the approval, the deletion and the restore screens say that the click itself approves.
 - The quarantine says which items wait the 7 days because their list was not all on screen when they were approved.
 
@@ -19,6 +20,8 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
 - When a request deletes right away, Approve is enabled only after the whole list has been on screen. Items are recorded as explained only if it was.
 - Windows Hello's text names the act: move, delete for good, or restore.
+- Where the card says that the click approves, Windows Hello is looked for again at the click and asked if it is set up by then.
+- An item left in the quarantine because its id is held more than once is reported as that.
 - While you decide, the agent's calls do not switch the screen; a notice says which screens changed.
 - Where a request, a confirmation or the notices do not fit, a scroll bar is always visible.
 - A deletion that could not be completed says that part of the item may be gone.

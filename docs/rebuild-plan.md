@@ -720,6 +720,10 @@ runs it.
   delayed.
 - **A Restore whose click is the proof counts only on a list that stood still** for 500 ms: what
   it shows did not change, and it did not move or scroll by more than 1 point.
+- **A deletion from the quarantine needs its whole list seen:** "Delete for good" counts only once
+  every item of the confirmation has been on screen, as for a request.
+- **Windows Hello is looked for again at the click on Approve** where the card says that the click
+  approves. If it is set up by then, it is asked and only its answer counts.
 - **Nothing is cut without a sign:** the lists of a request and of a confirmation, the texts above
   their answers and the notice panel show a solid scroll bar whenever something does not fit.
 - **A deletion that failed half-way says so:** part of the item may be gone, so the result never
