@@ -197,7 +197,10 @@ fn card_error(app: &Arc<AppCore>, _: Lang) -> Keep {
 /// A request of 48 items, of which only what fits in the window has been seen.
 fn long_request(app: &Arc<AppCore>, purge_now: bool) -> Keep {
     let agent = demo::connect_agent(app);
-    let mut approval = Approval::new(1, Arc::new(demo::long_plan(48)), purge_now, Some(demo::AGENT.into()), true);
+    let plan = demo::long_plan(48);
+    let call = What::Call { tool: tools::REQUEST_APPLY.into(), target: plan.short_hash().into() };
+    app.log.push(demo::AGENT, call, Status::Running);
+    let mut approval = Approval::new(1, Arc::new(plan), purge_now, Some(demo::AGENT.into()), true);
     approval.left_secs = 272;
     card(app, approval);
     Some(agent)
