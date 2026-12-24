@@ -4,7 +4,7 @@
 //! Each file is one `messages!` call, so an entry without both texts does not compile. A [`Msg`]
 //! refers to a static entry and is named as an associated constant (`Msg::AppScan`); the same key
 //! in two files does not compile. The list in `files!` declares the files and builds [`Msg::ALL`].
-//! Its fields are private, so no message can be made outside this module; inside it, write
+//! The fields of `Msg` are private, so no message can be made outside this module; inside it, write
 //! messages only through the macro.
 //!
 //! Placeholders are written `{name}` and filled by [`Lang::fmt`]. JSON output for agents does not
@@ -175,6 +175,14 @@ mod tests {
             assert!(!en.trim().is_empty(), "{m:?} has no English text");
             assert!(!pt.trim().is_empty(), "{m:?} has no pt-BR text");
             assert_eq!(placeholders(en), placeholders(pt), "{m:?} placeholders differ");
+        }
+    }
+
+    #[test]
+    fn all_lists_each_message_once() {
+        let mut seen = std::collections::HashSet::new();
+        for &m in Msg::ALL {
+            assert!(seen.insert(m.0.key), "{m:?} is in Msg::ALL more than once");
         }
     }
 
