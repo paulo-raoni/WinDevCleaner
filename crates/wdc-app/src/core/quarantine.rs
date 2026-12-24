@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use serde_json::Value;
@@ -155,6 +155,8 @@ pub struct State {
     finished: u64,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
+    /// The id of the latest confirmation the app opened.
+    opened: u64,
     /// The list as it was last drawn, where it stood, and since when it has looked like that
     /// there. None once the screen was left or a confirmation covered it.
     listed: Option<(Listing, Place, Instant)>,
@@ -339,6 +341,7 @@ impl AppCore {
             } else {
                 q.last_change = None;
                 q.drawn = None;
+                q.opened = id;
                 q.confirm = Some(Confirm::new(id, Arc::new(listed), early, hello));
             }
         }
@@ -362,6 +365,19 @@ impl AppCore {
         let mut s = self.shared.lock().unwrap();
         if s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id) {
             s.quarantine.drawn.get_or_insert(now);
+        }
+    }
+
+    /// How long until a click on "Delete for good" counts for the confirmation `id`; none once
+    /// it does, and for a confirmation the app did not open (the image tool).
+    pub(crate) fn confirm_wait(&self, id: u64) -> Option<Duration> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        let q = &s.quarantine;
+        q.confirm.as_ref().filter(|c| c.id == id && q.opened == id)?;
+        match q.drawn {
+            Some(drawn) => SETTLE.checked_sub(now.saturating_duration_since(drawn)).filter(|w| !w.is_zero()),
+            None => Some(SETTLE),
         }
     }
 

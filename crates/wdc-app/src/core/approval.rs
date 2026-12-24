@@ -17,7 +17,8 @@ use wdc_core::tools;
 use super::act::Act;
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
-use super::{now_secs, AppCore, Shared, View};
+use super::snapshot::Snapshot;
+use super::{now_secs, AppCore, Loaded, Shared, View};
 
 /// The person's answer on the approval card.
 pub enum Decision {
@@ -46,7 +47,7 @@ enum Applied {
     Refused(PlanRefusal),
 }
 
-/// A plan waiting for the person's approval (plan, sections 4.6 and 7): what the card draws.
+/// A plan waiting for the person's approval (plan, sections 4.6 and 7).
 #[derive(Clone)]
 pub struct Approval {
     /// Unique for the life of the process; an answer names the request it is for.
@@ -67,6 +68,29 @@ pub struct Approval {
     pub left_secs: u64,
     /// Which items have been on screen.
     pub seen: Seen,
+    /// What the card shows besides the plan, as it was when the request opened.
+    pub snapshot: Arc<Snapshot>,
+    /// Draw the half second in which Approve does not count, where no request is behind the
+    /// card (the image tool).
+    pub half_second: bool,
+}
+
+/// What one frame of the card is drawn from: shared data and counts, never a copy of which rows
+/// were seen.
+#[derive(Clone)]
+pub(crate) struct Card {
+    pub id: u64,
+    pub plan: Arc<Plan>,
+    pub purge_now: bool,
+    pub agent: Option<String>,
+    pub hello: bool,
+    pub busy: bool,
+    pub error: Option<PresenceError>,
+    pub not_started: Option<String>,
+    pub left_secs: u64,
+    pub unseen: usize,
+    pub total: usize,
+    pub snapshot: Arc<Snapshot>,
 }
 
 impl Approval {
@@ -74,7 +98,25 @@ impl Approval {
         let built_in = RuleSet::built_in();
         // Path, then size and rule; a known rule adds its evidence and its cost.
         let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
-        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen }
+        let snapshot = Arc::default();
+        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen, snapshot, half_second: false }
+    }
+
+    pub(crate) fn card(&self) -> Card {
+        Card {
+            id: self.id,
+            plan: self.plan.clone(),
+            purge_now: self.purge_now,
+            agent: self.agent.clone(),
+            hello: self.hello,
+            busy: self.busy,
+            error: self.error.clone(),
+            not_started: self.not_started.clone(),
+            left_secs: self.left_secs,
+            unseen: self.seen.unseen(),
+            total: self.seen.len(),
+            snapshot: self.snapshot.clone(),
+        }
     }
 }
 
@@ -151,6 +193,14 @@ impl AppCore {
         let timeout = self.approval_timeout();
         let mut card = Approval::new(id, plan, purge_now, agent, hello);
         card.left_secs = whole_secs(timeout);
+        let (draft, loaded) = {
+            let s = self.shared.lock().unwrap();
+            let draft = s.plan.draft.as_ref().and_then(|d| d.as_ref().ok()).cloned();
+            (draft, s.space.loaded.as_ref().map(|l| (l.report.clone(), l.children.clone())))
+        };
+        let loaded = loaded.map(|(report, children)| Loaded { report, children });
+        let held = quarantine::list(&self.data_dir);
+        card.snapshot = Arc::new(Snapshot::of(&card.plan, draft.as_deref(), loaded.as_ref(), &held));
         let who = Who::from(card.agent.as_deref());
         let (answer, answers) = mpsc::channel();
         let deadline = self.clock() + timeout;
@@ -159,6 +209,8 @@ impl AppCore {
             if s.approval.open.is_some() {
                 return None;
             }
+            // Where "Decide later" goes back to.
+            s.back = (!s.held() && s.view != View::Plan).then_some(s.view);
             // Before the card is there: opening it is not stopped by the request itself.
             s.follow(View::Plan, who);
             s.approval.approval = Some(card);
@@ -251,6 +303,29 @@ impl AppCore {
         if let Some(o) = self.shared.lock().unwrap().approval.open.as_mut().filter(|o| o.id == id) {
             o.drawn.get_or_insert(now);
         }
+    }
+
+    /// How long until a click on Approve counts for the request `id`; none once it does.
+    pub(crate) fn click_wait(&self, id: u64) -> Option<Duration> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        match s.approval.open.as_ref().filter(|o| o.id == id) {
+            Some(open) => match open.drawn {
+                Some(drawn) => SETTLE.checked_sub(now.saturating_duration_since(drawn)).filter(|w| !w.is_zero()),
+                None => Some(SETTLE),
+            },
+            None => s.approval.approval.as_ref().filter(|a| a.id == id && a.half_second).map(|_| SETTLE),
+        }
+    }
+
+    /// The person leaves the open request for later: it keeps waiting, and they are back where
+    /// they were before it.
+    pub(crate) fn decide_later(self: &Arc<Self>) {
+        let back = self.shared.lock().unwrap().back.take().unwrap_or(View::Space);
+        if back == View::Quarantine {
+            self.refresh_quarantine();
+        }
+        self.set_view(back);
     }
 
     /// The interface drew these rows (item, row, rectangle) of the request `id`, of which

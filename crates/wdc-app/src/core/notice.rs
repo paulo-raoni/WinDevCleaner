@@ -203,6 +203,9 @@ impl Shared {
 
     /// The person opens a screen: it has nothing left to tell them.
     pub(super) fn open_screen(&mut self, view: View) {
+        if view == View::Plan && self.view != View::Plan && self.approval.approval.is_some() {
+            self.back = Some(self.view);
+        }
         self.show_view(view);
         self.notice.changed.retain(|(v, _)| *v != view);
     }

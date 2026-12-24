@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::plan::Plan;
+use wdc_core::plan::{Plan, PlanItem};
 use wdc_core::quarantine::{self, Entry};
 use wdc_core::rules::RuleSet;
 
@@ -12,10 +12,11 @@ use wdc_core::rules::RuleSet;
 pub enum Act {
     /// Move the plan's items to quarantine.
     Move { items: usize, bytes: u64, hash: String },
-    /// Move the plan's items and delete them all for good.
-    Delete { items: usize, bytes: u64, hash: String },
+    /// Move the plan's items and delete them all for good. `freed` is what deleting them is
+    /// expected to free.
+    Delete { items: usize, bytes: u64, hash: String, freed: u64 },
     /// Move the plan's items, delete some for good and keep the others.
-    DeleteSome { delete: usize, items: usize, hash: String },
+    DeleteSome { delete: usize, items: usize, hash: String, freed: u64 },
     /// Put one quarantined item back.
     Restore { path: String },
     /// Delete items of the quarantine for good.
@@ -29,13 +30,15 @@ impl Act {
         let items = plan.items.len();
         let bytes = plan.bytes_on_disk();
         let hash = plan.short_hash().to_string();
-        let delete = if purge_now { deleted_now(plan) } else { 0 };
+        let now: Vec<_> = plan.items.iter().filter(|i| purge_now && deletes_now(plan, i)).collect();
+        let delete = now.len();
+        let freed = now.iter().map(|i| i.expected_freed_bytes).sum();
         if delete == 0 {
             Act::Move { items, bytes, hash }
         } else if delete == items {
-            Act::Delete { items, bytes, hash }
+            Act::Delete { items, bytes, hash, freed }
         } else {
-            Act::DeleteSome { delete, items, hash }
+            Act::DeleteSome { delete, items, hash, freed }
         }
     }
 
@@ -45,10 +48,10 @@ impl Act {
             Act::Move { items, bytes, hash } => {
                 lang.fmt(Msg::CliApplyWhat, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
             }
-            Act::Delete { items, bytes, hash } => {
+            Act::Delete { items, bytes, hash, .. } => {
                 lang.fmt(Msg::AppActDelete, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
             }
-            Act::DeleteSome { delete, items, hash } => lang.fmt(
+            Act::DeleteSome { delete, items, hash, .. } => lang.fmt(
                 Msg::AppActDeleteSome,
                 &[("d", &delete.to_string()), ("n", &items.to_string()), ("hash", hash)],
             ),
@@ -66,34 +69,28 @@ pub(super) fn built_in() -> &'static RuleSet {
     RULES.get_or_init(RuleSet::built_in)
 }
 
-/// How many of the plan's items the engine would delete right after moving them, once their
-/// list was seen.
-fn deleted_now(plan: &Plan) -> usize {
-    plan.items
-        .iter()
-        .filter(|i| {
-            let entry = Entry {
-                id: String::new(),
-                plan_hash: plan.hash.clone(),
-                original: i.path.clone(),
-                stored: String::new(),
-                file_id: i.file_id.clone(),
-                is_dir: i.is_dir,
-                rule_id: i.rule_id.clone(),
-                class: i.class,
-                bytes_on_disk: i.bytes_on_disk,
-                expected_freed_bytes: i.expected_freed_bytes,
-                moved_at: 0,
-                explained: true,
-            };
-            quarantine::early_purge_allowed(&entry, built_in()).is_ok()
-        })
-        .count()
+/// Whether the engine would delete this item of the plan right after moving it, once the list
+/// was seen.
+pub(crate) fn deletes_now(plan: &Plan, i: &PlanItem) -> bool {
+    let entry = Entry {
+        id: String::new(),
+        plan_hash: plan.hash.clone(),
+        original: i.path.clone(),
+        stored: String::new(),
+        file_id: i.file_id.clone(),
+        is_dir: i.is_dir,
+        rule_id: i.rule_id.clone(),
+        class: i.class,
+        bytes_on_disk: i.bytes_on_disk,
+        expected_freed_bytes: i.expected_freed_bytes,
+        moved_at: 0,
+        explained: true,
+    };
+    quarantine::early_purge_allowed(&entry, built_in()).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use wdc_core::plan::PlanItem;
     use wdc_core::rules::Class;
 
     use super::*;
@@ -124,5 +121,8 @@ mod tests {
         assert!(matches!(act(&[cache, other], true), Act::DeleteSome { delete: 1, items: 2, .. }));
         assert!(matches!(act(&[other], true), Act::Move { items: 1, .. }));
         assert!(matches!(act(&[cache], false), Act::Move { .. }));
+        // The bytes are those of the items deleted now.
+        assert!(matches!(act(&[cache, other], true), Act::DeleteSome { freed: 1, .. }));
+        assert!(matches!(act(&[cache, cache], true), Act::Delete { freed: 2, .. }));
     }
 }
