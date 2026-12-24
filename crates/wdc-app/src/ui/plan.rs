@@ -8,12 +8,13 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
 use super::approval;
+use super::decide::Scroll;
 use super::shared::{rule_of, RED};
 use crate::core::AppCore;
 
 #[derive(Default)]
 pub(super) struct Screen {
-    scroll: approval::Scroll,
+    scroll: Scroll,
 }
 
 impl Screen {

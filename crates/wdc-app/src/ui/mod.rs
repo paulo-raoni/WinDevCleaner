@@ -5,6 +5,7 @@
 
 mod agent;
 mod approval;
+mod decide;
 mod explain;
 mod frame;
 mod growth;
