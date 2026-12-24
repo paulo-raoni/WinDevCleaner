@@ -499,3 +499,39 @@ fn a_button_of_the_notice_panel_is_never_narrower_than_its_text() {
         }
     }
 }
+
+#[test]
+fn reject_is_enabled_while_the_app_only_looks_for_windows_hello() {
+    let f = Fixture::new("screen-reject-checking");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.settle();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+
+    // A click on Reject while the app looks rejects the request.
+    let check = f.core.fake.hold_check.lock().unwrap();
+    window.click(APPROVE);
+    window.draw();
+    assert!(window.widget(APPROVE).disabled && !window.widget(REJECT).disabled);
+    window.click(REJECT);
+    let rejected = f.card().is_none();
+    drop(check);
+    assert!(rejected, "the click on Reject did nothing");
+    assert_eq!(agent.result().expect("a result")["status"], "rejected");
+
+    // While Windows Hello asks, Reject waits.
+    agent.apply(&plan, false);
+    f.settle();
+    window.draw();
+    f.hello(true);
+    window.click(APPROVE);
+    until("the question", || !f.core.fake.messages().is_empty());
+    window.draw();
+    assert!(window.widget(REJECT).disabled);
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| !c.busy));
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+}

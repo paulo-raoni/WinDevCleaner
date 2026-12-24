@@ -43,7 +43,8 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let bar = Bar {
         texts,
         yes: (approve, !a.busy && !(a.purge_now && unseen > 0)),
-        no: (RichText::new(lang.t(Msg::AppReject)), !a.busy),
+        // Reject waits only while Windows Hello itself asks.
+        no: (RichText::new(lang.t(Msg::AppReject)), !(a.busy && a.hello)),
     };
     let mut rows: Rows = Vec::new();
     let out = decide::screen(ui, ("request", a.id), area, scroll, bar, |ui| {
