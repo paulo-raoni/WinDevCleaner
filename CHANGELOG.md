@@ -20,6 +20,8 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - When a request deletes right away, Approve is enabled only after the whole list has been on screen. Items are recorded as explained only if it was.
 - Windows Hello's text names the act: move, delete for good, or restore.
 - While you decide, the agent's calls do not switch the screen; a notice says which screens changed.
+- Where a request, a confirmation or the notices do not fit, a scroll bar is always visible.
+- A deletion that could not be completed says that part of the item may be gone.
 
 ## [1.0.0] - 2026-11-29
 

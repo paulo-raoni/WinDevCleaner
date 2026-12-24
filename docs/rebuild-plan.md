@@ -717,7 +717,13 @@ runs it.
   one value for it.
 - **A click counts 500 ms after its request or confirmation was first drawn,** so the second click
   of a double click never lands on something that has just appeared. Reject and Cancel are not
-  delayed. A Restore whose click is the proof waits the same after its list last changed.
+  delayed.
+- **A Restore whose click is the proof counts only on a list that stood still** for 500 ms: what
+  it shows did not change, and it did not move or scroll by more than 1 point.
+- **Nothing is cut without a sign:** the lists of a request and of a confirmation, the texts above
+  their answers and the notice panel show a solid scroll bar whenever something does not fit.
+- **A deletion that failed half-way says so:** part of the item may be gone, so the result never
+  says that nothing was deleted.
 - **The waiting request keeps its own countdown** and asks for one frame per second, so the
   interface needs no timer and draws nothing else while it waits.
 - **Leaving the Quarantine screen cancels a confirmation:** what is deleted is what the person is
