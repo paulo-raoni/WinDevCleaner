@@ -22,7 +22,7 @@ impl Screen {
             ui.label(lang.t(Msg::AppSystemNotRead));
             return;
         };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             for it in items.iter().filter(|i| wdc_core::system::is_listed(i)) {
                 let size = wdc_core::system::size_text(lang, it);
                 ui.horizontal_wrapped(|ui| {

@@ -81,13 +81,13 @@ impl Screen {
                 entries(ui, lang, core, &held);
             };
             let shown = if area.height() < SHORT {
-                scroll.show(ui, |ui| {
+                super::kit::scroll(ui, scroll, |ui| {
                     head(ui, lang, core, &held);
                     list(ui);
                 })
             } else {
                 head(ui, lang, core, &held);
-                scroll.show(ui, list)
+                super::kit::scroll(ui, scroll, list)
             };
             place.left = shown.inner_rect.left();
             place.width = shown.inner_rect.width();

@@ -124,7 +124,8 @@ impl WdcApp {
             let margin = match kit::Density::of(window.x, window.y) {
                 kit::Density::Regular => egui::Margin { left: 28, right: 28, top: 4, bottom: 12 },
                 kit::Density::Compact => egui::Margin { left: 10, right: 10, top: 2, bottom: 8 },
-                kit::Density::Tiny => egui::Margin { left: 6, right: 6, top: 0, bottom: 4 },
+                // At the right, room for the scroll bar.
+                kit::Density::Tiny => egui::Margin { left: 8, right: 8, top: 0, bottom: 4 },
             };
             let frame = egui::Frame::new().fill(kit::Palette::of(ui).bg).inner_margin(margin);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {

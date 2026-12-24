@@ -2,8 +2,12 @@
 //! palette of the current `Ui`.
 
 use eframe::egui::{self, Color32, Stroke, Visuals};
+use eframe::epaint::FontColorTransferFunction;
 
 use crate::platform::SystemColors;
+
+/// How much of a pixel a glyph covers is how opaque it is drawn there.
+const TEXT_COVERAGE: FontColorTransferFunction = FontColorTransferFunction::Off;
 
 const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
@@ -55,6 +59,11 @@ pub struct Palette {
     /// The segments of the ring, and the quarantine's ring inside it.
     pub segments: [Color32; 6],
     pub track: Color32,
+    /// The ring's plate, from its top to its foot, and the soft light around it.
+    pub plate: [Color32; 2],
+    pub glow: Color32,
+    /// The handle of a scroll bar at rest: the least strong colour that still stands out.
+    pub handle: Color32,
 }
 
 impl Palette {
@@ -97,6 +106,9 @@ impl Palette {
             red_fill: hex(0xdc2626),
             segments: [hex(0x2f70e0), hex(0x4f82cf), hex(0x1f8a76), hex(0x6b7fa8), hex(0x516ba6), hex(0x76829a)],
             track: hex(0x1a2333),
+            plate: [hex(0x22304d), hex(0x101828)],
+            glow: Color32::from_rgba_unmultiplied(0x3b, 0x82, 0xf6, 52),
+            handle: hex(0x6b7385),
         }
     }
 
@@ -130,6 +142,9 @@ impl Palette {
             red_fill: hex(0xb91c1c),
             segments: [hex(0x2563eb), hex(0x3f74cc), hex(0x0f766e), hex(0x5b6e93), hex(0x3d5688), hex(0x66738a)],
             track: hex(0xdde5f0),
+            plate: [hex(0xffffff), hex(0xdfe7f3)],
+            glow: Color32::from_rgba_unmultiplied(0x25, 0x63, 0xeb, 31),
+            handle: hex(0x828b9d),
         }
     }
 
@@ -165,14 +180,25 @@ impl Palette {
             red_card: tint,
             amber_fill: c.highlight,
             red_fill: c.window_text,
-            segments: [c.window_text, c.hotlight, c.window_text, c.hotlight, c.window_text, c.hotlight],
+            // High contrast draws what stays as outlines in this colour.
+            segments: [c.window_text; 6],
             track: c.window,
+            plate: [c.window; 2],
+            glow: Color32::TRANSPARENT,
+            handle: c.window_text,
         }
+    }
+
+    /// The colours of a scroll bar's handle: at rest, under the pointer and dragged.
+    pub fn handle_inks(&self) -> [Color32; 3] {
+        [self.handle, self.text_3, self.text_2]
     }
 
     /// egui's own widgets in these colours.
     pub fn visuals(&self) -> Visuals {
         let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
+        // Light text on dark is not thickened: regular text then looks regular, as in light.
+        v.text_options.color_transfer_function = TEXT_COVERAGE;
         v.panel_fill = self.bg;
         v.window_fill = self.card;
         v.window_stroke = Stroke::new(1.0, self.outline);
@@ -188,10 +214,10 @@ impl Palette {
         let w = &mut v.widgets;
         for (state, edge, ink) in [
             (&mut w.noninteractive, self.border, self.text),
-            (&mut w.inactive, self.outline, self.text_3),
+            (&mut w.inactive, self.border, self.text_3),
             (&mut w.hovered, self.focus, self.text_2),
             (&mut w.active, self.focus, self.text),
-            (&mut w.open, self.outline, self.text_2),
+            (&mut w.open, self.border, self.text_2),
         ] {
             state.bg_stroke = Stroke::new(1.0, edge);
             state.fg_stroke = Stroke::new(1.0, ink);
@@ -283,5 +309,29 @@ mod tests {
             }
         }
         assert!(super::super::scroll_style().foreground_color && !super::super::scroll_style().floating);
+        assert_eq!(super::super::scroll_style().bar_width, 6.0);
+    }
+
+    #[test]
+    fn a_scroll_handle_stands_out_and_is_no_stronger_than_that_at_rest() {
+        for (name, p) in all() {
+            let track = p.visuals().extreme_bg_color;
+            for ink in p.handle_inks() {
+                assert!(contrast(ink, track) >= 3.0, "{name}: {ink:?} on {track:?}");
+            }
+            if !p.high_contrast {
+                assert!(contrast(p.handle, track) <= 3.3, "{name}: {}", contrast(p.handle, track));
+            }
+        }
+    }
+
+    #[test]
+    fn the_outline_of_a_control_with_words_or_an_icon_is_the_border_colour() {
+        for (name, p) in all() {
+            let v = p.visuals();
+            assert_eq!(v.widgets.inactive.bg_stroke.color, p.border, "{name}");
+            assert_eq!(v.widgets.open.bg_stroke.color, p.border, "{name}");
+            assert_eq!(v.text_options.color_transfer_function, FontColorTransferFunction::Off, "{name}");
+        }
     }
 }

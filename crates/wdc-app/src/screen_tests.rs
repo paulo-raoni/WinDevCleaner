@@ -548,6 +548,14 @@ fn still_settings(animations: bool, software: bool) -> Option<crate::platform::S
     Some(crate::platform::Settings { animations, contrast: None, software })
 }
 
+/// Gives the open request a scan to be drawn against: a ring with something for the slice to
+/// leave.
+fn scanned(f: &Fixture) {
+    let mut s = f.core.shared.lock().unwrap();
+    let scanned = crate::core::snapshot::Scanned { parts: vec![5_000_000_000, 1_000_000_000], bytes: 6_000_000_000 };
+    s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![], scanned: Some(scanned) });
+}
+
 /// A request of the agent's, open and on screen.
 fn open_request(name: &str, items: usize, purge_now: bool, lang: Lang) -> (Fixture, Agent) {
     open_with(name, items, purge_now, lang, false)
@@ -640,6 +648,7 @@ fn both_answers_and_the_sign_stay_in_the_small_window_and_enlarged() {
 #[test]
 fn the_answers_keep_their_place_from_the_first_frame_whatever_is_said_above() {
     let (f, agent) = open_request("screen-fixed", 12, false, Lang::En);
+    scanned(&f);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.frame(Vec::new());
     let at = answers(&window);
@@ -679,8 +688,11 @@ fn approve_says_it_does_not_count_yet_for_half_a_second_and_asks_for_one_frame_t
 
 #[test]
 fn the_slice_travels_only_where_motion_is_allowed_and_ends() {
-    let frames = |name: &str, animations, software| {
+    let frames = |name: &str, animations, software, with_scan| {
         let (f, agent) = open_request(name, 1, false, Lang::En);
+        if with_scan {
+            scanned(&f);
+        }
         f.core.platform.replace(still_settings(animations, software));
         let mut window = Window::new(&f, 1120.0, 720.0);
         let count = window.frames_until_still();
@@ -691,9 +703,11 @@ fn the_slice_travels_only_where_motion_is_allowed_and_ends() {
         end(f, agent);
         count
     };
-    let moving = frames("screen-motion", true, false);
-    let reduced = frames("screen-motion-reduced", false, false);
-    let software = frames("screen-motion-software", true, true);
+    let moving = frames("screen-motion", true, false, true);
+    let reduced = frames("screen-motion-reduced", false, false, true);
+    let software = frames("screen-motion-software", true, true, true);
+    // Without a scan nothing travels: no frame is asked for because of it.
+    assert_eq!(frames("screen-motion-no-scan", true, false, false), reduced);
     assert_eq!(reduced, software);
     assert!(moving >= reduced + 2, "{moving} {reduced}");
 }
@@ -714,7 +728,7 @@ fn a_deletion_of_some_or_none_of_the_items_says_so_and_nothing_unknown_is_called
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     assert!(window.find("Delete 1 of 2 items for good").is_some(), "{:#?}", window.widgets);
-    assert!(window.find(&Lang::En.fmt(Msg::AppHappensUnknown, &[("n", "1")])).is_some());
+    assert!(window.find(Lang::En.t(Msg::AppHappensUnknownOne)).is_some());
     assert!(window.find(DELETE).is_some());
 
     replace(2);
@@ -822,5 +836,76 @@ fn decide_later_goes_back_and_the_theme_and_language_change_here() {
     window.click("Português (Brasil)");
     window.draw();
     assert_eq!(f.core.lang(), Lang::PtBr);
+    end(f, agent);
+}
+
+#[test]
+fn the_items_stand_in_columns_and_narrow_the_class_goes_under_the_name() {
+    for (width, height, wide) in [(1120.0, 720.0, true), (640.0, 400.0, true), (427.0, 267.0, false)] {
+        let (f, agent) = open_request(&format!("screen-columns-{width}"), 3, false, Lang::En);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let title = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().title(Lang::En).to_string();
+        let (names, classes) = (window.all(&title), window.all(wdc_core::rules::Class::RegenerableCache.text(Lang::En)));
+        let sizes = window.all(&wdc_core::fmt::bytes(1_000_000));
+        assert_eq!((names.len(), classes.len(), sizes.len()), (3, 3, 3), "{width}: {:#?}", window.widgets);
+        let right = sizes[0].rect.right();
+        for ((name, class), size) in names.iter().zip(&classes).zip(&sizes) {
+            assert!((size.rect.right() - right).abs() < 0.5, "{width}: one line for the sizes");
+            if wide {
+                assert!(class.rect.right() < size.rect.left() && name.rect.right() < class.rect.left(), "{width}");
+                assert!((class.rect.right() - classes[0].rect.right()).abs() < 0.5, "{width}: one line for the classes");
+            } else {
+                assert!(class.rect.top() >= name.rect.bottom() && class.rect.left() == name.rect.left(), "{width}: {name:?} {class:?}");
+            }
+        }
+        end(f, agent);
+    }
+}
+
+#[test]
+fn the_cards_the_list_and_the_answers_share_both_edges_with_and_without_a_scroll_bar() {
+    // With one item at this height nothing scrolls; with 48 it does.
+    for (items, width, height, scrolls) in [(1, 1120.0, 900.0, false), (48, 1120.0, 720.0, true), (48, 640.0, 400.0, true)] {
+        let (f, agent) = open_request(&format!("screen-edges-{width}-{items}"), items, false, Lang::En);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let (approve, reject) = (window.widget(APPROVE).rect, window.widget(REJECT).rect);
+        let bar = window.app.request_bars().0;
+        assert_eq!(bar > 0.0, scrolls, "{items} {width}");
+        // The sizes end where the list does.
+        let size = window.all(&wdc_core::fmt::bytes(1_000_000))[0].rect;
+        let left = window.widget(Lang::En.t(Msg::AppItemsHeading)).rect.left();
+        assert!((size.right() - approve.right()).abs() <= 1.0, "{items} {width}: {size:?} {approve:?}");
+        assert!((left - reject.left()).abs() <= 1.0, "{items} {width}: {left} {reject:?}");
+        end(f, agent);
+    }
+}
+
+#[test]
+fn the_small_window_says_the_last_call_on_every_screen() {
+    let f = Fixture::new("screen-last-call");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.open_id();
+    let second = |window: &Window| window.widgets.iter().find(|w| w.text.contains(" · ")).cloned();
+    for view in [View::Plan, View::Space, View::Growth, View::System, View::Programs, View::Explain, View::Quarantine] {
+        for (width, height) in [(640.0, 400.0), (427.0, 267.0)] {
+            f.core.set_view(view);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let name = window.all("Demo Agent")[0].rect;
+            let line = second(&window).unwrap_or_else(|| panic!("{view:?} {width}: {:#?}", window.widgets));
+            assert!(line.text.ends_with("running") && line.rect.top() >= name.bottom() - 0.5, "{view:?} {width}: {line:?} {name:?}");
+        }
+    }
+    // With no room for a second line, the name says it.
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 240.0, 200.0);
+    *f.core.lang.lock().unwrap() = Lang::PtBr;
+    window.draw();
+    let named = window.widgets.iter().find(|w| w.text.starts_with("Demo Agent")).expect("the name");
+    assert!(named.text.contains(" · "), "{named:?}");
     end(f, agent);
 }

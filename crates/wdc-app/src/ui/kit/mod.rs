@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod icons;
 pub mod motion;
 pub mod palette;
+pub mod text;
 pub mod widgets;
 
 use eframe::egui::{self, style::ScrollStyle, Stroke};
@@ -68,5 +69,27 @@ pub fn style(theme: egui::Theme, settings: Settings) -> egui::Style {
 /// A scroll bar that takes its own width and shows whenever something does not fit, its handle
 /// in the widget's foreground colour.
 pub fn scroll_style() -> ScrollStyle {
-    ScrollStyle { foreground_color: true, ..ScrollStyle::solid() }
+    ScrollStyle { foreground_color: true, bar_width: 6.0, bar_inner_margin: 2.0, ..ScrollStyle::solid() }
+}
+
+/// The width a scroll bar takes beside what it scrolls.
+pub fn gutter() -> f32 {
+    let s = scroll_style();
+    s.bar_inner_margin + s.bar_width + s.bar_outer_margin
+}
+
+/// Shows `area` with the palette's handle; what is inside keeps the widgets' own colours.
+pub fn scroll<R>(ui: &mut egui::Ui, area: egui::ScrollArea, inside: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let own = ui.visuals().widgets.clone();
+    let [rest, hovered, dragged] = Palette::of(ui).handle_inks();
+    let w = &mut ui.visuals_mut().widgets;
+    w.inactive.fg_stroke.color = rest;
+    w.hovered.fg_stroke.color = hovered;
+    w.active.fg_stroke.color = dragged;
+    let shown = area.show(ui, |ui| {
+        ui.visuals_mut().widgets = own.clone();
+        inside(ui)
+    });
+    ui.visuals_mut().widgets = own;
+    shown
 }

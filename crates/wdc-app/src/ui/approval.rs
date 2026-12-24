@@ -18,8 +18,8 @@ use wdc_core::rules::{Class, Rule};
 use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Tone};
 use super::kit::disk::{self, Ring, Slice};
 use super::kit::palette::Tint;
-use super::kit::widgets::Kind;
-use super::kit::{motion, Density, Icon, Palette, Text};
+use super::kit::widgets::{cap_middle, Kind};
+use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
 use super::shared::{clock_text, green, orange, rule_of};
 use crate::core::act::{deletes_now, Act};
@@ -75,10 +75,13 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
 fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time::Duration>) -> Bar {
     let deletes = !matches!(act, Act::Move { .. });
     let sign = (a.unseen > 0).then(|| {
-        let msg = match (a.purge_now, deletes) {
-            (false, _) => Msg::AppUnseenMove,
-            (true, false) => Msg::AppUnseenDelete,
-            (true, true) => Msg::AppUnseenDeleteForGood,
+        let msg = match (a.purge_now, deletes, a.total) {
+            (false, _, 1) => Msg::AppUnseenMoveOne,
+            (false, _, _) => Msg::AppUnseenMove,
+            (true, false, 1) => Msg::AppUnseenDeleteOne,
+            (true, false, _) => Msg::AppUnseenDelete,
+            (true, true, 1) => Msg::AppUnseenDeleteForGoodOne,
+            (true, true, _) => Msg::AppUnseenDeleteForGood,
         };
         lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
     });
@@ -128,7 +131,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
         Act::Delete { items, .. } => (lang.fmt(Msg::AppTitleDelete, &[("n", &items.to_string())]), None),
         Act::DeleteSome { delete, items, .. } => (
             lang.fmt(Msg::AppTitleDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())]),
-            Some(lang.fmt(Msg::AppRestMoves, &[("n", &(items - delete).to_string())])),
+            Some(counted(lang, items - delete, Msg::AppRestMovesOne, Msg::AppRestMoves)),
         ),
         _ => (
             match a.plan.items.len() {
@@ -140,7 +143,8 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     };
     let who_height = d.pick(28.0, 20.0, 16.0);
     let icon = d.pick(30.0, 22.0, 18.0);
-    let inner = width - d.pick(12.0, 8.0, 6.0);
+    // As wide as the cards and the answers: they share both edges.
+    let inner = width;
     let title_height = decide::height_of(ui, &title, Text::Title.font(d), inner - icon - 10.0).max(icon);
     let extra_height = extra.as_ref().map_or(0.0, |e| decide::height_of(ui, e, Text::Small.font(d), inner) + 2.0);
     let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 6.0, 3.0));
@@ -161,7 +165,9 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
             ui.horizontal_top(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(icon, title_height.min(icon * 1.3)), egui::Sense::hover());
                 let (mark, colour) = if deletes { (Icon::Trash, p.red) } else { (Icon::Package, p.amber) };
-                mark.paint(ui.painter(), r.center(), icon, colour);
+                // Level with the capitals of the title's first line.
+                let level = r.top() + cap_middle(ui.painter(), Text::Title.font(d));
+                mark.paint(ui.painter(), pos2(r.center().x, level), icon, colour);
                 ui.add_space(2.0);
                 ui.add(egui::Label::new(Text::Title.rich(d, &title).color(p.text)).wrap());
             });
@@ -178,18 +184,22 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
 fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     let p = Palette::of(ui);
     let time = |ui: &mut egui::Ui, text: Text, value: String, colour| ui.label(text.rich(d, value).color(colour));
+    // An icon stands level with the capitals of the text beside it.
+    let beside = |ui: &egui::Ui, icon: Icon, slot: Rect, text: &egui::Response, font: Text| {
+        let level = text.rect.top() + cap_middle(ui.painter(), font.font(d));
+        icon.paint(ui.painter(), pos2(slot.center().x, level), 16.0, p.text_2);
+    };
     // The smallest window has the clock and the time alone.
     if d != Density::Tiny {
         time(ui, Text::Small, lang.t(Msg::AppTimeToDecide).into(), p.text_2);
     }
-    time(ui, Text::Figure, clock_text(a.left_secs), p.text);
+    let left = time(ui, Text::Figure, clock_text(a.left_secs), p.text);
     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-    Icon::Clock.paint(ui.painter(), r.center(), 16.0, p.text_2);
+    beside(ui, Icon::Clock, r, &left, Text::Figure);
     ui.add_space(8.0);
     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+        let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
         let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
-        mark.paint(ui.painter(), r.center(), 16.0, p.text_2);
         let (text, name) = match &a.agent {
             Some(client) => {
                 let name = shown_name(client);
@@ -219,7 +229,8 @@ fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
         // Where the sentence would be cut, the plan is left to what Windows Hello shows.
         let whole = ui.painter().layout_job(job.clone()).size().x;
         let show_hash = d != Density::Tiny && whole + hash_width + 8.0 <= ui.available_width();
-        ui.add(egui::Label::new(job).truncate());
+        let sentence = ui.add(egui::Label::new(job).truncate());
+        beside(ui, mark, slot, &sentence, Text::Heading);
         if show_hash {
             ui.label(Text::Small.rich(d, hash).color(p.text_3));
         }
@@ -238,12 +249,37 @@ struct Fact {
     edge: f32,
 }
 
-fn class_count(class: Class) -> Msg {
+/// A sentence about `n` things: the singular one has no number to fill in.
+fn counted(lang: Lang, n: usize, one: Msg, many: Msg) -> String {
+    match n {
+        1 => lang.t(one).to_string(),
+        n => lang.fmt(many, &[("n", &n.to_string())]),
+    }
+}
+
+fn class_count(class: Class) -> (Msg, Msg) {
     match class {
-        Class::RegenerableCache => Msg::AppCountCaches,
-        Class::InstallLeftover => Msg::AppCountLeftovers,
-        Class::AppManaged => Msg::AppCountAppManaged,
-        Class::NeverTouch => Msg::AppCountNeverTouch,
+        Class::RegenerableCache => (Msg::AppCountCachesOne, Msg::AppCountCaches),
+        Class::InstallLeftover => (Msg::AppCountLeftoversOne, Msg::AppCountLeftovers),
+        Class::AppManaged => (Msg::AppCountAppManagedOne, Msg::AppCountAppManaged),
+        Class::NeverTouch => (Msg::AppCountNeverTouchOne, Msg::AppCountNeverTouch),
+    }
+}
+
+/// The counts of each class as one sentence.
+fn classes(lang: Lang, items: &[PlanItem]) -> String {
+    let counts: Vec<String> = [Class::RegenerableCache, Class::InstallLeftover, Class::AppManaged, Class::NeverTouch]
+        .into_iter()
+        .filter_map(|c| {
+            let count = items.iter().filter(|i| i.class == c).count();
+            let (one, many) = class_count(c);
+            (count > 0).then(|| counted(lang, count, one, many))
+        })
+        .collect();
+    match counts.split_last() {
+        None => String::new(),
+        Some((only, [])) => format!("{only}."),
+        Some((last, first)) => format!("{}.", lang.fmt(Msg::AppListAnd, &[("first", &first.join(", ")), ("last", last)])),
     }
 }
 
@@ -262,16 +298,19 @@ fn happens(lang: Lang, items: &[PlanItem]) -> (String, String, usize) {
     let rules: Vec<Option<Rule>> = items.iter().map(|i| rule_of(&i.rule_id)).collect();
     let unknown = rules.iter().filter(|r| r.is_none()).count();
     if unknown > 0 {
-        let mut detail = lang.t(Msg::AppRuleNotKnown).to_string();
+        let mut detail = counted(lang, unknown, Msg::AppRuleNotKnownOne, Msg::AppRuleNotKnown);
         if unknown < items.len() {
             detail = format!("{detail} {}", lang.t(Msg::AppCostInList));
         }
-        return (lang.fmt(Msg::AppHappensUnknown, &[("n", &unknown.to_string())]), detail, usize::MAX);
+        return (counted(lang, unknown, Msg::AppHappensUnknownOne, Msg::AppHappensUnknown), detail, usize::MAX);
     }
-    let mut known = rules.iter().flatten();
-    match known.next() {
-        Some(first) if known.all(|r| r.id == first.id) => (lang.t(class_happens(items[0].class)).into(), first.cost(lang).into(), 3),
-        _ => (lang.t(Msg::AppHappensSeveral).into(), lang.t(Msg::AppCostInList).into(), usize::MAX),
+    let class = items.first().map(|i| i.class).filter(|&c| items.iter().all(|i| i.class == c));
+    let in_list = || lang.t(Msg::AppCostInList).to_string();
+    match (class, rules.first().and_then(Option::as_ref)) {
+        // One rule: its own words on the cost.
+        (Some(c), Some(first)) if rules.iter().flatten().all(|r| r.id == first.id) => (lang.t(class_happens(c)).into(), first.cost(lang).into(), 3),
+        (Some(c), _) => (lang.t(class_happens(c)).into(), in_list(), usize::MAX),
+        (None, _) => (lang.t(Msg::AppHappensSeveral).into(), in_list(), usize::MAX),
     }
 }
 
@@ -281,16 +320,9 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
         1 => lang.t(Msg::AppCardItemOne).to_string(),
         n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
     };
-    let counts: Vec<String> = [Class::RegenerableCache, Class::InstallLeftover, Class::AppManaged, Class::NeverTouch]
-        .into_iter()
-        .filter_map(|c| {
-            let count = items.iter().filter(|i| i.class == c).count();
-            (count > 0).then(|| lang.fmt(class_count(c), &[("n", &count.to_string())]))
-        })
-        .collect();
-    let mut leaves = if counts.is_empty() { String::new() } else { format!("{}.", counts.join(". ")) };
+    let mut leaves = classes(lang, items);
     if !a.snapshot.left_out.is_empty() {
-        let more = lang.fmt(Msg::AppLeftOutCount, &[("n", &a.snapshot.left_out.len().to_string())]);
+        let more = counted(lang, a.snapshot.left_out.len(), Msg::AppLeftOutCountOne, Msg::AppLeftOutCount);
         leaves = format!("{leaves} {more}");
     }
     let size = |b: u64| fmt::bytes(b);
@@ -308,7 +340,14 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
         Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string(), red, 2.0),
         Act::DeleteSome { delete, items, .. } => (
             lang.t(Msg::AppUndoNone),
-            lang.fmt(Msg::AppUndoSomeDetail, &[("d", &delete.to_string()), ("n", &(items - delete).to_string())]),
+            format!(
+                "{} {}",
+                match delete {
+                    1 => lang.t(Msg::AppUndoSomeDetailOne).to_string(),
+                    d => lang.fmt(Msg::AppUndoSomeDetail, &[("d", &d.to_string())]),
+                },
+                counted(lang, items - delete, Msg::AppUndoRestOne, Msg::AppUndoRest)
+            ),
             red,
             2.0,
         ),
@@ -329,7 +368,8 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
 }
 
 fn galley(ui: &egui::Ui, text: &str, font: egui::FontId, colour: Color32, width: f32, lines: usize) -> Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(text.to_string(), font, colour, width);
+    let mut job = code(text, font, colour);
+    job.wrap.max_width = width;
     job.wrap.max_rows = lines;
     ui.painter().layout_job(job)
 }
@@ -361,13 +401,17 @@ fn cards(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
         let height = laid.iter().map(|(a, t)| a.size().y + t.size().y).fold(0.0, f32::max) + label_height + 2.0 * pad.y + 4.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.ceil()), egui::Sense::hover());
         for (i, (f, (answer, detail))) in row.iter().zip(laid).enumerate() {
-            let card = Rect::from_min_size(pos2(rect.left() + i as f32 * (width + gap), rect.top()), vec2(width, height.ceil()));
+            let mut card = Rect::from_min_size(pos2(rect.left() + i as f32 * (width + gap), rect.top()), vec2(width, height.ceil()));
+            // The last one of a row ends where the list does.
+            if i + 1 == across {
+                card.max.x = rect.right();
+            }
             let (fill, edge) = f.tint.map_or((p.card, p.border), |(t, _)| (t.fill, t.edge));
             let radius = d.pick(12.0, 8.0, 6.0);
             ui.painter().rect(card, radius, fill, Stroke::new(f.edge, edge), StrokeKind::Inside);
             let mut at = card.min + pad;
             let own = f.tint.map_or(p.text_3, |(_, c)| c);
-            f.icon.paint(ui.painter(), pos2(at.x + 7.0, at.y + label_height / 2.0), 14.0, own);
+            f.icon.paint(ui.painter(), pos2(at.x + 7.0, at.y + cap_middle(ui.painter(), Text::Small.font(d))), 14.0, own);
             let label = Rect::from_min_size(pos2(at.x + 20.0, at.y), vec2(inner - 20.0, label_height));
             put_left(ui, label, egui::Label::new(Text::Small.rich(d, lang.t(f.label)).color(p.text_3)).truncate());
             at.y += label_height + 2.0;
@@ -381,8 +425,47 @@ fn cards(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
     }
 }
 
-/// Every item, its evidence open. The rows reported as shown are the name and size, the path, and
-/// for a known rule its evidence and its cost.
+/// Under this width an item's class goes under its name.
+const COLUMNS_FROM: f32 = 460.0;
+/// Between the columns of an item.
+const COLUMN_GAP: f32 = 16.0;
+
+/// The widths of the class and size columns: the widest of each in the plan.
+fn columns(ui: &egui::Ui, lang: Lang, d: Density, items: &[PlanItem]) -> (f32, f32) {
+    let width = |text: String, font: Text| ui.painter().layout_no_wrap(text, font.font(d), Color32::PLACEHOLDER).size().x.ceil();
+    items.iter().fold((0.0, 0.0), |(class, size), i| {
+        (width(i.class.text(lang).to_string(), Text::Small).max(class), width(fmt::bytes(i.bytes_on_disk), Text::Strong).max(size))
+    })
+}
+
+/// The first row of an item: its name, and its class and size in their columns. Returns all of it.
+fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem), (class_column, size_column): (f32, f32)) -> egui::Response {
+    let p = Palette::of(ui);
+    let width = ui.available_width();
+    let wide = width >= COLUMNS_FROM;
+    let taken = size_column + COLUMN_GAP + if wide { class_column + COLUMN_GAP } else { 0.0 };
+    let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
+    let name = lay(name, Text::Strong, p.text, width - taken);
+    let class = lay(i.class.text(lang), Text::Small, p.text_3, if wide { class_column + 1.0 } else { width - taken });
+    let size = lay(&fmt::bytes(i.bytes_on_disk), Text::Strong, p.text, size_column + 1.0);
+    // Beside the name, the class is level with its letters; else it is under it.
+    let drop = if wide { cap_middle(ui.painter(), Text::Strong.font(d)) - cap_middle(ui.painter(), Text::Small.font(d)) } else { name.size().y };
+    let height = name.size().y.max(drop + class.size().y).max(size.size().y);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height.ceil()), egui::Sense::hover());
+    let right = rect.right() - size_column - COLUMN_GAP;
+    let places = [
+        rect.min,
+        pos2(if wide { right - class.size().x } else { rect.left() }, rect.top() + drop),
+        pos2(rect.right() - size.size().x, rect.top()),
+    ];
+    for (at, galley) in places.into_iter().zip([name, class, size]) {
+        put_left(ui, Rect::from_min_size(at, galley.size()), egui::Label::new(galley));
+    }
+    response
+}
+
+/// Every item, its evidence open. The rows reported as shown are the name, class and size, the
+/// path, and for a known rule its evidence and its cost.
 fn items(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, rows: &mut Rows) {
     let p = Palette::of(ui);
     ui.add_space(d.pick(4.0, 2.0, 1.0));
@@ -391,6 +474,7 @@ fn items(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, rows: &mut Rows) {
         ui.add_space(8.0);
         ui.label(Text::Small.rich(d, lang.t(Msg::AppWholePlan)).color(p.text_2));
     });
+    let widths = columns(ui, lang, d, &a.plan.items);
     for (n, i) in a.plan.items.iter().enumerate() {
         ui.add_space(d.pick(6.0, 4.0, 3.0));
         separator(ui, p.border);
@@ -398,16 +482,14 @@ fn items(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, rows: &mut Rows) {
         let rule = rule_of(&i.rule_id);
         let name = rule.as_ref().map(|r| r.title(lang).to_string()).unwrap_or_else(|| lang.fmt(Msg::AppRuleUnknown, &[("rule", &i.rule_id)]));
         let mut row = |index: usize, response: egui::Response| rows.push((n, index, response.rect));
-        let head = ui.horizontal_wrapped(|ui| {
-            ui.label(Text::Strong.rich(d, name).color(p.text));
-            ui.label(Text::Small.rich(d, i.class.text(lang)).color(p.text_3));
-            ui.label(Text::Strong.rich(d, fmt::bytes(i.bytes_on_disk)).color(p.text));
-        });
-        row(0, head.response);
+        row(0, head(ui, lang, d, (&name, i), widths));
         row(1, ui.label(Text::Mono.rich(d, &i.path).color(p.text_2)));
         if let Some(r) = &rule {
-            row(2, ui.label(Text::Small.rich(d, lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])).color(p.text_2)));
-            row(3, ui.label(Text::Small.rich(d, lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])).color(p.text_3)));
+            let text = |ui: &mut egui::Ui, msg: Msg, text: &str, colour| {
+                ui.add(egui::Label::new(code(&lang.fmt(msg, &[("text", text)]), Text::Small.font(d), colour)).wrap())
+            };
+            row(2, text(ui, Msg::ExplainEvidence, r.evidence(lang), p.text_2));
+            row(3, text(ui, Msg::ExplainCost, r.cost(lang), p.text_3));
         }
     }
 }
@@ -440,7 +522,8 @@ fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act,
     let p = Palette::of(ui);
     let deleted: Vec<bool> = a.plan.items.iter().map(|i| a.purge_now && deletes_now(&a.plan, i)).collect();
     let bytes = |delete: bool| a.plan.items.iter().zip(&deleted).filter(|(_, d)| **d == delete).map(|(i, _)| i.bytes_on_disk).sum::<u64>();
-    let scanned = a.snapshot.scanned.as_ref();
+    // Without a scan to compare with, the ring is the plan alone, whole and still.
+    let scanned = a.snapshot.scanned.as_ref().filter(|s| !s.parts.is_empty());
     let slices = match scanned {
         Some(_) => [true, false].into_iter().filter(|d| deleted.contains(d)).map(|delete| Slice { bytes: bytes(delete), delete }).collect(),
         None => a.plan.items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
@@ -450,24 +533,31 @@ fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act,
         Act::DeleteSome { .. } => (bytes(true), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
         _ => (a.plan.bytes_on_disk(), Msg::AppRingChanges, Msg::AppRingMoveCaption),
     };
-    let scope = match scanned {
-        Some(s) => lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]),
-        None => lang.t(Msg::AppRingPlanOnly).to_string(),
+    let (caption, scope) = match scanned {
+        Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]))),
+        None => (lang.t(Msg::AppRingPlanOnly), None),
     };
-    let caption = format!("{} {scope}", lang.t(what));
     let (centre, under) = (fmt::bytes(centre), lang.t(under).to_string());
-    let name = format!("{centre} {under}. {caption}");
+    let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
     let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, centre, under, name };
-    let travel = motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL);
+    let moves = scanned.is_some();
+    let travel = if moves { motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL) } else { 0.0 };
 
     let side = (stage.width() - 16.0).min(stage.height() - 100.0);
-    let text = decide::height_of(ui, &caption, Text::Body.font(Density::Regular), stage.width() - 32.0);
-    let top = stage.top() + ((stage.height() - side - 16.0 - text) / 2.0).max(0.0);
+    let room = stage.width() - 32.0;
+    let text = decide::height_of(ui, caption, Text::Body.font(Density::Regular), room);
+    let under = scope.as_ref().map_or(0.0, |s| decide::height_of(ui, s, Text::Small.font(Density::Regular), room) + 4.0);
+    let top = stage.top() + ((stage.height() - side - 16.0 - text - under) / 2.0).max(0.0);
     let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
     ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, &data, travel));
-    let below = Rect::from_min_size(pos2(stage.left() + 16.0, at.bottom() + 16.0), vec2(stage.width() - 32.0, text));
+    let below = Rect::from_min_size(pos2(stage.left() + 16.0, at.bottom() + 16.0), vec2(room, text + under));
     ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-        ui.vertical_centered(|ui| ui.add(egui::Label::new(Text::Body.rich(Density::Regular, caption).color(p.text_2)).wrap()));
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Label::new(Text::Body.rich(Density::Regular, caption).color(p.text_2)).wrap());
+            if let Some(scope) = scope {
+                ui.add(egui::Label::new(Text::Small.rich(Density::Regular, scope).color(p.text_3)).wrap());
+            }
+        });
     });
 }
 
@@ -492,4 +582,57 @@ pub(super) fn result(ui: &mut egui::Ui, lang: Lang, r: &ApplyReport) {
         }
     }
     ui.separator();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(rules: &[(&str, Class)]) -> Vec<PlanItem> {
+        rules
+            .iter()
+            .map(|&(rule, class)| PlanItem {
+                path: r"C:\demo".into(),
+                file_id: "1".into(),
+                is_dir: true,
+                large_files: vec![],
+                rule_id: rule.into(),
+                rule_title: String::new(),
+                class,
+                bytes_on_disk: 1,
+                expected_freed_bytes: 1,
+                files: 1,
+                measured_at: 0,
+            })
+            .collect()
+    }
+
+    const CACHE: (&str, Class) = ("vscode-caches", Class::RegenerableCache);
+    const PIP: (&str, Class) = ("pip-cache", Class::RegenerableCache);
+    const LEFTOVER: (&str, Class) = ("demo-unknown", Class::InstallLeftover);
+
+    #[test]
+    fn what_leaves_is_counted_in_a_sentence() {
+        assert_eq!(classes(Lang::En, &items(&[CACHE; 3])), "3 regenerable caches.");
+        assert_eq!(classes(Lang::PtBr, &items(&[CACHE; 3])), "3 caches regeneráveis.");
+        let mixed = items(&[CACHE, CACHE, CACHE, CACHE, CACHE, CACHE, LEFTOVER]);
+        assert_eq!(classes(Lang::En, &mixed), "6 regenerable caches and 1 install leftover.");
+        assert_eq!(classes(Lang::PtBr, &mixed), "6 caches regeneráveis e 1 sobra de instalação.");
+        assert_eq!(counted(Lang::En, 1, Msg::AppRestMovesOne, Msg::AppRestMoves), "The other item goes to quarantine.");
+        assert_eq!(counted(Lang::En, 3, Msg::AppRestMovesOne, Msg::AppRestMoves), "The other 3 items go to quarantine.");
+        assert_eq!(counted(Lang::PtBr, 1, Msg::AppRestMovesOne, Msg::AppRestMoves), "O outro item vai para a quarentena.");
+    }
+
+    #[test]
+    fn one_class_has_its_sentence_and_only_several_depend_on_each_item() {
+        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, PIP]));
+        assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "The cost of each item is in the list."));
+        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]));
+        assert_eq!(answer, "Some programs are slow once");
+        assert_eq!(detail, rule_of(CACHE.0).unwrap().cost(Lang::En));
+        let several = items(&[CACHE, ("pip-cache", Class::AppManaged)]);
+        assert_eq!(happens(Lang::En, &several).0, "It depends on each item");
+        assert_eq!(happens(Lang::En, &items(&[LEFTOVER])).0, "The cost of 1 item is unknown");
+        assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER])).0, "O custo de 2 itens é desconhecido");
+    }
 }

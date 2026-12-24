@@ -45,7 +45,7 @@ impl Screen {
                 n = if p == wdc_core::scan::NO_PARENT { None } else { Some(p) };
             }
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             for r in &report.roots {
                 match r.node {
                     Some(n) => self.node(ui, lang, &report, &children, n, report.dirs[n as usize].bytes),

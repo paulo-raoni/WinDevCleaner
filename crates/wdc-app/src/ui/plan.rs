@@ -9,7 +9,7 @@ use wdc_core::i18n::{Lang, Msg};
 
 use super::approval;
 use super::decide::Scroll;
-use super::shared::{red, rule_of};
+use super::shared::{red, rule_of, rule_text};
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -36,7 +36,7 @@ impl Screen {
             approval::request(ui, lang, core, &mut self.scroll, card, area);
             return;
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             let (draft, last) = {
                 let s = core.shared.lock().unwrap();
                 (s.plan.draft.clone(), s.approval.last_apply.clone())
@@ -115,8 +115,8 @@ fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::Plan) {
         );
         ui.label(size);
         if let Some(r) = &rule {
-            ui.label(RichText::new(lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])).weak());
-            ui.label(RichText::new(lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])).weak());
+            ui.label(rule_text(ui, &lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))]), true));
+            ui.label(rule_text(ui, &lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))]), true));
         }
     }
 }

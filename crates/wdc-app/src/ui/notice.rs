@@ -56,7 +56,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let area = egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).auto_shrink([false, true]);
         #[cfg(test)]
         let outer = ui.available_width();
-        let _shown = area.show(ui, |ui| {
+        let _shown = super::kit::scroll(ui, area, |ui| {
             if let Some((agent, left)) = announced {
                 ui.horizontal_wrapped(|ui| {
                     let time = clock_text(*left);

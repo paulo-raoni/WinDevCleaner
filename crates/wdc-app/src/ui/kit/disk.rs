@@ -118,42 +118,98 @@ fn dashed(painter: &egui::Painter, points: &[Pos2], colour: Color32) {
     painter.extend(egui::Shape::dashed_line(points, Stroke::new(1.5, colour), 4.0, 3.0));
 }
 
+/// The radii, as shares of the plate's, and how far the slice moves out.
+const OUTER: f32 = 0.946;
+const INNER: f32 = 0.634;
+const HELD_OUTER: f32 = 0.570;
+const HELD_INNER: f32 = 0.495;
+const CORE: f32 = 0.43;
+const LIFT: f32 = 0.086;
+/// The square's half side over the plate's radius: the rest is the glow and the moving slice.
+const ROOM: f32 = 1.1;
+
+/// A ring of colour that fades from one radius to the other.
+fn fade(painter: &egui::Painter, c: Pos2, (from, from_colour): (f32, Color32), (to, to_colour): (f32, Color32)) {
+    const STEPS: u32 = 96;
+    let mut mesh = epaint::Mesh::default();
+    for i in 0..=STEPS {
+        let a = TAU * i as f32 / STEPS as f32;
+        mesh.colored_vertex(at(c, from, a), from_colour);
+        mesh.colored_vertex(at(c, to, a), to_colour);
+        if i > 0 {
+            let n = 2 * i;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    painter.add(epaint::Shape::mesh(mesh));
+}
+
+/// What the ring lies on: a soft light, a plate lit from above with a thin rim, the groove of the
+/// quarantine's ring and the core the figure stands in.
+fn stage(painter: &egui::Painter, p: &Palette, c: Pos2, plate: f32, side: f32) {
+    let rim = Stroke::new(1.0, p.border);
+    if p.glow != Color32::TRANSPARENT {
+        fade(painter, c, (plate, p.glow), (side / 2.0, Color32::TRANSPARENT));
+    }
+    const STEPS: u32 = 96;
+    let [top, foot] = p.plate;
+    let mut mesh = epaint::Mesh::default();
+    mesh.colored_vertex(c, top.lerp_to_gamma(foot, 0.5));
+    for i in 0..=STEPS {
+        let point = at(c, plate, TAU * i as f32 / STEPS as f32);
+        mesh.colored_vertex(point, top.lerp_to_gamma(foot, (point.y - c.y + plate) / (2.0 * plate)));
+        if i > 0 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+    }
+    painter.add(epaint::Shape::mesh(mesh));
+    painter.circle_stroke(c, plate, rim);
+    // The channel the parts lie in, so that the gaps between them show the window's colour.
+    sector(painter, c, plate * INNER, plate * OUTER, (0.0, TAU), p.bg);
+    sector(painter, c, plate * HELD_INNER, plate * HELD_OUTER, (0.0, TAU), p.track);
+    painter.circle_stroke(c, plate * HELD_INNER, rim);
+    painter.circle_stroke(c, plate * HELD_OUTER, rim);
+    painter.circle(c, plate * CORE, p.bg, rim);
+}
+
 /// Draws the ring in a square of `side` points; `travel` is how far the slice has moved out,
-/// from 0 to 1.
+/// from 0 to 1. Without what stays, the slices are the whole ring, whole and in place.
 pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response {
     let p = Palette::of(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &data.name));
     let painter = ui.painter();
     let c = rect.center();
-    let r = side / 2.0;
-    let lift = r * 0.08;
-    let (outer, inner) = (r - lift - 2.0, (r - lift - 2.0) * 0.64);
-    let (held_outer, held_inner) = (inner - r * 0.04, inner - r * 0.13);
+    let plate = side / 2.0 / ROOM;
+    let (outer, inner) = (plate * OUTER, plate * INNER);
+    let (held_outer, held_inner) = (plate * HELD_OUTER, plate * HELD_INNER);
+    stage(painter, &p, c, plate, side);
 
     let slice_total: u64 = data.slices.iter().map(|s| s.bytes).sum();
-    let mut values = vec![slice_total];
-    let top = if data.parts.is_empty() {
-        // The plan alone: its items are the whole ring.
-        values = data.slices.iter().map(|s| s.bytes).collect();
-        data.slices.len()
+    let whole_ring = data.parts.is_empty();
+    let (values, top) = if whole_ring {
+        (data.slices.iter().map(|s| s.bytes).collect(), data.slices.len())
     } else {
+        let mut values = vec![slice_total];
         values.extend(&data.parts);
-        1
+        (values, 1)
     };
     let spans = angles(&values);
 
-    // The quarantine's ring.
-    sector(painter, c, held_inner, held_outer, (0.0, TAU), p.track);
-
-    // What stays, numbered from 1 by size where the number fits.
+    // What stays, the largest first. In high contrast an outline: only the slice is filled.
     for (n, span) in spans.iter().enumerate().skip(top) {
         let fill = p.segments[(n - top) % p.segments.len()];
-        sector(painter, c, inner, outer, (span.0 + GAP / 2.0, span.1 - GAP / 2.0), fill);
+        let span = (span.0 + GAP / 2.0, span.1 - GAP / 2.0);
+        if !p.high_contrast {
+            sector(painter, c, inner, outer, span, fill);
+        } else if span.1 > span.0 {
+            painter.add(epaint::Shape::line(outline(c, inner, outer, span.0, span.1), Stroke::new(1.0, fill)));
+        }
     }
 
     // The slice.
-    let slice_spans: Vec<((f32, f32), bool)> = if data.parts.is_empty() {
+    let slice_spans: Vec<((f32, f32), bool)> = if whole_ring {
         spans.iter().zip(&data.slices).map(|(s, x)| (*s, x.delete)).collect()
     } else {
         // Deleted and moved parts of the one slice, in proportion.
@@ -170,34 +226,35 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
         }
         out
     };
-    let gap = if slice_spans.len() > 60 { 0.0 } else { GAP };
+    // Parts of a whole ring keep a thin gap, narrower where there are many.
+    let gap = match slice_spans.len() {
+        1 if whole_ring => 0.0,
+        n => GAP.min(TAU / n.max(1) as f32 * 0.3),
+    };
     for &((from, to), delete) in &slice_spans {
         let span = (from + gap / 2.0, to - gap / 2.0);
         if span.1 <= span.0 {
             continue;
         }
         let ink = if delete { p.red_fill } else { p.amber_fill };
-        // Where it was, and where it goes. A ring of the plan alone is all slice: only where it
-        // goes is drawn.
-        if !data.parts.is_empty() || slice_spans.len() <= 24 {
-            if !data.parts.is_empty() {
-                dashed(painter, &outline(c, inner, outer, span.0, span.1), ink);
-            }
+        let mut shift = egui::Vec2::ZERO;
+        if !whole_ring {
+            // Where it was, and where it goes.
+            dashed(painter, &outline(c, inner, outer, span.0, span.1), ink);
             if !delete {
                 dashed(painter, &outline(c, held_inner, held_outer, span.0, span.1), ink);
             }
+            // Out, along the middle of the slice.
+            let mid = (spans[0].0 + spans[0].1) / 2.0;
+            shift = travel * plate * LIFT * vec2(mid.sin(), -mid.cos());
         }
-        // Out, along the middle of the slice.
-        let out = travel * lift;
-        let mid = (spans[0].0 + spans[0].1) / 2.0;
-        let shift = if data.parts.is_empty() { out * vec2(((from + to) / 2.0).sin(), -((from + to) / 2.0).cos()) } else { out * vec2(mid.sin(), -mid.cos()) };
         sector(painter, c + shift, inner, outer, span, ink);
         if delete {
             hatch(painter, c + shift, inner, outer, span, p.bg);
         }
     }
 
-    let room = held_inner * 1.7;
+    let room = plate * CORE * 1.7;
     let mut size = side * 0.095;
     let mut galley = painter.layout_no_wrap(data.centre.clone(), FontId::new(size, Weight::Bold.family()), p.text);
     if galley.size().x > room {
@@ -212,6 +269,54 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{Settings, SystemColors};
+
+    fn drawn(contrast: Option<SystemColors>, parts: Vec<u64>, travel: f32) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        crate::ui::kit::install(&ctx);
+        let slices = vec![Slice { bytes: 30, delete: false }, Slice { bytes: 10, delete: false }];
+        let data = Ring { parts, slices, centre: "40".into(), under: "u".into(), name: "n".into() };
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                crate::ui::kit::apply(ui, Settings { animations: false, contrast, software: false });
+                ring(ui, 300.0, &data, travel);
+            });
+            shapes = out.shapes.iter().map(|s| s.shape.clone()).collect();
+            out.drop_without_applying_deltas();
+        }
+        shapes
+    }
+
+    /// How many filled parts have this colour.
+    fn filled(shapes: &[egui::Shape], colour: Color32) -> usize {
+        shapes.iter().filter(|s| matches!(s, egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == colour))).count()
+    }
+
+    #[test]
+    fn a_ring_without_what_stays_is_whole_and_in_place() {
+        let amber = Palette::dark().amber_fill;
+        assert_eq!(drawn(None, vec![], 0.0), drawn(None, vec![], 1.0), "nothing moves apart");
+        assert_eq!(filled(&drawn(None, vec![], 1.0), amber), 2, "one part for each item");
+        assert!(!drawn(None, vec![], 1.0).iter().any(|s| matches!(s, egui::Shape::LineSegment { .. })), "nothing dashed");
+        assert_ne!(drawn(None, vec![100], 0.0), drawn(None, vec![100], 1.0));
+    }
+
+    #[test]
+    fn in_high_contrast_only_the_slice_is_filled() {
+        let system = SystemColors {
+            window: Color32::BLACK,
+            window_text: Color32::WHITE,
+            highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+            highlight_text: Color32::BLACK,
+            hotlight: Color32::YELLOW,
+            gray_text: Color32::GREEN,
+        };
+        let shapes = drawn(Some(system), vec![100, 50], 0.0);
+        assert_eq!(filled(&shapes, system.window_text) + filled(&shapes, system.hotlight), 0);
+        assert_eq!(filled(&shapes, system.highlight), 1);
+        assert_eq!(shapes.iter().filter(|s| matches!(s, egui::Shape::Path(p) if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == system.window_text))).count(), 2);
+    }
 
     #[test]
     fn the_parts_make_a_whole_turn_and_a_small_one_still_shows() {

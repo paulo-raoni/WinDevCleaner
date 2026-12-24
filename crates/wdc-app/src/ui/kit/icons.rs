@@ -1,6 +1,6 @@
 //! The icons: the subset of Lucide in `assets/fonts`, drawn as text of the icon family.
 
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2};
+use eframe::egui::{Color32, FontId, Painter, Pos2};
 
 use super::fonts::icon_family;
 
@@ -50,8 +50,68 @@ icons! {
 }
 
 impl Icon {
-    /// Draws the icon `size` points high, centred at `at`.
+    /// Draws the icon in a font of `size` points, what it draws centred at `at`: the glyph's own
+    /// bounds, not the line it would stand on.
     pub fn paint(self, painter: &Painter, at: Pos2, size: f32, colour: Color32) {
-        painter.text(at, Align2::CENTER_CENTER, self.glyph(), FontId::new(size, icon_family()), colour);
+        let glyph = painter.layout_no_wrap(self.glyph().to_string(), FontId::new(size, icon_family()), colour);
+        painter.galley(at - glyph.mesh_bounds.center().to_vec2(), glyph, colour);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{self, pos2, vec2, Rect, Shape, Widget};
+
+    use super::*;
+    use crate::ui::kit::widgets::{cap_middle, Button, Kind};
+    use crate::ui::kit::{fonts, Density, Text};
+
+    /// Draws `button` at `zoom` and returns its rectangle and where the icon's ink is.
+    fn painted(ctx: &egui::Context, zoom: f32, button: impl Fn() -> Button<'static>) -> (Rect, Rect) {
+        let mut rect = Rect::NOTHING;
+        let mut ink = Vec::new();
+        for _ in 0..2 {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))), ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(zoom);
+            let out = ctx.run_ui(input, |ui| rect = button().ui(ui).rect);
+            ink = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.job.sections.iter().any(|s| s.format.font_id.family == icon_family()) => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .collect();
+            out.drop_without_applying_deltas();
+        }
+        assert_eq!(ink.len(), 1);
+        (rect, ink[0])
+    }
+
+    #[test]
+    fn an_icon_is_in_the_middle_of_its_button_or_level_with_the_letters_beside_it() {
+        for zoom in [1.0, 1.5, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts::definitions());
+            for &icon in Icon::ALL {
+                for density in [Density::Regular, Density::Compact, Density::Tiny] {
+                    let (button, ink) = painted(&ctx, zoom, || Button::new(Kind::Quiet, icon, "", density));
+                    let off = ink.center() - button.center();
+                    assert!(off.x.abs() <= 1.0 && off.y.abs() <= 1.0, "{icon:?} at {zoom}: {off:?}");
+
+                    let (button, ink) = painted(&ctx, zoom, || Button::new(Kind::Primary, icon, "Approve", density));
+                    let mut letters = 0.0;
+                    let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        let font = Text::Strong.font(density);
+                        let height = ui.painter().layout_no_wrap("H".into(), font.clone(), Color32::WHITE).size().y;
+                        letters = button.center().y - height / 2.0 + cap_middle(ui.painter(), font);
+                    });
+                    out.drop_without_applying_deltas();
+                    assert!((ink.center().y - letters).abs() <= 1.0, "{icon:?} at {zoom}: {} {letters}", ink.center().y);
+                }
+            }
+        }
     }
 }

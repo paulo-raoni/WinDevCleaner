@@ -31,3 +31,9 @@ pub(super) fn rule_of(id: &str) -> Option<wdc_core::rules::Rule> {
 pub(super) fn clock_text(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
+
+/// A rule's text in the window's own font, its commands and paths in monospace.
+pub(super) fn rule_text(ui: &egui::Ui, text: &str, weak: bool) -> egui::text::LayoutJob {
+    let colour = if weak { ui.visuals().weak_text_color() } else { ui.visuals().text_color() };
+    super::kit::text::code(text, egui::TextStyle::Body.resolve(ui.style()), colour)
+}

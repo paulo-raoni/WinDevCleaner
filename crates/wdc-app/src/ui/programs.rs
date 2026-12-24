@@ -25,7 +25,7 @@ impl Screen {
             ui.label(lang.t(Msg::AppProgramsNotRead));
             return;
         };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             ui.label(
                 RichText::new(lang.fmt(Msg::CliProgramsHeader, &[("n", &fmt::count(report.programs.len() as u64))])).weak(),
             );

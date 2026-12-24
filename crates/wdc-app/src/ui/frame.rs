@@ -8,7 +8,7 @@ use wdc_core::activity::What;
 use wdc_core::i18n::{Lang, Msg};
 
 use super::agent::{describe, status_text};
-use super::kit::widgets::{Button, Kind};
+use super::kit::widgets::{cap_middle, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
@@ -33,8 +33,12 @@ impl Screen {
                 if ui.add_enabled(!scanning, egui::Button::new(lang.t(Msg::AppScan))).clicked() {
                     core.start_human_scan(self.scan_faster);
                 }
+                // A box with nothing in it is seen by its outline alone.
+                let own = ui.visuals().widgets.inactive.bg_stroke.color;
+                ui.visuals_mut().widgets.inactive.bg_stroke.color = Palette::of(ui).outline;
                 ui.checkbox(&mut self.scan_faster, lang.t(Msg::AppScanFaster))
                     .on_hover_text(lang.t(Msg::AppScanFasterHint));
+                ui.visuals_mut().widgets.inactive.bg_stroke.color = own;
                 ui.label(RichText::new(lang.t(Msg::AppReadOnlyNote)).weak());
             });
             ui.add_space(4.0);
@@ -50,10 +54,13 @@ fn strip_button<'a>(icon: Icon, text: &'a str, name: &'a str, narrow: bool, d: D
 
 /// A line of the strip that shortens with an ellipsis; the whole of it is in its tooltip and its
 /// name.
-fn line(ui: &mut egui::Ui, text: RichText, rows: usize) {
+fn line(ui: &mut egui::Ui, text: RichText, rows: usize) -> egui::Response {
     let label = egui::Label::new(text);
-    ui.add(if rows == 1 { label.truncate() } else { label.wrap() });
+    ui.add(if rows == 1 { label.truncate() } else { label.wrap() })
 }
+
+/// The least width of the words that has room for a second line in a narrow window.
+const SECOND_LINE_FROM: f32 = 90.0;
 
 /// Draws a button of the strip at its own size: its text never wraps.
 fn show(ui: &mut egui::Ui, enabled: bool, mut button: Button<'_>) -> egui::Response {
@@ -172,32 +179,49 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
         (true, true) => (Icon::Pause, p.amber),
         _ => (Icon::Unplug, p.text_3),
     };
-    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-    mark.paint(ui.painter(), r.center(), 16.0, colour);
+    let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
 
     // The words get what the buttons leave.
     let width = (ui.available_width() - taken - 8.0).max(0.0);
     let height = ui.available_height();
     let small = if d == Density::Regular { Density::Compact } else { d };
-    ui.allocate_ui_with_layout(vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+    let words = ui.allocate_ui_with_layout(vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 0.0;
+        // Where there is no room for the second line, the name says it too.
+        let (second, unsaid) = match second {
+            Some((text, colour)) if !narrow || width >= SECOND_LINE_FROM => (Some((text, colour)), None),
+            other => (None, other.map(|(text, _)| text)),
+        };
+        let whole = unsaid.map(|text| format!("{name}. {text}"));
         let name = Text::Strong.rich(small, name).color(p.text);
         match second {
             Some((text, colour)) => {
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Small.font(small)));
                 ui.add_space(((height - 2.0 * row - 2.0) / 2.0).max(0.0));
-                line(ui, name, 1);
+                let first = line(ui, name, 1);
                 line(ui, Text::Small.rich(small, text).color(colour), 1);
+                first
             }
             None => {
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Strong.font(small)));
                 let rows = if link.refusing { 2 } else { 1 };
                 ui.add_space(((height - rows as f32 * row) / 2.0).max(0.0));
-                line(ui, name, rows);
+                let response = line(ui, name, rows);
+                match whole {
+                    Some(whole) => {
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &whole));
+                        response.on_hover_text(whole)
+                    }
+                    None => response,
+                }
             }
         }
     });
+    // Level with the capitals of the name beside it.
+    // Never against the window's top edge, where the two lines fill a low strip.
+    let level = (words.inner.rect.top() + cap_middle(ui.painter(), Text::Strong.font(small))).max(words.response.rect.top() + 9.0);
+    mark.paint(ui.painter(), egui::pos2(slot.center().x, level), 16.0, colour);
 
     for (icon, text, name) in buttons {
         let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, narrow, d)).on_hover_text(name);

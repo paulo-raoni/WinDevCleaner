@@ -84,7 +84,7 @@ impl Widget for Button<'_> {
             Kind::Primary => (p.primary, p.on_primary, p.primary),
             Kind::Danger => (p.danger, p.on_danger, p.danger),
             Kind::Neutral => (p.neutral, p.on_neutral, p.neutral),
-            Kind::Quiet => (p.raised, p.text, p.outline),
+            Kind::Quiet => (p.raised, p.text, p.border),
         };
         let fill = if !p.high_contrast && ui.is_enabled() && response.is_pointer_button_down_on() {
             fill.lerp_to_gamma(Color32::BLACK, 0.2)
@@ -98,13 +98,28 @@ impl Widget for Button<'_> {
         let room = self.icon_room();
         let text = painter.layout(self.text.to_string(), self.font(), ink, (rect.width() - 2.0 * pad.x - room).max(1.0) + 0.5);
         let left = rect.center().x - (room + text.size().x) / 2.0;
-        self.icon.paint(painter, pos2(left + ICON / 2.0, rect.center().y), ICON, ink);
+        let top = rect.center().y - text.size().y / 2.0;
+        // Beside a text, level with its letters; alone, in the middle.
+        let level = if self.text.is_empty() { rect.center().y } else { top + middle(painter, self.font(), text.size().y) };
+        self.icon.paint(painter, pos2(left + ICON / 2.0, level), ICON, ink);
         if !self.text.is_empty() {
-            painter.galley(pos2(left + room, rect.center().y - text.size().y / 2.0), text, ink);
+            painter.galley(pos2(left + room, top), text, ink);
         }
         focus_ring(ui, &response);
         response
     }
+}
+
+/// How far below the top of a line of `font` the middle of its capital letters is.
+pub fn cap_middle(painter: &egui::Painter, font: egui::FontId) -> f32 {
+    painter.layout_no_wrap("H".into(), font, Color32::PLACEHOLDER).mesh_bounds.center().y
+}
+
+/// The same for the middle of a whole text of `height` points, from its first line's capitals to
+/// its last line's.
+pub fn middle(painter: &egui::Painter, font: egui::FontId, height: f32) -> f32 {
+    let line = painter.layout_no_wrap("H".into(), font, Color32::PLACEHOLDER);
+    line.mesh_bounds.center().y + (height - line.size().y).max(0.0) / 2.0
 }
 
 /// The ring around the widget the keyboard is on.

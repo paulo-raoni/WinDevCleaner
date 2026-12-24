@@ -35,7 +35,7 @@ impl Screen {
             if entries.is_empty() {
                 ui.label(RichText::new(lang.t(Msg::AppNoActivity)).weak());
             }
-            egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            super::kit::scroll(ui, egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]), |ui| {
                 for e in &entries {
                     let (status, color) = status_text(lang, e.status, &Palette::of(ui));
                     ui.horizontal_wrapped(|ui| {

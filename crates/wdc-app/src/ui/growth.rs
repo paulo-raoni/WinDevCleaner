@@ -34,7 +34,7 @@ impl Screen {
         if d.dirs.is_empty() {
             ui.label(lang.fmt(Msg::CliDiffNone, &[("min", &fmt::bytes(d.min_bytes))]));
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             egui::Grid::new("growth").striped(true).num_columns(3).show(ui, |ui| {
                 for c in &d.dirs {
                     let color = if c.delta_bytes > 0 { super::shared::red(ui) } else { super::shared::green(ui) };

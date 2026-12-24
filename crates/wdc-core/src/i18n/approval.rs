@@ -35,8 +35,11 @@ messages! {
         "Delete {d} of {n} items for good",
         "Apagar de vez {d} de {n} itens";
     AppRestMoves =>
-        "The rest ({n}) go to quarantine.",
-        "O resto ({n}) vai para a quarentena.";
+        "The other {n} items go to quarantine.",
+        "Os outros {n} itens vão para a quarentena.";
+    AppRestMovesOne =>
+        "The other item goes to quarantine.",
+        "O outro item vai para a quarentena.";
     AppNoneDeletableNow =>
         "None of these items may be deleted now. Approve waits until you have seen the list.",
         "Nenhum destes itens pode ser apagado agora. O Aprovar espera até você ver a lista.";
@@ -56,20 +59,38 @@ messages! {
         "{n} items",
         "{n} itens";
     AppCountCaches =>
-        "Regenerable caches: {n}",
-        "Caches regeneráveis: {n}";
+        "{n} regenerable caches",
+        "{n} caches regeneráveis";
+    AppCountCachesOne =>
+        "1 regenerable cache",
+        "1 cache regenerável";
     AppCountLeftovers =>
-        "Install leftovers: {n}",
-        "Sobras de instalação: {n}";
+        "{n} install leftovers",
+        "{n} sobras de instalação";
+    AppCountLeftoversOne =>
+        "1 install leftover",
+        "1 sobra de instalação";
     AppCountAppManaged =>
-        "Managed by their apps: {n}",
-        "Gerenciados pelos apps: {n}";
+        "{n} items managed by their apps",
+        "{n} itens gerenciados pelos apps";
+    AppCountAppManagedOne =>
+        "1 item managed by its app",
+        "1 item gerenciado pelo app";
     AppCountNeverTouch =>
-        "Never to be touched: {n}",
-        "Não se deve tocar: {n}";
+        "{n} items never to be touched",
+        "{n} itens que não se deve tocar";
+    AppCountNeverTouchOne =>
+        "1 item never to be touched",
+        "1 item que não se deve tocar";
+    AppListAnd =>
+        "{first} and {last}",
+        "{first} e {last}";
     AppLeftOutCount =>
-        "Left out, at the end of the list: {n}.",
-        "De fora, no fim da lista: {n}.";
+        "{n} items were left out, at the end of the list.",
+        "{n} itens ficaram de fora, no fim da lista.";
+    AppLeftOutCountOne =>
+        "1 item was left out, at the end of the list.",
+        "1 item ficou de fora, no fim da lista.";
     AppLeftOut =>
         "Left out of the plan",
         "Ficaram de fora do plano";
@@ -107,11 +128,17 @@ messages! {
         "The cost of each item is in the list.",
         "O custo de cada item está na lista.";
     AppHappensUnknown =>
-        "Items with an unknown cost: {n}",
-        "Itens sem custo conhecido: {n}";
+        "The cost of {n} items is unknown",
+        "O custo de {n} itens é desconhecido";
+    AppHappensUnknownOne =>
+        "The cost of 1 item is unknown",
+        "O custo de 1 item é desconhecido";
     AppRuleNotKnown =>
-        "This version does not know their rule.",
-        "Esta versão não conhece a regra deles.";
+        "This version does not know their rules.",
+        "Esta versão não conhece as regras deles.";
+    AppRuleNotKnownOne =>
+        "This version does not know its rule.",
+        "Esta versão não conhece a regra dele.";
     AppUndoMove =>
         "Quarantine, Restore button",
         "Quarentena, botão Restaurar";
@@ -125,8 +152,17 @@ messages! {
         "Nothing stays in the quarantine. There is no Restore.",
         "Nada fica na quarentena. Não tem como restaurar.";
     AppUndoSomeDetail =>
-        "Deleted for good: {d}. The rest ({n}) wait in the quarantine, where Restore puts them back.",
-        "Apagados de vez: {d}. O resto ({n}) espera na quarentena, de onde o Restaurar devolve.";
+        "{d} items are deleted for good.",
+        "{d} itens são apagados de vez.";
+    AppUndoSomeDetailOne =>
+        "1 item is deleted for good.",
+        "1 item é apagado de vez.";
+    AppUndoRest =>
+        "The other {n} wait in the quarantine, where Restore puts them back.",
+        "Os outros {n} esperam na quarentena, de onde o Restaurar os devolve.";
+    AppUndoRestOne =>
+        "The other one waits in the quarantine, where Restore puts it back.",
+        "O outro espera na quarentena, de onde o Restaurar o devolve.";
     AppItemsHeading =>
         "Items",
         "Itens";
@@ -152,11 +188,11 @@ messages! {
         "The striped slice leaves the disk. The plain one moves to the quarantine ring.",
         "A fatia listrada sai do disco. A lisa vai para o anel da quarentena.";
     AppRingOfScan =>
-        "Of {size} in the last scan.",
-        "De {size} na última análise.";
+        "Of {size} in the last scan",
+        "De {size} na última análise";
     AppRingPlanOnly =>
-        "The ring shows this plan alone, one part per item.",
-        "O anel mostra só este plano, uma parte por item.";
+        "This plan, one part per item",
+        "Este plano, uma parte por item";
     AppTitleMoveOne =>
         "Move 1 item to quarantine",
         "Mover 1 item para a quarentena";
@@ -184,12 +220,21 @@ messages! {
     AppUnseenDelete =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Approve.",
         "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Aprovar.";
+    AppUnseenDeleteOne =>
+        "The item was not shown yet. Scroll through the whole list to enable Approve.",
+        "O item ainda não apareceu. Role a lista inteira para liberar o Aprovar.";
     AppUnseenDeleteForGood =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
         "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
+    AppUnseenDeleteForGoodOne =>
+        "The item was not shown yet. Scroll through the whole list to enable Delete for good.",
+        "O item ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenMove =>
         "{n} of {m} items not shown yet. If you approve now, all the items wait 7 days in the quarantine before they can be deleted.",
         "{n} de {m} itens ainda não apareceram. Se aprovar agora, todos os itens esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppUnseenMoveOne =>
+        "The item was not shown yet. If you approve now, it waits 7 days in the quarantine before it can be deleted.",
+        "O item ainda não apareceu. Se aprovar agora, ele espera 7 dias na quarentena antes de poder ser apagado.";
     AppNotStarted =>
         "It could not start ({detail}). Nothing was changed.",
         "Não foi possível começar ({detail}). Nada foi alterado.";

@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
-use super::shared::{green, orange, red};
+use super::shared::{green, orange, red, rule_text};
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -21,7 +21,7 @@ impl Screen {
             ui.label(lang.t(Msg::AppExplainNone));
             return;
         };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             let kind = lang.t(match e.kind {
                 "folder" => Msg::KindFolder,
                 "file" => Msg::KindFile,
@@ -60,11 +60,11 @@ impl Screen {
                     if let wdc_core::rules::Origin::Local(file) = &r.origin {
                         ui.label(lang.fmt(Msg::ExplainLocalRuleNote, &[("file", file)]));
                     }
-                    ui.label(lang.fmt(Msg::ExplainEvidence, &[("text", full.evidence(lang))]));
-                    ui.label(RichText::new(lang.fmt(Msg::ExplainSource, &[("text", full.source(lang))])).weak());
-                    ui.label(lang.fmt(Msg::ExplainCost, &[("text", full.cost(lang))]));
+                    ui.label(rule_text(ui, &lang.fmt(Msg::ExplainEvidence, &[("text", full.evidence(lang))]), false));
+                    ui.label(rule_text(ui, &lang.fmt(Msg::ExplainSource, &[("text", full.source(lang))]), true));
+                    ui.label(rule_text(ui, &lang.fmt(Msg::ExplainCost, &[("text", full.cost(lang))]), false));
                     if let Some(how) = full.instructions(lang) {
-                        ui.label(lang.fmt(Msg::ExplainHow, &[("text", how)]));
+                        ui.label(rule_text(ui, &lang.fmt(Msg::ExplainHow, &[("text", how)]), false));
                     }
                 }
             }

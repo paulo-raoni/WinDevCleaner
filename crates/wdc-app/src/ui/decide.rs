@@ -6,9 +6,9 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, pos2, vec2, CornerRadius, Rect, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, text::LayoutJob, vec2, CornerRadius, Rect, Stroke, StrokeKind};
 
-use super::kit::widgets::{Button, Kind};
+use super::kit::widgets::{cap_middle, middle, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 
 /// The share of the height the bar's notes take before they scroll.
@@ -176,6 +176,27 @@ fn sign_font(density: Density) -> egui::FontId {
     density.pick(Text::Strong, Text::Strong, Text::Small).font(density)
 }
 
+/// The sign's words: the count, its first sentence, in semibold; what follows from it in regular.
+fn sign_job(density: Density, text: &str, colour: egui::Color32) -> LayoutJob {
+    let strong = egui::FontId::new(sign_font(density).size, Text::Strong.font(density).family);
+    let regular = egui::FontId::new(strong.size, Text::Body.font(density).family);
+    let format = |font_id| egui::TextFormat { font_id, color: colour, ..Default::default() };
+    let (count, then) = text.split_at(text.find(". ").map_or(text.len(), |at| at + 1));
+    let mut job = LayoutJob::default();
+    job.append(count, 0.0, format(strong));
+    if !then.is_empty() {
+        job.append(then, 0.0, format(regular));
+    }
+    job
+}
+
+/// The sign's words as laid out in `width`.
+fn sign_galley(ui: &egui::Ui, density: Density, text: &str, colour: egui::Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = sign_job(density, text, colour);
+    job.wrap.max_width = width.max(1.0);
+    ui.painter().layout_job(job)
+}
+
 /// Draws the decision `id` of the given kind in all of `area`.
 pub(super) fn screen(
     ui: &mut egui::Ui,
@@ -187,7 +208,10 @@ pub(super) fn screen(
     list: impl FnOnce(&mut egui::Ui),
 ) -> Out {
     let density = bar.density;
-    let clip = ui.clip_rect().intersect(area.expand(4.0));
+    // A scroll bar stands beside `area`, in the margin: what is in it has the edges of the
+    // answers whether the bar shows or not.
+    let gutter = super::kit::gutter();
+    let clip = ui.clip_rect().intersect(area.expand(4.0).with_max_x(area.right() + gutter));
     let mut out = Out { yes: false, no: false, visible: Rect::NOTHING };
     ui.scope_builder(egui::UiBuilder::new().id_salt((kind, id)).max_rect(area), |ui| {
         ui.set_clip_rect(clip);
@@ -206,7 +230,7 @@ pub(super) fn screen(
         let small = Text::Small.font(density);
         let sign_height = bar.sign.as_ref().map_or(0.0, |s| {
             let pad = sign_pad(density);
-            height_of(ui, s, sign_font(density), area.width() - 2.0 * pad.x - ICON_ROOM) + 2.0 * pad.y
+            sign_galley(ui, density, s, p.text, area.width() - 2.0 * pad.x - ICON_ROOM).size().y + 2.0 * pad.y
         });
         let line = ui.fonts_mut(|f| f.row_height(&small));
         let wanted: f32 = bar
@@ -236,12 +260,14 @@ pub(super) fn screen(
             *scroll = Scroll { id, ..Scroll::default() };
         }
         let jump = scroll.keys(ui.ctx());
-        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+        let beside = list_rect.with_max_x(list_rect.right() + gutter);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(beside), |ui| {
             let mut area = egui::ScrollArea::vertical().id_salt(("list", id)).auto_shrink([false, false]).animated(false);
             if let Some(to) = jump {
                 area = area.vertical_scroll_offset(to);
             }
-            let shown = area.show(ui, |ui| {
+            let shown = super::kit::scroll(ui, area, |ui| {
+                ui.set_max_width(list_rect.width());
                 // Never the margin a scroll area draws outside itself: what is under the sign
                 // or the header was not shown.
                 out.visible = ui.clip_rect().intersect(list_rect).intersect(ui.ctx().viewport_rect());
@@ -256,7 +282,7 @@ pub(super) fn screen(
             #[cfg(test)]
             {
                 scroll.visible = Some(out.visible);
-                scroll.bars.0 = list_rect.width() - shown.inner_rect.width();
+                scroll.bars.0 = beside.width() - shown.inner_rect.width();
             }
         });
 
@@ -265,9 +291,11 @@ pub(super) fn screen(
             draw_sign(ui, density, sign, text);
         }
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(notes), |ui| {
+        let beside = notes.with_max_x(notes.right() + gutter);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(beside), |ui| {
             let area = egui::ScrollArea::vertical().id_salt("bar").max_height(notes_height).min_scrolled_height(notes_height).auto_shrink([false, false]);
-            let _shown = area.show(ui, |ui| {
+            let _shown = super::kit::scroll(ui, area, |ui| {
+                ui.set_max_width(notes.width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
                 for n in &bar.notes {
                     ui.horizontal_top(|ui| {
@@ -276,18 +304,19 @@ pub(super) fn screen(
                             Tone::Strong => p.text,
                             Tone::Error => p.red,
                         };
+                        let font = if n.tone == Tone::Strong { Text::Strong } else { Text::Small }.font(density);
                         if let Some(icon) = n.icon {
                             let (r, _) = ui.allocate_exact_size(vec2(16.0, line), egui::Sense::hover());
-                            icon.paint(ui.painter(), r.center(), 14.0, colour);
+                            let level = r.top() + cap_middle(ui.painter(), font.clone());
+                            icon.paint(ui.painter(), pos2(r.center().x, level), 14.0, colour);
                         }
-                        let font = if n.tone == Tone::Strong { Text::Strong } else { Text::Small }.font(density);
                         ui.add(egui::Label::new(egui::RichText::new(&n.text).font(font).color(colour)).wrap());
                     });
                 }
             });
             #[cfg(test)]
             {
-                scroll.bars.1 = notes.width() - _shown.inner_rect.width();
+                scroll.bars.1 = beside.width() - _shown.inner_rect.width();
             }
         });
 
@@ -326,17 +355,36 @@ pub(super) fn screen(
 /// The sign attached to the lower edge of the list: its words and a down arrow.
 fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str) {
     let p = Palette::of(ui);
-    let (font, pad) = (sign_font(density), sign_pad(density));
-    let room = rect.width() - 2.0 * pad.x - ICON_ROOM;
-    let galley = ui.painter().layout(text.to_string(), font.clone(), p.text, room.max(1.0));
+    let pad = sign_pad(density);
+    let galley = sign_galley(ui, density, text, p.text, rect.width() - 2.0 * pad.x - ICON_ROOM);
     let width = galley.size().x + 2.0 * pad.x + ICON_ROOM;
     let tab = Rect::from_min_size(pos2((rect.center().x - width / 2.0).round(), rect.top()), vec2(width.ceil(), rect.height()));
     let corners = CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 };
     ui.painter().rect(tab, corners, p.raised, Stroke::new(1.0, p.border), StrokeKind::Inside);
-    Icon::ArrowDown.paint(ui.painter(), pos2(tab.right() - pad.x - 8.0, tab.center().y), 14.0, p.text);
+    let level = tab.top() + pad.y + middle(ui.painter(), sign_font(density), galley.size().y);
+    Icon::ArrowDown.paint(ui.painter(), pos2(tab.right() - pad.x - 8.0, level), 14.0, p.text);
     let at = Rect::from_min_size(tab.min + pad, galley.size() + vec2(1.0, 0.0));
     // Not `Ui::put`, which would justify the lines.
     ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(p.text)).wrap());
+        ui.add(egui::Label::new(galley));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::kit::fonts::Weight;
+
+    #[test]
+    fn the_sign_has_its_count_in_semibold_and_what_follows_in_regular() {
+        for density in [Density::Regular, Density::Compact, Density::Tiny] {
+            let job = sign_job(density, "2 of 3 items not shown yet. Scroll through the list.", egui::Color32::WHITE);
+            let parts: Vec<_> =
+                job.sections.iter().map(|s| (&job.text[s.byte_range.start.0..s.byte_range.end.0], s.format.font_id.family.clone())).collect();
+            assert_eq!(
+                parts,
+                [("2 of 3 items not shown yet.", Weight::Semibold.family()), (" Scroll through the list.", Weight::Regular.family())]
+            );
+        }
+    }
 }
