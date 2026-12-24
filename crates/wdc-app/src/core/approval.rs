@@ -122,6 +122,26 @@ fn in_time(now: Instant, deadline: Instant) -> bool {
     ok
 }
 
+/// Whether the waiter `waiter` writes the time it has left on the card of the request `card`.
+#[allow(unused_mut, unused_assignments, unused_variables)]
+fn writes_time(card: u64, waiter: u64) -> bool {
+    let mut own = true;
+    // GUARD-BEGIN(approval-own-time)
+    own = card == waiter;
+    // GUARD-END(approval-own-time)
+    own
+}
+
+/// Whether the waiter `waiter`, ending, clears the open request `open`.
+#[allow(unused_mut, unused_assignments, unused_variables)]
+fn clears(open: u64, waiter: u64) -> bool {
+    let mut own = true;
+    // GUARD-BEGIN(approval-own-card)
+    own = open == waiter;
+    // GUARD-END(approval-own-card)
+    own
+}
+
 impl AppCore {
     /// Opens the card, unless another request is open.
     pub(super) fn open_request(&self, plan: Arc<Plan>, purge_now: bool, agent: Option<String>) -> Option<Waiting> {
@@ -159,7 +179,7 @@ impl AppCore {
             }
             let left = w.deadline - now;
             let mut changed = false;
-            if let Some(a) = self.shared.lock().unwrap().approval.approval.as_mut().filter(|a| a.id == w.id) {
+            if let Some(a) = self.shared.lock().unwrap().approval.approval.as_mut().filter(|a| writes_time(a.id, w.id)) {
                 changed = a.left_secs != whole_secs(left);
                 a.left_secs = whole_secs(left);
             }
@@ -178,7 +198,7 @@ impl AppCore {
         }
         let closed = {
             let mut s = self.shared.lock().unwrap();
-            let still_open = s.approval.open.as_ref().is_some_and(|o| o.id == w.id);
+            let still_open = s.approval.open.as_ref().is_some_and(|o| clears(o.id, w.id));
             if still_open {
                 s.approval.open = None;
                 s.approval.approval = None;
@@ -606,5 +626,44 @@ mod tests {
         let open = core.shared.lock().unwrap().approval.approval.is_some();
         remove_tree(&dir);
         guard_assert!("approval-deadline", !taken && open, "a late answer was taken");
+    }
+
+    /// A request A, answered but not yet waited for, and a request B opened 100 s later.
+    fn answered_then_another(core: &AppCore) -> (Waiting, Waiting) {
+        let open = || core.open_request(Arc::new(Plan::new(Vec::new(), 0)), false, None).expect("opens");
+        let a = open();
+        core.reject(a.id);
+        core.fake.advance(Duration::from_secs(100));
+        (a, open())
+    }
+
+    #[test]
+    fn a_request_that_ends_leaves_another_requests_card_open() {
+        let (core, dir) = app("approval-own-card");
+        let (a, b) = answered_then_another(&core);
+        let ended = core.wait_request(a, None);
+        let (card, open) = {
+            let s = core.shared.lock().unwrap();
+            (s.approval.approval.as_ref().map(|c| c.id), s.approval.open.as_ref().map(|o| o.id))
+        };
+        core.reject(b.id);
+        let received = matches!(b.answers.try_recv(), Ok(Answer { decision: Decision::Reject, .. }));
+        remove_tree(&dir);
+        guard_assert!("approval-own-card", card == Some(b.id) && open == Some(b.id) && received, "an ending request closed another: card {card:?}, open {open:?}, answer received {received}");
+        assert!(matches!(ended, Ended::Answered(Answer { decision: Decision::Reject, .. })), "A returns its own answer");
+    }
+
+    #[test]
+    fn a_waiter_writes_its_time_left_only_on_its_own_card() {
+        let (core, dir) = app("approval-own-time");
+        let (a, _b) = answered_then_another(&core);
+        let left = || core.shared.lock().unwrap().approval.approval.as_ref().map(|c| c.left_secs);
+        let before = left();
+        let ended = core.wait_request(a, None);
+        let after = left();
+        remove_tree(&dir);
+        guard_assert!("approval-own-time", after == before, "another request's time left went from {before:?} to {after:?}");
+        assert_eq!(before, Some(300));
+        assert!(matches!(ended, Ended::Answered(Answer { decision: Decision::Reject, .. })), "A returns its own answer");
     }
 }

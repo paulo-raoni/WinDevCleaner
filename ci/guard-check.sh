@@ -99,6 +99,8 @@ CASES=(
   "approval-answer|wdc-app|lib|core::approval::tests::a_late_answer_never_approves_another_request"
   "approval-request|wdc-app|lib|core::approval::tests::a_late_failure_or_click_never_touches_another_request"
   "approval-deadline|wdc-app|lib|core::approval::tests::an_answer_after_the_deadline_is_not_taken_even_before_the_waiter_wakes"
+  "approval-own-time|wdc-app|lib|core::approval::tests::a_waiter_writes_its_time_left_only_on_its_own_card"
+  "approval-own-card|wdc-app|lib|core::approval::tests::a_request_that_ends_leaves_another_requests_card_open"
   "approval-delete-seen|wdc-app|lib|scenarios::deleting_needs_the_whole_list_seen_also_past_the_button"
   "approval-cancel|wdc-app|lib|scenarios::an_agent_disconnected_while_another_change_runs_gets_nothing_moved"
   "approval-explained|wdc-app|lib|scenarios::a_list_not_on_screen_is_not_recorded_as_explained"
