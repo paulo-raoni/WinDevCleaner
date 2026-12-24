@@ -77,13 +77,24 @@ pub enum Change {
     RestoreRefused(RestoreRefusal),
     /// The item is not in the quarantine as it was listed.
     NotAsListed,
+    /// The quarantine holds more than one item with the item's id.
+    HeldTwice,
     NotProven(PresenceError),
     /// The thread for the change could not be started, with the system's reason.
     NotStarted(String),
-    /// `left` is each listed item that was not deleted, with why, or none when it was no
-    /// longer there as listed.
-    Deleted { deleted: usize, bytes: u64, left: Vec<(String, Option<PurgeRefusal>)> },
+    /// `left` is each listed item that was not deleted, with why.
+    Deleted { deleted: usize, bytes: u64, left: Vec<(String, Left)> },
     NothingToDelete,
+}
+
+/// Why a listed item was not deleted.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Left {
+    /// It was no longer in the quarantine as listed.
+    NotAsListed,
+    /// The quarantine holds more than one item with its id.
+    HeldTwice,
+    Refused(PurgeRefusal),
 }
 
 impl Change {
@@ -93,9 +104,10 @@ impl Change {
             Change::Restored(path) => lang.fmt(Msg::CliRestored, &[("path", path)]),
             Change::RestoreRefused(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
             Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
+            Change::HeldTwice => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppHeldTwice))]),
             Change::NotProven(e) => e.text(lang),
             Change::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
-            Change::Deleted { deleted: 0, left, .. } if left.iter().any(|(_, why)| matches!(why, Some(PurgeRefusal::DeleteFailed { .. }))) => {
+            Change::Deleted { deleted: 0, left, .. } if left.iter().any(|(_, why)| matches!(why, Left::Refused(PurgeRefusal::DeleteFailed { .. }))) => {
                 lang.t(Msg::AppNoneDeletedCompletely).into()
             }
             Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
@@ -112,10 +124,14 @@ impl Change {
         left.iter()
             .map(|(path, why)| {
                 // A deletion that failed half-way may have removed part of the item.
-                if let Some(PurgeRefusal::DeleteFailed { error }) = why {
+                if let Left::Refused(PurgeRefusal::DeleteFailed { error }) = why {
                     return lang.fmt(Msg::AppDeletedInPart, &[("path", path), ("why", error)]);
                 }
-                let why = why.as_ref().map_or_else(|| lang.t(Msg::AppNotAsListed).to_string(), |w| w.text(lang));
+                let why = match why {
+                    Left::NotAsListed => lang.t(Msg::AppNotAsListed).to_string(),
+                    Left::HeldTwice => lang.t(Msg::AppHeldTwice).to_string(),
+                    Left::Refused(w) => w.text(lang),
+                };
                 lang.fmt(Msg::AppNotDeleted, &[("path", path), ("why", &why)])
             })
             .collect()
@@ -222,18 +238,27 @@ pub(crate) fn waits_unseen(e: &QEntry, now: u64) -> bool {
         && quarantine::early_purge_allowed(&QEntry { explained: true, ..e.clone() }, built_in()).is_ok()
 }
 
-/// What a deletion did with each listed item.
-fn outcome(listed: &[QEntry], r: &PurgeReport) -> Change {
+/// How many entries of `held` have this id.
+fn holds(held: &[QEntry], id: &str) -> usize {
+    held.iter().filter(|e| e.id == id).count()
+}
+
+/// What a deletion did with each listed item. `held` is what the quarantine held when it was
+/// decided which of them to delete.
+fn outcome(listed: &[QEntry], held: &[QEntry], r: &PurgeReport) -> Change {
     let (mut deleted, mut bytes, mut left) = (0, 0, Vec::new());
     for l in listed {
-        match r.items.iter().find(|i| i.id == l.id) {
+        let why = match r.items.iter().find(|i| i.id == l.id) {
             Some(i) if i.purged => {
                 deleted += 1;
                 bytes += i.bytes_on_disk;
+                continue;
             }
-            Some(i) => left.push((l.original.clone(), i.refused.clone())),
-            None => left.push((l.original.clone(), None)),
-        }
+            Some(i) => i.refused.clone().map_or(Left::NotAsListed, Left::Refused),
+            None if holds(held, &l.id) > 1 => Left::HeldTwice,
+            None => Left::NotAsListed,
+        };
+        left.push((l.original.clone(), why));
     }
     Change::Deleted { deleted, bytes, left }
 }
@@ -461,7 +486,7 @@ impl AppCore {
     /// and is left alone.
     #[allow(unused_mut, unused_assignments, unused_variables)]
     fn delete_listed(&self, listed: &[QEntry], early: bool, proof: &Proof) -> Change {
-        let r = {
+        let (held, r) = {
             let _one_change = self.change_lock();
             let held = quarantine::list(&self.data_dir);
             let mut ids: Vec<String> = held.iter().map(|e| e.id.clone()).collect();
@@ -471,11 +496,12 @@ impl AppCore {
             // GUARD-BEGIN(purge-unchanged)
             ids.retain(|id| listed.iter().all(|l| &l.id != id || held.contains(l)));
             // GUARD-END(purge-unchanged)
-            ids.retain(|id| held.iter().filter(|e| &e.id == id).count() == 1);
-            quarantine::purge(&self.data_dir, Some(&ids), early, now_secs(), proof)
+            ids.retain(|id| holds(&held, id) == 1);
+            let r = quarantine::purge(&self.data_dir, Some(&ids), early, now_secs(), proof);
+            (held, r)
         };
         wdc_core::apply::log(&self.data_dir, "purge", &r);
-        outcome(listed, &r)
+        outcome(listed, &held, &r)
     }
 
     /// The Restore button of the entry `id`. Where the click itself is the proof, it counts only
@@ -510,15 +536,15 @@ impl AppCore {
     fn restore_listed(&self, entry: &QEntry, proof: &Proof) -> Change {
         let _one_change = self.change_lock();
         let held = quarantine::list(&self.data_dir);
-        if !held.contains(entry) {
-            return Change::NotAsListed;
-        }
         // The engine restores by id: one held more than once names no one item.
         let mut once = true;
         // GUARD-BEGIN(restore-once)
-        once = held.iter().filter(|e| e.id == entry.id).count() == 1;
+        once = holds(&held, &entry.id) <= 1;
         // GUARD-END(restore-once)
         if !once {
+            return Change::HeldTwice;
+        }
+        if !held.contains(entry) {
             return Change::NotAsListed;
         }
         let r = self.with_context(|ctx| quarantine::restore(&self.data_dir, &entry.id, ctx, proof));

@@ -16,7 +16,7 @@ use wdc_core::rules::{Class, RuleSet};
 use wdc_testkit::guard_assert;
 
 use crate::core::notice::{Asked, Who, Why};
-use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm, Place};
+use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm, Left, Place};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
 use crate::testing::{until, Agent, Fixture, Window, WAIT};
@@ -176,7 +176,7 @@ fn an_item_that_changed_since_it_was_listed_stays_and_is_named() {
     let change = done(&f);
     let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
     assert_eq!((*deleted, left.len()), (1, 1), "{change:?}");
-    assert_eq!(left[0], (restored.original.clone(), None));
+    assert_eq!(left[0], (restored.original.clone(), Left::NotAsListed));
     assert!(change.details(Lang::En)[0].contains("no longer there as listed"));
     assert!(PathBuf::from(&restored.original).exists());
     assert_eq!(f.core.fake.messages().len(), 1, "a second click asked nothing");
@@ -208,7 +208,7 @@ fn an_entry_that_changes_while_windows_hello_asks_is_not_deleted() {
     let kept = held_ids(&f) == [altered.id.clone()] && PathBuf::from(&altered.stored).exists();
     guard_assert!("purge-unchanged", kept, "an item that changed since it was listed was deleted: {change:?}");
     let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
-    assert_eq!((*deleted, left.as_slice()), (1, &[(altered.original.clone(), None)][..]), "{change:?}");
+    assert_eq!((*deleted, left.as_slice()), (1, &[(altered.original.clone(), Left::NotAsListed)][..]), "{change:?}");
 }
 
 #[test]
@@ -231,8 +231,14 @@ fn an_id_the_quarantine_holds_twice_is_not_deleted_and_is_named() {
     let change = done(&f);
     assert!(PathBuf::from(&twice.stored).exists() && PathBuf::from(&other[0].stored).exists(), "{change:?}");
     let Change::Deleted { deleted, left, .. } = &change else { panic!("{change:?}") };
-    assert_eq!((*deleted, left.as_slice()), (1, &[(twice.original.clone(), None)][..]), "{change:?}");
-    assert!(change.details(Lang::En)[0].contains(&twice.original));
+    assert_eq!((*deleted, left.as_slice()), (1, &[(twice.original.clone(), Left::HeldTwice)][..]), "{change:?}");
+    for (lang, line) in [
+        (Lang::En, "the quarantine holds more than one item with its id, so neither was touched"),
+        (Lang::PtBr, "a quarentena guarda mais de um item com o id dele, então nenhum foi alterado"),
+    ] {
+        let said = &change.details(lang)[0];
+        assert!(said.contains(&twice.original) && said.ends_with(line), "{said}");
+    }
 }
 
 #[test]
@@ -268,7 +274,9 @@ fn an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_butto
     f.core.fake.answer(0, true);
     let change = done(&f);
     let untouched = held.iter().all(|e| PathBuf::from(&e.stored).exists() && !PathBuf::from(&e.original).exists());
-    guard_assert!("restore-once", change == Change::NotAsListed && untouched, "a repeated id was restored: {change:?}");
+    guard_assert!("restore-once", change == Change::HeldTwice && untouched, "a repeated id was restored: {change:?}");
+    assert_eq!(change.text(Lang::En), "Refused: the quarantine holds more than one item with its id, so neither was touched");
+    assert_eq!(change.text(Lang::PtBr), "Recusado: a quarentena guarda mais de um item com o id dele, então nenhum foi alterado");
 }
 
 #[test]
@@ -865,7 +873,7 @@ fn a_list_read_before_a_change_finished_never_replaces_the_one_it_left() {
 #[test]
 fn a_deletion_that_deletes_nothing_says_so_with_the_reasons() {
     for (lang, sentence) in [(Lang::En, "Nothing was deleted."), (Lang::PtBr, "Nada foi apagado.")] {
-        let change = Change::Deleted { deleted: 0, bytes: 0, left: vec![("demo".into(), None)] };
+        let change = Change::Deleted { deleted: 0, bytes: 0, left: vec![("demo".into(), Left::NotAsListed)] };
         assert_eq!(change.text(lang), sentence);
         assert_eq!(change.details(lang).len(), 1);
     }
@@ -1123,8 +1131,8 @@ fn a_move_of_more_than_one_point_restarts_the_wait_and_less_does_not() {
 
 #[test]
 fn a_deletion_that_failed_half_way_does_not_say_that_nothing_was_deleted() {
-    let failed = Some(PurgeRefusal::DeleteFailed { error: "access denied".into() });
-    let left = vec![("demo".to_string(), failed), ("other".to_string(), None)];
+    let failed = Left::Refused(PurgeRefusal::DeleteFailed { error: "access denied".into() });
+    let left = vec![("demo".to_string(), failed), ("other".to_string(), Left::NotAsListed)];
     for (lang, sentence, line) in [
         (Lang::En, "No item was deleted completely.", "demo: could not be deleted completely; part of it may be gone (access denied)."),
         (
