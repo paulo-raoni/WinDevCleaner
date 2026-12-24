@@ -1274,9 +1274,7 @@ fn a_deletion_needs_its_whole_list_seen_also_past_the_button() {
     f.core.confirm_rows_shown(c.id, &[(0, 0, area), (0, 1, area), (1, 0, area)], area);
     f.core.confirm_delete(c.id);
     let refused = confirm(&f).is_some_and(|x| x.id == c.id) && !busy(&f);
-    if !refused {
-        done(&f);
-    }
+    // An accepted click has a question open that nothing answers yet: not waited for.
     guard_assert!("purge-seen", refused && held_ids(&f).len() == 2, "a deletion was accepted with its list not seen");
     f.core.confirm_rows_shown(c.id, &[(1, 1, area)], area);
     f.core.confirm_delete(c.id);

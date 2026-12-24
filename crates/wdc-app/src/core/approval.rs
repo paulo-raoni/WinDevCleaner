@@ -509,8 +509,6 @@ mod tests {
 
     /// How long a test waits for another thread before it gives up.
     const WAIT: Duration = Duration::from_secs(10);
-    /// How long an answer that was sent has to reach its request.
-    const DELIVERY: Duration = Duration::from_secs(2);
 
     /// A request waiting on its own thread, as `ask_approval` leaves it.
     struct Request {
@@ -550,13 +548,16 @@ mod tests {
             self.thread.join().expect("request thread").expect("request")
         }
 
-        /// Gives an answer already sent the time to arrive, then ends the request.
-        fn received(self) -> Option<Decision> {
-            let deadline = Instant::now() + DELIVERY;
-            while !self.thread.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
+        /// Returns what the request received. An accepted answer takes the card away before
+        /// the call that gave it returns: then the thread ends by itself, however long it takes.
+        /// A request whose card is still there got none, and is ended.
+        fn received(self, core: &AppCore) -> Option<Decision> {
+            let open = core.shared.lock().unwrap().approval.approval.as_ref().is_some_and(|a| a.id == self.id);
+            if open {
+                self.end()
+            } else {
+                self.thread.join().expect("request thread").expect("request")
             }
-            self.end()
         }
     }
 
@@ -580,11 +581,11 @@ mod tests {
         let new = b.id;
         core.hello_answered(old, Ok(proof()));
         core.reject(old);
-        let late = b.received();
+        let late = b.received(&core);
 
         let c = Request::open(&core);
         core.hello_answered(c.id, Ok(proof()));
-        let own = c.received();
+        let own = c.received(&core);
         remove_tree(&dir);
 
         guard_assert!("approval-answer", late.is_none(), "an answer to an earlier request reached the open one");
@@ -618,7 +619,7 @@ mod tests {
         set(false, Some(PresenceError::NoInput));
         core.approve(old);
         let after_click = state();
-        let decision = b.received();
+        let decision = b.received(&core);
         remove_tree(&dir);
 
         guard_assert!("approval-request", after_failure == Some((true, None)), "a late failure changed the open request: {after_failure:?}");

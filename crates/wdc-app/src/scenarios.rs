@@ -34,9 +34,9 @@ fn deleting_needs_the_whole_list_seen_also_past_the_button() {
     f.core.approve(id);
     // An accepted click leaves the card busy, or gone.
     let still_open = f.card().is_some_and(|c| c.id == id && !c.busy);
+    guard_assert!("approval-delete-seen", still_open, "a deletion was approved with its list not seen");
     f.core.reject(id);
     let _ = agent.result();
-    guard_assert!("approval-delete-seen", still_open, "a deletion was approved with its list not seen");
     assert!(cache.exists());
 }
 
@@ -125,9 +125,6 @@ fn windows_hello_that_appears_by_the_click_is_asked_to_approve() {
     f.core.approve(id);
     until("the question, or an approval without one", || !f.core.fake.messages().is_empty() || f.card().is_none());
     let asked = f.core.fake.messages().len() == 1 && f.card().is_some_and(|c| c.id == id && c.hello && c.busy);
-    if !asked {
-        let _ = agent.result();
-    }
     guard_assert!("click-proof", asked, "the click approved with Windows Hello set up");
     // Refused: nothing is approved and the request stays open.
     f.core.fake.answer(0, false);
