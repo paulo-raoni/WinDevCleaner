@@ -289,6 +289,30 @@ fn a_move_of_the_persons_that_cannot_start_leaves_a_message() {
 }
 
 #[test]
+fn an_approval_whose_thread_cannot_start_approves_nothing_and_says_why() {
+    for known in [true, false] {
+        let f = Fixture::new(&format!("app-approve-not-started-{known}"));
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        f.hello(known);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        let id = f.settle();
+        f.core.fake.no_threads.store(true, Ordering::SeqCst);
+        f.core.approve(id);
+        let card = f.card().expect("the request is still open");
+        assert!(card.id == id && !card.busy, "{known}: the card stays busy");
+        assert_eq!(card.not_started.as_deref(), Some("no more threads"), "{known}");
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.shows(&Lang::En.fmt(Msg::AppNotStarted, &[("detail", "no more threads")])), "{known}: {:#?}", window.widgets);
+        assert!(f.core.fake.messages().is_empty() && cache.exists(), "{known}");
+        f.core.reject(id);
+        assert_eq!(status(&mut agent), "rejected");
+    }
+}
+
+#[test]
 fn a_disconnected_agent_gets_nothing_applied() {
     let f = Fixture::new("app-disconnect");
     let cache = f.cache("CachedData");
