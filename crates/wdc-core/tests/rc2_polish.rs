@@ -14,14 +14,14 @@ use wdc_core::system::{
 };
 use wdc_testkit::{fresh_dir, guard_assert, guard_assert_eq};
 
-fn empty_report() -> wdc_core::scan::ScanReport {
-    let dir = fresh_dir("polish-scan");
+fn empty_report(folder: &str) -> wdc_core::scan::ScanReport {
+    let dir = fresh_dir(folder);
     scan(&ScanOptions { roots: vec![dir], ..Default::default() }, None, None)
 }
 
 #[test]
 fn scan_json_says_when_it_cut_the_errors_and_links_lists() {
-    let mut r = empty_report();
+    let mut r = empty_report("polish-scan-cut-errors");
     for i in 0..250 {
         let kind = if i % 5 == 0 { "sharing-violation" } else { "access-denied" };
         r.errors.push(ScanError { path: format!("C:\\x\\{i}"), code: 5, kind });
@@ -36,7 +36,7 @@ fn scan_json_says_when_it_cut_the_errors_and_links_lists() {
     assert_eq!(v["errors_by_kind"]["sharing-violation"], 50);
 
     // Links: counted 300, none recorded beyond what the list holds.
-    let mut r = empty_report();
+    let mut r = empty_report("polish-scan-cut-links");
     for i in 0..220 {
         r.links.push(wdc_core::scan::LinkEntry {
             path: format!("C:\\l\\{i}"),
@@ -52,7 +52,7 @@ fn scan_json_says_when_it_cut_the_errors_and_links_lists() {
 
 #[test]
 fn scan_json_does_not_claim_a_cut_when_every_item_is_listed() {
-    let mut r = empty_report();
+    let mut r = empty_report("polish-scan-no-cut");
     r.errors.push(ScanError { path: "C:\\x".into(), code: 5, kind: "access-denied" });
     r.totals.errors = 1;
     let v = r.summary_json(2, 40);

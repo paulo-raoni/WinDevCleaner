@@ -20,7 +20,7 @@ impl Screen {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let card = {
                 let s = core.shared.lock().unwrap();
-                s.approval.approval.as_ref().map(|a| (a.plan.clone(), a.purge_now, a.agent.clone(), a.hello, a.busy, a.error.clone()))
+                s.approval.approval.as_ref().map(|a| (a.plan.clone(), a.purge_now, a.agent.clone(), a.hello, a.busy, a.error.clone(), a.id))
             };
             if let Some(card) = card {
                 approval::card(ui, lang, core, card);

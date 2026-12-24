@@ -19,6 +19,7 @@ pub use approval::{Approval, Decision};
 pub use space::{Loaded, ScanBy, ScanProgress};
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{mpsc, Arc, Mutex};
 
 use eframe::egui;
@@ -65,8 +66,10 @@ pub struct AppCore {
     pub control: Arc<LinkControl>,
     /// One scan at a time, whoever starts it.
     scan_lock: Mutex<()>,
-    /// Where the approval card sends the person's answer.
-    decision: Mutex<Option<mpsc::Sender<Decision>>>,
+    /// The open request's id, and where the approval card sends the person's answer to it.
+    decision: Mutex<Option<(u64, mpsc::Sender<Decision>)>>,
+    /// The id of the next approval request.
+    next_approval: AtomicU64,
 }
 
 fn now_secs() -> u64 {
@@ -84,6 +87,7 @@ impl AppCore {
             control: LinkControl::new(),
             scan_lock: Mutex::new(()),
             decision: Mutex::new(None),
+            next_approval: AtomicU64::new(1),
         }
     }
 

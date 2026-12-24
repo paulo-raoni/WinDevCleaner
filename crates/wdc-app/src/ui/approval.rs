@@ -13,11 +13,11 @@ use super::plan::plan_items;
 use super::shared::{GREEN, ORANGE, RED};
 use crate::core::AppCore;
 
-/// What the card shows, read under its lock: plan, purge now, the agent, Windows Hello, busy, error.
-pub(super) type Card = (Arc<Plan>, bool, Option<String>, bool, bool, Option<String>);
+/// What the card shows, read under its lock: plan, purge now, the agent, Windows Hello, busy, error, request id.
+pub(super) type Card = (Arc<Plan>, bool, Option<String>, bool, bool, Option<String>, u64);
 
 pub(super) fn card(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, card: Card) {
-    let (plan, purge_now, agent, hello, busy, error) = card;
+    let (plan, purge_now, agent, hello, busy, error, id) = card;
     egui::Frame::group(ui.style()).stroke(egui::Stroke::new(2.0, ORANGE)).show(ui, |ui| {
         let title = match &agent {
             Some(a) => lang.fmt(Msg::AppApprovalTitle, &[("client", a)]),
@@ -31,10 +31,10 @@ pub(super) fn card(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, card: Car
         ui.horizontal(|ui| {
             let label = lang.t(if hello { Msg::AppApproveHello } else { Msg::AppApproveClick });
             if ui.add_enabled(!busy, egui::Button::new(RichText::new(label).strong())).clicked() {
-                core.approve();
+                core.approve(id);
             }
             if ui.add_enabled(!busy, egui::Button::new(lang.t(Msg::AppReject))).clicked() {
-                core.reject();
+                core.reject(id);
             }
             if busy {
                 ui.spinner();
