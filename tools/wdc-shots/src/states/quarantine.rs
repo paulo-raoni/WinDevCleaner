@@ -1,0 +1,72 @@
+//! "Quarantine": what is held, with restore and purge.
+
+use std::sync::Arc;
+
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::quarantine::Entry;
+use wdc_core::rules::Class;
+
+use super::{Keep, State};
+use crate::core::{AppCore, View};
+use crate::demo::{self, GIB, MIB};
+
+pub fn states() -> Vec<State> {
+    vec![State::new("empty", empty), State::new("held", held), State::new("busy", busy), State::new("after-change", after_change)]
+}
+
+fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<String>, busy: bool) {
+    let mut s = app.shared.lock().unwrap();
+    s.quarantine.items = Some(Arc::new(items));
+    s.quarantine.last_change = last_change;
+    s.quarantine.busy = busy;
+    s.view = View::Quarantine;
+}
+
+/// An item moved an hour ago: the view counts its days from the present time.
+fn entry(n: u32, path: &str, rule: &str, bytes: u64) -> Entry {
+    let id = format!("d3m0d3m0-{n}");
+    Entry {
+        plan_hash: "d3m0".into(),
+        original: format!(r"{}\{path}", demo::HOME),
+        stored: format!(r"{}\AppData\Local\WinDevCleaner\quarantine\{id}", demo::HOME),
+        id,
+        file_id: "0:0".into(),
+        is_dir: true,
+        rule_id: rule.into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: bytes,
+        expected_freed_bytes: bytes,
+        moved_at: wdc_core::time::now_unix_ms() / 1000 - 3600,
+        explained: true,
+    }
+}
+
+fn entries() -> Vec<Entry> {
+    vec![
+        entry(0, r"AppData\Local\pip\Cache", "pip-cache", 2 * GIB + 310 * MIB),
+        entry(1, r"AppData\Local\uv\cache", "uv-cache", GIB + 87 * MIB),
+        entry(2, r"demo-projects\build-output", "demo-unknown-rule", 412 * MIB),
+    ]
+}
+
+fn empty(app: &Arc<AppCore>, _: Lang) -> Keep {
+    demo::mark(app);
+    show(app, vec![], None, false);
+    None
+}
+
+fn held(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, entries(), None, false);
+    None
+}
+
+fn busy(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, entries(), None, true);
+    None
+}
+
+fn after_change(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let path = format!(r"{}\AppData\Local\demo-cache", demo::HOME);
+    show(app, entries(), Some(lang.fmt(Msg::CliRestored, &[("path", &path)])), false);
+    None
+}
