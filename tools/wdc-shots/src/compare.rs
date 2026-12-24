@@ -235,6 +235,33 @@ mod tests {
         assert_eq!(verdict("space.png", &blank(2)), Verdict::SizeMismatch);
     }
 
+    #[test]
+    fn the_same_width_with_another_height() {
+        let b = RgbImage::from_pixel(1120, 721, Rgb([GREY; 3]));
+        assert_eq!(verdict("space.png", &b), Verdict::SizeMismatch);
+    }
+
+    #[test]
+    fn a_small_difference_after_a_large_one_keeps_the_largest() {
+        let mut b = changed(1, 10, 10, 50);
+        b.put_pixel(20, 20, Rgb([GREY, GREY, GREY + 1]));
+        assert_eq!(
+            verdict("space.png", &b),
+            Verdict::Different { pixels: 2, max: 50 }
+        );
+    }
+
+    #[test]
+    fn a_difference_only_in_red_or_only_in_green() {
+        for channel in [0, 1] {
+            let mut px = [GREY; 3];
+            px[channel] += 2;
+            let mut b = blank(1);
+            b.put_pixel(10, 10, Rgb(px));
+            assert_eq!(verdict("space.png", &b), TWO_APART, "channel {channel}");
+        }
+    }
+
     /// A folder of its own for one test, removed when the test ends.
     struct Folder(PathBuf);
 

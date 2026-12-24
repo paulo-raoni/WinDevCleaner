@@ -46,15 +46,6 @@ fn all_shots() -> Vec<Shot> {
     all
 }
 
-/// Removes the temporary data folder also when drawing panics.
-struct Cleanup;
-
-impl Drop for Cleanup {
-    fn drop(&mut self) {
-        demo::clean();
-    }
-}
-
 fn run(args: Vec<String>) -> Result<(), String> {
     let mut a11y = false;
     let mut positional = vec![];
@@ -77,7 +68,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     let out = PathBuf::from(out);
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let _cleanup = Cleanup;
+    let _cleanup = demo::Cleanup;
     for shot in shots {
         let mut keep = None;
         let mut harness = HarnessBuilder::default()
@@ -88,6 +79,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
             .with_accessibility_check(a11y)
             // The product's renderer options, not the test library's; before `wgpu()`.
             .with_render_options(Default::default())
+            // A character no font has is drawn as a box, as in the product; the test library
+            // would panic instead. The Explain view has such characters.
+            .allow_missing_glyphs()
             .wgpu()
             .build_eframe(|cc| {
                 let (app, k) = demo::app(cc.egui_ctx.clone(), shot.lang, shot.state);

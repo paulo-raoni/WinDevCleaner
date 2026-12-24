@@ -128,6 +128,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let _cleanup = demo::Cleanup;
     let result = eframe::run_native(
         "WinDevCleaner",
         options(),
@@ -145,7 +146,6 @@ fn main() -> ExitCode {
         }),
     );
     // Reached only when the window closes before the image was saved.
-    demo::clean();
     match result {
         Ok(()) => eprintln!("the window closed before the image was saved"),
         Err(e) => eprintln!("{e}"),
