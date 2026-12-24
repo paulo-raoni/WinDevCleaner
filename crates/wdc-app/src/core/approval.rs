@@ -299,11 +299,7 @@ impl AppCore {
         let me = self.clone();
         // On its own thread: asking the system is not for the thread that draws.
         let started = self.spawn("hello", move || {
-            let answer = me.prove(hwnd, &message, click_said, |asking| {
-                if asking {
-                    me.hello_asks(id);
-                }
-            });
+            let answer = me.prove(hwnd, &message, click_said, |asking| !asking || me.hello_asks(id));
             me.hello_answered(id, answer);
         });
         if let Err(e) = started {
@@ -315,12 +311,12 @@ impl AppCore {
         }
     }
 
-    /// Windows Hello is about to ask about the request `id`: its card says so.
-    fn hello_asks(&self, id: u64) {
-        if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
-            a.hello = true;
-        }
+    /// Windows Hello is about to ask about the request `id`: its card says so. False when that
+    /// request is no longer open, and then it is not to ask.
+    fn hello_asks(&self, id: u64) -> bool {
+        let open = Self::open_approval(&mut self.shared.lock().unwrap(), id).map(|a| a.hello = true).is_some();
         self.ctx.request_repaint();
+        open
     }
 
     /// The proof, or why there is none, for the request `id`.

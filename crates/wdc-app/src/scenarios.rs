@@ -167,6 +167,37 @@ fn without_windows_hello_at_the_click_the_click_approves_once() {
 }
 
 #[test]
+fn a_request_that_ends_while_windows_hello_is_looked_for_is_not_asked_about() {
+    for end in ["rejected", "expired", "withdrawn"] {
+        let f = Fixture::new(&format!("app-hello-{end}"));
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        let id = f.settle();
+        let looks = f.core.fake.checks.load(Ordering::SeqCst);
+        let ended = f.core.fake.ended.load(Ordering::SeqCst);
+        let check = f.core.fake.hold_check.lock().unwrap();
+        f.core.approve(id);
+        until("the check", || f.core.fake.checks.load(Ordering::SeqCst) == looks + 1);
+        match end {
+            "rejected" => f.core.reject(id),
+            "expired" => f.core.fake.advance(Duration::from_secs(300)),
+            _ => f.core.disconnect_agent(),
+        }
+        until("the request to end", || f.card().is_none());
+        f.hello(true);
+        drop(check);
+        until("a question, or the end of the check", || {
+            !f.core.fake.messages().is_empty() || f.core.fake.ended.load(Ordering::SeqCst) > ended
+        });
+        assert!(f.core.fake.messages().is_empty(), "{end}: Windows Hello was asked about a request that had ended");
+        let _ = agent.result();
+        assert!(cache.exists() && f.card().is_none(), "{end}");
+    }
+}
+
+#[test]
 fn an_expired_request_answers_nothing_and_leaves_a_message() {
     let f = Fixture::new("app-expired");
     let cache = f.cache("CachedData");

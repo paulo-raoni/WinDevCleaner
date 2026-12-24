@@ -397,9 +397,11 @@ impl AppCore {
         self.ctx.request_repaint();
     }
 
-    fn set_asking(&self, asking: bool) {
+    /// A change in the quarantine always goes on to ask: the answer is true.
+    fn set_asking(&self, asking: bool) -> bool {
         self.shared.lock().unwrap().quarantine.asking = asking;
         self.ctx.request_repaint();
+        true
     }
 
     /// Runs a change on its own thread and shows what became of it. The quarantine is already

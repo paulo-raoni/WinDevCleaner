@@ -14,9 +14,10 @@ use super::AppCore;
 impl AppCore {
     /// The proof for an approval, a restore or a deletion, on the thread that runs it. The click
     /// is the proof only when the screen said so and Windows Hello is still not set up.
-    /// `asking` is told when Windows Hello starts and stops asking.
+    /// `asking` is told when Windows Hello starts and stops asking. Where it answers no to the
+    /// start, Windows Hello is not asked, and the result is that of a question cancelled.
     #[allow(unused_mut, unused_assignments, unused_variables)]
-    pub(super) fn prove(&self, hwnd: isize, message: &str, click_said: bool, asking: impl Fn(bool)) -> Result<Proof, PresenceError> {
+    pub(super) fn prove(&self, hwnd: isize, message: &str, click_said: bool, asking: impl Fn(bool) -> bool) -> Result<Proof, PresenceError> {
         if click_said {
             let mut still_unavailable = true;
             // GUARD-BEGIN(click-proof)
@@ -26,7 +27,9 @@ impl AppCore {
                 return Ok(Proof::new(Method::AppApproval));
             }
         }
-        asking(true);
+        if !asking(true) {
+            return Err(PresenceError::Canceled);
+        }
         let answer = self.hello(hwnd, message);
         asking(false);
         answer
@@ -74,7 +77,7 @@ pub(crate) use fake::Fake;
 #[cfg(test)]
 mod fake {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{mpsc, Mutex};
+    use std::sync::{mpsc, Arc, Mutex};
 
     use wdc_core::presence::Method;
 
@@ -102,6 +105,8 @@ mod fake {
         pub timeout: Mutex<Duration>,
         /// No thread can be started.
         pub no_threads: AtomicBool,
+        /// How many threads started by [`AppCore::spawn`] have ended.
+        pub ended: Arc<AtomicUsize>,
         /// The next look at the machine panics, as a change that breaks half-way does.
         pub breaks: AtomicBool,
         /// Where a preparation waits once it has read the quarantine: it says it got there, then
@@ -124,6 +129,7 @@ mod fake {
                 context: Mutex::new(Context::new(Default::default(), Some(Default::default()), None)),
                 timeout: Mutex::new(Duration::from_secs(300)),
                 no_threads: AtomicBool::new(false),
+                ended: Arc::default(),
                 breaks: AtomicBool::new(false),
                 after_read: Mutex::default(),
                 waiting_for_change: AtomicBool::new(false),
@@ -179,6 +185,11 @@ mod fake {
             if self.fake.no_threads.load(Ordering::SeqCst) {
                 return Err(std::io::Error::other("no more threads"));
             }
+            let ended = self.fake.ended.clone();
+            let work = move || {
+                work();
+                ended.fetch_add(1, Ordering::SeqCst);
+            };
             std::thread::Builder::new().name(name.into()).spawn(work).map(drop)
         }
 
