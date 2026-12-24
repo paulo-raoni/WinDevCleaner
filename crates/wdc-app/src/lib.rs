@@ -2,6 +2,7 @@
 //! binary only calls [`run`].
 
 pub mod core;
+pub mod platform;
 pub mod ui;
 
 #[cfg(test)]

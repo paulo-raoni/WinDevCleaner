@@ -9,6 +9,7 @@ mod decide;
 mod explain;
 mod frame;
 mod growth;
+pub mod kit;
 mod notice;
 mod plan;
 mod programs;
