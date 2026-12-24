@@ -544,3 +544,43 @@ fn up_and_down_scroll_the_confirmation_and_leave_the_focus_on_the_answer() {
     arrows_scroll_and_keep_the_focus(&mut window, ["Delete for good", "Cancel"], "name-00");
     assert!(f.core.fake.messages().is_empty());
 }
+
+#[test]
+fn no_frame_is_asked_for_while_windows_hello_asks() {
+    let f = Fixture::new("quarantine-still");
+    let held = hold(&f, &["CachedData"], true);
+    age(&f, &held, 8);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    let asking = Lang::En.t(Msg::PresenceHelloPrompt);
+    let still = |window: &mut Window, question: usize| {
+        until("the question", || f.core.fake.messages().len() == question + 1);
+        // Never settles while anything on screen spins.
+        window.draw();
+        assert!(window.shows(asking), "{:#?}", window.widgets);
+        assert_eq!(window.frame(Vec::new()), Duration::MAX);
+        f.core.fake.answer(question, false);
+        done(&f);
+        window.draw();
+        assert!(!window.shows(asking));
+    };
+    f.core.start_restore(&held[0].id);
+    still(&mut window, 0);
+    let c = ask_to_delete(&f, false);
+    settle(&f, c.id);
+    f.core.confirm_delete(c.id);
+    still(&mut window, 1);
+
+    // The change itself spins: here it waits for another one, with the click as its proof.
+    f.hello(false);
+    open_screen(&f);
+    window.draw();
+    let other = f.core.hold_changes();
+    f.core.start_restore(&held[0].id);
+    assert_ne!(window.frame(Vec::new()), Duration::MAX);
+    assert_ne!(window.frame(Vec::new()), Duration::MAX, "the spinner");
+    assert!(!window.shows(asking));
+    drop(other);
+    assert!(matches!(done(&f), Change::Restored(_)));
+}

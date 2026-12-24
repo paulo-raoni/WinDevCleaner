@@ -75,6 +75,8 @@ pub struct State {
     pub last_change: Option<Change>,
     /// A restore or a deletion is running.
     pub busy: bool,
+    /// Windows Hello is asking now.
+    pub asking: bool,
     /// Windows Hello is set up, once that is known.
     pub hello: Option<bool>,
     pub confirm: Option<Confirm>,
@@ -216,10 +218,17 @@ impl AppCore {
     /// Hello is still not set up.
     fn prove(&self, hwnd: isize, message: &str, click_said: bool) -> Result<Proof, PresenceError> {
         if click_said && !self.hello_available() {
-            Ok(Proof::new(Method::AppApproval))
-        } else {
-            self.hello(hwnd, message)
+            return Ok(Proof::new(Method::AppApproval));
         }
+        self.set_asking(true);
+        let answer = self.hello(hwnd, message);
+        self.set_asking(false);
+        answer
+    }
+
+    fn set_asking(&self, asking: bool) {
+        self.shared.lock().unwrap().quarantine.asking = asking;
+        self.ctx.request_repaint();
     }
 
     /// Runs a change on its own thread and shows what became of it. The quarantine is already
@@ -243,6 +252,7 @@ impl AppCore {
         {
             let mut s = self.shared.lock().unwrap();
             s.quarantine.busy = false;
+            s.quarantine.asking = false;
             s.quarantine.last_change = Some(done);
             s.quarantine.items = Some(items);
         }
@@ -262,6 +272,7 @@ impl AppCore {
             }
             let Some(confirm) = q.confirm.take() else { return };
             q.busy = true;
+            q.asking = confirm.hello;
             confirm
         };
         let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
@@ -301,6 +312,7 @@ impl AppCore {
             }
             let Some(entry) = q.items.as_ref().and_then(|i| i.iter().find(|e| e.id == id)).cloned() else { return };
             q.busy = true;
+            q.asking = hello;
             q.preparing = None;
             (entry, !hello)
         };

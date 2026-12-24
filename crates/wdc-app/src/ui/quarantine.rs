@@ -27,6 +27,7 @@ struct Held {
     items: Arc<Vec<Entry>>,
     last: Option<Change>,
     busy: bool,
+    asking: bool,
     hello: Option<bool>,
 }
 
@@ -52,7 +53,7 @@ impl Screen {
         let (held, confirm) = {
             let s = core.shared.lock().unwrap();
             let q = &s.quarantine;
-            let held = Held { items: q.items.clone().unwrap_or_default(), last: q.last_change.clone(), busy: q.busy, hello: q.hello };
+            let held = Held { items: q.items.clone().unwrap_or_default(), last: q.last_change.clone(), busy: q.busy, asking: q.asking, hello: q.hello };
             (held, q.confirm.clone())
         };
         if let Some(confirm) = confirm {
@@ -138,7 +139,10 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
         if ui.add_enabled(may, egui::Button::new(lang.t(Msg::AppPurgeNow))).clicked() {
             core.start_delete(true);
         }
-        if held.busy {
+        // While Windows Hello asks, the words alone: a spinner would redraw all the time.
+        if held.asking {
+            ui.label(RichText::new(lang.t(Msg::PresenceHelloPrompt)).strong());
+        } else if held.busy {
             ui.spinner();
         }
     });
