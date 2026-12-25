@@ -1,4 +1,4 @@
-//! App frame: toolbar, tab labels, agent banner and link error.
+//! App frame: agent strip, navigation, page titles and link error.
 
 messages! {
     AppPause =>
@@ -88,4 +88,28 @@ messages! {
     AppTabPrograms =>
         "Programs",
         "Programas";
+    NavSpace =>
+        "Space",
+        "Espaço";
+    NavGrowth =>
+        "Growth",
+        "Crescimento";
+    NavExplain =>
+        "Explain",
+        "Explicar";
+    NavPlan =>
+        "Plan",
+        "Plano";
+    NavQuarantine =>
+        "Quarantine",
+        "Quarentena";
+    NavSystem =>
+        "System",
+        "Sistema";
+    NavPrograms =>
+        "Programs",
+        "Programas";
+    NavAgent =>
+        "Agent",
+        "Agente";
 }

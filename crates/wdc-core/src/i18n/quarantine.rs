@@ -52,4 +52,7 @@ messages! {
     AppWaitsUnseen =>
         "Its list was not all on screen when it was approved: it waits the 7 days.",
         "A lista dele não apareceu inteira na aprovação: ele espera os 7 dias.";
+    AppChangingFor =>
+        "Working on the change: {secs} s",
+        "Fazendo a mudança: {secs} s";
 }

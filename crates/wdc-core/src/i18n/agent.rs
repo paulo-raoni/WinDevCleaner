@@ -1,4 +1,4 @@
-//! Agent activity panel of the app.
+//! The Agent screen of the app.
 
 messages! {
     AppActivity =>
@@ -37,6 +37,18 @@ messages! {
     AppActScanResult =>
         "{size} in {files} files",
         "{size} em {files} arquivos";
+    AppGoneByYou =>
+        "you disconnected it here",
+        "você o desconectou aqui";
+    AppGoneClosed =>
+        "the agent closed the connection",
+        "o agente fechou a conexão";
+    AppGoneEnded =>
+        "the agent ended the session",
+        "o agente encerrou a sessão";
+    AppGoneInvalid =>
+        "the agent sent an invalid message",
+        "o agente enviou uma mensagem inválida";
     AppActPaused =>
         "paused by you",
         "pausado por você";
