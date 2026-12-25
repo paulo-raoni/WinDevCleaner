@@ -5,7 +5,8 @@ from fontTools import subset
 # Latin, Latin-1, Latin Extended-A/B, general punctuation, currency, arrows, a few math signs.
 TEXT = "U+0020-007E,U+00A0-024F,U+2009-2027,U+202F-203A,U+20AC,U+2122,U+2190-2193,U+2212,U+2248,U+2260,U+2264,U+2265,U+2713,U+2717"
 ICONS = ("plug unplug clock package trash-2 list-checks hard-drive info undo-2 triangle-alert arrow-down chevron-left "
-         "check x pause play scan-face sun moon languages user circle-alert")
+         "check x pause play scan-face sun moon languages user circle-alert "
+         "chart-pie trending-up circle-question-mark layout-grid app-window")
 
 def cut(font, unicodes, out, features):
     options = subset.Options()

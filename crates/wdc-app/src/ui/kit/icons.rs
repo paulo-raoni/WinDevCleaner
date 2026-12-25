@@ -47,6 +47,11 @@ icons! {
     Languages = '\u{e0fe}',
     Person = '\u{e19f}',
     Alert = '\u{e077}',
+    Pie = '\u{e06b}',
+    Trend = '\u{e191}',
+    Help = '\u{e082}',
+    Grid = '\u{e0ff}',
+    Programs = '\u{e426}',
 }
 
 impl Icon {

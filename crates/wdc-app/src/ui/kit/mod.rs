@@ -54,8 +54,20 @@ pub fn style(theme: egui::Theme, settings: Settings) -> egui::Style {
     };
     let mut s = egui::Style { visuals: p.visuals(), text_styles: fonts::text_styles(), ..Default::default() };
     s.spacing.item_spacing = egui::vec2(8.0, 4.0);
-    s.spacing.button_padding = egui::vec2(8.0, 2.0);
+    s.spacing.button_padding = egui::vec2(12.0, 4.0);
     s.spacing.interact_size.y = 24.0;
+    // Check boxes, combos, menus and the tree, on the same 4-point grid as the kit's widgets.
+    s.spacing.icon_width = 18.0;
+    s.spacing.icon_width_inner = 10.0;
+    s.spacing.icon_spacing = 8.0;
+    s.spacing.indent = 20.0;
+    s.spacing.menu_margin = egui::Margin::same(8);
+    let w = &mut s.visuals.widgets;
+    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = egui::CornerRadius::same(8);
+    }
+    s.visuals.window_corner_radius = egui::CornerRadius::same(12);
+    s.visuals.menu_corner_radius = egui::CornerRadius::same(10);
     s.spacing.scroll = scroll_style();
     // The keyboard's focus is drawn with the stroke of a hovered or active widget.
     s.visuals.selection.stroke = Stroke::new(1.0, p.text);

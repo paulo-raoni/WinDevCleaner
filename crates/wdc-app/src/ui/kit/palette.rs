@@ -55,6 +55,11 @@ pub struct Palette {
     pub red_card: Tint,
     /// The slice of the ring that moves, and the one that is deleted.
     pub amber_fill: Color32,
+    /// The text on an amber fill.
+    pub on_amber: Color32,
+    /// The destination in use in the navigation: its fill, outline and text.
+    pub current: Tint,
+    pub on_current: Color32,
     pub red_fill: Color32,
     /// The segments of the ring, and the quarantine's ring inside it.
     pub segments: [Color32; 6],
@@ -103,6 +108,9 @@ impl Palette {
             teal_card: Tint { fill: hex(0x102a33), edge: hex(0x2dd4bf) },
             red_card: Tint { fill: hex(0x261a28), edge: hex(0xef4444) },
             amber_fill: hex(0xfbbf24),
+            on_amber: hex(0x1a1203),
+            current: Tint { fill: hex(0x172744), edge: hex(0x3b82f6) },
+            on_current: hex(0xf9fafb),
             red_fill: hex(0xdc2626),
             segments: [hex(0x2f70e0), hex(0x4f82cf), hex(0x1f8a76), hex(0x6b7fa8), hex(0x516ba6), hex(0x76829a)],
             track: hex(0x1a2333),
@@ -139,6 +147,9 @@ impl Palette {
             teal_card: Tint { fill: hex(0xe8f4f3), edge: hex(0x0f766e) },
             red_card: Tint { fill: hex(0xfbeaea), edge: hex(0xdc2626) },
             amber_fill: hex(0xb7791f),
+            on_amber: hex(0x1a1203),
+            current: Tint { fill: hex(0xebf1fd), edge: hex(0x2563eb) },
+            on_current: hex(0x13203a),
             red_fill: hex(0xb91c1c),
             segments: [hex(0x2563eb), hex(0x3f74cc), hex(0x0f766e), hex(0x5b6e93), hex(0x3d5688), hex(0x66738a)],
             track: hex(0xdde5f0),
@@ -179,6 +190,9 @@ impl Palette {
             teal_card: tint,
             red_card: tint,
             amber_fill: c.highlight,
+            on_amber: c.highlight_text,
+            current: Tint { fill: c.highlight, edge: c.window_text },
+            on_current: c.highlight_text,
             red_fill: c.window_text,
             // High contrast draws what stays as outlines in this colour.
             segments: [c.window_text; 6],
@@ -281,6 +295,7 @@ mod tests {
                 pairs.extend([p.text, p.text_2, p.text_3, own].map(|fg| (fg, tint.fill)));
             }
             pairs.extend([(p.on_primary, p.primary), (p.on_danger, p.danger), (p.on_neutral, p.neutral)]);
+            pairs.extend([(p.on_amber, p.amber_fill), (p.on_current, p.current.fill)]);
             for (fg, bg) in pairs {
                 let c = contrast(fg, bg);
                 assert!(c >= 4.5, "{name}: {fg:?} on {bg:?} is {c:.2}:1");
@@ -298,6 +313,7 @@ mod tests {
             for s in p.segments {
                 pairs.push(("segment", s, p.bg));
             }
+            pairs.push(("the current destination's outline", p.current.edge, p.card));
             pairs.extend([("moving slice", p.amber_fill, p.bg), ("deleted slice", p.red_fill, p.bg)]);
             let v = p.visuals();
             for (state, w) in [("idle", &v.widgets.inactive), ("hovered", &v.widgets.hovered), ("dragged", &v.widgets.active)] {

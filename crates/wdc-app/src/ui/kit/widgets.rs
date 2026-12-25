@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, accesskit::Role, pos2, vec2, Color32, Response, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo};
 
+use super::fonts::Weight;
+use super::palette::Tint;
 use super::{Density, Icon, Palette, Text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,8 @@ pub enum Kind {
     Neutral,
     /// A quiet button of the frame.
     Quiet,
+    /// The amber one of a waiting request, sized as a quiet one.
+    Solid,
 }
 
 /// A button: a fill, an icon and a text that wraps inside it. Its name for assistive technology
@@ -36,14 +40,14 @@ impl<'a> Button<'a> {
 
     fn pad(&self) -> egui::Vec2 {
         match self.kind {
-            Kind::Quiet => vec2(self.density.pick(10.0, 8.0, 6.0), 4.0),
+            Kind::Quiet | Kind::Solid => vec2(self.density.pick(10.0, 8.0, 6.0), 4.0),
             _ => vec2(self.density.pick(16.0, 10.0, 8.0), self.density.pick(12.0, 8.0, 4.0)),
         }
     }
 
     fn font(&self) -> egui::FontId {
         match self.kind {
-            Kind::Quiet => Text::Strong.font(if self.density == Density::Regular { Density::Compact } else { self.density }),
+            Kind::Quiet | Kind::Solid => Text::Strong.font(if self.density == Density::Regular { Density::Compact } else { self.density }),
             _ => Text::Strong.font(self.density),
         }
     }
@@ -65,7 +69,7 @@ impl<'a> Button<'a> {
     pub fn measure(&self, ui: &Ui, width: f32) -> egui::Vec2 {
         let pad = self.pad();
         let text = ui.painter().layout(self.text.to_string(), self.font(), Color32::PLACEHOLDER, (width - 2.0 * pad.x - self.icon_room()).max(1.0));
-        let height = if self.kind == Kind::Quiet { self.density.pick(28.0, 24.0, 22.0) } else { Self::base_height(self.density) };
+        let height = if matches!(self.kind, Kind::Quiet | Kind::Solid) { self.density.pick(28.0, 24.0, 22.0) } else { Self::base_height(self.density) };
         vec2(text.size().x + self.icon_room() + 2.0 * pad.x, (text.size().y + 2.0 * pad.y).max(height)).ceil()
     }
 }
@@ -85,6 +89,7 @@ impl Widget for Button<'_> {
             Kind::Danger => (p.danger, p.on_danger, p.danger),
             Kind::Neutral => (p.neutral, p.on_neutral, p.neutral),
             Kind::Quiet => (p.raised, p.text, p.border),
+            Kind::Solid => (p.amber_fill, p.on_amber, p.amber_fill),
         };
         let fill = if !p.high_contrast && ui.is_enabled() && response.is_pointer_button_down_on() {
             fill.lerp_to_gamma(Color32::BLACK, 0.2)
@@ -110,6 +115,109 @@ impl Widget for Button<'_> {
     }
 }
 
+/// A destination of the navigation: its icon above its name, or the icon alone with the name in
+/// a tooltip. The one in use is marked by fill, outline and weight, is the only one Tab stops on,
+/// and says to assistive technology that it is selected.
+pub struct Destination<'a> {
+    pub icon: Icon,
+    pub label: &'a str,
+    pub current: bool,
+    /// Whether the name is written under the icon.
+    pub labelled: bool,
+    pub density: Density,
+}
+
+impl Destination<'_> {
+    /// The font of the name, at its widest.
+    pub fn font(current: bool, d: Density) -> egui::FontId {
+        let weight = if current { Weight::Semibold } else { Weight::Medium };
+        egui::FontId::new(d.pick(12.5, 11.5, 11.0), weight.family())
+    }
+
+    pub fn show(self, ui: &mut Ui, rect: egui::Rect, id: egui::Id) -> Response {
+        let p = Palette::of(ui);
+        let sense = if self.current { Sense::click() } else { Sense::CLICK };
+        let response = ui.interact(rect, id, sense);
+        response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), self.current, self.label));
+        ui.ctx().accesskit_node_builder(id, |n| n.set_selected(self.current));
+        let radius = self.density.pick(13.0, 9.0, 8.0);
+        let painter = ui.painter();
+        let ink = if self.current {
+            painter.rect(rect, radius, p.current.fill, Stroke::new(1.5, p.current.edge), StrokeKind::Inside);
+            p.on_current
+        } else if response.hovered() {
+            painter.rect(rect, radius, p.raised, Stroke::new(1.0, p.border), StrokeKind::Inside);
+            p.text
+        } else {
+            p.text_2
+        };
+        let size = self.density.pick(18.0, 15.0, 16.0);
+        if self.labelled {
+            let text = painter.layout_no_wrap(self.label.to_string(), Self::font(self.current, self.density), ink);
+            let gap = self.density.pick(4.0, 2.0, 1.0);
+            let top = rect.center().y - (size + gap + text.size().y) / 2.0;
+            self.icon.paint(painter, pos2(rect.center().x, top + size / 2.0), size, ink);
+            painter.galley(pos2(rect.center().x - text.size().x / 2.0, top + size + gap), text, ink);
+        } else {
+            self.icon.paint(painter, rect.center(), size, ink);
+        }
+        focus_ring(ui, &response);
+        if self.labelled {
+            response
+        } else {
+            response.on_hover_text(self.label)
+        }
+    }
+}
+
+/// A bar across the window that says one thing: an icon, the words, wrapped in their own column,
+/// and at the right its button, whole, when it has one. `id` keeps a press on the button of one
+/// thing from answering another. Returns the button's response.
+pub fn bar(
+    ui: &mut Ui,
+    tint: Tint,
+    icon: (Icon, Color32),
+    button: Option<(egui::Id, Button<'_>)>,
+    words: impl FnOnce(&mut Ui),
+) -> Option<Response> {
+    let frame = egui::Frame::new()
+        .fill(tint.fill)
+        .stroke(Stroke::new(1.0, tint.edge))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(10, 2));
+    frame
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = BAR_BUTTON;
+            ui.horizontal(|ui| {
+                let (slot, _) = ui.allocate_exact_size(vec2(ICON, BAR_BUTTON), Sense::hover());
+                icon.0.paint(ui.painter(), slot.center(), ICON, icon.1);
+                let button = button.map(|(id, mut button)| {
+                    let width = button.measure(ui, f32::INFINITY).x;
+                    button.size = Some(vec2(width, BAR_BUTTON));
+                    (id, width, button)
+                });
+                let taken = button.as_ref().map_or(0.0, |b| b.1 + ui.spacing().item_spacing.x);
+                let width = (ui.available_width() - taken).max(0.0);
+                ui.allocate_ui_with_layout(vec2(width, BAR_BUTTON), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(width);
+                    // A first line level with the button's text.
+                    let row = ui.text_style_height(&egui::TextStyle::Body);
+                    ui.add_space(((BAR_BUTTON - row) / 2.0).max(0.0));
+                    ui.spacing_mut().interact_size.y = row;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.horizontal_wrapped(words);
+                });
+                button.map(|(id, _, button)| ui.push_id(id, |ui| ui.add(button)).inner)
+            })
+            .inner
+        })
+        .inner
+}
+
+/// The height of a button in a [`bar`].
+pub const BAR_BUTTON: f32 = 24.0;
+
 /// How far below the top of a line of `font` the middle of its capital letters is.
 pub fn cap_middle(painter: &egui::Painter, font: egui::FontId) -> f32 {
     painter.layout_no_wrap("H".into(), font, Color32::PLACEHOLDER).mesh_bounds.center().y
@@ -127,5 +235,47 @@ pub fn focus_ring(ui: &Ui, response: &Response) {
     if response.has_focus() {
         let stroke = Stroke::new(2.0, Palette::of(ui).focus);
         ui.painter().with_clip_rect(response.rect.expand(5.0)).rect_stroke(response.rect.expand(2.0), 10.0, stroke, StrokeKind::Outside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{pos2, vec2, Rect, Shape};
+
+    use super::*;
+    use crate::ui::kit::fonts;
+
+    /// Whether drawing `widget`, with the focus, paints a ring in the focus colour.
+    fn ringed(widget: impl Fn(&mut Ui) -> Response) -> bool {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        let mut ringed = false;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))), ..Default::default() };
+            let mut focus = Color32::PLACEHOLDER;
+            let out = ctx.run_ui(input, |ui| {
+                focus = Palette::of(ui).focus;
+                widget(ui).request_focus();
+            });
+            ringed = out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus));
+            out.drop_without_applying_deltas();
+        }
+        ringed
+    }
+
+    #[test]
+    fn every_kit_widget_paints_a_focus_ring() {
+        for kind in [Kind::Primary, Kind::Danger, Kind::Neutral, Kind::Quiet, Kind::Solid] {
+            assert!(ringed(|ui| ui.add(Button::new(kind, Icon::Check, "Demo", Density::Regular))), "{kind:?}");
+        }
+        // Only the destination in use can have the focus.
+        assert!(
+            ringed(|ui| {
+                let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(80.0, 48.0));
+                let tab = Destination { icon: Icon::Pie, label: "Demo", current: true, labelled: true, density: Density::Regular };
+                tab.show(ui, rect, egui::Id::unique("demo"))
+            }),
+            "a destination"
+        );
     }
 }
