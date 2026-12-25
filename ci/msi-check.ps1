@@ -1,5 +1,5 @@
-# Installs the MSI per user, checks both executables, the PATH entry and the Start menu
-# shortcut, runs `wdc` from a fresh shell through PATH, then uninstalls and checks that
+# Installs the MSI per user, checks both executables, the fonts' licences, the PATH entry and
+# the Start menu shortcut, runs `wdc` from a fresh shell through PATH, then uninstalls and checks that
 # everything is gone.
 param([Parameter(Mandatory = $true)][string]$Msi, [Parameter(Mandatory = $true)][string]$Version)
 $ErrorActionPreference = 'Stop'

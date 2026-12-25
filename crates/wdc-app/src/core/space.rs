@@ -50,8 +50,8 @@ fn real_path(given: &str) -> Option<String> {
     Some(plain(&real.to_string_lossy()))
 }
 
-/// A drive written alone, as a report writes a drive's root, with its separator: `C:` is to
-/// Windows the folder last current on that drive.
+/// A drive written alone, with its separator: `C:` is to Windows the folder last current on
+/// that drive. A precaution: a report's root is absolute already.
 fn whole(given: &str) -> String {
     if given.ends_with(':') {
         format!("{given}\\")
