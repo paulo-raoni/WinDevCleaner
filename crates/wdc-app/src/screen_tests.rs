@@ -1,5 +1,6 @@
 //! The request on screen: what is drawn, what counts as seen, and what a click or a key does.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -243,6 +244,8 @@ fn the_second_click_of_a_double_click_does_not_approve_the_next_request() {
     f.open_id();
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    assert!(f.card().is_some_and(|c| !c.busy), "the second click approved");
     window.tab_to(at);
     window.key(Key::Enter);
     assert_eq!(agent.result().expect("answered")["status"], "approved");
@@ -1065,8 +1068,11 @@ fn while_an_approved_act_runs_the_plan_screen_says_so_and_offers_no_act() {
         window.draw();
         f.core.fake.advance(Duration::from_millis(500));
         let held = f.core.hold_changes();
+        let ended = f.core.fake.ended.load(Ordering::SeqCst);
         f.core.approve(id);
-        until("the answer", || f.card().is_none());
+        // The thread that answers asks for its frames after the card is gone.
+        until("the answer", || f.core.fake.ended.load(Ordering::SeqCst) > ended);
+        assert!(f.card().is_none());
         let size = wdc_core::fmt::bytes(plan.items[0].bytes_on_disk);
         let freed = format!("Up to {}", wdc_core::fmt::bytes(plan.items[0].expected_freed_bytes));
         let (title, figure) = if purge_now { ("Deleting for good", freed) } else { ("Moving to the quarantine", size) };

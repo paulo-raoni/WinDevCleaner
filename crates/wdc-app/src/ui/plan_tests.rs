@@ -1,6 +1,7 @@
 //! "Plan": the drafted plan's two acts, what was left out, the states without a plan, and the
 //! motion of its ring.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -394,8 +395,11 @@ fn the_ring_of_the_approved_request_stays_still_while_its_act_runs() {
             let asked = images(&window);
             assert_eq!(asked.len(), usize::from(width > 900.0), "{asked:#?}");
             let held = f.core.hold_changes();
+            let ended = f.core.fake.ended.load(Ordering::SeqCst);
             f.core.approve(id);
-            until("the answer", || f.card().is_none());
+            // The thread that answers asks for its frames after the card is gone.
+            until("the answer", || f.core.fake.ended.load(Ordering::SeqCst) > ended);
+            assert!(f.card().is_none());
             // A scan that ends now is not the one the request was drawn within.
             f.core.shared.lock().unwrap().space.loaded = None;
             window.frame(Vec::new());
