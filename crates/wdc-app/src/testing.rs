@@ -141,12 +141,23 @@ impl Drop for Fixture {
 struct Lines {
     from_agent: mpsc::Receiver<String>,
     to_agent: mpsc::Sender<String>,
+    hello_given: bool,
+    /// Told when the session asks for the line after the hello: `connected` has returned by then.
+    listening: Option<mpsc::Sender<()>>,
 }
 
 impl LineConn for Lines {
     fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+        if self.hello_given {
+            if let Some(listening) = self.listening.take() {
+                let _ = listening.send(());
+            }
+        }
         match self.from_agent.recv_timeout(timeout) {
-            Ok(l) => Ok(Some(l)),
+            Ok(l) => {
+                self.hello_given = true;
+                Ok(Some(l))
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
         }
@@ -176,13 +187,17 @@ impl Agent {
     pub fn connect_as(f: &Fixture, name: &str) -> Agent {
         let (to_app, from_agent) = mpsc::channel();
         let (to_agent, from_app) = mpsc::channel();
+        let (listening, listens) = mpsc::channel();
         let core = f.core.clone();
         let session = std::thread::spawn(move || {
-            serve_session(&mut Lines { from_agent, to_agent }, &core.control, core.as_ref());
+            let mut lines = Lines { from_agent, to_agent, hello_given: false, listening: Some(listening) };
+            serve_session(&mut lines, &core.control, core.as_ref());
         });
         let mut agent = Agent { to_app: Some(to_app), from_app, session: Some(session), calls: 0 };
         agent.send(json!({ "type": "hello", "client": name, "client_version": "0" }));
         assert!(matches!(agent.reply(), ServerMsg::Welcome { .. }));
+        // `Welcome` is sent before `connected` runs, and that asks for a frame.
+        listens.recv_timeout(WAIT).expect("the session to listen again, its agent connected");
         agent
     }
 
