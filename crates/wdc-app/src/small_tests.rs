@@ -552,7 +552,8 @@ fn without_windows_hello_a_line_outside_the_list_says_that_the_click_approves() 
 #[test]
 fn no_line_and_no_button_of_a_notice_or_of_the_bar_is_cut() {
     use crate::core::notice::{Asked, Who, Why};
-    for (width, height) in [(640.0, 400.0), (640.0, 300.0), (480.0, 300.0), (479.0, 299.0), (320.0, 200.0)] {
+    // The last is wide and low: there a notice is one row, lower than its button.
+    for (width, height) in [(640.0, 400.0), (640.0, 300.0), (480.0, 300.0), (479.0, 299.0), (320.0, 200.0), (880.0, 260.0)] {
         for lang in [Lang::En, Lang::PtBr] {
             for count in [1, 4] {
                 let said = format!("{width}x{height} {} {count}", lang.tag());
@@ -572,6 +573,18 @@ fn no_line_and_no_button_of_a_notice_or_of_the_bar_is_cut() {
                 let mut window = Window::new(&f, width, height);
                 window.draw();
                 let buttons = [lang.t(Msg::NoticeDismiss), lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject)];
+                // From 480x300 the notice above the request is one line, however many there are.
+                if width >= 480.0 && height >= 300.0 {
+                    let list = window.app.request_visible();
+                    let button = window.widget(buttons[0]).rect;
+                    assert!(button.bottom() <= list.top() + 1.0, "{said}: {button:?} {list:?}");
+                    let beside = window.painted.iter().filter(|p| p.ink.bottom() <= list.top() && (p.ink.center().y - button.center().y).abs() < 8.0);
+                    assert!(beside.clone().count() > 1 && beside.clone().all(|p| p.ink.height() < 20.0), "{said}: {:#?}", beside.collect::<Vec<_>>());
+                    if count > 1 {
+                        let more = lang.fmt(Msg::NoticeMore, &[("n", &(count - 1).to_string())]);
+                        assert!(window.shows(&more), "{said}: {:#?}", window.widgets);
+                    }
+                }
                 let mut dismiss = 0;
                 for turn in 0..30 {
                     let said = format!("{said} after {turn}");
@@ -665,13 +678,15 @@ fn the_strip_of_a_request_still_says_that_the_agent_is_paused_or_the_link_failed
         let (f, agent) = request(&format!("strip-{width}"), "move", Lang::En);
         let mut window = Window::new(&f, width, height);
         window.draw();
+        // Written, not only in the name of the line above.
+        let written = |window: &Window, text: &str| window.painted.iter().any(|p| p.text.contains(text) && p.clip.expand(1.0).contains_rect(p.ink));
         f.core.pause_agent();
         window.draw();
-        assert!(window.shows(Lang::En.t(Msg::AppAgentPausedBanner)), "{width}: {:#?}", window.widgets);
+        assert!(written(&window, Lang::En.t(Msg::AppAgentPausedBanner)), "{width}: {:#?}", window.painted);
         f.core.resume_agent();
         f.core.shared.lock().unwrap().link_error = Some("demo link error".into());
         window.draw();
-        assert!(window.shows("demo link error"), "{width}: {:#?}", window.widgets);
+        assert!(written(&window, "demo link error"), "{width}: {:#?}", window.painted);
         end(f, agent);
     }
 }
