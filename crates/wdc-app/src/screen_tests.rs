@@ -249,6 +249,40 @@ fn the_second_click_of_a_double_click_does_not_approve_the_next_request() {
 }
 
 #[test]
+fn a_request_says_that_it_waits_for_the_person_until_it_is_approved_and_runs() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (waits, runs) = match lang {
+            Lang::En => ("waiting for you", "running"),
+            Lang::PtBr => ("esperando você", "em andamento"),
+        };
+        let (f, mut agent) = open_request(&format!("screen-asking-{}", lang.tag()), 1, false, lang);
+        let id = f.settle();
+        f.core.decide_later();
+        f.core.set_view(View::Agent);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        // The strip's line of the last call, and the status in the Agent screen's list.
+        let says = |window: &Window, status: &str| {
+            let strip = window.widgets.iter().any(|w| w.text.ends_with(&format!(" \u{b7} {status}")));
+            (strip, window.find(status).is_some())
+        };
+        window.draw();
+        assert_eq!(says(&window, waits), (true, true), "{:#?}", window.widgets);
+        assert_eq!(says(&window, runs), (false, false), "{:#?}", window.widgets);
+        // Approved, and the act waits for another change to end: it is running.
+        let changes = f.core.hold_changes();
+        f.core.approve(id);
+        until("the answer", || f.card().is_none());
+        // A running act asks for one frame a second: not waited for.
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        let shown = (says(&window, waits), says(&window, runs));
+        drop(changes);
+        assert_eq!(shown, ((false, false), (true, true)), "{:#?}", window.widgets);
+        assert_eq!(agent.result().expect("answered")["status"], "approved");
+    }
+}
+
+#[test]
 fn a_click_meant_for_one_request_never_answers_the_next() {
     let f = Fixture::new("screen-double");
     let plan = f.long_plan(1);
@@ -943,7 +977,7 @@ fn the_small_window_says_the_last_call_on_every_screen() {
             window.draw();
             let name = window.all("Demo Agent")[0].rect;
             let line = second(&window).unwrap_or_else(|| panic!("{view:?} {width}: {:#?}", window.widgets));
-            assert!(line.text.ends_with("running") && line.rect.top() >= name.bottom() - 0.5, "{view:?} {width}: {line:?} {name:?}");
+            assert!(line.text.ends_with("waiting for you") && line.rect.top() >= name.bottom() - 0.5, "{view:?} {width}: {line:?} {name:?}");
         }
     }
     // With no room for a second line, the name says it.

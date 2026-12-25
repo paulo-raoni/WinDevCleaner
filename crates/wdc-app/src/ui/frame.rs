@@ -7,7 +7,7 @@ use eframe::egui::{self, vec2, RichText};
 use wdc_core::activity::What;
 use wdc_core::i18n::{Lang, Msg};
 
-use super::agent::{describe, status_text};
+use super::agent::{agent_asks, describe, status_of};
 use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::second_click;
@@ -127,7 +127,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
         Some((lang.t(Msg::AppAgentPausedBanner).into(), p.amber))
     } else {
         last.as_ref().map(|e| {
-            let (status, _) = status_text(lang, e.status, p);
+            let (status, ..) = status_of(lang, e, agent_asks(core), p);
             (lang.fmt(Msg::AppLastCall, &[("call", &describe(lang, e)), ("status", status)]), p.text_2)
         })
     };

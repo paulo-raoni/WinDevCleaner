@@ -19,12 +19,13 @@ pub(super) struct Screen {}
 impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let entries = core.log.entries();
+        let asked = agent_asks(core);
         if entries.is_empty() {
             ui.label(RichText::new(lang.t(Msg::AppNoActivity)).weak());
         }
         super::kit::scroll(ui, egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]), |ui| {
             for e in &entries {
-                entry(ui, lang, e);
+                entry(ui, lang, e, asked);
                 ui.separator();
             }
         });
@@ -32,21 +33,14 @@ impl Screen {
 }
 
 /// One call: when, how it stands, who and what, and what came of it.
-fn entry(ui: &mut egui::Ui, lang: Lang, e: &Entry) {
+fn entry(ui: &mut egui::Ui, lang: Lang, e: &Entry, asked: bool) {
     let p = Palette::of(ui);
-    let (status, colour) = status_text(lang, e.status, &p);
+    let (status, colour, icon) = status_of(lang, e, asked, &p);
     let line = ui.text_style_height(&egui::TextStyle::Body);
     ui.spacing_mut().interact_size.y = line;
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.horizontal_top(|ui| {
         ui.label(RichText::new(&e.clock).monospace().weak());
-        let icon = match e.status {
-            Status::Running => Icon::Play,
-            Status::Waiting => Icon::Clock,
-            Status::Done => Icon::Check,
-            Status::Failed => Icon::Close,
-            Status::Info => Icon::Info,
-        };
         let (slot, _) = ui.allocate_exact_size(vec2(16.0, line), egui::Sense::hover());
         icon.paint(ui.painter(), slot.center(), 16.0, colour);
         ui.vertical(|ui| {
@@ -87,14 +81,24 @@ fn fitted(ui: &mut egui::Ui, text: RichText) {
     }
 }
 
-pub(super) fn status_text(lang: Lang, s: Status, p: &Palette) -> (&'static str, Color32) {
-    match s {
-        Status::Running => (lang.t(Msg::AppStatusRunning), p.blue),
-        Status::Waiting => (lang.t(Msg::AppStatusWaiting), p.amber),
-        Status::Done => (lang.t(Msg::AppStatusDone), p.teal),
-        Status::Failed => (lang.t(Msg::AppStatusFailed), p.red),
-        Status::Info => (lang.t(Msg::AppStatusInfo), p.text_3),
-    }
+/// Whether a request of the agent is open: the person has not answered it.
+pub(super) fn agent_asks(core: &AppCore) -> bool {
+    core.shared.lock().unwrap().approval.approval.as_ref().is_some_and(|a| a.agent.is_some())
+}
+
+/// How a call stands, in words, colour and icon. With `asked` (see [`agent_asks`]), the agent's
+/// running request to apply waits for the person; the log keeps it as running.
+pub(super) fn status_of(lang: Lang, e: &Entry, asked: bool, p: &Palette) -> (&'static str, Color32, Icon) {
+    let request = matches!(&e.what, What::Call { tool, .. } if tool == wdc_core::tools::REQUEST_APPLY);
+    let (msg, colour, icon) = match e.status {
+        Status::Running if asked && request => (Msg::AppStatusWaitingForYou, p.amber, Icon::Clock),
+        Status::Running => (Msg::AppStatusRunning, p.blue, Icon::Play),
+        Status::Waiting => (Msg::AppStatusWaiting, p.amber, Icon::Clock),
+        Status::Done => (Msg::AppStatusDone, p.teal, Icon::Check),
+        Status::Failed => (Msg::AppStatusFailed, p.red, Icon::Close),
+        Status::Info => (Msg::AppStatusInfo, p.text_3, Icon::Info),
+    };
+    (lang.t(msg), colour, icon)
 }
 
 /// What a call did or a session went through, in a line: the paths and reasons in it come from

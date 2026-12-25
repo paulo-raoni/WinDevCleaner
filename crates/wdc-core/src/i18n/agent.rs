@@ -13,6 +13,9 @@ messages! {
     AppStatusWaiting =>
         "waiting (agent paused)",
         "esperando (agente pausado)";
+    AppStatusWaitingForYou =>
+        "waiting for you",
+        "esperando você";
     AppStatusDone =>
         "done",
         "concluído";
