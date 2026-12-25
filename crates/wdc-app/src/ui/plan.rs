@@ -20,7 +20,7 @@ use super::result;
 use crate::core::act::{actable, on_disk, sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
-use crate::core::{AppCore, Loaded, Snapshot};
+use crate::core::{AppCore, Loaded, Running, Snapshot};
 
 /// What the drafted plan's ring was worked out from, and what came of it.
 struct Around {
@@ -78,8 +78,7 @@ pub(super) fn page(
         let stage = Rect::from_min_size(area.min, vec2(width, area.height()));
         rest.min.x = stage.right() + 28.0;
         // Without a journey, the ring is at once as it ends.
-        let at_once = if b.ring.done { 1.0 } else { 0.0 };
-        let travel = b.travels.map_or(at_once, |id| motion::progress(ui, id, core.platform.read().motion(), TRAVEL));
+        let travel = b.travels.map_or(1.0, |id| motion::progress(ui, id, core.platform.read().motion(), TRAVEL));
         approval::stage(ui, &b.ring, &b.caption, b.scope, travel, stage);
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
@@ -133,8 +132,9 @@ impl Screen {
             let newer = last.as_ref().zip(s.plan.after.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
             (s.plan.drafting > 0, s.plan.draft.clone(), last, newer)
         };
-        if let Some((act, secs)) = core.running() {
-            page(ui, core, &mut self.list, 4, None, |ui, d| running(ui, lang, core, d, &act, secs));
+        if let Some((run, secs)) = core.running() {
+            let beside = still(lang, &run);
+            page(ui, core, &mut self.list, 4, beside, |ui, d| running(ui, lang, core, d, &run.act, secs));
             // For the seconds: nothing moves.
             ui.ctx().request_repaint_after(Duration::from_secs(1));
             return;
@@ -265,6 +265,20 @@ fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, 
     if ui.add_enabled(enabled, Button::new(Kind::Primary, Icon::List, lang.t(Msg::AppDraftPlan), d)).clicked() {
         core.start_draft();
     }
+}
+
+/// The ring of the approved request beside its running act: as it asked, and still. Its name
+/// says what is being done. A request with nothing to move had none.
+fn still(lang: Lang, run: &Running) -> Option<Beside> {
+    actable(&run.plan).next()?;
+    let (mut ring, caption, scope) = approval::ring_of(lang, &run.plan, run.purge_now, &run.snapshot, &run.act);
+    let doing = lang.t(match run.act {
+        Act::Move { .. } => Msg::AppRunningMove,
+        _ => Msg::AppRunningDelete,
+    });
+    let name = [format!("{doing}. {} {}.", ring.centre, ring.under), scope.clone().unwrap_or_default()].join(" ");
+    ring.name = name.trim_end().to_string();
+    Some(Beside { ring, caption: caption.to_string(), scope, travels: None, wide: true })
 }
 
 /// The page while an approved act runs: what it does, to how much, and for how long so far.

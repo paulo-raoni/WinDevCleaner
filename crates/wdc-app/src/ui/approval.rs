@@ -25,7 +25,7 @@ use super::plan::Rows;
 use super::shared::{clock_text, rule_of, uncovered};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::{AppCore, Card};
+use crate::core::{AppCore, Card, Snapshot};
 
 /// The width of the ring's column, and the least area that has one.
 pub(super) const RING: f32 = 340.0;
@@ -585,11 +585,20 @@ pub(super) fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, left_out: &[No
 
 /// The ring and its caption, in the middle of `stage`.
 fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, stage: Rect) {
-    let items: Vec<&PlanItem> = actable(&a.plan).collect();
-    let deleted: Vec<bool> = items.iter().map(|i| a.purge_now && deletes_now(&a.plan, i)).collect();
+    let (data, caption, scope) = ring_of(lang, &a.plan, a.purge_now, &a.snapshot, act);
+    let moves = !data.parts.is_empty();
+    let travel = if moves { motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL) } else { 0.0 };
+    self::stage(ui, &data, caption, scope, travel, stage);
+}
+
+/// The ring of a request, with its caption and the scan it is within: what it asks for, from
+/// its own snapshot.
+pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snapshot, act: &Act) -> (Ring, &'static str, Option<String>) {
+    let items: Vec<&PlanItem> = actable(plan).collect();
+    let deleted: Vec<bool> = items.iter().map(|i| purge_now && deletes_now(plan, i)).collect();
     let bytes = |delete: bool| sum(items.iter().zip(&deleted).filter(|(_, d)| **d == delete).map(|(i, _)| i.bytes_on_disk));
     // Without a scan to compare with, the ring is the plan alone, whole and still.
-    let scanned = a.snapshot.scanned.as_ref().filter(|s| !s.parts.is_empty());
+    let scanned = snapshot.scanned.as_ref().filter(|s| !s.parts.is_empty());
     let slices = match scanned {
         Some(_) => [true, false].into_iter().filter(|d| deleted.contains(d)).map(|delete| Slice { bytes: bytes(delete), delete }).collect(),
         None => items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
@@ -609,9 +618,7 @@ fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act,
     let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
     let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, centre, under, name, done: false };
-    let moves = scanned.is_some();
-    let travel = if moves { motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL) } else { 0.0 };
-    self::stage(ui, &data, caption, scope, travel, stage);
+    (data, caption, scope)
 }
 
 /// A ring and its caption, in the middle of `stage`.

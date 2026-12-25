@@ -150,6 +150,10 @@ pub struct Running {
     pub act: Act,
     /// When the answer was accepted.
     pub since: Instant,
+    /// What the request's ring was drawn from: its plan, its choice and its own snapshot.
+    pub plan: Arc<Plan>,
+    pub purge_now: bool,
+    pub snapshot: Arc<Snapshot>,
 }
 
 /// Ends the running act `id` however the request that approved it is left.
@@ -328,10 +332,10 @@ impl AppCore {
 
     /// The approved act that has not ended, the latest approved, and for how many seconds it
     /// has been running.
-    pub(crate) fn running(&self) -> Option<(Act, u64)> {
+    pub(crate) fn running(&self) -> Option<(Running, u64)> {
         let now = self.clock();
         let s = self.shared.lock().unwrap();
-        s.approval.running.last().map(|r| (r.act.clone(), now.saturating_duration_since(r.since).as_secs()))
+        s.approval.running.last().map(|r| (r.clone(), now.saturating_duration_since(r.since).as_secs()))
     }
 
     /// The interface drew the request `id` for the person.
@@ -482,7 +486,8 @@ impl AppCore {
             let card = s.approval.approval.take();
             if let (Decision::Approve(_), Some(card)) = (&decision, card) {
                 let act = Act::for_plan(&card.plan, card.purge_now);
-                s.approval.running.push(Running { id: open.id, act, since: now });
+                let Approval { plan, purge_now, snapshot, .. } = card;
+                s.approval.running.push(Running { id: open.id, act, since: now, plan, purge_now, snapshot });
                 // What an earlier approval did is not to be read as what this one does.
                 s.approval.last_apply = None;
             }

@@ -15,7 +15,7 @@ use crate::core::{Loaded, View};
 use crate::platform::{Settings, SystemColors};
 use crate::ui::kit::palette::tests::contrast;
 use crate::ui::kit::Palette;
-use crate::testing::{until, Fixture, Window};
+use crate::testing::{until, Agent, Fixture, Window};
 
 const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
 
@@ -357,5 +357,77 @@ fn the_ring_is_an_image_named_with_what_it_shows() {
         let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the request's ring");
         assert!(ring.text.starts_with(&leaves), "{ring:?}");
         f.core.reject(id);
+    }
+}
+
+/// The farthest a filled shape of this colour reaches from `centre`.
+fn reach(window: &Window, ink: egui::Color32, centre: egui::Pos2) -> f32 {
+    let meshes = window.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == ink) => Some(m),
+        _ => None,
+    });
+    meshes.flat_map(|m| m.vertices.iter().map(|v| v.pos.distance(centre))).fold(0.0, f32::max)
+}
+
+#[test]
+fn the_ring_of_the_approved_request_stays_still_while_its_act_runs() {
+    for (purge_now, lang) in [(false, Lang::En), (true, Lang::En), (false, Lang::PtBr), (true, Lang::PtBr)] {
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+            let f = Fixture::new(&format!("screen-running-ring-{purge_now}-{}-{width}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let plan = f.long_plan(2);
+            scan_of_demo(&f);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, purge_now);
+            let id = f.open_id();
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            for _ in 0..200 {
+                if f.card().expect("a request").seen.unseen() == 0 {
+                    break;
+                }
+                window.key(egui::Key::PageDown);
+            }
+            f.core.fake.advance(Duration::from_millis(500));
+            window.draw();
+            let images = |w: &Window| w.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Image).cloned().collect::<Vec<_>>();
+            let asked = images(&window);
+            assert_eq!(asked.len(), usize::from(width > 900.0), "{asked:#?}");
+            let held = f.core.hold_changes();
+            f.core.approve(id);
+            until("the answer", || f.card().is_none());
+            // A scan that ends now is not the one the request was drawn within.
+            f.core.shared.lock().unwrap().space.loaded = None;
+            window.frame(Vec::new());
+            let delay = window.frame(Vec::new());
+            assert!(delay > Duration::from_millis(800) && delay <= Duration::from_secs(1), "a frame asked for motion: {delay:?}");
+            let heading = lang.t(if purge_now { Msg::AppRunningDelete } else { Msg::AppRunningMove });
+            let drawn = images(&window);
+            if asked.is_empty() {
+                assert!(drawn.is_empty(), "no ring in the small window: {drawn:#?}");
+            } else {
+                let [ring] = &drawn[..] else { panic!("the ring is gone: {:#?}", window.widgets) };
+                // What is being done, then the request's figure and words and its scan.
+                assert!(ring.text.starts_with(&format!("{heading}. ")), "{}", ring.text);
+                let kept = asked[0].text.split_once('.').expect("a sentence").0;
+                assert!(ring.text.contains(kept), "{} / {}", ring.text, asked[0].text);
+                let scope = lang.fmt(Msg::AppRingOfScan, &[("size", &wdc_core::fmt::bytes(90_000_000))]);
+                assert!(ring.text.ends_with(&scope), "{}", ring.text);
+                // The ring at the left, the words beside it.
+                assert!(ring.rect.right() <= window.widget(heading).rect.left(), "{ring:?}");
+                // In its asked state: the slice stands out of the ring.
+                let palette = crate::ui::kit::Palette::dark();
+                let ink = if purge_now { palette.red_fill } else { palette.amber_fill };
+                let plate = ring.rect.width() / 2.0 / 1.1;
+                let out = reach(&window, ink, ring.rect.center());
+                assert!(out > plate * 0.97, "the slice is in its place: {out} of {plate}");
+                for _ in 0..5 {
+                    window.frame(Vec::new());
+                    assert!((reach(&window, ink, ring.rect.center()) - out).abs() < 0.01, "it moves");
+                }
+            }
+            drop(held);
+            assert_eq!(agent.result().expect("approved")["status"], "approved");
+        }
     }
 }

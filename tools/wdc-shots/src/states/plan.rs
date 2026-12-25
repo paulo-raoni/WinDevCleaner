@@ -9,7 +9,7 @@ use wdc_core::plan::{Draft, NotIncluded, Plan};
 
 use super::{Keep, State};
 use crate::core::act::Act;
-use crate::core::{AppCore, Running, View};
+use crate::core::{AppCore, Running, Snapshot, View};
 use crate::demo;
 
 pub fn states() -> Vec<State> {
@@ -97,8 +97,13 @@ fn nothing_to_clean(app: &Arc<AppCore>, _: Lang) -> Keep {
 /// An approved deletion that has not ended.
 fn applying(app: &Arc<AppCore>, lang: Lang) -> Keep {
     drafted(app, lang);
-    let act = Act::for_plan(&demo::plan(), true);
-    app.shared.lock().unwrap().approval.running = vec![Running { id: 1, act, since: Instant::now() }];
+    let plan = demo::plan();
+    let act = Act::for_plan(&plan, true);
+    // What the request's card held when it was approved.
+    let snapshot = Arc::new(Snapshot::of(&plan, None, Some(&demo::loaded()), &[]));
+    let plan = Arc::new(plan);
+    app.shared.lock().unwrap().approval.running =
+        vec![Running { id: 1, act, since: Instant::now(), plan, purge_now: true, snapshot }];
     None
 }
 
