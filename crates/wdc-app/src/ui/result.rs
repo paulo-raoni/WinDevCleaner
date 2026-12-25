@@ -147,13 +147,33 @@ fn freed(lang: Lang, r: &ApplyReport, o: &Outcome) -> Option<String> {
     })
 }
 
-/// The table: what each row is, and its value.
-fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
-    let items = match r.moved {
+/// So many items, in words.
+fn counted_items(lang: Lang, n: usize) -> String {
+    match n {
         1 => lang.t(Msg::AppCardItemOne).to_string(),
         n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
-    };
-    let mut rows = vec![(lang.t(Msg::AppResultMoved).to_string(), format!("{}  ·  {items}", amount(lang, r.moved_bytes)))];
+    }
+}
+
+/// The first rows: what was deleted for good and what else was moved. A deletion that failed
+/// half-way is not counted as deleted.
+fn left(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let row = |label: Msg, value: String| (lang.t(label).to_string(), value);
+    let sized = |bytes: u64, n: usize| format!("{}  ·  {}", amount(lang, bytes), counted_items(lang, n));
+    let deleted = o.deleted.len();
+    if deleted == 0 {
+        return vec![row(Msg::AppResultMoved, sized(r.moved_bytes, r.moved))];
+    }
+    let mut rows = vec![row(Msg::AppResultDeleted, sized(r.purged_bytes.unwrap_or(0), deleted))];
+    if let Some(rest) = r.moved.checked_sub(deleted).filter(|&n| n > 0) {
+        rows.push(row(Msg::AppResultNotDeleted, counted_items(lang, rest)));
+    }
+    rows
+}
+
+/// The table: what each row is, and its value.
+fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let mut rows = left(lang, r, o);
     rows.extend(freed(lang, r, o).map(|value| (lang.t(Msg::AppResultFreed).to_string(), value)));
     for (volume, before, after) in volumes(r) {
         let measured = match (before, after) {

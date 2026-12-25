@@ -130,6 +130,12 @@ messages! {
     AppResultMoved =>
         "Moved",
         "Movido";
+    AppResultDeleted =>
+        "Deleted",
+        "Apagado";
+    AppResultNotDeleted =>
+        "Moved, not deleted",
+        "Movido, não apagado";
     AppResultFreed =>
         "Freed now",
         "Liberado agora";

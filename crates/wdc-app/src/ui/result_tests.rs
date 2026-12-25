@@ -423,3 +423,34 @@ fn a_deletion_failed_half_way_with_nothing_measured_says_nowhere_that_the_unknow
         assert!(!window.widgets.iter().any(|w| w.role == eframe::egui::accesskit::Role::Image), "{:#?}", window.widgets);
     }
 }
+
+#[test]
+fn the_first_row_says_deleted_for_what_was_deleted_and_moved_for_the_rest() {
+    let refused = || Some(PurgeRefusal::NotExplained);
+    for (lang, moved, deleted, not_deleted, one, two) in [
+        (Lang::En, "Moved", "Deleted", "Moved, not deleted", "1 item", "2 items"),
+        (Lang::PtBr, "Movido", "Apagado", "Movido, não apagado", "1 item", "2 itens"),
+    ] {
+        let size = |n: u64| wdc_core::fmt::bytes(n * MIB);
+        // The rows before the freed space.
+        let first = |r: ApplyReport| {
+            let o = Outcome::of(&r);
+            let rows = table(lang, &r, &o);
+            let until = rows.iter().position(|row| row.0 == lang.t(Msg::AppResultFreed)).expect("freed now");
+            rows[..until].to_vec()
+        };
+        let row = |label: &str, value: String| (label.to_string(), value);
+        let all = first(purged(report(2, 1), vec![None, None]));
+        assert_eq!(all, [row(deleted, format!("{}  ·  {two}", size(2)))]);
+        for left in [refused(), failed()] {
+            let some = first(purged(report(2, 0), vec![None, left]));
+            assert_eq!(some, [row(deleted, format!("{}  ·  {one}", size(1))), row(not_deleted, one.to_string())]);
+        }
+        let some = first(purged(report(3, 0), vec![None, refused(), failed()]));
+        assert_eq!(some, [row(deleted, format!("{}  ·  {one}", size(1))), row(not_deleted, two.to_string())]);
+        for none in [vec![refused(), refused()], vec![failed(), failed()], vec![refused(), failed()]] {
+            assert_eq!(first(purged(report(2, 0), none)), [row(moved, format!("{}  ·  {two}", size(2)))]);
+        }
+        assert_eq!(first(report(2, 0)), [row(moved, format!("{}  ·  {two}", size(2)))]);
+    }
+}
