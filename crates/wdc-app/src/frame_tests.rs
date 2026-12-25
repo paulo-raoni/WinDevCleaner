@@ -12,6 +12,7 @@ use wdc_core::programs::{Program, Report, Scope, View as RegistryView};
 use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
 use wdc_core::i18n::{Lang, Msg};
+use wdc_core::plan::Draft;
 use wdc_core::scan::{DirNode, Progress, RootReport, ScanReport, Totals, NO_PARENT};
 use wdc_core::system::{Kind, Status as ItemStatus, SystemItem};
 
@@ -496,6 +497,13 @@ fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
                 window.draw();
                 nothing_is_lost(&window, &format!("{width} {lang:?} {view:?}"));
             }
+            // The plan screen once more, with a draft on it.
+            let draft = Draft { plan: f.long_plan(12), not_included: vec![] };
+            f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+            f.core.set_view(View::Plan);
+            window.draw();
+            assert!(window.shows("long-name-00"), "{:#?}", window.widgets);
+            nothing_is_lost(&window, &format!("{width} {lang:?} drafted"));
         }
     }
 }
