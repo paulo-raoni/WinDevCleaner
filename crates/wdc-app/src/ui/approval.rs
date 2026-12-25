@@ -373,12 +373,22 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
         ),
         _ => (lang.t(Msg::AppFreedNow).into(), lang.fmt(Msg::AppFreedLater, &[("size", &size(sum(items.iter().map(|i| i.expected_freed_bytes))))])),
     };
-    // What may happen to what goes; where nothing does, what is known of the items.
-    let (happens, cost, lines) = match (a.plan.items.is_empty(), items.is_empty()) {
-        (true, _) => (lang.t(Msg::AppTitleEmpty).into(), String::new(), usize::MAX),
-        (false, true) => happens(lang, &a.plan.items),
-        (false, false) => happens(lang, &items),
-    };
+    let plain = |icon, label, answer: String, detail: String| Fact { icon, label, answer, detail, lines: usize::MAX, tint: None, edge: 1.0 };
+    // Where nothing can be moved, nothing is freed, changes or has to be undone. A rule this
+    // version does not know is still said to be unknown.
+    if items.is_empty() {
+        let why = match unknown {
+            0 => String::new(),
+            n => counted(lang, n, Msg::AppRuleNotKnownOne, Msg::AppRuleNotKnown),
+        };
+        return [
+            plain(Icon::List, Msg::AppCardLeaves, how_many, leaves),
+            plain(Icon::Disk, Msg::AppCardSpace, lang.t(Msg::AppFreedNothing).into(), lang.t(Msg::AppFreedNothingDetail).into()),
+            plain(Icon::Info, Msg::AppCardHappens, lang.t(Msg::AppHappensNothing).into(), why),
+            plain(Icon::Undo, Msg::AppCardUndo, lang.t(Msg::AppUndoNothing).into(), String::new()),
+        ];
+    }
+    let (happens, cost, lines) = happens(lang, &items);
     let red = Some((p.red_card, p.red));
     let (undo, how, tint, edge) = match act {
         Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string(), red, 2.0),
@@ -398,7 +408,6 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
         _ => (lang.t(Msg::AppUndoMove), lang.t(Msg::AppUndoMoveDetail).to_string(), Some((p.teal_card, p.teal)), 1.0),
     };
     let deletes = !matches!(act, Act::Move { .. });
-    let plain = |icon, label, answer: String, detail: String| Fact { icon, label, answer, detail, lines: usize::MAX, tint: None, edge: 1.0 };
     [
         plain(Icon::List, Msg::AppCardLeaves, how_many, leaves),
         Fact {
@@ -695,6 +704,31 @@ mod tests {
     fn deletion() -> Card {
         let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
         crate::core::Approval::new(1, Arc::new(plan), true, None, false).card()
+    }
+
+    #[test]
+    fn a_plan_with_nothing_to_move_says_that_nothing_changes() {
+        for (plan, not_known) in [(vec![], None), (items(&[LEFTOVER]), Some(Msg::AppRuleNotKnownOne))] {
+            let card = crate::core::Approval::new(1, Arc::new(wdc_core::plan::Plan::new(plan, 0)), false, None, false).card();
+            let act = Act::for_plan(&card.plan, false);
+            let [_, space, happens, undo] = facts(Lang::En, &Palette::dark(), &card, &act);
+            assert_eq!((space.answer.as_str(), space.detail.as_str()), ("0 GB", "Nothing leaves its place."));
+            assert_eq!(happens.answer, "Nothing changes");
+            assert_eq!(happens.detail, not_known.map_or("", |m| Lang::En.t(m)));
+            assert_eq!(undo.answer, "Nothing to undo");
+            assert!(undo.tint.is_none() && undo.edge == 1.0, "not the card of Restore");
+            // Only the title says that the plan is empty.
+            let bar = bar(Lang::En, Density::Regular, &card, &act, None);
+            assert!(!bar.notes.iter().any(|n| n.text.contains("empty")));
+        }
+    }
+
+    #[test]
+    fn the_sign_speaks_of_the_items_moved_when_some_are_not_touched() {
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, LEFTOVER]), 0);
+        let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
+        let sign = bar(Lang::En, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
+        assert!(sign.contains("2 of 2") && sign.contains("the items moved wait 7 days"), "{sign}");
     }
 
     // With the built-in rules, everything that can be moved can also be deleted right away: a

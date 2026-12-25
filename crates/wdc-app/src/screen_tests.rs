@@ -736,7 +736,10 @@ fn a_deletion_of_some_or_none_of_the_items_says_so_and_nothing_unknown_is_called
     replace(2);
     window.draw();
     assert!(window.find(Lang::En.t(Msg::AppTitleNothing)).is_some(), "{:#?}", window.widgets);
-    assert!(window.find(&Lang::En.fmt(Msg::AppHappensUnknown, &[("n", "2")])).is_some());
+    // Nothing changes, and the rules are still said to be unknown.
+    assert!(window.find(Lang::En.t(Msg::AppHappensNothing)).is_some());
+    assert!(window.find(Lang::En.t(Msg::AppRuleNotKnown)).is_some());
+    assert!(window.shows(&Lang::En.fmt(Msg::AppNotTouched, &[("n", "2")])), "{:#?}", window.widgets);
     assert!(window.widget(APPROVE).disabled && window.find(DELETE).is_none());
     end(f, agent);
 }

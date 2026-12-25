@@ -191,8 +191,20 @@ messages! {
         "Approve is off: nothing in this plan can be moved by this version.",
         "O Aprovar está desligado: nada neste plano pode ser movido por esta versão.";
     AppApproveEmpty =>
-        "Approve is off: the plan is empty.",
-        "O Aprovar está desligado: o plano está vazio.";
+        "Approve is off: there is nothing to approve.",
+        "O Aprovar está desligado: não há o que aprovar.";
+    AppFreedNothing =>
+        "0 GB",
+        "0 GB";
+    AppFreedNothingDetail =>
+        "Nothing leaves its place.",
+        "Nada sai do lugar.";
+    AppHappensNothing =>
+        "Nothing changes",
+        "Nada muda";
+    AppUndoNothing =>
+        "Nothing to undo",
+        "Nada a desfazer";
     AppItemsHeading =>
         "Items",
         "Itens";
@@ -260,8 +272,8 @@ messages! {
         "The item was not shown yet. Scroll through the whole list to enable Delete for good.",
         "O item ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenMove =>
-        "{n} of {m} items not shown yet. If you approve now, all the items wait 7 days in the quarantine before they can be deleted.",
-        "{n} de {m} itens ainda não apareceram. Se aprovar agora, todos os itens esperam 7 dias na quarentena antes de poderem ser apagados.";
+        "{n} of {m} items not shown yet. If you approve now, the items moved wait 7 days in the quarantine before they can be deleted.",
+        "{n} de {m} itens ainda não apareceram. Se aprovar agora, os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppUnseenMoveOne =>
         "The item was not shown yet. If you approve now, it waits 7 days in the quarantine before it can be deleted.",
         "O item ainda não apareceu. Se aprovar agora, ele espera 7 dias na quarentena antes de poder ser apagado.";
