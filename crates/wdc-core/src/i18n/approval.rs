@@ -149,8 +149,8 @@ messages! {
         "This cannot be undone",
         "Não dá para desfazer";
     AppUndoNoneDetail =>
-        "Nothing stays in the quarantine. There is no Restore.",
-        "Nada fica na quarentena. Não tem como restaurar.";
+        "What is deleted cannot be restored.",
+        "O que é apagado não pode ser restaurado.";
     AppUndoSomeDetail =>
         "{d} items are deleted for good.",
         "{d} itens são apagados de vez.";
@@ -158,11 +158,41 @@ messages! {
         "1 item is deleted for good.",
         "1 item é apagado de vez.";
     AppUndoRest =>
-        "The other {n} wait in the quarantine, where Restore puts them back.",
-        "Os outros {n} esperam na quarentena, de onde o Restaurar os devolve.";
+        "The other {n} wait in the quarantine, where Restore puts them back, unless their programs have created those folders again.",
+        "Os outros {n} esperam na quarentena, de onde o Restaurar os devolve, a não ser que os programas já tenham criado as pastas de novo.";
     AppUndoRestOne =>
-        "The other one waits in the quarantine, where Restore puts it back.",
-        "O outro espera na quarentena, de onde o Restaurar o devolve.";
+        "The other one waits in the quarantine, where Restore puts it back, unless the program has created that folder again.",
+        "O outro espera na quarentena, de onde o Restaurar o devolve, a não ser que o programa já tenha criado a pasta de novo.";
+    AppNotTouched =>
+        "{n} items are not touched: this version does not know their rules.",
+        "{n} itens não são alterados: esta versão não conhece as regras deles.";
+    AppNotTouchedOne =>
+        "1 item is not touched: this version does not know its rule.",
+        "1 item não é alterado: esta versão não conhece a regra dele.";
+    AppItemNotTouched =>
+        "Not touched: this version does not know its rule.",
+        "Não é alterado: esta versão não conhece a regra dele.";
+    AppCannotAct =>
+        "{n} items are not touched: this version does not move items of their rules.",
+        "{n} itens não são alterados: esta versão não move itens das regras deles.";
+    AppCannotActOne =>
+        "1 item is not touched: this version does not move items of its rule.",
+        "1 item não é alterado: esta versão não move itens da regra dele.";
+    AppItemCannotAct =>
+        "Not touched: this version does not move items of its rule.",
+        "Não é alterado: esta versão não move itens da regra dele.";
+    AppTitleNothing =>
+        "Nothing in this plan can be moved by this version",
+        "Nada neste plano pode ser movido por esta versão";
+    AppTitleEmpty =>
+        "This plan is empty",
+        "Este plano está vazio";
+    AppApproveNothing =>
+        "Approve is off: nothing in this plan can be moved by this version.",
+        "O Aprovar está desligado: nada neste plano pode ser movido por esta versão.";
+    AppApproveEmpty =>
+        "Approve is off: the plan is empty.",
+        "O Aprovar está desligado: o plano está vazio.";
     AppItemsHeading =>
         "Items",
         "Itens";

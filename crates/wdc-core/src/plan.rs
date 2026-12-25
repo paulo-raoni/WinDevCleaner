@@ -95,11 +95,11 @@ impl Plan {
     }
 
     pub fn expected_freed_bytes(&self) -> u64 {
-        self.items.iter().map(|i| i.expected_freed_bytes).sum()
+        self.items.iter().fold(0, |sum, i| sum.saturating_add(i.expected_freed_bytes))
     }
 
     pub fn bytes_on_disk(&self) -> u64 {
-        self.items.iter().map(|i| i.bytes_on_disk).sum()
+        self.items.iter().fold(0, |sum, i| sum.saturating_add(i.bytes_on_disk))
     }
 
     /// Why the plan as a whole cannot be applied now, if it cannot.
