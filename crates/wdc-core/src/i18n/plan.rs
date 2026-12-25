@@ -136,6 +136,9 @@ messages! {
     AppResultNotDeleted =>
         "Moved, not deleted",
         "Movido, não apagado";
+    AppResultInPart =>
+        "Deleted in part",
+        "Apagado em parte";
     AppResultFreed =>
         "Freed now",
         "Liberado agora";

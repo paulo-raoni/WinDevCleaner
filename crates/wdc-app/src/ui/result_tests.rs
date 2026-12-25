@@ -427,9 +427,9 @@ fn a_deletion_failed_half_way_with_nothing_measured_says_nowhere_that_the_unknow
 #[test]
 fn the_first_row_says_deleted_for_what_was_deleted_and_moved_for_the_rest() {
     let refused = || Some(PurgeRefusal::NotExplained);
-    for (lang, moved, deleted, not_deleted, one, two) in [
-        (Lang::En, "Moved", "Deleted", "Moved, not deleted", "1 item", "2 items"),
-        (Lang::PtBr, "Movido", "Apagado", "Movido, não apagado", "1 item", "2 itens"),
+    for (lang, moved, deleted, in_part, not_deleted, one, two) in [
+        (Lang::En, "Moved", "Deleted", "Deleted in part", "Moved, not deleted", "1 item", "2 items"),
+        (Lang::PtBr, "Movido", "Apagado", "Apagado em parte", "Movido, não apagado", "1 item", "2 itens"),
     ] {
         let size = |n: u64| wdc_core::fmt::bytes(n * MIB);
         // The rows before the freed space.
@@ -440,17 +440,21 @@ fn the_first_row_says_deleted_for_what_was_deleted_and_moved_for_the_rest() {
             rows[..until].to_vec()
         };
         let row = |label: &str, value: String| (label.to_string(), value);
+        let gone = || row(deleted, format!("{}  ·  {one}", size(1)));
         let all = first(purged(report(2, 1), vec![None, None]));
         assert_eq!(all, [row(deleted, format!("{}  ·  {two}", size(2)))]);
-        for left in [refused(), failed()] {
-            let some = first(purged(report(2, 0), vec![None, left]));
-            assert_eq!(some, [row(deleted, format!("{}  ·  {one}", size(1))), row(not_deleted, one.to_string())]);
-        }
+        let some = first(purged(report(2, 0), vec![None, refused()]));
+        assert_eq!(some, [gone(), row(not_deleted, one.to_string())]);
+        let some = first(purged(report(2, 0), vec![None, failed()]));
+        assert_eq!(some, [gone(), row(in_part, one.to_string())]);
         let some = first(purged(report(3, 0), vec![None, refused(), failed()]));
-        assert_eq!(some, [row(deleted, format!("{}  ·  {one}", size(1))), row(not_deleted, two.to_string())]);
-        for none in [vec![refused(), refused()], vec![failed(), failed()], vec![refused(), failed()]] {
-            assert_eq!(first(purged(report(2, 0), none)), [row(moved, format!("{}  ·  {two}", size(2)))]);
-        }
+        assert_eq!(some, [gone(), row(in_part, one.to_string()), row(not_deleted, one.to_string())]);
+        // None deleted completely: no row gives the moved items a size.
+        assert_eq!(first(purged(report(1, 0), vec![failed()])), [row(in_part, one.to_string())]);
+        assert_eq!(first(purged(report(2, 0), vec![failed(), failed()])), [row(in_part, two.to_string())]);
+        let some = first(purged(report(2, 0), vec![refused(), failed()]));
+        assert_eq!(some, [row(in_part, one.to_string()), row(not_deleted, one.to_string())]);
+        assert_eq!(first(purged(report(2, 0), vec![refused(), refused()])), [row(moved, format!("{}  ·  {two}", size(2)))]);
         assert_eq!(first(report(2, 0)), [row(moved, format!("{}  ·  {two}", size(2)))]);
     }
 }

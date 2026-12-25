@@ -155,17 +155,24 @@ fn counted_items(lang: Lang, n: usize) -> String {
     }
 }
 
-/// The first rows: what was deleted for good and what else was moved. A deletion that failed
-/// half-way is not counted as deleted.
+/// The first rows: what was deleted for good, what was deleted only in part, and what else was
+/// moved. An item whose deletion stopped half-way is in neither of the other two counts, and with
+/// one the moved items are not given a size: what is left of them is not known.
 fn left(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     let row = |label: Msg, value: String| (lang.t(label).to_string(), value);
     let sized = |bytes: u64, n: usize| format!("{}  ·  {}", amount(lang, bytes), counted_items(lang, n));
-    let deleted = o.deleted.len();
-    if deleted == 0 {
+    let (deleted, partly) = (o.deleted.len(), o.partly.len());
+    if deleted == 0 && partly == 0 {
         return vec![row(Msg::AppResultMoved, sized(r.moved_bytes, r.moved))];
     }
-    let mut rows = vec![row(Msg::AppResultDeleted, sized(r.purged_bytes.unwrap_or(0), deleted))];
-    if let Some(rest) = r.moved.checked_sub(deleted).filter(|&n| n > 0) {
+    let mut rows = Vec::new();
+    if deleted > 0 {
+        rows.push(row(Msg::AppResultDeleted, sized(r.purged_bytes.unwrap_or(0), deleted)));
+    }
+    if partly > 0 {
+        rows.push(row(Msg::AppResultInPart, counted_items(lang, partly)));
+    }
+    if let Some(rest) = r.moved.checked_sub(deleted + partly).filter(|&n| n > 0) {
         rows.push(row(Msg::AppResultNotDeleted, counted_items(lang, rest)));
     }
     rows
