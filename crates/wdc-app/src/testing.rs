@@ -339,9 +339,12 @@ impl Window {
     }
 
     /// Whether egui asks for no frame: the one it asks for when a click starts to count, at the
-    /// end of the half second, is waited for, not drawn.
+    /// end of the half second, is waited for, not drawn. While an approved act runs, its page asks
+    /// for one frame a second, for the seconds: that one is not drawn either.
     fn still(&self, delay: Duration) -> bool {
+        let running = !self.app_core.shared.lock().unwrap().approval.running.is_empty();
         delay == Duration::MAX
+            || (running && delay >= Duration::from_millis(950) && delay <= Duration::from_secs(1))
             || self
                 .app_core
                 .click_waits()
