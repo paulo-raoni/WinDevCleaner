@@ -1,0 +1,237 @@
+//! The result of an apply: what it says first, its table, and each item that did not leave as
+//! asked, with why.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use wdc_core::apply::{ApplyReport, ItemOutcome, Skip};
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::presence::{Method, Proof};
+use wdc_core::quarantine::{Entry, PurgeOutcome, PurgeRefusal, PurgeReport, VolumeMeasure};
+use wdc_core::rules::Class;
+
+use super::{detail, heading, table, Outcome};
+use crate::core::View;
+use crate::platform::Settings;
+use crate::testing::{Fixture, Window};
+use crate::ui::plan::tests::{nothing_is_cut_at_a_side, read_through, scan_of_demo};
+
+const MIB: u64 = 1 << 20;
+
+fn path(n: usize) -> String {
+    format!(r"C:\Users\demo\AppData\demo-item-{n:02}")
+}
+
+fn entry(n: usize) -> Entry {
+    Entry {
+        id: n.to_string(),
+        plan_hash: "demo".into(),
+        original: path(n),
+        stored: format!(r"C:\q\{n}"),
+        file_id: n.to_string(),
+        is_dir: true,
+        rule_id: "vscode-caches".into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: MIB,
+        expected_freed_bytes: MIB,
+        moved_at: 1000,
+        explained: true,
+    }
+}
+
+fn volume(volume: &str, free_before: Option<u64>, free_after: Option<u64>) -> VolumeMeasure {
+    VolumeMeasure { volume: volume.into(), free_before, free_after, expected_freed_bytes: 0 }
+}
+
+/// A report of `moved` items moved and `skipped` more that were missing.
+fn report(moved: usize, skipped: usize) -> ApplyReport {
+    let item = |n: usize| ItemOutcome {
+        path: path(n),
+        rule_id: "vscode-caches".into(),
+        expected_freed_bytes: MIB,
+        moved: (n < moved).then(|| entry(n)),
+        skipped: (n >= moved).then_some(Skip::Missing),
+    };
+    ApplyReport {
+        plan_hash: "demo".into(),
+        items: (0..moved + skipped).map(item).collect(),
+        moved,
+        skipped,
+        moved_bytes: moved as u64 * MIB,
+        skipped_bytes: skipped as u64 * MIB,
+        purged_bytes: None,
+        expected_freed_bytes: moved as u64 * MIB,
+        volumes: vec![volume(r"C:\", Some(100 * MIB), Some(100 * MIB)), volume(r"D:\", Some(10 * MIB), None)],
+        purge: None,
+        quarantine_held_bytes: moved as u64 * MIB,
+        proof: Proof::new(Method::AppApproval),
+    }
+}
+
+/// The deletion of the moved items: each with why it was not deleted, if it was not.
+fn purged(mut r: ApplyReport, refused: Vec<Option<PurgeRefusal>>) -> ApplyReport {
+    let items: Vec<PurgeOutcome> = refused
+        .into_iter()
+        .enumerate()
+        .map(|(n, refused)| PurgeOutcome { id: n.to_string(), original: path(n), bytes_on_disk: MIB, purged: refused.is_none(), refused })
+        .collect();
+    let bytes = items.iter().filter(|i| i.purged).count() as u64 * MIB;
+    let volumes = vec![volume(r"C:\", Some(100 * MIB), Some(100 * MIB + bytes))];
+    r.purged_bytes = Some(bytes);
+    r.purge = Some(PurgeReport { items, purged_bytes: bytes, volumes, quarantine_held_bytes: 0 });
+    r
+}
+
+fn failed() -> Option<PurgeRefusal> {
+    Some(PurgeRefusal::DeleteFailed { error: "demonstration: access denied".into() })
+}
+
+fn value(rows: &[(String, String)], label: &str) -> String {
+    rows.iter().find(|r| r.0 == label).unwrap_or_else(|| panic!("{label}: {rows:?}")).1.clone()
+}
+
+fn says(r: &ApplyReport) -> (String, String, Vec<(String, String)>) {
+    let o = Outcome::of(r);
+    (heading(Lang::En, r, &o), detail(Lang::En, r, &o), table(Lang::En, r, &o))
+}
+
+#[test]
+fn a_move_says_how_many_of_how_many_and_that_it_freed_nothing() {
+    let (title, sentence, rows) = says(&report(2, 1));
+    assert_eq!(title, "2.00 MiB moved");
+    assert_eq!(sentence, "Items moved to quarantine: 2 of 3. Moving did not free space: they still take up the disk.");
+    assert_eq!(value(&rows, "Moved"), "2.00 MiB  ·  2 items");
+    assert_eq!(value(&rows, "Freed now"), "0 GB");
+    assert_eq!(value(&rows, "Free on C:"), "before 100 MiB, after 100 MiB");
+    assert_eq!(value(&rows, "Free on D:"), "not measured");
+    assert_eq!(value(&rows, "Held in quarantine"), "2.00 MiB");
+}
+
+#[test]
+fn nothing_moved_is_said_first() {
+    let (title, sentence, _) = says(&report(0, 2));
+    assert_eq!(title, "Nothing was moved");
+    assert!(sentence.starts_with("Items moved to quarantine: 0 of 2."), "{sentence}");
+}
+
+#[test]
+fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
+    let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, None]));
+    assert_eq!(title, "2.00 MiB deleted for good");
+    assert_eq!(sentence, "Items deleted for good: 2 of 2. They cannot be restored.");
+    assert_eq!(value(&rows, "Freed now"), "2.00 MiB");
+    assert_eq!(value(&rows, "Free on C:"), "before 100 MiB, after 102 MiB");
+
+    let (title, sentence, rows) = says(&purged(report(1, 0), vec![failed()]));
+    assert_eq!(title, "1.00 MiB moved");
+    assert_eq!(sentence, "Items moved to quarantine: 1 of 1. None of them was deleted completely.");
+    assert_eq!(value(&rows, "Freed now"), "Unknown");
+
+    let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, failed()]));
+    assert_eq!(title, "1.00 MiB deleted for good");
+    assert!(sentence.contains("Of those, deleted for good: 1."), "{sentence}");
+    assert_eq!(value(&rows, "Freed now"), "At least 1.00 MiB");
+}
+
+#[test]
+fn each_item_skipped_refused_or_half_deleted_is_named_with_its_reason() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("result-items-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            // Twelve items moved: four deleted, four refused, four failed; twelve more skipped.
+            let why = |n: usize| match n / 4 {
+                0 => None,
+                1 => Some(PurgeRefusal::NotExplained),
+                _ => failed(),
+            };
+            let r = purged(report(12, 12), (0..12).map(why).collect());
+            f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(r));
+            f.core.set_view(View::Plan);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let read = read_through(&mut window);
+            let has = |text: &str| read.iter().any(|t| t == text);
+            for n in 4..8 {
+                assert!(has(&path(n)), "{width} {lang:?}: refused {n}");
+            }
+            for n in 8..12 {
+                let line = lang.fmt(Msg::AppDeletedInPart, &[("path", &path(n)), ("why", "demonstration: access denied")]);
+                assert!(has(&line), "{width} {lang:?}: half-deleted {n}: {read:#?}");
+            }
+            for n in 12..24 {
+                assert!(has(&path(n)), "{width} {lang:?}: skipped {n}");
+            }
+            assert!(has(&Skip::Missing.text(lang)) && has(&PurgeRefusal::NotExplained.text(lang)), "{width} {lang:?}");
+            for (msg, n) in [(Msg::AppResultSkipped, "12"), (Msg::AppResultRefused, "4"), (Msg::AppResultPartly, "4")] {
+                assert!(has(&lang.fmt(msg, &[("n", n)])), "{width} {lang:?} {msg:?}");
+            }
+            for msg in [Msg::AppResultOpen, Msg::AppDraftAnother] {
+                assert!(has(lang.t(msg)), "{width} {lang:?} {msg:?}");
+            }
+            nothing_is_cut_at_a_side(&window, &format!("{width} {lang:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_list_not_all_seen_waits_and_the_quarantine_opens() {
+    let f = Fixture::new("result-unseen");
+    let mut r = report(2, 0);
+    r.items[0].moved.as_mut().unwrap().explained = false;
+    f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(r));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows("the 1 items moved wait 7 days"), "{:#?}", window.widgets);
+    window.click(Lang::En.t(Msg::AppResultOpen));
+    assert!(f.core.shared.lock().unwrap().view == View::Quarantine);
+}
+
+#[test]
+fn the_result_stays_until_the_person_drafts_again() {
+    let f = Fixture::new("result-stays");
+    let r = Arc::new(report(1, 0));
+    f.core.shared.lock().unwrap().approval.last_apply = Some(r.clone());
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let newer = Lang::En.t(Msg::AppResultNewer);
+    assert!(window.find(newer).is_none());
+    // An agent drafted since: the result stays, and leads to that plan.
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.plan.draft = Some(Err("demonstration: newer".into()));
+        s.plan.after = Some(r);
+    }
+    window.draw();
+    assert!(window.find("1.00 MiB moved").is_some(), "{:#?}", window.widgets);
+    window.click(newer);
+    window.draw();
+    assert!(window.find("demonstration: newer").is_some(), "{:#?}", window.widgets);
+
+    f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(report(1, 0)));
+    window.draw();
+    window.click(Lang::En.t(Msg::AppDraftAnother));
+    let s = f.core.shared.lock().unwrap();
+    assert!(s.approval.last_apply.is_none());
+}
+
+#[test]
+fn the_ring_of_a_result_moves_once_and_then_no_frame_is_drawn() {
+    for (name, animations) in [("on", true), ("reduced", false)] {
+        let f = Fixture::new(&format!("result-motion-{name}"));
+        scan_of_demo(&f);
+        f.core.platform.replace(Some(Settings { animations, contrast: None, software: false }));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(report(2, 0)));
+        f.core.set_view(View::Plan);
+        let frames = window.frames_until_still();
+        assert_eq!(frames > 3, animations, "{name}: {frames}");
+        assert!(window.widgets.iter().any(|w| w.text.starts_with("100 MiB free on C:")), "{:#?}", window.widgets);
+        for _ in 0..3 {
+            assert_eq!(window.frame(Vec::new()), Duration::MAX, "{name}");
+        }
+    }
+}

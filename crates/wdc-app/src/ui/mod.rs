@@ -14,6 +14,7 @@ mod notice;
 mod plan;
 mod programs;
 mod quarantine;
+mod result;
 mod shared;
 mod space;
 mod system;
@@ -155,8 +156,11 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                ui.add(egui::Label::new(kit::Text::Title.rich(density, lang.t(frame::title(view))).color(p.text)).wrap());
-                ui.add_space(density.pick(12.0, 4.0, 2.0));
+                // The plan's pages write titles of their own.
+                if view != View::Plan {
+                    ui.add(egui::Label::new(kit::Text::Title.rich(density, lang.t(frame::title(view))).color(p.text)).wrap());
+                    ui.add_space(density.pick(12.0, 4.0, 2.0));
+                }
                 match view {
                     View::Growth => self.growth.show(ui, lang, &core),
                     View::System => self.system.show(ui, lang, &core),

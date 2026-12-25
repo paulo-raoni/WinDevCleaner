@@ -1,0 +1,224 @@
+//! "Plan": the drafted plan's two acts, what was left out, the states without a plan, and the
+//! motion of its ring.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui;
+use wdc_core::explain::WhyNot;
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::plan::{Draft, NotIncluded, Plan};
+use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
+
+use super::says;
+use crate::core::{Loaded, View};
+use crate::platform::Settings;
+use crate::testing::{until, Fixture, Window};
+
+const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
+
+/// A fixture whose Plan screen shows a draft of `items` caches and `left` items left out.
+fn drafted(name: &str, items: usize, left: usize, lang: Lang) -> Fixture {
+    let f = Fixture::new(name);
+    *f.core.lang.lock().unwrap() = lang;
+    let plan = Plan::new(f.long_plan(items).items, 0);
+    let out = |n: usize| NotIncluded { path: format!(r"C:\Users\demo\left-out-{n:02}"), rule_id: None, why_not: vec![WhyNot::NoRule] };
+    let draft = Draft { plan, not_included: (0..left).map(out).collect() };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    f.core.set_view(View::Plan);
+    f
+}
+
+/// The texts drawn whole, on any page of the list from its top to its end.
+pub(crate) fn read_through(window: &mut Window) -> Vec<String> {
+    let mut read: Vec<String> = Vec::new();
+    window.key(egui::Key::Home);
+    for _ in 0..200 {
+        let mut new = false;
+        for p in window.painted.iter().filter(|p| p.ink.is_positive() && p.clip.expand(1.0).contains_rect(p.ink)) {
+            if !read.contains(&p.text) {
+                read.push(p.text.clone());
+                new = true;
+            }
+        }
+        window.key(egui::Key::PageDown);
+        if !new {
+            break;
+        }
+    }
+    read
+}
+
+/// No text is cut at a side or ends in an ellipsis: what does not fit is above or below, where
+/// the list scrolls.
+pub(crate) fn nothing_is_cut_at_a_side(window: &Window, said: &str) {
+    for p in window.painted.iter().filter(|p| p.ink.is_positive() && p.clip.intersects(p.ink)) {
+        assert!(p.ink.left() >= p.clip.left() - 1.0 && p.ink.right() <= p.clip.right() + 1.0, "{said}: {p:?}");
+        assert!(p.ink.left() >= -1.0 && p.ink.right() <= window.size.x + 1.0, "{said}: {p:?}");
+        // The strip shortens the agent's last call; this screen shortens nothing.
+        assert!(!p.elided, "{said}: {p:?}");
+    }
+}
+
+#[test]
+fn both_acts_and_their_figures_are_in_the_window() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = drafted(&format!("plan-acts-{width}-{}", lang.tag()), 3, 0, lang);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let size = wdc_core::fmt::bytes(3_000_000);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+            let texts = [
+                lang.fmt(Msg::AppPlanIn, &[("size", &size)]),
+                lang.fmt(Msg::AppPlanCount, &[("n", "3")]),
+                lang.t(Msg::AppPlanMoveDetail).to_string(),
+                lang.fmt(Msg::AppPlanDeleteDetail, &[("size", &size)]),
+            ];
+            for text in texts {
+                let found = window.painted.iter().find(|p| p.text == text);
+                let found = found.unwrap_or_else(|| panic!("{width} {lang:?} {text}: {:#?}", window.painted));
+                assert!(screen.contains_rect(found.ink) && found.clip.expand(1.0).contains_rect(found.ink), "{width} {found:?}");
+            }
+            let (moves, deletes) = (window.widget(lang.t(Msg::AppApplyPlan)), window.widget(lang.t(Msg::AppApplyPurgeNow)));
+            for button in [&moves, &deletes] {
+                assert!(screen.contains_rect(button.rect) && !button.disabled, "{width} {lang:?} {button:?}");
+            }
+            assert!(moves.rect.right() < deletes.rect.left(), "apart: {moves:?} {deletes:?}");
+            assert!((moves.rect.top() - deletes.rect.top()).abs() < 0.5, "cards of one size: {moves:?} {deletes:?}");
+            nothing_is_cut_at_a_side(&window, &format!("{width} {lang:?}"));
+        }
+    }
+}
+
+#[test]
+fn each_button_opens_the_request_of_its_own_act() {
+    for (name, button, purge_now) in [("move", Msg::AppApplyPlan, false), ("delete", Msg::AppApplyPurgeNow, true)] {
+        let f = drafted(&format!("plan-click-{name}"), 1, 0, Lang::En);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        window.click(Lang::En.t(button));
+        let id = f.open_id();
+        assert_eq!(f.card().unwrap().purge_now, purge_now);
+        f.core.reject(id);
+        until("the request to close", || f.card().is_none());
+    }
+}
+
+#[test]
+fn what_an_act_cannot_touch_is_said_and_nothing_to_move_offers_no_act() {
+    let f = Fixture::new("plan-partial");
+    let mut items = f.long_plan(3).items;
+    items[0].rule_id = "demo-unknown-rule".into();
+    let (moves, deletes, can) = says(Lang::En, &Plan::new(items.clone(), 0));
+    assert!(can);
+    assert!(moves.ends_with("1 item stays where it is."), "{moves}");
+    assert!(deletes.contains("up to 1.91 MiB") && deletes.ends_with("1 item stays where it is."), "{deletes}");
+
+    for i in &mut items {
+        i.rule_id = "demo-unknown-rule".into();
+    }
+    let plan = Plan::new(items, 0);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.find(Lang::En.t(Msg::AppTitleNothing)).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(Lang::En.t(Msg::AppApplyPlan)).is_none() && window.find(Lang::En.t(Msg::AppApplyPurgeNow)).is_none());
+}
+
+#[test]
+fn every_item_left_out_can_be_read() {
+    for (width, height) in SIZES {
+        for items in [0, 2] {
+            let f = drafted(&format!("plan-left-{width}-{items}"), items, 60, Lang::En);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let read = read_through(&mut window);
+            for n in 0..60 {
+                let path = format!(r"C:\Users\demo\left-out-{n:02}");
+                assert!(read.contains(&path), "{width} {items}: {path} is not reached");
+            }
+            nothing_is_cut_at_a_side(&window, &format!("{width} {items}"));
+        }
+    }
+}
+
+#[test]
+fn without_a_plan_the_screen_says_what_a_plan_is_or_why_there_is_none() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("plan-states-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 640.0, 400.0);
+        window.draw();
+        assert!(window.find(lang.t(Msg::AppPlanNone)).is_some(), "{:#?}", window.widgets);
+        assert!(!window.widget(lang.t(Msg::AppDraftPlan)).disabled);
+
+        f.core.shared.lock().unwrap().plan.drafting = 1;
+        window.draw();
+        assert!(window.find(lang.t(Msg::AppPlanDrafting)).is_some(), "{:#?}", window.widgets);
+        assert!(window.widget(lang.t(Msg::AppDraftPlan)).disabled);
+        // Words, and nothing that moves.
+        assert_eq!(window.frame(Vec::new()), Duration::MAX);
+        // No second draft starts beside the first.
+        f.core.start_draft();
+        assert_eq!(f.core.shared.lock().unwrap().plan.drafting, 1);
+
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.plan.drafting = 0;
+            s.plan.draft = Some(Err("demonstration: the disk is full".into()));
+        }
+        window.draw();
+        for text in [lang.t(Msg::AppPlanFailed), "demonstration: the disk is full", lang.t(Msg::AppPlanFailedDo)] {
+            assert!(window.find(text).is_some(), "{text}: {:#?}", window.widgets);
+        }
+        assert!(!window.widget(lang.t(Msg::AppDraftPlan)).disabled);
+    }
+}
+
+/// A scan of one folder that holds the drafted items.
+pub(crate) fn scan_of_demo(f: &Fixture) {
+    let dir = |name: &str, parent, bytes| DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 };
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 90_000_000),
+        dir("AppData", 0, 60_000_000),
+        dir("code", 0, 30_000_000),
+    ];
+    let report = ScanReport {
+        started_unix_ms: 0,
+        duration_ms: 0,
+        roots: vec![RootReport { path: r"C:\Users\demo".into(), node: Some(0), bytes_on_disk: 90_000_000, files: 3, is_link: false, error: None }],
+        totals: Totals::default(),
+        dirs,
+        top_files: vec![],
+        links: vec![],
+        errors: vec![],
+        excluded: vec![],
+        cancelled: false,
+        large_files: vec![],
+    };
+    let children = Arc::new(report.children_index());
+    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children });
+}
+
+#[test]
+fn the_ring_moves_once_where_motion_is_allowed_and_then_no_frame_is_drawn() {
+    for (name, animations, software) in [("on", true, false), ("reduced", false, false), ("software", true, true)] {
+        let f = drafted(&format!("plan-motion-{name}"), 2, 0, Lang::En);
+        scan_of_demo(&f);
+        f.core.platform.replace(Some(Settings { animations, contrast: None, software }));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        // The first frames of a window also lay it out; the screen is then opened anew.
+        f.core.set_view(View::Space);
+        window.draw();
+        f.core.set_view(View::Plan);
+        let frames = window.frames_until_still();
+        assert_eq!(frames > 3, name == "on", "{name}: {frames}");
+        assert!(window.widgets.iter().any(|w| w.text.contains("in the last scan")), "{:#?}", window.widgets);
+        for _ in 0..3 {
+            assert_eq!(window.frame(Vec::new()), Duration::MAX, "{name}");
+        }
+    }
+}

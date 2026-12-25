@@ -1,4 +1,5 @@
-//! The approval request and the result of an apply, both drawn by the plan screen.
+//! The approval request, drawn by the plan screen, and what it shares with the drafted plan: the
+//! items, what was left out and the ring.
 //!
 //! The request, from the top: who asks and the time left; the act as the title; what leaves, what
 //! it frees, what may happen and how to undo it; the items, each with its evidence; and the bar
@@ -8,12 +9,11 @@
 use std::borrow::Borrow;
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke, StrokeKind};
 
-use wdc_core::apply::ApplyReport;
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::plan::PlanItem;
+use wdc_core::plan::{NotIncluded, Plan, PlanItem};
 use wdc_core::rules::{Class, Rule};
 
 use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Tone};
@@ -22,16 +22,16 @@ use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
-use super::shared::{clock_text, green, orange, rule_of};
+use super::shared::{clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card};
 
 /// The width of the ring's column, and the least area that has one.
-const RING: f32 = 340.0;
-const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
+pub(super) const RING: f32 = 340.0;
+pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
 /// The seconds the slice travels.
-const TRAVEL: f64 = 0.5;
+pub(super) const TRAVEL: f64 = 0.5;
 
 /// The open request, in all of `area`.
 pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, a: Card, area: Rect) {
@@ -61,8 +61,8 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let out = decide::screen(ui, ("request", a.id), column, scroll, bar, Some(header), |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
         cards(ui, lang, d, &a, &act);
-        items(ui, lang, d, &a, &mut rows);
-        left_out(ui, lang, d, &a);
+        items(ui, lang, d, &a.plan, Msg::AppWholePlan, &mut rows);
+        left_out(ui, lang, d, &a.snapshot.left_out);
         ui.add_space(4.0);
     });
     if out.yes {
@@ -517,18 +517,19 @@ fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem),
     response
 }
 
-/// Every item, its evidence open. The rows reported as shown are the name, class and size, the
-/// path, and for a known rule its evidence and its cost.
-fn items(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, rows: &mut Rows) {
+/// Every item, its evidence open, under a heading with what `whole` says of the answer. The rows
+/// reported as shown are the name, class and size, the path, and for a known rule its evidence and
+/// its cost.
+pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, whole: Msg, rows: &mut Rows) {
     let p = Palette::of(ui);
     ui.add_space(d.pick(4.0, 2.0, 1.0));
     ui.horizontal_wrapped(|ui| {
         ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
         ui.add_space(8.0);
-        ui.label(Text::Small.rich(d, lang.t(Msg::AppWholePlan)).color(p.text_2));
+        ui.label(Text::Small.rich(d, lang.t(whole)).color(p.text_2));
     });
-    let widths = columns(ui, lang, d, &a.plan.items);
-    for (n, i) in a.plan.items.iter().enumerate() {
+    let widths = columns(ui, lang, d, &plan.items);
+    for (n, i) in plan.items.iter().enumerate() {
         ui.add_space(d.pick(6.0, 4.0, 3.0));
         separator(ui, p.border);
         ui.add_space(d.pick(4.0, 2.0, 1.0));
@@ -558,9 +559,9 @@ fn separator(ui: &mut egui::Ui, colour: Color32) {
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, colour));
 }
 
-/// What the app's own draft of this plan left out, and why.
-fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
-    if a.snapshot.left_out.is_empty() {
+/// What the draft of this plan left out, and why.
+pub(super) fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, left_out: &[NotIncluded]) {
+    if left_out.is_empty() {
         return;
     }
     let p = Palette::of(ui);
@@ -568,7 +569,7 @@ fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     separator(ui, p.border);
     ui.add_space(4.0);
     ui.label(Text::Heading.rich(d, lang.t(Msg::AppLeftOut)).color(p.text));
-    for n in &a.snapshot.left_out {
+    for n in left_out {
         let why: Vec<String> = n.why_not.iter().map(|w| w.text(lang)).collect();
         ui.add_space(2.0);
         ui.label(Text::Mono.rich(d, shown_path(&n.path)).color(p.text_2));
@@ -578,7 +579,6 @@ fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
 
 /// The ring and its caption, in the middle of `stage`.
 fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, stage: Rect) {
-    let p = Palette::of(ui);
     let items: Vec<&PlanItem> = actable(&a.plan).collect();
     let deleted: Vec<bool> = items.iter().map(|i| a.purge_now && deletes_now(&a.plan, i)).collect();
     let bytes = |delete: bool| sum(items.iter().zip(&deleted).filter(|(_, d)| **d == delete).map(|(i, _)| i.bytes_on_disk));
@@ -605,14 +605,19 @@ fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act,
     let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, centre, under, name };
     let moves = scanned.is_some();
     let travel = if moves { motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL) } else { 0.0 };
+    self::stage(ui, &data, caption, scope, travel, stage);
+}
 
+/// A ring and its caption, in the middle of `stage`.
+pub(super) fn stage(ui: &mut egui::Ui, data: &Ring, caption: &str, scope: Option<String>, travel: f32, stage: Rect) {
+    let p = Palette::of(ui);
     let side = (stage.width() - 16.0).min(stage.height() - 100.0);
     let room = stage.width() - 32.0;
     let text = decide::height_of(ui, caption, Text::Body.font(Density::Regular), room);
     let under = scope.as_ref().map_or(0.0, |s| decide::height_of(ui, s, Text::Small.font(Density::Regular), room) + 4.0);
     let top = stage.top() + ((stage.height() - side - 16.0 - text - under) / 2.0).max(0.0);
     let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, &data, travel));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, data, travel));
     let below = Rect::from_min_size(pos2(stage.left() + 16.0, at.bottom() + 16.0), vec2(room, text + under));
     ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
         ui.vertical_centered(|ui| {
@@ -622,30 +627,6 @@ fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act,
             }
         });
     });
-}
-
-pub(super) fn result(ui: &mut egui::Ui, lang: Lang, r: &ApplyReport) {
-    let moved = lang.fmt(Msg::CliApplyMoved, &[("n", &r.moved.to_string()), ("size", &fmt::bytes(r.moved_bytes))]);
-    ui.label(RichText::new(moved).strong().color(green(ui)));
-    let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
-    if unexplained > 0 {
-        ui.label(RichText::new(lang.fmt(Msg::AppMovedUnexplained, &[("n", &unexplained.to_string())])).color(orange(ui)));
-    }
-    for it in &r.items {
-        if let Some(sk) = &it.skipped {
-            let line = lang.fmt(Msg::CliSkipped, &[("path", &it.path), ("why", &sk.text(lang))]);
-            ui.label(RichText::new(shown_path(&line)).color(orange(ui)));
-        }
-    }
-    for v in r.volumes.iter().chain(r.purge.iter().flat_map(|p| p.volumes.iter())) {
-        if let (Some(b), Some(a)) = (v.free_before, v.free_after) {
-            ui.label(lang.fmt(
-                Msg::AppFreeSpace,
-                &[("volume", &v.volume), ("before", &fmt::bytes(b)), ("after", &fmt::bytes(a))],
-            ));
-        }
-    }
-    ui.separator();
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ const VIEWS: [(View, Msg, Msg); 8] = [
     (View::Space, Msg::NavSpace, Msg::AppWhereIsMySpace),
     (View::Growth, Msg::NavGrowth, Msg::AppTabGrowth),
     (View::Explain, Msg::NavExplain, Msg::AppTabExplain),
-    (View::Plan, Msg::NavPlan, Msg::AppTabPlan),
+    (View::Plan, Msg::NavPlan, Msg::AppPlanNoneTitle),
     (View::Quarantine, Msg::NavQuarantine, Msg::AppTabQuarantine),
     (View::System, Msg::NavSystem, Msg::AppTabSystem),
     (View::Programs, Msg::NavPrograms, Msg::AppTabPrograms),

@@ -50,6 +50,24 @@ impl Scroll {
         self.view
     }
 
+    /// A list of its own, outside a decision: it scrolls by the keyboard too. `id` names what it
+    /// shows.
+    pub(super) fn list(&mut self, ui: &mut egui::Ui, id: u64, inside: impl FnOnce(&mut egui::Ui)) {
+        if self.id != id {
+            *self = Scroll { id, ..Scroll::default() };
+        }
+        let jump = self.keys(ui.ctx());
+        let mut area = egui::ScrollArea::vertical().id_salt(("page", id)).auto_shrink([false, false]).animated(false);
+        if let Some(to) = jump {
+            area = area.vertical_scroll_offset(to);
+        }
+        let shown = super::kit::scroll(ui, area, inside);
+        self.offset = shown.state.unclamped_offset().y;
+        self.content = shown.content_size.y;
+        self.view = shown.inner_rect.height();
+        self.shown = self.view;
+    }
+
     /// Where a key pressed now takes the list, if one was. PageDown moves less than what shows,
     /// so that it skips no row.
     fn keys(&self, ctx: &egui::Context) -> Option<f32> {

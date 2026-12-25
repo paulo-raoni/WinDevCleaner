@@ -130,6 +130,11 @@ impl AppCore {
         wdc_core::link::AgentHandler::call(self, tool, args, cancel)
     }
 
+    /// Where the app keeps its plans, quarantine list and log.
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub(crate) fn context(&self) -> egui::Context {
         self.ctx.clone()
     }
