@@ -65,8 +65,6 @@ impl AppCore {
         let children = report.children_index();
         // What grew since the previous scan of the same folders, ready in the growth view.
         let diff = tools::run_diff(&self.data_dir, wdc_core::diff::DiffOptions::default()).map(Arc::new);
-        let system: Option<Vec<wdc_core::system::SystemItem>> =
-            summary.get("system_items").and_then(|v| serde_json::from_value(v.clone()).ok());
         {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = None;
@@ -75,10 +73,8 @@ impl AppCore {
                 ScanBy::Agent(client) => Who::Agent(client.clone()),
             };
             s.follow(View::Space, who);
-            s.growth.diff = Some(diff);
-            if let Some(items) = system {
-                s.system.items = Some(Arc::new(items));
-            }
+            s.growth.scan_finished(diff);
+            s.system.scan_finished(&summary);
             s.space.focus = report.roots.iter().find_map(|r| r.node);
             s.space.focus_seq += 1;
             s.space.loaded = Some(Loaded { report: Arc::new(report), children: Arc::new(children) });
