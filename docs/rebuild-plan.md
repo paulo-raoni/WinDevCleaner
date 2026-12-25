@@ -848,14 +848,16 @@ Known limits:
   already names the client that asks; its sentence is then the first of Details, as it is from
   480x300 where it did not fit whole.
 - **A notice above a request** is, from 480x300, one line cut with an ellipsis, with how many more
-  there are and its "Dismiss" whole; every text of it is whole at the start of the list. Below
-  480x300 the notices are at the start of the list. The confirmation of a deletion from the
-  quarantine does the same.
+  there are and its "Dismiss" whole; every text of it is whole at the end of the list, as the last
+  paragraphs of Details, so that nothing old stands between the title's rows and the items. The
+  confirmation of a deletion from the quarantine does the same, after its last item. Below 480x300
+  the notices are at the start of the list.
 - **The sign is one line** with the count and what follows from it; its accessible name is the whole
   sentence of a large window. It never says "to the end": a jump there skips items. Where the plan
   holds more items than the title counts, the count is "of the plan", and what follows it is said
-  shorter where the whole would not fit. Below 480x300 and without Windows Hello it is not
-  shortened and may take two lines.
+  shorter where the whole would not fit and the shorter would. A shorter one still reads by itself
+  (a wait or an order, never a bare number or verb); where neither fits on one line, the sign takes
+  two. Below 480x300 and without Windows Hello it is not shortened and may take two lines.
 - **The answers have one line of text.** Where the whole text does not fit, both say the act
   alone, and the whole text is the accessible name.
 - **Details is not an item:** it never counts as seen.
@@ -871,6 +873,8 @@ Known limits of it:
 - An item's evidence stays whole in the list, however long, because it is what must be seen.
 - Where an edge would cut a line, the list leaves that room blank, so a low list shows somewhat
   less than its height.
+- At 320x200 the confirmation of a deletion from the quarantine keeps its present texts; they are
+  shortened with that screen's own slice.
 
 **Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
 with its card: the plan screen makes it again for each frame.
