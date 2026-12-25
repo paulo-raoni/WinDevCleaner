@@ -46,8 +46,18 @@ pub struct Loaded {
 /// The real, long path of a scanned root, without the verbatim prefix Windows gives it. None
 /// when it cannot be found, and then the root has the given name alone.
 fn real_path(given: &str) -> Option<String> {
-    let real = std::fs::canonicalize(wdc_core::rules::native(given)).ok()?;
+    let real = std::fs::canonicalize(wdc_core::rules::native(&whole(given))).ok()?;
     Some(plain(&real.to_string_lossy()))
+}
+
+/// A drive written alone, as a report writes a drive's root, with its separator: `C:` is to
+/// Windows the folder last current on that drive.
+fn whole(given: &str) -> String {
+    if given.ends_with(':') {
+        format!("{given}\\")
+    } else {
+        given.to_string()
+    }
 }
 
 /// `\\?\C:\dir` as `C:\dir`, and `\\?\UNC\server\share` as `\\server\share`.
@@ -168,6 +178,12 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_alone_is_asked_of_the_disk_as_its_root() {
+        assert_eq!(whole("C:"), r"C:\");
+        assert_eq!(whole(r"C:\Users"), r"C:\Users");
+    }
 
     #[test]
     fn a_real_path_is_written_without_the_verbatim_prefix() {
