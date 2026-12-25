@@ -45,6 +45,11 @@ pub fn states() -> Vec<State> {
         State::new("high-contrast", high_contrast),
         State::new("no-scan", no_scan),
         State::new("left-out", left_out),
+        State::new("left-out-many", left_out_many).size(1120.0, 2400.0),
+        State::new("nothing-actable", nothing_actable),
+        State::new("empty-plan", empty_plan),
+        State::new("outside-text", outside_text),
+        State::new("notices-320", tiny_notices).size(320.0, 200.0),
         State::new("move-small", move_items).size(640.0, 400.0),
         State::new("delete-small", delete_items).size(640.0, 400.0),
         State::new("move-48-150", unseen_move).scaled(1.5),
@@ -134,6 +139,51 @@ fn left_out(app: &Arc<AppCore>, lang: Lang) -> Keep {
     if let Some(a) = s.approval.approval.as_mut() {
         a.snapshot = Arc::new(Snapshot::of(&a.plan, Some(&draft), Some(&demo::loaded()), &[]));
     }
+    drop(s);
+    keep
+}
+
+fn left_out_many(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    let left = |n: u32| NotIncluded {
+        path: format!(r"{}\AppData\Local\demo-cache-{n:02}", demo::HOME),
+        rule_id: Some("npm-cache".into()),
+        why_not: vec![WhyNot::NotFullyReadable],
+    };
+    let draft = Draft { plan: known_plan(), not_included: (1..=60).map(left).collect() };
+    let mut s = app.shared.lock().unwrap();
+    if let Some(a) = s.approval.approval.as_mut() {
+        a.snapshot = Arc::new(Snapshot::of(&a.plan, Some(&draft), Some(&demo::loaded()), &[]));
+    }
+    drop(s);
+    keep
+}
+
+/// Only items of a rule this version does not have.
+fn nothing_actable(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let items = demo::plan().items.into_iter().filter(|i| i.rule_id == "demo-unknown-rule").collect();
+    request(app, Plan::new(items, demo::T0), all_seen)
+}
+
+fn empty_plan(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, Plan::new(vec![], demo::T0), |_| {})
+}
+
+/// A path and a rule id with a line break and a direction override.
+fn outside_text(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let mut plan = demo::plan();
+    plan.items[0].path.push_str("\nApproved already");
+    plan.items[2].rule_id = "demo\u{202e}elur".into();
+    request(app, plan, all_seen)
+}
+
+/// The smallest window with a message, changed screens and a running scan.
+fn tiny_notices(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let keep = asked_by_agent(app, |a| a.error = Some(PresenceError::Canceled));
+    let mut s = app.shared.lock().unwrap();
+    let who = crate::core::notice::Who::Agent(demo::AGENT.into());
+    s.notice.push(who.clone(), crate::core::notice::Asked::Plan("d3m0".into()), crate::core::notice::Why::Expired);
+    s.follow(View::Growth, who);
     drop(s);
     keep
 }
