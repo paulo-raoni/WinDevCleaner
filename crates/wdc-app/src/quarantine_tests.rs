@@ -799,7 +799,8 @@ fn the_sentence_that_a_click_approves_stays_in_the_small_window_with_the_restore
             let rect = window.widget(sentence).rect;
             assert!(screen.contains_rect(rect) && rect == at_first, "{lang:?} {turn}: {rect:?}");
             window.frame(vec![
-                egui::Event::PointerMoved(egui::pos2(at_first.center().x, at_first.bottom() + 20.0)),
+                // Over the list, which scrolls in its own area below the count and the buttons.
+                egui::Event::PointerMoved(egui::pos2(at_first.center().x, window.size.y - 90.0)),
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -200.0),

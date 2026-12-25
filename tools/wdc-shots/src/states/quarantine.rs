@@ -17,6 +17,7 @@ pub fn states() -> Vec<State> {
         State::new("empty", empty),
         State::new("held", held),
         State::new("held-small", held).size(640.0, 400.0),
+        State::new("held-long-small", held_long).size(640.0, 400.0),
         State::new("busy", busy),
         State::new("after-change", after_change),
         State::new("confirm-hello", confirm_hello),
@@ -131,6 +132,13 @@ fn empty(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn held(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, entries(), None, false);
+    None
+}
+
+/// More than the smallest window shows: the list is cut at its lower edge.
+fn held_long(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let item = |n| entry(n, &format!(r"AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{n:02}"), "vscode-caches", 64 * MIB);
+    show(app, (1..=12).map(item).collect(), None, false);
     None
 }
 

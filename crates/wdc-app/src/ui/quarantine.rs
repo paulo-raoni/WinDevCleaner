@@ -15,17 +15,22 @@ use super::plan::Rows;
 use super::shared::{orange, rule_of};
 use crate::core::act::{sum, Act};
 use crate::core::notice::shown_path;
-use crate::core::quarantine::{waits_unseen, Confirm, Listing, Place};
+use crate::core::quarantine::{waits_unseen, ConfirmCard, Listing, Place};
 use crate::core::AppCore;
 
-/// Under this height the whole screen scrolls, not the list alone.
-const SHORT: f32 = 360.0;
+/// Where less than this is left under the head, the whole screen scrolls, not the list alone.
+const LEAST_LIST: f32 = 80.0;
 
 #[derive(Default)]
 pub(super) struct Screen {
     scroll: Scroll,
     /// When the change under way was first drawn.
     changing: Option<f64>,
+    /// The height the head of the held list was last drawn with.
+    head: f32,
+    /// The area of the list alone, and the width its scroll bar took, when it was last drawn.
+    #[cfg(test)]
+    held: Option<(Rect, f32)>,
 }
 
 /// What the screen shows of the shared state.
@@ -63,7 +68,7 @@ impl Screen {
             let s = core.shared.lock().unwrap();
             let q = &s.quarantine;
             let held = Held { listing: q.listing(), busy: q.busy, asking: q.asking };
-            (held, q.confirm.clone())
+            (held, q.confirm.as_ref().map(|c| c.card()))
         };
         // A figure that counts the seconds is the sign of a change under way: nothing spins.
         let now = ui.input(|i| i.time);
@@ -83,29 +88,47 @@ impl Screen {
                 ui.add(egui::Label::new(lang.t(Msg::AppClickRestores)).wrap());
             }
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            let room = area.bottom() - ui.cursor().top();
+            let fits = |head: f32| room - head >= LEAST_LIST;
+            let alone = fits(self.head);
+            let mut drawn_head = 0.0;
             let mut list = |ui: &mut egui::Ui| {
                 place.top = ui.cursor().top();
                 entries(ui, lang, core, &held);
             };
-            let shown = if area.height() < SHORT {
+            let mut top = |ui: &mut egui::Ui| {
+                let from = ui.cursor().top();
+                head(ui, lang, core, &held, changing);
+                drawn_head = ui.cursor().top() - from;
+            };
+            let shown = if alone {
+                top(ui);
+                super::kit::scroll(ui, scroll, list)
+            } else {
                 super::kit::scroll(ui, scroll, |ui| {
-                    head(ui, lang, core, &held, changing);
+                    top(ui);
                     list(ui);
                 })
-            } else {
-                head(ui, lang, core, &held, changing);
-                super::kit::scroll(ui, scroll, list)
             };
             place.left = shown.inner_rect.left();
             place.width = shown.inner_rect.width();
             place.offset = shown.state.unclamped_offset().y;
+            #[cfg(test)]
+            {
+                self.held = alone.then(|| (shown.inner_rect, area.width() - shown.inner_rect.width()));
+            }
+            // The head was not what was expected: the next frame may lay the screen out anew.
+            if alone != fits(drawn_head) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
+            }
+            self.head = drawn_head;
         });
         if Out::reached_the_person(ui) {
             core.list_drawn(held.listing, place);
         }
     }
 
-    fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: Confirm, area: Rect) {
+    fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: ConfirmCard, area: Rect) {
         let count = c.items.len();
         let bytes = sum(c.items.iter().map(|e| e.bytes_on_disk));
         let approves = if c.hello {
@@ -113,8 +136,8 @@ impl Screen {
         } else {
             lang.t(Msg::AppClickDeletes).to_string()
         };
-        let unseen = c.seen.unseen();
-        let sign = (unseen > 0).then(|| lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.seen.len().to_string())]));
+        let unseen = c.unseen;
+        let sign = (unseen > 0).then(|| lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.total.to_string())]));
         let window = ui.ctx().viewport_rect().size();
         let bar = Bar {
             density: Density::of(window.x, window.y),
@@ -162,9 +185,9 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changin
     let bytes = sum(items.iter().map(|e| e.bytes_on_disk));
     ui.label(
         RichText::new(if items.is_empty() {
-            lang.t(Msg::CliQuarantineEmpty).to_string()
+            lang.t(Msg::AppHeldEmpty).to_string()
         } else {
-            lang.fmt(Msg::CliQuarantineHeld, &[("size", &fmt::bytes(bytes)), ("n", &items.len().to_string())])
+            lang.fmt(Msg::AppHeld, &[("size", &fmt::bytes(bytes)), ("n", &items.len().to_string())])
         })
         .strong(),
     );
@@ -205,16 +228,25 @@ fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
             decide::keep_button_whole(ui, lang.t(Msg::AppRestore));
             // Salted with the entry: a press on one item's button never restores another.
             ui.push_id(&e.id, |ui| {
-                if ui.add_enabled(!held.busy && held.listing.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore))).clicked() {
+                let restore = ui.add_enabled(!held.busy && held.listing.hello.is_some(), egui::Button::new(lang.t(Msg::AppRestore)));
+                // Reached with the keyboard, it comes into view.
+                if restore.gained_focus() {
+                    restore.scroll_to_me(None);
+                }
+                if restore.clicked() {
                     core.start_restore(&e.id);
                 }
             });
         });
         let days = now.saturating_sub(e.moved_at) / 86_400;
         let stored = shown_path(&e.stored);
-        ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &stored)])).weak());
+        ui.label(RichText::new(lang.fmt(Msg::AppHeldLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &stored)])).weak());
         if waits_unseen(e, now) {
             ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(orange(ui)));
         }
     }
 }
+
+#[cfg(test)]
+#[path = "quarantine_tests.rs"]
+mod tests;

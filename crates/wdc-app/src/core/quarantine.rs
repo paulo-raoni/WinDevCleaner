@@ -23,7 +23,7 @@ use super::{now_secs, AppCore, View};
 pub struct Confirm {
     /// Unique for the life of the process; a click names the confirmation it is for.
     pub id: u64,
-    /// Shared: the screen takes a copy of the confirmation on every frame.
+    /// Shared with the screen, which draws from a [`ConfirmCard`].
     pub items: Arc<Vec<QEntry>>,
     /// Caches and leftovers younger than 7 days are among what may go.
     pub early: bool,
@@ -39,6 +39,20 @@ impl Confirm {
         let seen = Seen::new(items.iter().map(|_| 2));
         Confirm { id, items, early, hello, seen }
     }
+
+    pub(crate) fn card(&self) -> ConfirmCard {
+        ConfirmCard { id: self.id, items: self.items.clone(), hello: self.hello, unseen: self.seen.unseen(), total: self.seen.len() }
+    }
+}
+
+/// What one frame of the confirmation is drawn from: shared items and counts, never a copy of
+/// which rows were seen.
+pub(crate) struct ConfirmCard {
+    pub id: u64,
+    pub items: Arc<Vec<QEntry>>,
+    pub hello: bool,
+    pub unseen: usize,
+    pub total: usize,
 }
 
 /// What the list of held items is drawn from: when any of it changes, its buttons move or mean
@@ -101,10 +115,10 @@ impl Change {
     /// The result in one sentence.
     pub fn text(&self, lang: Lang) -> String {
         match self {
-            Change::Restored(path) => lang.fmt(Msg::CliRestored, &[("path", path)]),
-            Change::RestoreRefused(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
-            Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
-            Change::HeldTwice => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppHeldTwice))]),
+            Change::Restored(path) => lang.fmt(Msg::AppRestored, &[("path", path)]),
+            Change::RestoreRefused(why) => lang.fmt(Msg::AppRefused, &[("why", &why.text(lang))]),
+            Change::NotAsListed => lang.fmt(Msg::AppRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
+            Change::HeldTwice => lang.fmt(Msg::AppRefused, &[("why", lang.t(Msg::AppHeldTwice))]),
             Change::NotProven(e) => e.text(lang),
             Change::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
             Change::Deleted { deleted: 0, left, .. } if left.iter().any(|(_, why)| matches!(why, Left::Refused(PurgeRefusal::DeleteFailed { .. }))) => {
@@ -112,7 +126,7 @@ impl Change {
             }
             Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
             Change::Deleted { deleted, bytes, .. } => {
-                lang.fmt(Msg::CliPurged, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
+                lang.fmt(Msg::AppDeleted, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
             }
             Change::NothingToDelete => lang.t(Msg::AppNothingToDelete).into(),
         }

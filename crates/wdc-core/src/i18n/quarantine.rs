@@ -1,6 +1,24 @@
 //! Quarantine screen of the app.
 
 messages! {
+    AppHeldEmpty =>
+        "The quarantine is empty.",
+        "A quarentena está vazia.";
+    AppHeld =>
+        "Items held: {n}, {size}. They free nothing until you delete them.",
+        "Itens guardados: {n}, {size}. Eles não liberam nada até você apagá-los.";
+    AppHeldLine =>
+        "{rule} · days in quarantine: {days} · kept at {stored}",
+        "{rule} · dias na quarentena: {days} · guardado em {stored}";
+    AppRestored =>
+        "Restored {path}.",
+        "{path} restaurado.";
+    AppRefused =>
+        "Refused: {why}",
+        "Recusado: {why}";
+    AppDeleted =>
+        "Deleted for good. Items: {n}, {size}.",
+        "Apagado de vez. Itens: {n}, {size}.";
     AppRestore =>
         "Restore",
         "Restaurar";
