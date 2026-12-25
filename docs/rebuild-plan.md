@@ -758,8 +758,9 @@ runs it.
 - **The list has one scroll area and the bar is fixed:** the unseen sign, any error, the Windows
   Hello text, then Reject left and Approve right, equal in size and in the same place. The texts
   scroll above 45% of the height. In low windows the heading scrolls with the list.
-- **The half second does not change how Approve looks or takes the focus away:** only assistive
-  technology is told it is disabled, and the app refuses the click. Nothing flashes under a pointer.
+- **During the half second Approve keeps its place, size, colour, text and focus;** a small still
+  clock stands in place of the button's icon. Assistive technology is told it is disabled, and the
+  app refuses the click. Nothing flashes under a pointer.
 - **The keyboard's zoom is limited** so that the window always holds at least 320x200 points: below
   that the answers would not fit.
 - **The undo card says that the folder may have come back:** Restore puts an item back unless the
@@ -769,17 +770,21 @@ runs it.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
   item, less the quarantine, or else the plan alone. Deleting is red and hatched, so colour is never
   the only sign.
-- **A request that ends while Windows Hello asks also says,** whatever ends it (its time, a
-  withdrawal, the agent disconnected or paused, the plan replaced), in its lasting message, that a
+- **A request that ends while Windows Hello asks also says,** in its lasting message, that a
   Windows Hello window still open can be closed and that its answer is not used: the app cannot
   close it. While Windows Hello asks, Reject is off on the screen: the request ends when its time
-  runs out or the agent is disconnected.
+  runs out, or when the person disconnects the agent, which withdraws it. Neither pausing the
+  agent nor a new draft ends an open request.
 - **While an approved act runs, the Plan screen says so:** moving or deleting, how many items and
   how much, that it goes on until it ends and for how long it has been running. It offers no act,
-  "Draft another plan" is disabled, and no earlier result is shown.
+  "Draft another plan" is disabled, and no earlier result is shown. Where the page has room, the
+  ring of the approved request stays at the left as it asked, from the request's own snapshot,
+  and still.
 - **The second click of a double click made on another screen answers nothing:** a press within
-  the system's double-click time and click distance of the click that opened or left a request does
-  not reject, put off, pause or disconnect. The keyboard is not affected.
+  the system's double-click time (Windows' setting, read at the start; 500 ms elsewhere) and click
+  distance of the click that opened or left a request does not reject, put off, pause or
+  disconnect, and neither does a press that follows such an ignored one as closely. A press after
+  that time, or elsewhere, counts. The keyboard is not affected.
 - **In the quarantine's confirmation the title gives way** in a window under 280 points high, as
   the notices do, so that the list has room.
 - **A row under an open menu or a tooltip does not count as seen.**
@@ -790,6 +795,8 @@ Known limits:
 
 - A focused window covered by an always-on-top one counts as on screen: Windows does not tell.
 - An agent whose process dies without being disconnected is noticed only when its request ends.
+- A click made at the moment a request opens can land on Reject, which has no delay by decision of
+  slice 10. Nothing is changed on disk, and a message stays.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
