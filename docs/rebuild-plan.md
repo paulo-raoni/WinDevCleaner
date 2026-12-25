@@ -738,19 +738,79 @@ runs it.
 - **An id the quarantine holds more than once is neither deleted nor restored:** the engine acts by
   id, and such an id names no one item.
 
+**What slice 11 decided.**
+
+- **One kit draws the window** (`ui/kit/`): one palette of roles with a dark, a light and a high
+  contrast maker (from Windows' own colours), named text styles, fonts and icons shipped with the
+  app, and egui's fonts as fallback because a path may hold any alphabet. Screens write no colour or
+  font size of their own, so contrast and glyph coverage are tested in one place.
+- **Motion needs Windows to allow it and a graphics card** (11.2), read on every frame. Without it
+  the first frame is the final one, so a change of the setting takes effect at once.
+- **The request has the window to itself:** only the agent strip, the notices and the request are
+  drawn. Nothing else can be read as part of what is being approved.
+- **The card is a snapshot** taken when the request opens: what was left out (only when the app's
+  draft had the same hash) and the ring's data. A draft or a scan that finishes meanwhile changes
+  nothing the person is reading.
+- **The title and buttons follow what the engine will do,** not the flag asked for: move, delete for
+  good, or delete some and move the rest. Where nothing may be deleted now, the title says move and
+  a line says so. When deleting right away was asked, the whole list must be seen in every case.
+- **The list has one scroll area and the bar is fixed:** the unseen sign, any error, the Windows
+  Hello text, then Reject left and Approve right, equal in size and in the same place. The texts
+  scroll above 45% of the height. In low windows the heading scrolls with the list.
+- **The half second does not change how Approve looks or takes the focus away:** only assistive
+  technology is told it is disabled, and the app refuses the click. Nothing flashes under a pointer.
+- **The keyboard's zoom is limited** so that the window always holds at least 320x200 points: below
+  that the answers would not fit.
+- **The undo card says that the folder may have come back:** Restore puts an item back unless the
+  program created that folder again.
+- **An unknown rule is said to be unknown,** never harmless; with several rules the card points to
+  the cost of each item.
+- **The ring shows only data the app has:** the top folders of the last scan when it holds every
+  item, less the quarantine, or else the plan alone. Deleting is red and hatched, so colour is never
+  the only sign.
+- **A rejection while Windows Hello asks also says** that its window can be closed and that its
+  answer is not used: the app cannot close it.
+- **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
+  under the head); its redesign is slice 13's.
+
 Known limits:
 
 - A focused window covered by an always-on-top one counts as on screen: Windows does not tell.
 - An agent whose process dies without being disconnected is noticed only when its request ends.
-- With the interface enlarged by Ctrl+Plus at the smallest window (150% at 640x400), the answers no
-  longer fit.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
-says he will merge. Slices 12 to 14 write only their own screen's files (interface, state, messages,
-screenshot states). A change to a shared file, such as the app's shared state or the list in
-`ci/guard-check.sh`, is made in slices 9 to 11; if one of the three still needs one, the
-coordinating session lands those slices one after the other.
+says he will merge.
+
+**What slices 12 to 14 write.** Paths are under `crates/wdc-app/src/` for `ui/` and `core/`,
+`crates/wdc-core/src/` for `i18n/` and `tools/wdc-shots/src/` for `states/`.
+
+| Slice | `ui/` | `core/` | `i18n/` | `states/` | Tests and other |
+|---|---|---|---|---|---|
+| 12 | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `ui/space_tests.rs` (new), `ui/growth_tests.rs`, `tools/wdc-bench/`, `.github/workflows/windows.yml` |
+| 13 | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `ui/quarantine_tests.rs`, `ui/explain_tests.rs`, `quarantine_tests.rs` (under `crates/wdc-app/src/`) |
+| 14 | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `ui/system_tests.rs` (new), `ui/programs_tests.rs`, the tests inside `ui/agent.rs` |
+
+None of the three writes `ui/mod.rs`, `ui/frame.rs`, `ui/notice.rs`, `ui/shared.rs`,
+`ui/decide.rs`, `ui/approval.rs`, `ui/plan.rs`, `ui/result.rs`, `ui/kit/`, `core/mod.rs`,
+`platform.rs`, `testing.rs`, `tools/wdc-shots/src/{demo,render,main}.rs`, `states/mod.rs` or
+`ci/guard-check.sh`; a file in no row is shared too. A screen declares its own test module in its own
+file. A new guard row, a missing kit part or a shared line is reported to the coordinating session,
+which lands them one by one.
+
+What keeps each slice inside its files, and what it needs from outside:
+
+- **12.** The ring (`ui/kit/disk.rs`) is one image with one name. Segments reached by keyboard, a
+  name for each, their numbers and the quarantine in the inner ring are a change to the kit. The
+  share of the scan that each folder holds, with the quarantine taken out, is computed in
+  `core/space.rs`: the one in `core/snapshot.rs` is for a plan. `ui/notice.rs` calls
+  `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
+  takes new keys in `i18n/space.rs`.
+- **13.** `ui/mod.rs` reads the confirmation's height, scroll bars and visible part from the
+  quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
+  button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line.
+- **14.** `ui/frame.rs` calls `describe` and `status_text` of `ui/agent.rs`. The strip already says
+  in words that the agent is paused, refused or absent.
 
 ### 11.5 Not in the redesign
 
