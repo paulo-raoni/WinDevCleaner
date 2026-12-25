@@ -10,7 +10,7 @@ use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, HarnessBuilder};
 use image::{Rgba, RgbaImage};
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 
 use crate::core::{AppCore, View};
 use crate::states::{self, State};
@@ -96,39 +96,42 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;
-    mask_clocks(&harness, &app, &mut img)?;
+    mask_clocks(&harness, &app, lang, &mut img)?;
     Ok(img)
 }
 
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
-/// moved still shows as a difference). Fails unless it finds exactly one label per entry.
-fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, img: &mut RgbaImage) -> Result<(), String> {
+/// moved still shows as a difference). Only the Agent screen shows clocks, one label per entry;
+/// one scrolled out of the list is not painted over.
+fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
     let mut clocks: Vec<&str> = entries.iter().map(|e| e.clock.as_str()).collect();
     clocks.sort_unstable();
     clocks.dedup();
+    // The list lies between the page's title and the navigation.
+    let shown = {
+        let s = app.shared.lock().unwrap();
+        s.view == View::Agent
+    };
+    let list = shown.then(|| {
+        let title = harness.query_all_by_label(lang.t(Msg::AppActivity)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
+        let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
+        (title, navigation - 4.0)
+    });
     let mut found = 0;
     for clock in clocks {
         for node in harness.query_all_by_label(clock) {
+            found += 1;
             let r = node.rect();
-            let inside = r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= img.width() as f32 && r.max.y <= img.height() as f32;
-            if !inside {
-                return Err(format!("a clock label is not inside the image: {r:?}"));
-            }
-            for y in r.min.y.floor() as u32..r.max.y.ceil() as u32 {
+            let Some((top, bottom)) = list else { continue };
+            for y in r.min.y.max(top).floor() as u32..r.max.y.min(bottom).max(0.0).ceil() as u32 {
                 for x in r.min.x.floor() as u32..r.max.x.ceil() as u32 {
                     img.put_pixel(x, y, MASK);
                 }
             }
-            found += 1;
         }
     }
-    // An open request has the window to itself: there is no activity panel to paint over.
-    let on_request = {
-        let s = app.shared.lock().unwrap();
-        s.view == View::Plan && s.approval.approval.is_some()
-    };
-    if found != if on_request { 0 } else { entries.len() } {
+    if found != if shown { entries.len() } else { 0 } {
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())

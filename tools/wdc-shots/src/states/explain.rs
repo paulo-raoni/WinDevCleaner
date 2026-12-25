@@ -17,6 +17,7 @@ pub fn states() -> Vec<State> {
         State::new("actionable", actionable).size(1120.0, 900.0),
         State::new("conditions-failed", conditions_failed).size(1120.0, 900.0),
         State::new("report-only", report_only).size(1120.0, 900.0),
+        State::new("actionable-small", actionable).size(640.0, 400.0),
         State::new("unknown", unknown),
         State::new("missing", missing),
         State::new("link", link),

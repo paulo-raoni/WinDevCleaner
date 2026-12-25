@@ -16,6 +16,7 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("empty", empty),
         State::new("held", held),
+        State::new("held-small", held).size(640.0, 400.0),
         State::new("busy", busy),
         State::new("after-change", after_change),
         State::new("confirm-hello", confirm_hello),

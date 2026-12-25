@@ -1,4 +1,4 @@
-//! The panel under the agent banner: the message a request leaves when it ends without being
+//! The panel under the agent strip: the message a request leaves when it ends without being
 //! applied, the screens that changed while the person decides, and both with an announcement.
 
 use std::sync::Arc;

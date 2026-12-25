@@ -14,6 +14,7 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("none", none),
         State::new("drafted", drafted),
+        State::new("drafted-small", drafted).size(640.0, 400.0),
         State::new("left-out", left_out).size(1120.0, 900.0),
         State::new("left-out-many", left_out_many).size(1120.0, 1400.0),
         State::new("nothing-to-clean", nothing_to_clean),
