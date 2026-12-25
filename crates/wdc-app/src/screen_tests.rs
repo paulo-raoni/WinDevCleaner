@@ -557,8 +557,13 @@ fn end(f: Fixture, mut agent: Agent) {
 
 #[test]
 fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
-    for lang in [Lang::En, Lang::PtBr] {
-        let (f, agent) = open_with(&format!("screen-order-{}", lang.tag()), 3, false, lang, true);
+    for (purge_now, lang) in [(false, Lang::En), (false, Lang::PtBr), (true, Lang::En), (true, Lang::PtBr)] {
+        let (title, sign, approve) = if purge_now {
+            (Msg::AppTitleDelete, Msg::AppUnseenDeleteForGood, Msg::AppDeleteHello)
+        } else {
+            (Msg::AppTitleMove, Msg::AppUnseenMove, Msg::AppApproveHello)
+        };
+        let (f, agent) = open_with(&format!("screen-order-{purge_now}-{}", lang.tag()), 3, purge_now, lang, true);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
         let first = |part: &str| {
@@ -567,20 +572,20 @@ fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
         };
         let parts = [
             first(&lang.fmt(Msg::AppApprovalTitle, &[("client", "Demo Agent")])),
-            first(&lang.fmt(Msg::AppTitleMove, &[("n", "3")])),
+            first(&lang.fmt(title, &[("n", "3")])),
             first(lang.t(Msg::AppCardLeaves)),
             first(lang.t(Msg::AppCardHappens)),
             first(lang.t(Msg::AppItemsHeading)),
             // The first item's last row: it is whole.
             first(&lang.fmt(Msg::ExplainCost, &[("text", "")])),
-            first(&lang.fmt(Msg::AppUnseenMove, &[("n", &unseen(&f).to_string()), ("m", "3")])),
-            window.widget(lang.t(Msg::AppApproveHello)).rect,
+            first(&lang.fmt(sign, &[("n", &unseen(&f).to_string()), ("m", "3")])),
+            window.widget(lang.t(approve)).rect,
         ];
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
         for (n, pair) in parts.windows(2).enumerate() {
-            assert!(pair[0].bottom() <= pair[1].top() + 0.5, "{lang:?} part {n}: {pair:?}");
+            assert!(pair[0].bottom() <= pair[1].top() + 0.5, "{purge_now} {lang:?} part {n}: {pair:?}");
         }
-        assert!(parts.iter().all(|r| screen.contains_rect(*r)), "{lang:?}: {parts:?}");
+        assert!(parts.iter().all(|r| screen.contains_rect(*r)), "{purge_now} {lang:?}: {parts:?}");
         end(f, agent);
     }
 }
@@ -607,12 +612,14 @@ fn what_follows_the_cards_starts_under_the_tallest_of_them() {
 fn both_answers_and_the_sign_stay_in_the_small_window_and_enlarged() {
     // 640x400 at 100%, 150% and 200%.
     for (width, height) in [(640.0, 400.0), (427.0, 267.0), (320.0, 200.0)] {
-        for lang in [Lang::En, Lang::PtBr] {
-            let (f, agent) = open_with(&format!("screen-small-{width}-{}", lang.tag()), 48, false, lang, true);
+        for (purge_now, lang) in [(false, Lang::En), (false, Lang::PtBr), (true, Lang::En), (true, Lang::PtBr)] {
+            let (approve, unseen_msg) =
+                if purge_now { (Msg::AppDeleteHello, Msg::AppUnseenDeleteForGood) } else { (Msg::AppApproveHello, Msg::AppUnseenMove) };
+            let (f, agent) = open_with(&format!("screen-small-{width}-{purge_now}-{}", lang.tag()), 48, purge_now, lang, true);
             let mut window = Window::new(&f, width, height);
             window.draw();
-            let (approve, reject) = (lang.t(Msg::AppApproveHello), lang.t(Msg::AppReject));
-            let sign = lang.fmt(Msg::AppUnseenMove, &[("n", &unseen(&f).to_string()), ("m", "48")]);
+            let (approve, reject) = (lang.t(approve), lang.t(Msg::AppReject));
+            let sign = lang.fmt(unseen_msg, &[("n", &unseen(&f).to_string()), ("m", "48")]);
             for text in [approve, reject, sign.as_str()] {
                 assert!(inside(&window, text), "{width} {lang:?} {text}: {:#?}", window.widgets);
             }

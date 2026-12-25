@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use eframe::egui::{self, Color32};
+use eframe::egui::{self, accesskit::Role, Color32, Key};
 use wdc_core::explain::WhyNot;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Draft, NotIncluded, Plan};
@@ -298,4 +298,64 @@ fn the_ring_of_a_plan_and_the_users_rule_are_said_in_plain_portuguese() {
         Lang::PtBr.fmt(Msg::AppExplainLocalRule, &[("file", "demo.toml")]),
         "Esta regra vem do seu arquivo demo.toml, por isso ela só informa: nada é movido nem apagado."
     );
+}
+
+/// Whether a ring in the focus colour is painted around `at`.
+fn ringed(window: &Window, at: egui::Rect, focus: Color32) -> bool {
+    window.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus
+            && (r.rect.min - at.expand(2.0).min).length() < 1.0 && (r.rect.max - at.expand(2.0).max).length() < 1.0)
+    })
+}
+
+#[test]
+fn both_acts_are_reached_and_pressed_with_the_keyboard_alone() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = drafted(&format!("plan-keys-{width}-{}", lang.tag()), 2, 0, lang);
+            let mut window = Window::new(&f, width, height);
+            window.system_theme = Some(egui::Theme::Dark);
+            window.draw();
+            for (name, key, purge_now) in [(Msg::AppApplyPlan, Key::Enter, false), (Msg::AppApplyPurgeNow, Key::Space, true)] {
+                let said = format!("{width} {lang:?} {purge_now}");
+                let button = window.widget(lang.t(name));
+                assert_eq!(button.role, Role::Button, "{said}: {button:?}");
+                assert!(!ringed(&window, button.rect, Palette::dark().focus), "{said}: no ring without the focus");
+                window.tab_to(button.rect.center());
+                let button = window.widget(lang.t(name));
+                assert!(ringed(&window, button.rect, Palette::dark().focus), "{said}: no focus ring");
+                window.key(key);
+                let id = f.open_id();
+                assert_eq!(f.card().expect("open").purge_now, purge_now, "{said}");
+                window.draw();
+                assert!(window.find(lang.t(Msg::AppReject)).is_some(), "{said}: the confirmation is not on screen");
+                f.core.reject(id);
+                until("the request to close", || f.card().is_none());
+                window.draw();
+            }
+        }
+    }
+}
+
+#[test]
+fn the_ring_is_an_image_named_with_what_it_shows() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = drafted(&format!("plan-ring-name-{}", lang.tag()), 2, 0, lang);
+        scan_of_demo(&f);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let moves = format!("{} {}.", wdc_core::fmt::bytes(2_000_000), lang.t(Msg::AppPlanRingUnder));
+        let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the ring");
+        assert!(ring.text.starts_with(&format!("{moves} {}", lang.t(Msg::AppPlanRingCaption))), "{ring:?}");
+        assert!(ring.text.len() > moves.len() + lang.t(Msg::AppPlanRingCaption).len(), "{ring:?}: the scope is not said");
+
+        window.click(lang.t(Msg::AppApplyPurgeNow));
+        let id = f.open_id();
+        window.draw();
+        let freed = lang.fmt(Msg::AppFreedUpTo, &[("size", &wdc_core::fmt::bytes(2_000_000))]);
+        let leaves = format!("{freed} {}.", lang.t(Msg::AppRingLeaves));
+        let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the request's ring");
+        assert!(ring.text.starts_with(&leaves), "{ring:?}");
+        f.core.reject(id);
+    }
 }

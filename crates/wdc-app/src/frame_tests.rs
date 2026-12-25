@@ -1,14 +1,21 @@
 //! The frame around every screen: the strip, the navigation, the notices, the theme, the motion
 //! and the redraws.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, accesskit::Role, Key, Theme};
 use wdc_core::activity::{Status, What};
+use wdc_core::diff::{Change, Diff, DirChange, Side};
+use wdc_core::programs::{Program, Report, Scope, View as RegistryView};
+use wdc_core::quarantine::Entry;
+use wdc_core::rules::Class;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::scan::Progress;
+use wdc_core::scan::{DirNode, Progress, RootReport, ScanReport, Totals, NO_PARENT};
+use wdc_core::system::{Kind, Status as ItemStatus, SystemItem};
 
-use crate::core::{ScanBy, ScanProgress, View};
+use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::platform::Settings;
 use crate::testing::{until, Agent, Fixture, Widget, Window, AGENT};
 
@@ -332,6 +339,162 @@ fn a_scan_is_named_on_every_screen_with_its_figures() {
                 let found = window.all(&said);
                 assert_eq!(found.len(), 1, "{width} {lang:?} {view:?}: {:#?}", window.widgets);
                 assert!(whole(&window).contains_rect(found[0].rect), "{width} {lang:?} {view:?}: {found:?}");
+            }
+        }
+    }
+}
+
+/// Something long on every screen: what each draws when it has the most to say.
+fn fill_every_screen(f: &Fixture) {
+    let cache = f.cache("CachedData");
+    f.core.call_tool("explain", &serde_json::json!({ "path": cache.to_string_lossy() }), &AtomicBool::new(false)).unwrap();
+    let long = |n: usize| format!(r"C:\Users\demo\AppData\Local\demo-folder-with-a-rather-long-name-{n:02}");
+    for n in 0..12 {
+        f.core.log.push(AGENT, What::Call { tool: wdc_core::tools::TREE.into(), target: long(n) }, Status::Done);
+    }
+    let dir = |name: String, parent| DirNode { name, parent, depth: 0, bytes: 10, files: 1, own_bytes: 0, own_files: 0 };
+    let dirs: Vec<DirNode> = std::iter::once(dir(long(0), NO_PARENT)).chain((1..30).map(|n| dir(long(n), 0))).collect();
+    let root = RootReport { path: long(0), node: Some(0), bytes_on_disk: 10, files: 1, is_link: false, error: None };
+    let report = ScanReport {
+        started_unix_ms: 0,
+        duration_ms: 0,
+        roots: vec![root],
+        totals: Totals::default(),
+        dirs,
+        top_files: vec![],
+        links: vec![],
+        errors: vec![],
+        excluded: vec![],
+        cancelled: false,
+        large_files: vec![],
+    };
+    let side = Side { snapshot: "demo".into(), created: "2030-01-01T03:04:05Z".into(), bytes_on_disk: 1, files: 1 };
+    let change = |n| DirChange {
+        path: long(n),
+        change: Change::Grown,
+        old_bytes: 0,
+        new_bytes: 0,
+        delta_bytes: 1 << 30,
+        old_files: 0,
+        new_files: 0,
+        rule: None,
+        unknown: false,
+    };
+    let diff = Diff {
+        from: side.clone(),
+        to: side,
+        roots: vec![long(0)],
+        delta_bytes: 1 << 30,
+        dirs: (0..30).map(change).collect(),
+        files: vec![],
+        more: 3,
+        min_bytes: 1,
+    };
+    let items = (0..12)
+        .map(|n| SystemItem {
+            kind: Kind::CrashDumps,
+            name: "demonstration".into(),
+            path: Some(long(n)),
+            bytes: Some(1 << 30),
+            items: None,
+            status: ItemStatus::Measured,
+            managed_by: "demonstration".into(),
+            note: None,
+        })
+        .collect();
+    let program = |n| Program {
+        key_name: long(n),
+        scope: Scope::User,
+        view: RegistryView::X64,
+        name: format!("Demo program with a rather long name, number {n}"),
+        publisher: Some("Demo publisher".into()),
+        version: Some("1.0.0".into()),
+        install_date: Some("2030-01-02".into()),
+        reported_size_bytes: Some(1 << 30),
+        install_location: None,
+        uninstall_command: Some(format!(r#""{}\uninstall.exe" /S"#, long(n))),
+        quiet_uninstall_command: None,
+    };
+    let programs = Report { programs: (0..6).map(program).collect(), ..Default::default() };
+    let held = |n: usize| Entry {
+        id: format!("demo-{n:02}"),
+        plan_hash: "demo".into(),
+        original: long(n),
+        stored: long(n),
+        file_id: n.to_string(),
+        is_dir: true,
+        rule_id: "vscode-caches".into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: 1_000_000,
+        expected_freed_bytes: 1_000_000,
+        moved_at: 0,
+        explained: true,
+    };
+    wdc_core::quarantine::record(&f.data, &(0..12).map(held).collect::<Vec<_>>()).unwrap();
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let children = Arc::new(report.children_index());
+        s.space.loaded = Some(Loaded { report: Arc::new(report), children });
+        s.growth.diff = Some(Ok(Arc::new(diff)));
+        s.system.items = Some(Arc::new(items));
+        s.programs.report = Some(Arc::new(programs));
+        s.quarantine.hello = Some(true);
+    }
+    f.core.refresh_quarantine();
+    until("the held list", || f.core.shared.lock().unwrap().quarantine.listing().items.len() == 12);
+}
+
+/// The handle of a vertical scroll bar beside what `clip` shows.
+fn has_scroll_bar(window: &Window, clip: egui::Rect) -> bool {
+    let width = crate::ui::kit::scroll_style().bar_width;
+    window.shapes.iter().any(|s| match &s.shape {
+        egui::Shape::Rect(r) => {
+            (r.rect.width() - width).abs() < 0.5
+                && r.rect.height() > width
+                && (r.rect.center().x - clip.right()).abs() <= 16.0
+                && clip.y_range().contains(r.rect.center().y)
+        }
+        _ => false,
+    })
+}
+
+/// Nothing is past a side of the window, and what is above or below what shows has a scroll bar
+/// beside it.
+fn nothing_is_lost(window: &Window, said: &str) {
+    let screen = whole(window);
+    for p in window.painted.iter().filter(|p| p.ink.is_positive() && p.clip.intersects(p.ink)) {
+        let (left, right) = (p.clip.left().max(0.0) - 1.0, p.clip.right().min(screen.right()) + 1.0);
+        assert!(p.ink.left() >= left && p.ink.right() <= right, "{said}: cut at a side: {p:?}");
+        // A list's own edge cuts a line by a point or two as it scrolls; so does a window's.
+        let shows = p.clip.intersect(screen).expand(1.0);
+        if !shows.contains_rect(p.ink) {
+            assert!(has_scroll_bar(window, p.clip.intersect(screen)), "{said}: cut with no scroll bar: {p:?}");
+        }
+        if p.elided {
+            assert!(window.widgets.iter().any(|w| w.text.contains(&p.text)), "{said}: {p:?} is not reachable whole");
+        }
+    }
+    for w in window.widgets.iter().filter(|w| !screen.expand(1.0).contains_rect(w.rect) && w.rect.is_positive()) {
+        assert!(w.rect.left() >= -1.0 && w.rect.right() <= screen.right() + 1.0, "{said}: past a side: {w:?}");
+        let beside = window.painted.iter().any(|p| p.clip.x_range().intersects(w.rect.x_range()) && has_scroll_bar(window, p.clip.intersect(screen)));
+        assert!(beside, "{said}: outside the window with no scroll bar: {w:?}");
+    }
+}
+
+#[test]
+fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
+    // 640x400 at 150% and at 200%.
+    for (width, height) in [(427.0, 267.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("frame-content-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.hello(true);
+            fill_every_screen(&f);
+            let mut window = Window::new(&f, width, height);
+            for (view, _, _) in VIEWS {
+                f.core.set_view(view);
+                window.draw();
+                nothing_is_lost(&window, &format!("{width} {lang:?} {view:?}"));
             }
         }
     }
