@@ -20,6 +20,11 @@ mod space;
 mod system;
 mod zoom;
 
+#[cfg(test)]
+pub(crate) use kit::gutter;
+#[cfg(test)]
+pub(crate) use shared::uncovered;
+
 use std::sync::Arc;
 
 use eframe::egui;

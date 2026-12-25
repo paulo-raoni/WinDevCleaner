@@ -690,8 +690,15 @@ fn what_follows_the_cards_starts_under_the_tallest_of_them() {
             let heading = window.widget(lang.t(Msg::AppItemsHeading)).rect.top();
             let rules = wdc_core::rules::RuleSet::built_in().rules;
             let rule = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule");
-            let cost = window.widget(rule.cost(lang)).rect;
-            assert!(cost.bottom() <= heading, "{width} {lang:?}: {cost:?} {heading}");
+            if width >= 900.0 {
+                let cost = window.widget(rule.cost(lang)).rect;
+                assert!(cost.bottom() <= heading, "{width} {lang:?}: {cost:?} {heading}");
+            } else {
+                // A small window has no cards: the card's sentence is in the list, under Details.
+                let said = format!("{}: {}", lang.t(Msg::AppCardHappens), rule.cost(lang));
+                let cost = window.widget(&said).rect;
+                assert!(cost.top() > heading, "{width} {lang:?}: {cost:?} {heading}");
+            }
             end(f, agent);
         }
     }
@@ -992,6 +999,15 @@ fn the_small_window_says_the_last_call_on_every_screen() {
             f.core.set_view(view);
             let mut window = Window::new(&f, width, height);
             window.draw();
+            if view == View::Plan {
+                // The request on screen says itself that it is asked: the strip has the name
+                // alone, which says the last call whole.
+                let named = window.widgets.iter().find(|w| w.text.starts_with("Demo Agent. "));
+                let named = named.unwrap_or_else(|| panic!("{width}: {:#?}", window.widgets));
+                assert!(named.text.ends_with(" \u{b7} waiting for you"), "{width}: {named:?}");
+                assert!(window.painted.iter().all(|p| !p.text.ends_with("waiting for you")), "{width}: drawn all the same");
+                continue;
+            }
             let name = window.all("Demo Agent")[0].rect;
             let line = second(&window).unwrap_or_else(|| panic!("{view:?} {width}: {:#?}", window.widgets));
             assert!(line.text.ends_with("waiting for you") && line.rect.top() >= name.bottom() - 0.5, "{view:?} {width}: {line:?} {name:?}");

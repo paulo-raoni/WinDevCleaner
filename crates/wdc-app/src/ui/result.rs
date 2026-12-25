@@ -194,6 +194,22 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     rows
 }
 
+/// The table of a small window: no row for what the title and the sentence say already, which
+/// is where everything had one end, and none that nothing was freed where nothing was deleted.
+fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let mut rows = table(lang, r, o);
+    if d != Density::Regular && o.partly.is_empty() {
+        let freed = lang.t(Msg::AppResultFreed);
+        if o.deleted.is_empty() {
+            rows.retain(|(label, _)| label != freed);
+        }
+        if left(lang, r, o).len() == 1 {
+            rows.remove(0);
+        }
+    }
+    rows
+}
+
 impl Screen {
     /// The result `r`; `newer` says that a plan was drafted while it was on screen.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, newer: bool) {
@@ -210,7 +226,7 @@ impl Screen {
                 ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
             }
             ui.add_space(d.pick(8.0, 4.0, 2.0));
-            for (label, value) in table(lang, &r, &o) {
+            for (label, value) in shown(lang, d, &r, &o) {
                 row(ui, d, &label, &value);
             }
 

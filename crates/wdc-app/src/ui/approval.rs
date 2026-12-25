@@ -5,6 +5,10 @@
 //! it frees, what may happen and how to undo it; the items, each with its evidence; and the bar
 //! with the two answers. Everything is in its place on the first frame: only the slice of the
 //! ring travels.
+//!
+//! A small window shows fewer things, not the same things smaller: a row for each answer instead
+//! of its card, what else the cards say under "Details" at the end of the list and, in the
+//! smallest, the title and one line about undoing above one list that holds everything else.
 
 use std::borrow::Borrow;
 use std::sync::Arc;
@@ -16,7 +20,7 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{NotIncluded, Plan, PlanItem};
 use wdc_core::rules::{Class, Rule};
 
-use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Tone};
+use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Spill, Tone};
 use super::kit::disk::{self, Ring, Slice};
 use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
@@ -45,24 +49,22 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
         ring(ui, lang, core, &a, &act, stage);
     }
 
-    let mut header = header(ui, lang, d, &a, &act, column.width());
-    if super::notice::in_the_list(ui.ctx()) {
-        // With the notices above it, all of this scrolls with the list.
-        let below = header.draw;
-        header.height = f32::INFINITY;
-        header.draw = Box::new(move |ui| {
-            super::notice::listed(ui, lang, core);
-            below(ui);
-        });
-    }
+    let header = header(ui, lang, d, &a, &act, column.width());
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
     let out = decide::screen(ui, ("request", a.id), column, scroll, bar, Some(header), |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
-        cards(ui, lang, d, &a, &act);
+        match d {
+            Density::Regular => cards(ui, lang, d, &a, &act),
+            Density::Compact => {}
+            Density::Tiny => first_in_the_list(ui, lang, core, &a, &act),
+        }
         items(ui, lang, d, &a.plan, Msg::AppWholePlan, &mut rows);
         left_out(ui, lang, d, &a.snapshot.left_out);
+        if d != Density::Regular {
+            details(ui, lang, d, &a, &act);
+        }
         ui.add_space(4.0);
     });
     if out.yes {
@@ -83,8 +85,27 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     }
 }
 
+/// The sign of a small window: its words, and today's whole sentence is its name.
+fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> String {
+    let tiny = density == Density::Tiny;
+    let count = match a.total {
+        1 => lang.t(Msg::AppSignItem).to_string(),
+        total => {
+            let msg = if tiny { Msg::AppSignItemsTiny } else { Msg::AppSignItems };
+            lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &total.to_string())])
+        }
+    };
+    let then = match (a.purge_now, deletes) {
+        (false, _) => [Msg::AppSignThenMove, Msg::AppSignThenMoveTiny],
+        (true, true) => [Msg::AppSignThenDelete, Msg::AppSignThenDeleteTiny],
+        (true, false) => [Msg::AppSignThenApprove, Msg::AppSignThenApproveTiny],
+    }[usize::from(tiny)];
+    format!("{count} {}", lang.t(then))
+}
+
 fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time::Duration>) -> Bar {
     let deletes = !matches!(act, Act::Move { .. });
+    let small = density != Density::Regular;
     // Why there is nothing to approve, where there is nothing.
     let nothing = match actable(&a.plan).next() {
         Some(_) => None,
@@ -109,6 +130,10 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         }];
         lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
     });
+    let (sign, sign_name) = match sign {
+        Some(whole) if small => (Some(short_sign(lang, density, a, deletes)), Some(whole)),
+        sign => (sign, None),
+    };
     let mut notes = Vec::new();
     if let Some(e) = &a.error {
         notes.push(Note { text: e.text(lang), icon: Some(Icon::Alert), tone: Tone::Error });
@@ -120,12 +145,31 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     if let Some(why) = nothing {
         notes.push(Note { text: lang.t(why).into(), icon: Some(Icon::Info), tone: Tone::Strong });
     } else if a.busy && a.hello {
-        notes.push(Note { text: lang.t(Msg::PresenceHelloPrompt).into(), icon: Some(Icon::Face), tone: Tone::Strong });
+        // The smallest window has one line for it.
+        let msg = if density == Density::Tiny { Msg::AppHelloNow } else { Msg::PresenceHelloPrompt };
+        notes.push(Note { text: lang.t(msg).into(), icon: Some(Icon::Face), tone: Tone::Strong });
     } else if a.hello {
-        notes.push(Note { text: lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), icon: Some(Icon::Face), tone: Tone::Plain });
+        if !small {
+            notes.push(Note { text: lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), icon: Some(Icon::Face), tone: Tone::Plain });
+        }
     } else {
-        let msg = if deletes { Msg::AppClickApprovesDelete } else { Msg::AppClickApproves };
+        let msg = match (small, deletes) {
+            (false, false) => Msg::AppClickApproves,
+            (false, true) => Msg::AppClickApprovesDelete,
+            (true, false) => Msg::AppNoHelloClick,
+            (true, true) => Msg::AppNoHelloDelete,
+        };
         notes.push(Note { text: lang.t(msg).into(), icon: Some(Icon::Info), tone: Tone::Plain });
+    }
+    // The smallest window has no room over the answers: what must be said takes the sign's
+    // place, and the line without Windows Hello only once the sign has nothing to say.
+    let mut stand_in = None;
+    if density == Density::Tiny {
+        let urgent = a.error.is_some() || a.not_started.is_some() || nothing.is_some() || (a.busy && a.hello);
+        if urgent || (!a.hello && sign.is_none()) {
+            stand_in = notes.drain(..).next();
+        }
+        notes.clear();
     }
     let text = lang.t(match (deletes, a.hello) {
         (false, true) => Msg::AppApproveHello,
@@ -133,18 +177,22 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         (true, true) => Msg::AppDeleteHello,
         (true, false) => Msg::AppDeleteForGood,
     });
+    let short = a.hello.then(|| lang.t(if deletes { Msg::AppDeleteForGood } else { Msg::AppApproveClick }).to_string());
     Bar {
         density,
         sign,
+        sign_name,
+        stand_in,
         notes,
         yes: Answer {
             text: text.into(),
+            short,
             enabled: nothing.is_none() && !a.busy && !(a.purge_now && a.unseen > 0),
             kind: if deletes { Kind::Danger } else { Kind::Primary },
             icon: if a.hello { Icon::Face } else { Icon::Check },
         },
         // Reject waits only while Windows Hello itself asks.
-        no: Answer { text: lang.t(Msg::AppReject).into(), enabled: !(a.busy && a.hello), kind: Kind::Neutral, icon: Icon::Close },
+        no: Answer { text: lang.t(Msg::AppReject).into(), short: None, enabled: !(a.busy && a.hello), kind: Kind::Neutral, icon: Icon::Close },
         wait: wait.filter(|_| nothing.is_none()),
     }
 }
@@ -172,38 +220,93 @@ fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
     }
 }
 
-/// The who line, the title and what the title needs said under it.
+/// The height of a row of a small window, and of the smallest one's key line.
+const ROW: f32 = 19.0;
+const KEY_LINE: f32 = 17.0;
+/// The least the list keeps under a small window's header with all its rows.
+const LEAST_UNDER_ROWS: f32 = 72.0;
+
+/// What stands above the list. Regular: the who line, the title and what the title needs said
+/// under it. Compact: the who line, the title and the rows, of which the second and third go
+/// into the list where it would be too low. Tiny: the title and the key line alone.
 fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32) -> Header<'a> {
     let deletes = !matches!(act, Act::Move { .. });
-    let (title, extra) = title(lang, a, act);
+    let (mut title, mut extra) = title(lang, a, act);
+    if d != Density::Regular {
+        // The rows say what the sentence under the title would.
+        extra = None;
+        if title == lang.t(Msg::AppTitleNothing) {
+            title = lang.t(Msg::AppRowTitleNothing).into();
+        }
+    }
     let who_height = d.pick(28.0, 20.0, 16.0);
     let icon = d.pick(30.0, 22.0, 18.0);
     // As wide as the cards and the answers: they share both edges.
     let inner = width;
-    let title_height = decide::height_of(ui, &title, Text::Title.font(d), inner - icon - 10.0).max(icon);
+    // The smallest window gives up the icon before it gives the title a second line.
+    let one_line = ui.painter().layout_no_wrap(title.clone(), Text::Title.font(d), Color32::PLACEHOLDER).size().x;
+    let marked = d != Density::Tiny || one_line <= inner - icon - 10.0;
+    let beside = if marked { icon + 10.0 } else { 0.0 };
+    let title_height = decide::height_of(ui, &title, Text::Title.font(d), inner - beside).max(if marked { icon } else { 0.0 });
     let extra_height = extra.as_ref().map_or(0.0, |e| decide::height_of(ui, e, Text::Small.font(d), inner) + 2.0);
-    let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 6.0, 3.0));
-    let height = who_height + before + title_height + extra_height + after;
-    let least = if d == Density::Tiny { 60.0 } else { 80.0 };
+    let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 4.0, 2.0));
+    let p = Palette::of(ui);
+    let rows = (d == Density::Compact).then(|| rows(lang, &p, a, act));
+    let (undo, space, happens, exception) = match rows {
+        Some([undo, space, happens, exception]) => (undo, space, happens, exception),
+        None => (None, None, None, None),
+    };
+    let spilled = [&space, &happens].iter().filter(|r| r.is_some()).count() as f32 * ROW;
+    let kept = [&undo, &exception].iter().filter(|r| r.is_some()).count() as f32 * ROW;
+    let key = (d == Density::Tiny).then(|| key_line(lang, &p, a, act));
+    let top = if d == Density::Tiny { 0.0 } else { who_height };
+    let below = match d {
+        Density::Regular => 0.0,
+        Density::Compact => kept + spilled + 2.0,
+        Density::Tiny => KEY_LINE,
+    };
+    let height = top + before + title_height + extra_height + after + below;
+    let least = match d {
+        Density::Regular => 80.0,
+        Density::Compact => LEAST_UNDER_ROWS,
+        // Fixed, however low the list.
+        Density::Tiny => f32::MIN,
+    };
+    let spill = (d == Density::Compact).then(|| {
+        let (space, happens) = (space.clone(), happens.clone());
+        Spill {
+            height: spilled,
+            draw: Box::new(move |ui: &mut egui::Ui| {
+                for row in space.iter().chain(&happens) {
+                    short_row(ui, lang, d, row);
+                }
+            }),
+        }
+    });
     Header {
         height,
         least,
-        draw: Box::new(move |ui| {
+        spill,
+        draw: Box::new(move |ui, all| {
             let p = Palette::of(ui);
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            let room = vec2(inner, who_height);
-            ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.set_min_size(room);
-                who(ui, lang, d, a);
-            });
+            if d != Density::Tiny {
+                let room = vec2(inner, who_height);
+                ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.set_min_size(room);
+                    who(ui, lang, d, a);
+                });
+            }
             ui.add_space(before);
             ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(icon, title_height.min(icon * 1.3)), egui::Sense::hover());
-                let (mark, colour) = if deletes { (Icon::Trash, p.red) } else { (Icon::Package, p.amber) };
-                // Level with the capitals of the title's first line.
-                let level = r.top() + cap_middle(ui.painter(), Text::Title.font(d));
-                mark.paint(ui.painter(), pos2(r.center().x, level), icon, colour);
-                ui.add_space(2.0);
+                if marked {
+                    let (r, _) = ui.allocate_exact_size(vec2(icon, title_height.min(icon * 1.3)), egui::Sense::hover());
+                    let (mark, colour) = if deletes { (Icon::Trash, p.red) } else { (Icon::Package, p.amber) };
+                    // Level with the capitals of the title's first line.
+                    let level = r.top() + cap_middle(ui.painter(), Text::Title.font(d));
+                    mark.paint(ui.painter(), pos2(r.center().x, level), icon, colour);
+                    ui.add_space(2.0);
+                }
                 ui.add(egui::Label::new(Text::Title.rich(d, &title).color(p.text)).wrap());
             });
             if let Some(e) = &extra {
@@ -211,65 +314,284 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                 ui.add(egui::Label::new(Text::Small.rich(d, e).color(p.text_2)).wrap());
             }
             ui.add_space(after);
+            for row in undo.iter().chain(space.iter().filter(|_| all)).chain(happens.iter().filter(|_| all)).chain(&exception) {
+                short_row(ui, lang, d, row);
+            }
+            if let Some(key) = &key {
+                draw_key_line(ui, lang, d, key, a.left_secs);
+            }
         }),
     }
 }
 
-/// Who asks, the plan, and on the right the time left.
+/// Who asks, and on the right the time left; in a full-size window the plan too.
 fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     let p = Palette::of(ui);
     let time = |ui: &mut egui::Ui, text: Text, value: String, colour| ui.label(text.rich(d, value).color(colour));
-    // An icon stands level with the capitals of the text beside it.
-    let beside = |ui: &egui::Ui, icon: Icon, slot: Rect, text: &egui::Response, font: Text| {
-        let level = text.rect.top() + cap_middle(ui.painter(), font.font(d));
-        icon.paint(ui.painter(), pos2(slot.center().x, level), 16.0, p.text_2);
-    };
-    // The smallest window has the clock and the time alone.
-    if d != Density::Tiny {
+    if d == Density::Regular {
         time(ui, Text::Small, lang.t(Msg::AppTimeToDecide).into(), p.text_2);
     }
     let left = time(ui, Text::Figure, clock_text(a.left_secs), p.text);
+    if d != Density::Regular {
+        let said = time_left(lang, a.left_secs);
+        left.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
+    }
     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-    beside(ui, Icon::Clock, r, &left, Text::Figure);
+    let level = left.rect.top() + cap_middle(ui.painter(), Text::Figure.font(d));
+    Icon::Clock.paint(ui.painter(), pos2(r.center().x, level), 16.0, p.text_2);
     ui.add_space(8.0);
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-        let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
-        let (text, name) = match &a.agent {
-            Some(client) => {
-                let name = shown_name(client);
-                (lang.fmt(Msg::AppApprovalTitle, &[("client", &name)]), Some(name))
-            }
-            None => (lang.t(Msg::AppApprovalTitleYou).to_string(), None),
-        };
-        let size = Text::Heading.font(d).size;
-        let format = |strong: bool| {
-            let weight = if strong { Text::Heading } else { Text::Body };
-            let font = egui::FontId::new(size, weight.font(d).family);
-            egui::TextFormat { font_id: font, color: if strong { p.text } else { p.text_2 }, valign: egui::Align::Center, ..Default::default() }
-        };
-        // The agent's name stands out wherever the sentence puts it.
-        let mut job = egui::text::LayoutJob::default();
-        match name.as_deref().filter(|n| !n.is_empty()).and_then(|n| text.find(n).map(|at| (at, n.len()))) {
-            Some((at, len)) => {
-                job.append(&text[..at], 0.0, format(false));
-                job.append(&text[at..at + len], 0.0, format(true));
-                job.append(&text[at + len..], 0.0, format(false));
-            }
-            None => job.append(&text, 0.0, format(false)),
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| who_asks(ui, lang, d, a));
+}
+
+/// The time left as a name: what the figure alone does not say.
+fn time_left(lang: Lang, secs: u64) -> String {
+    format!("{} {}", clock_text(secs), lang.t(Msg::AppTimeToDecide))
+}
+
+/// Who asks: its icon and the sentence; in a full-size window the plan after it, where it fits.
+fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
+    let p = Palette::of(ui);
+    let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+    let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
+    let (text, name) = match &a.agent {
+        Some(client) => {
+            let name = shown_name(client);
+            (lang.fmt(Msg::AppApprovalTitle, &[("client", &name)]), Some(name))
         }
-        let hash = lang.fmt(Msg::AppPlanHash, &[("hash", a.plan.short_hash())]);
-        let font = Text::Small.font(d);
-        let hash_width = ui.painter().layout_no_wrap(hash.clone(), font, Color32::PLACEHOLDER).size().x;
-        // Where the sentence would be cut, the plan is left to what Windows Hello shows.
-        let whole = ui.painter().layout_job(job.clone()).size().x;
-        let show_hash = d != Density::Tiny && whole + hash_width + 8.0 <= ui.available_width();
-        let sentence = ui.add(egui::Label::new(job).truncate());
-        beside(ui, mark, slot, &sentence, Text::Heading);
-        if show_hash {
-            ui.label(Text::Small.rich(d, hash).color(p.text_3));
+        None => (lang.t(Msg::AppApprovalTitleYou).to_string(), None),
+    };
+    let size = Text::Heading.font(d).size;
+    let format = |strong: bool| {
+        let weight = if strong { Text::Heading } else { Text::Body };
+        let font = egui::FontId::new(size, weight.font(d).family);
+        egui::TextFormat { font_id: font, color: if strong { p.text } else { p.text_2 }, valign: egui::Align::Center, ..Default::default() }
+    };
+    // The agent's name stands out wherever the sentence puts it.
+    let mut job = egui::text::LayoutJob::default();
+    match name.as_deref().filter(|n| !n.is_empty()).and_then(|n| text.find(n).map(|at| (at, n.len()))) {
+        Some((at, len)) => {
+            job.append(&text[..at], 0.0, format(false));
+            job.append(&text[at..at + len], 0.0, format(true));
+            job.append(&text[at + len..], 0.0, format(false));
         }
+        None => job.append(&text, 0.0, format(false)),
+    }
+    let hash = lang.fmt(Msg::AppPlanHash, &[("hash", a.plan.short_hash())]);
+    let font = Text::Small.font(d);
+    let hash_width = ui.painter().layout_no_wrap(hash.clone(), font, Color32::PLACEHOLDER).size().x;
+    // Where the sentence would be cut, the plan is left to what Windows Hello shows.
+    let whole = ui.painter().layout_job(job.clone()).size().x;
+    let show_hash = d == Density::Regular && whole + hash_width + 8.0 <= ui.available_width();
+    let label = egui::Label::new(job);
+    // In the list it wraps; no tooltip may lie over the list of a small window.
+    let sentence = ui.add(match d {
+        Density::Regular => label.truncate(),
+        Density::Compact => label.truncate().show_tooltip_when_elided(false),
+        Density::Tiny => label.wrap(),
     });
+    let level = sentence.rect.top() + cap_middle(ui.painter(), Text::Heading.font(d));
+    mark.paint(ui.painter(), pos2(slot.center().x, level), 16.0, p.text_2);
+    if show_hash {
+        ui.label(Text::Small.rich(d, hash).color(p.text_3));
+    }
+}
+
+/// One line about the request in a small window: an icon, what counts in the weight of a figure
+/// and what may shorten after it.
+#[derive(Clone)]
+struct Row {
+    icon: Icon,
+    /// The colour of the icon and of the bold part.
+    ink: (Color32, Color32),
+    bold: String,
+    rest: Option<String>,
+    /// The label of the full-size card that says it at length.
+    label: Msg,
+}
+
+/// The rows: how to undo, the space, what may happen and, for an exception only, what is not
+/// done as asked.
+fn rows(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Option<Row>; 4] {
+    let items = actable(&a.plan).count();
+    let [_, _, happens, _] = facts(lang, p, a, act);
+    let row = |icon, ink, bold: String, rest: Option<String>, label| Some(Row { icon, ink, bold, rest, label });
+    let (plain, red) = ((p.text_2, p.text), (p.red, p.red));
+    let text = |msg: Msg| lang.t(msg).to_string();
+    let undo = match act {
+        _ if items == 0 => row(Icon::Undo, plain, text(Msg::AppUndoNothing), None, Msg::AppCardUndo),
+        Act::Delete { .. } => row(Icon::Warning, red, text(Msg::AppRowUndoNone), None, Msg::AppCardUndo),
+        Act::DeleteSome { delete, items, .. } => row(
+            Icon::Warning,
+            red,
+            lang.fmt(Msg::AppRowUndoSome, &[("d", &delete.to_string()), ("n", &items.to_string())]),
+            Some(text(if items - delete == 1 { Msg::AppRowUndoSomeRestOne } else { Msg::AppRowUndoSomeRest })),
+            Msg::AppCardUndo,
+        ),
+        _ => row(Icon::Undo, (p.teal, p.teal), text(Msg::AppRowRestorable), Some(text(Msg::AppRowRestorableHow)), Msg::AppCardUndo),
+    };
+    let space = match act {
+        _ if items == 0 => None,
+        Act::Delete { freed, .. } | Act::DeleteSome { freed, .. } => {
+            let bold = lang.fmt(Msg::AppRowFreedUpTo, &[("size", &fmt::bytes(*freed))]);
+            row(Icon::Trash, (p.red, p.text), bold, None, Msg::AppCardSpace)
+        }
+        _ => {
+            let size = fmt::bytes(sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
+            let rest = lang.fmt(Msg::AppRowFreedLater, &[("size", &size)]);
+            row(Icon::Disk, plain, text(Msg::AppRowFreedNone), Some(rest), Msg::AppCardSpace)
+        }
+    };
+    let happens = (items > 0).then_some(Row { icon: Icon::Info, ink: plain, bold: happens.answer, rest: None, label: Msg::AppCardHappens });
+    let amber = (p.amber, p.amber);
+    let kept = a.plan.items.len() - items;
+    let exception = if a.purge_now && items > 0 && matches!(act, Act::Move { .. }) {
+        row(Icon::Alert, amber, text(Msg::AppRowNoneNow), Some(text(Msg::AppRowAllMove)), Msg::AppCardLeaves)
+    } else {
+        match kept {
+            0 => None,
+            1 => row(Icon::Alert, amber, text(Msg::AppRowNotTouchedOne), Some(text(Msg::AppRowSeeListOne)), Msg::AppCardLeaves),
+            n => {
+                let bold = lang.fmt(Msg::AppRowNotTouched, &[("n", &n.to_string())]);
+                row(Icon::Alert, amber, bold, Some(text(Msg::AppRowSeeList)), Msg::AppCardLeaves)
+            }
+        }
+    };
+    [undo, space, happens, exception]
+}
+
+/// A row, one line without a box. It is one thing with one name; the part that may shorten has
+/// no tooltip, which would lie over the list.
+fn short_row(ui: &mut egui::Ui, lang: Lang, d: Density, row: &Row) {
+    let p = Palette::of(ui);
+    let width = ui.available_width();
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing;
+    let bold = ui.painter().layout_no_wrap(row.bold.clone(), Text::Figure.font(d), row.ink.1);
+    let top = (rect.center().y - bold.size().y / 2.0).round();
+    let level = top + cap_middle(ui.painter(), Text::Figure.font(d));
+    row.icon.paint(ui.painter(), pos2(rect.left() + 8.0, level), 14.0, row.ink.0);
+    let left = rect.left() + 22.0;
+    let after = left + bold.size().x + 6.0;
+    ui.painter().galley(pos2(left, top), bold, row.ink.1);
+    if let Some(rest) = &row.rest {
+        let mut job = egui::text::LayoutJob::simple_singleline(format!("\u{b7} {rest}"), Text::Small.font(d), p.text_2);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - after).max(0.0));
+        let rest = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(after, level - cap_middle(ui.painter(), Text::Small.font(d))), rest, p.text_2);
+    }
+    let rest = row.rest.as_ref().map_or_else(String::new, |r| format!(" \u{b7} {r}"));
+    let name = format!("{}: {}{rest}", lang.t(row.label), row.bold);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
+}
+
+/// The smallest window's one line about the request: the icon and colour of the undo row.
+struct Key {
+    icon: Icon,
+    ink: (Color32, Color32),
+    text: String,
+}
+
+fn key_line(lang: Lang, p: &Palette, a: &Card, act: &Act) -> Key {
+    let [undo, ..] = rows(lang, p, a, act);
+    let undo = undo.expect("the undo row is always there");
+    let items = actable(&a.plan).count();
+    let text = match act {
+        _ if items == 0 => undo.bold,
+        Act::Delete { freed, .. } => lang.fmt(Msg::AppKeyDelete, &[("size", &fmt::bytes(*freed))]),
+        Act::DeleteSome { .. } => undo.bold,
+        _ => lang.t(Msg::AppKeyMove).into(),
+    };
+    Key { icon: undo.icon, ink: undo.ink, text }
+}
+
+/// The key line, never cut, and at its right the clock and the time left.
+fn draw_key_line(ui: &mut egui::Ui, lang: Lang, d: Density, key: &Key, secs: u64) {
+    let p = Palette::of(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), KEY_LINE), egui::Sense::hover());
+    let text = ui.painter().layout_no_wrap(key.text.clone(), Text::Strong.font(d), key.ink.1);
+    let top = (rect.center().y - text.size().y / 2.0).round();
+    let level = top + cap_middle(ui.painter(), Text::Strong.font(d));
+    key.icon.paint(ui.painter(), pos2(rect.left() + 7.0, level), 13.0, key.ink.0);
+    let at = egui::Rect::from_min_size(pos2(rect.left() + 18.0, top), text.size());
+    ui.painter().galley(at.min, text, key.ink.1);
+    let time = ui.painter().layout_no_wrap(clock_text(secs), Text::Strong.font(d), p.text);
+    let clock = egui::Rect::from_min_size(pos2(rect.right() - time.size().x, top), time.size());
+    Icon::Clock.paint(ui.painter(), pos2(clock.left() - 9.0, level), 13.0, p.text_2);
+    ui.painter().galley(clock.min, time, p.text);
+    for (at, id, name) in [(at, "key-line", key.text.clone()), (clock, "time-left", time_left(lang, secs))] {
+        let response = ui.interact(at, ui.unique_id().with(id), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
+    }
+}
+
+/// What the smallest window's list begins with: what the notices and an error say, the line
+/// without Windows Hello until it takes the sign's place, who asks and the rows the key line
+/// does not say.
+fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act) {
+    let d = Density::Tiny;
+    let p = Palette::of(ui);
+    if super::notice::in_the_list(ui.ctx()) {
+        super::notice::listed(ui, lang, core);
+    }
+    let failed = a.not_started.as_ref().map(|detail| lang.fmt(Msg::AppNotStarted, &[("detail", detail)]));
+    for error in a.error.iter().map(|e| e.text(lang)).chain(failed) {
+        ui.add(egui::Label::new(Text::Small.rich(d, error).color(p.red)).wrap());
+    }
+    // As `bar` decides: it takes the sign's place once nothing else is to be said there.
+    let bar = bar(lang, d, a, act, None);
+    let in_the_bar = bar.stand_in.as_ref().is_some_and(|n| n.tone == Tone::Plain);
+    let deletes = !matches!(act, Act::Move { .. });
+    if !a.hello && !in_the_bar && actable(&a.plan).next().is_some() {
+        let msg = if deletes { Msg::AppNoHelloDelete } else { Msg::AppNoHelloClick };
+        ui.add(egui::Label::new(Text::Small.rich(d, lang.t(msg)).color(p.text_2)).wrap());
+    }
+    ui.horizontal(|ui| who_asks(ui, lang, d, a));
+    let [_, space, happens, exception] = rows(lang, &p, a, act);
+    // The key line says a deletion's space whole.
+    let space = space.filter(|_| !matches!(act, Act::Delete { .. }));
+    for row in exception.iter().chain(&happens).chain(&space) {
+        short_row(ui, lang, d, row);
+    }
+}
+
+/// What the first view of a small window does not say, in the full-size cards' own sentences,
+/// each led by its card's label; then what Windows Hello will show, or else the plan.
+fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
+    let p = Palette::of(ui);
+    ui.add_space(8.0);
+    separator(ui, p.border);
+    ui.add_space(4.0);
+    ui.label(Text::Heading.rich(d, lang.t(Msg::AppDetails)).color(p.text));
+    let paragraph = |ui: &mut egui::Ui, label: Option<Msg>, text: &str| {
+        let mut job = egui::text::LayoutJob::default();
+        if let Some(label) = label {
+            let lead = egui::TextFormat { font_id: Text::Strong.font(d), color: p.text, valign: egui::Align::Center, ..Default::default() };
+            job.append(&format!("{}: ", lang.t(label)), 0.0, lead);
+        }
+        let body = code(text, Text::Small.font(d), p.text_2);
+        for section in &body.sections {
+            job.append(&body.text[section.byte_range.start.0..section.byte_range.end.0], 0.0, section.format.clone());
+        }
+        ui.add(egui::Label::new(job).wrap());
+    };
+    for fact in facts(lang, &p, a, act) {
+        if !fact.detail.is_empty() {
+            paragraph(ui, Some(fact.label), &fact.detail);
+        }
+    }
+    let moves = matches!(act, Act::Move { items, .. } if *items > 0);
+    if moves {
+        paragraph(ui, None, lang.t(Msg::AppDetailsSevenDays));
+    }
+    let asks = a.hello && actable(&a.plan).next().is_some();
+    let last = if asks {
+        lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))])
+    } else {
+        lang.fmt(Msg::AppDetailsPlan, &[("hash", a.plan.short_hash())])
+    };
+    paragraph(ui, None, &last);
 }
 
 /// One of the four answers about the request.
@@ -790,5 +1112,52 @@ mod tests {
         let act = Act::DeleteSome { delete: 1, items: 3, hash: "0".into(), freed: 1 };
         let [_, _, _, undo] = facts(Lang::PtBr, &Palette::dark(), &card, &act);
         assert!(undo.detail.ends_with("a não ser que os programas já tenham criado as pastas de novo."), "{}", undo.detail);
+    }
+
+    /// The bold and the other part of each row.
+    fn said(lang: Lang, card: &Card, act: &Act) -> [Option<String>; 4] {
+        rows(lang, &Palette::dark(), card, act)
+            .map(|row| row.map(|r| r.rest.map_or(r.bold.clone(), |rest| format!("{} / {rest}", r.bold))))
+    }
+
+    #[test]
+    fn the_rows_say_a_deletion_of_some_and_a_deletion_asked_that_may_not_be_made() {
+        let card = deletion();
+        let act = Act::DeleteSome { delete: 1, items: 2, hash: "0".into(), freed: 1 };
+        let [undo, space, _, exception] = said(Lang::En, &card, &act);
+        assert_eq!(undo.as_deref(), Some("1 of 2 items cannot be undone / the other one goes to quarantine"));
+        assert_eq!(space.as_deref(), Some("Up to 1 B freed"));
+        assert_eq!(exception, None);
+        let act = Act::DeleteSome { delete: 1, items: 3, hash: "0".into(), freed: 1 };
+        assert_eq!(said(Lang::PtBr, &card, &act)[0].as_deref(), Some("Não dá para desfazer 1 de 3 itens / os outros vão para a quarentena"));
+
+        let [undo, _, _, exception] = said(Lang::En, &card, &move_of(2));
+        assert_eq!(undo.as_deref(), Some("Can be restored / nothing is deleted by itself"));
+        assert_eq!(exception.as_deref(), Some("None may be deleted now / they all go to quarantine"));
+        let small = bar(Lang::En, Density::Compact, &card, &move_of(2), None);
+        assert_eq!(small.sign.as_deref(), Some("2 of 2 items not seen yet. Scroll through them all to approve."));
+        let tiny = bar(Lang::PtBr, Density::Tiny, &card, &move_of(2), None);
+        assert_eq!(tiny.sign.as_deref(), Some("Falta ver 2 de 2. Role tudo para aprovar."));
+        assert_eq!(tiny.sign_name, bar(Lang::PtBr, Density::Regular, &card, &move_of(2), None).sign);
+    }
+
+    #[test]
+    fn the_smallest_window_has_nothing_over_the_answers_that_could_scroll() {
+        let mut card = deletion();
+        for (busy, hello) in [(false, false), (false, true), (true, true)] {
+            (card.busy, card.hello) = (busy, hello);
+            for unseen in [0, 2] {
+                card.unseen = unseen;
+                let tiny = bar(Lang::En, Density::Tiny, &card, &Act::for_plan(&card.plan, true), None);
+                assert!(tiny.notes.is_empty());
+                let stands = tiny.stand_in.map(|n| n.text);
+                let wanted = match (busy, hello) {
+                    (true, _) => Some(Msg::AppHelloNow),
+                    (false, false) if unseen == 0 => Some(Msg::AppNoHelloDelete),
+                    _ => None,
+                };
+                assert_eq!(stands.as_deref(), wanted.map(|m| Lang::En.t(m)), "{busy} {hello} {unseen}");
+            }
+        }
     }
 }

@@ -149,18 +149,20 @@ impl Screen {
         let bar = Bar {
             density: Density::of(window.x, window.y),
             sign,
+            sign_name: None,
+            stand_in: None,
             notes: vec![Note { text: approves, icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }],
-            yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
-            no: Answer { text: lang.t(Msg::AppCancel).into(), enabled: true, kind: Kind::Neutral, icon: Icon::Close },
+            yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), short: None, enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
+            no: Answer { text: lang.t(Msg::AppCancel).into(), short: None, enabled: true, kind: Kind::Neutral, icon: Icon::Close },
             wait: core.confirm_wait(c.id),
         };
         let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
         let mut rows: Rows = Vec::new();
         // In the smallest windows the notices scroll with the list.
         let header = notice::in_the_list(ui.ctx()).then(|| {
-            let draw = Box::new(|ui: &mut egui::Ui| notice::listed(ui, lang, core));
+            let draw = Box::new(|ui: &mut egui::Ui, _| notice::listed(ui, lang, core));
             // As high as no window is: it always scrolls.
-            decide::Header { height: f32::INFINITY, least: 80.0, draw }
+            decide::Header { height: f32::INFINITY, least: 80.0, draw, spill: None }
         });
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };

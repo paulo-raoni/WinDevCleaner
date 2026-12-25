@@ -23,7 +23,7 @@ pub(super) struct Scroll {
     offset: f32,
     content: f32,
     view: f32,
-    /// The height of the list that was on screen: a page moves by less.
+    /// The height of the list that was on screen whole lines and all: a page moves by less.
     shown: f32,
     /// A press on the first answer began while a click did not count yet, and is still down.
     early: bool,
@@ -131,6 +131,9 @@ pub(super) fn solid_scroll_bar(ui: &mut egui::Ui) {
 /// One of the two answers.
 pub(super) struct Answer {
     pub text: String,
+    /// Where the window is small and `text` does not fit on one line of either answer: what is
+    /// written instead, with `text` as the name.
+    pub short: Option<String>,
     pub enabled: bool,
     pub kind: Kind,
     pub icon: Icon,
@@ -155,6 +158,10 @@ pub(super) struct Bar {
     pub density: Density,
     /// What was not seen yet, and what follows from that.
     pub sign: Option<String>,
+    /// The name of the sign, where it says more than what is written.
+    pub sign_name: Option<String>,
+    /// A note that takes the sign's place, in two lines at most.
+    pub stand_in: Option<Note>,
     pub notes: Vec<Note>,
     /// The first answer, on the right.
     pub yes: Answer,
@@ -180,11 +187,23 @@ impl Out {
     }
 }
 
-/// What stands above the list: its height, and how to draw it. It scrolls with the list where
-/// fixed it would leave the list less than `least`.
+/// What stands above the list: its height, and how to draw it. Where fixed it would leave the
+/// list less than `least`, its `spill` goes first in the list and the rest stays; without one,
+/// all of it scrolls with the list.
 pub(super) struct Header<'a> {
     pub height: f32,
     pub least: f32,
+    /// Draws it; without what may spill where the flag is false.
+    pub draw: Draw<'a>,
+    pub spill: Option<Spill<'a>>,
+}
+
+/// Draws a header: the flag says whether with what may spill.
+pub(super) type Draw<'a> = Box<dyn FnOnce(&mut egui::Ui, bool) + 'a>;
+
+/// The part of a header that can go into the list.
+pub(super) struct Spill<'a> {
+    pub height: f32,
     pub draw: Box<dyn FnOnce(&mut egui::Ui) + 'a>,
 }
 
@@ -220,6 +239,66 @@ fn sign_galley(ui: &egui::Ui, density: Density, text: &str, colour: egui::Color3
     ui.painter().layout_job(job)
 }
 
+/// The lines of the texts in these shapes: the top and the bottom of each.
+fn lines(shape: &egui::Shape, out: &mut Vec<(f32, f32)>) {
+    match shape {
+        egui::Shape::Text(t) => out.extend(t.galley.rows.iter().map(|r| (t.pos.y + r.rect().top(), t.pos.y + r.rect().bottom()))),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| lines(s, out)),
+        _ => {}
+    }
+}
+
+/// `visible` less each line that one of its edges would cut; `visible` itself where that would
+/// leave nothing.
+fn whole_lines(visible: Rect, lines: &[(f32, f32)]) -> Rect {
+    const ROUNDING: f32 = 0.5;
+    let crosses = |edge: f32, (top, bottom): (f32, f32)| top < edge - ROUNDING && bottom > edge + ROUNDING;
+    let mut whole = visible;
+    loop {
+        let before = whole;
+        for &line in lines {
+            if crosses(whole.bottom(), line) {
+                whole.max.y = line.0;
+            }
+            if crosses(whole.top(), line) {
+                whole.min.y = line.1;
+            }
+        }
+        if whole == before {
+            break;
+        }
+    }
+    if whole.height() > 0.0 {
+        whole
+    } else {
+        visible
+    }
+}
+
+/// Draws `content` and, so that no line of it is half drawn, returns the part of `visible` with
+/// whole lines only, after cutting what `content` drew to it.
+fn draw_whole_lines(ui: &mut egui::Ui, visible: Rect, content: impl FnOnce(&mut egui::Ui)) -> Rect {
+    let layer = ui.layer_id();
+    let end = |ui: &egui::Ui| ui.ctx().graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+    let from = end(ui);
+    content(ui);
+    let to = end(ui);
+    let mut found = Vec::new();
+    ui.ctx().graphics(|g| {
+        for clipped in g.get(layer).into_iter().flat_map(|l| l.all_entries().take(to).skip(from)) {
+            lines(&clipped.shape, &mut found);
+        }
+    });
+    let whole = whole_lines(visible, &found);
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        for at in from..to {
+            list.mutate_shape(egui::layers::ShapeIdx(at), |c| c.clip_rect = c.clip_rect.intersect(whole));
+        }
+    });
+    whole
+}
+
 /// Whether this frame has a key that answers held down long enough to repeat.
 fn repeats(ui: &egui::Ui) -> bool {
     ui.input(|i| {
@@ -250,41 +329,60 @@ pub(super) fn screen(
         solid_scroll_bar(ui);
         let p = Palette::of(ui);
         let gap = density.pick(8.0, 6.0, 4.0);
+        let small_window = density != Density::Regular;
         // The answers: the same width and height, at the bottom edge.
         let width = ((area.width() - gap) / 2.0).floor();
-        let height = [&bar.yes, &bar.no]
-            .map(|a| Button::new(a.kind, a.icon, &a.text, density).measure(ui, width).y)
+        let wraps = |a: &Answer, ui: &egui::Ui| Button::new(a.kind, a.icon, &a.text, density).measure(ui, f32::INFINITY).x > width;
+        let shortened = small_window && bar.yes.short.is_some() && (wraps(&bar.yes, ui) || wraps(&bar.no, ui));
+        let yes_text = bar.yes.short.clone().filter(|_| shortened).unwrap_or_else(|| bar.yes.text.clone());
+        let yes_name = bar.yes.text.clone();
+        let height = [(&bar.yes, &yes_text), (&bar.no, &bar.no.text)]
+            .map(|(a, text)| Button::new(a.kind, a.icon, text, density).measure(ui, width).y)
             .into_iter()
             .fold(0.0, f32::max);
         let buttons = Rect::from_min_max(pos2(area.left(), area.bottom() - height), area.max);
 
         let small = Text::Small.font(density);
-        let sign_height = bar.sign.as_ref().map_or(0.0, |s| {
-            let pad = sign_pad(density);
-            sign_galley(ui, density, s, p.text, area.width() - 2.0 * pad.x - ICON_ROOM).size().y + 2.0 * pad.y
-        });
+        let pad = sign_pad(density);
+        let sign_height = match (&bar.stand_in, &bar.sign) {
+            // A note has no box around it: less room over and under than the sign.
+            (Some(n), _) => stand_in_galley(ui, density, n, p.text, area.width() - ICON_ROOM).size().y + pad.y,
+            (None, Some(s)) => sign_galley(ui, density, s, p.text, area.width() - 2.0 * pad.x - ICON_ROOM).size().y + 2.0 * pad.y,
+            (None, None) => 0.0,
+        };
+        let under = bar.sign.is_some() || bar.stand_in.is_some();
         let line = ui.fonts_mut(|f| f.row_height(&small));
         let wanted: f32 = bar
             .notes
             .iter()
             .map(|n| height_of(ui, &n.text, small.clone(), area.width() - if n.icon.is_some() { ICON_ROOM } else { 0.0 }) + 2.0)
             .sum();
-        let least = header.as_ref().map_or(80.0, |h| h.least);
+        // What the header keeps fixed, and the list with it.
+        let least = header.as_ref().map_or(80.0, |h| match &h.spill {
+            Some(spill) => h.height - spill.height + h.least,
+            None => h.least.max(0.0),
+        });
         let most = (area.height() * NOTES).min(area.height() - height - sign_height - least - 2.0 * gap).max(line + 2.0);
         let notes_height = wanted.min(most);
         let notes = Rect::from_min_size(pos2(area.left(), buttons.top() - gap - notes_height), vec2(area.width(), notes_height));
-        let sign = Rect::from_min_size(pos2(area.left(), notes.top() - gap - sign_height), vec2(area.width(), sign_height));
-        let list_bottom = if bar.sign.is_some() { sign.top() } else { notes.top() - gap };
+        // In a small window without notes, one gap over the answers is enough.
+        let over_notes = if small_window && bar.notes.is_empty() { 0.0 } else { gap };
+        let sign = Rect::from_min_size(pos2(area.left(), notes.top() - over_notes - sign_height), vec2(area.width(), sign_height));
+        let list_bottom = if under { sign.top() } else { notes.top() - over_notes };
         let mut list_rect = Rect::from_min_max(area.min, pos2(area.right(), list_bottom));
 
-        let (fixed, scrolled) = match header {
-            Some(h) if list_rect.height() - h.height >= h.least => (Some(h), None),
-            other => (None, other),
-        };
-        if let Some(h) = fixed {
-            let top = Rect::from_min_size(list_rect.min, vec2(list_rect.width(), h.height));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(top), h.draw);
-            list_rect.min.y = top.bottom();
+        let (mut spilled, mut scrolled) = (None, None);
+        if let Some(h) = header {
+            let fits = list_rect.height() - h.height >= h.least;
+            if fits || h.spill.is_some() {
+                let kept = h.height - h.spill.as_ref().filter(|_| !fits).map_or(0.0, |s| s.height);
+                let top = Rect::from_min_size(list_rect.min, vec2(list_rect.width(), kept));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| (h.draw)(ui, fits));
+                list_rect.min.y = top.bottom();
+                spilled = h.spill.filter(|_| !fits).map(|s| s.draw);
+            } else {
+                scrolled = Some(h.draw);
+            }
         }
 
         if scroll.id != id {
@@ -306,11 +404,26 @@ pub(super) fn screen(
                 ui.set_max_width(list_rect.width());
                 // Never the margin a scroll area draws outside itself: what is under the sign
                 // or the header was not shown.
-                out.visible = ui.clip_rect().intersect(list_rect).intersect(ui.ctx().viewport_rect());
-                if let Some(h) = scrolled {
-                    (h.draw)(ui);
+                let visible = ui.clip_rect().intersect(list_rect).intersect(ui.ctx().viewport_rect());
+                #[cfg(test)]
+                {
+                    scroll.visible = Some(visible);
                 }
-                list(ui);
+                let content = |ui: &mut egui::Ui| {
+                    if let Some(draw) = scrolled {
+                        draw(ui, true);
+                    }
+                    if let Some(draw) = spilled {
+                        draw(ui);
+                    }
+                    list(ui);
+                };
+                out.visible = if small_window {
+                    draw_whole_lines(ui, visible, content)
+                } else {
+                    content(ui);
+                    visible
+                };
             });
             scroll.offset = shown.state.unclamped_offset().y;
             scroll.content = shown.content_size.y;
@@ -318,17 +431,20 @@ pub(super) fn screen(
             scroll.shown = out.visible.height().max(0.0);
             #[cfg(test)]
             {
-                scroll.visible = Some(out.visible);
                 scroll.bars.0 = beside.width() - shown.inner_rect.width();
             }
         });
 
         ui.painter().hline(area.x_range(), list_bottom, Stroke::new(1.0, p.border));
-        if let Some(text) = &bar.sign {
-            draw_sign(ui, density, sign, text);
+        if let Some(note) = &bar.stand_in {
+            draw_stand_in(ui, density, sign, note);
+        } else if let Some(text) = &bar.sign {
+            draw_sign(ui, density, sign, text, bar.sign_name.as_deref());
         }
 
         let beside = notes.with_max_x(notes.right() + gutter);
+        // Without notes a small window draws no scroll area for them.
+        if !(small_window && bar.notes.is_empty()) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(beside), |ui| {
             let area = egui::ScrollArea::vertical().id_salt("bar").max_height(notes_height).min_scrolled_height(notes_height).auto_shrink([false, false]);
             let _shown = super::kit::scroll(ui, area, |ui| {
@@ -356,6 +472,7 @@ pub(super) fn screen(
                 scroll.bars.1 = beside.width() - _shown.inner_rect.width();
             }
         });
+        }
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             // Salted with the decision: a press or a focus of one never activates another's.
@@ -366,7 +483,8 @@ pub(super) fn screen(
                     let no = Button { size, ..Button::new(bar.no.kind, bar.no.icon, &bar.no.text, density) };
                     let no = ui.add_enabled(bar.no.enabled, no);
                     let icon = if bar.wait.is_some() { Icon::Clock } else { bar.yes.icon };
-                    let yes = Button { size, ..Button::new(bar.yes.kind, icon, &bar.yes.text, density) };
+                    let name = shortened.then_some(yes_name.as_str());
+                    let yes = Button { size, name, ..Button::new(bar.yes.kind, icon, &yes_text, density) };
                     let yes = ui.add_enabled(bar.yes.enabled, yes);
                     // For assistive technology a click does not count yet; the button stays
                     // as it is and keeps the focus.
@@ -405,8 +523,41 @@ pub(super) fn screen(
     out
 }
 
-/// The sign attached to the lower edge of the list: its words and a down arrow.
-fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str) {
+/// The words of a note in the sign's place, in two lines at most.
+fn stand_in_galley(ui: &egui::Ui, density: Density, note: &Note, colour: egui::Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let font = if note.tone == Tone::Strong { Text::Strong } else { Text::Small }.font(density);
+    let mut job = LayoutJob::simple(note.text.clone(), font, colour, width.max(1.0));
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
+/// A note where the sign is: its icon and its words.
+fn draw_stand_in(ui: &mut egui::Ui, density: Density, rect: Rect, note: &Note) {
+    let p = Palette::of(ui);
+    let colour = match note.tone {
+        Tone::Plain => p.text_2,
+        Tone::Strong => p.text,
+        Tone::Error => p.red,
+    };
+    let pad = sign_pad(density) / 2.0;
+    let galley = stand_in_galley(ui, density, note, colour, rect.width() - ICON_ROOM);
+    let width = galley.size().x;
+    let left = (rect.center().x - (width + ICON_ROOM) / 2.0).max(rect.left()).floor();
+    let first = galley.rows.first().map_or(0.0, |r| r.rect().height());
+    if let Some(icon) = note.icon {
+        icon.paint(ui.painter(), pos2(left + 8.0, rect.top() + pad.y + first / 2.0), 14.0, colour);
+    }
+    let at = Rect::from_min_size(pos2(left + ICON_ROOM, rect.top() + pad.y), vec2(width + 1.0, galley.size().y));
+    // The galley is centred on the point it is put at.
+    let response = ui.interact(at, ui.unique_id().with("stand-in"), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &note.text));
+    ui.painter().galley(pos2(at.left() + width / 2.0, at.top()), galley, colour);
+}
+
+/// The sign attached to the lower edge of the list: its words and a down arrow. `name` is what
+/// it is called where that says more than its words.
+fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str, name: Option<&str>) {
     let p = Palette::of(ui);
     let pad = sign_pad(density);
     let galley = sign_galley(ui, density, text, p.text, rect.width() - 2.0 * pad.x - ICON_ROOM);
@@ -419,7 +570,10 @@ fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str) {
     let at = Rect::from_min_size(tab.min + pad, galley.size() + vec2(1.0, 0.0));
     // Not `Ui::put`, which would justify the lines.
     ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        ui.add(egui::Label::new(galley));
+        let response = ui.add(egui::Label::new(galley).show_tooltip_when_elided(false));
+        if let Some(name) = name {
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
+        }
     });
 }
 
@@ -427,6 +581,29 @@ fn draw_sign(ui: &mut egui::Ui, density: Density, rect: Rect, text: &str) {
 mod tests {
     use super::*;
     use crate::ui::kit::fonts::Weight;
+
+    /// A line that one frame cuts at the bottom and the next at the top was never drawn whole:
+    /// it was not seen, though the two parts would cover it.
+    #[test]
+    fn a_line_cut_at_the_bottom_and_then_at_the_top_is_not_seen() {
+        let row = |top: f32| Rect::from_min_size(pos2(0.0, top), vec2(100.0, 16.0));
+        let mut seen = crate::core::Seen::new([1]);
+        for top in [90.0, -6.0] {
+            let visible = whole_lines(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0)), &[(top, top + 16.0)]);
+            assert!(visible.height() < 100.0, "{visible:?}");
+            seen.report(0, 0, row(top), visible);
+        }
+        assert_eq!(seen.unseen(), 1);
+    }
+
+    #[test]
+    fn an_edge_moves_until_it_cuts_no_line_and_stays_where_nothing_would_be_left() {
+        let visible = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 100.0));
+        // The second line is cut only once the edge is at the first one's top.
+        let whole = whole_lines(visible, &[(90.0, 110.0), (80.0, 95.0), (-5.0, 10.0), (5.0, 20.0)]);
+        assert_eq!((whole.top(), whole.bottom()), (20.0, 80.0));
+        assert_eq!(whole_lines(visible, &[(-10.0, 120.0)]), visible);
+    }
 
     #[test]
     fn the_sign_has_its_count_in_semibold_and_what_follows_in_regular() {

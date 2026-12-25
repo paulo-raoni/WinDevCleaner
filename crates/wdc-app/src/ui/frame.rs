@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, vec2, RichText};
 
-use wdc_core::activity::What;
+use wdc_core::activity::{Status, What};
 use wdc_core::i18n::{Lang, Msg};
 
 use super::agent::{agent_asks, describe, status_of};
@@ -23,10 +23,10 @@ fn strip_button<'a>(icon: Icon, text: &'a str, name: &'a str, narrow: bool, d: D
     Button { name: Some(name), ..Button::new(Kind::Quiet, icon, if narrow { "" } else { text }, d) }
 }
 
-/// A line of the strip that shortens with an ellipsis; the whole of it is in its tooltip and its
-/// name.
-fn line(ui: &mut egui::Ui, text: RichText, rows: usize) -> egui::Response {
-    let label = egui::Label::new(text);
+/// A line of the strip that shortens with an ellipsis; the whole of it is in its name and, unless
+/// `quiet`, in its tooltip.
+fn line(ui: &mut egui::Ui, text: RichText, rows: usize, quiet: bool) -> egui::Response {
+    let label = egui::Label::new(text).show_tooltip_when_elided(!quiet);
     ui.add(if rows == 1 { label.truncate() } else { label.wrap() })
 }
 
@@ -45,6 +45,9 @@ pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_reque
     let window = ui.ctx().viewport_rect().size();
     let d = Density::of(window.x, window.y);
     let narrow = window.x < ICONS_UNDER;
+    // A request in a small window: icons alone, and nothing but a button has a tooltip.
+    let small_request = on_request && d != Density::Regular;
+    let icons = narrow || small_request;
     let p = Palette::of(ui);
     let margin = egui::Margin::symmetric(d.pick(20, 10, 6), 0);
     let panel = egui::Panel::top("agent")
@@ -59,17 +62,17 @@ pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_reque
             ui.set_min_size(room);
             if on_request {
                 let text = lang.t(Msg::AppDecideLater);
-                let button = strip_button(Icon::Back, text, text, narrow, d);
+                let button = strip_button(Icon::Back, text, text, icons, d);
                 let later = show(ui, true, button).on_hover_text(text);
                 if later.clicked() && !second_click(ui, &later) {
                     core.decide_later();
                 }
             }
-            language(ui, lang, core, d, narrow);
+            language(ui, lang, core, d, icons);
             theme(ui, lang, d);
             ui.add_space(4.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                agent(ui, lang, core, d, narrow, window.x, &p);
+                agent(ui, lang, core, d, (narrow, small_request), window.x, &p);
             });
         });
     });
@@ -102,7 +105,7 @@ fn theme(ui: &mut egui::Ui, lang: Lang, d: Density) {
     }
 }
 
-fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow: bool, window: f32, p: &Palette) {
+fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow, small_request): (bool, bool), window: f32, p: &Palette) {
     let link = core.control.state();
     let connected = link.client.is_some();
     let error = core.shared.lock().unwrap().link_error.clone();
@@ -120,6 +123,12 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
         None if link.refusing => lang.t(Msg::AppAgentsRefused).into(),
         None => lang.t(Msg::AppNoAgent).into(),
     };
+    // In a small window a request on screen says for itself that it is asked: a last call that
+    // is only that is said by the name alone.
+    let asks = small_request && agent_asks(core);
+    let this_request = last.as_ref().is_some_and(|e| {
+        asks && e.status == Status::Running && matches!(&e.what, What::Call { tool, .. } if tool == wdc_core::tools::REQUEST_APPLY)
+    });
     // What matters most about it, under or beside the name.
     let second = if let Some(error) = &error {
         Some((lang.fmt(Msg::AppLinkUnavailable, &[("error", error)]), p.red))
@@ -132,6 +141,9 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
         })
     };
 
+    // Only what is paused or wrong, or another call, has a second line.
+    let drawn = !(this_request && error.is_none() && !link.paused);
+
     let mut buttons = Vec::new();
     let resume = if link.paused { (Icon::Play, Msg::AppResume, Msg::AppResumeAgent) } else { (Icon::Pause, Msg::AppPause, Msg::AppPauseAgent) };
     if connected || !link.refusing {
@@ -140,9 +152,11 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
     } else {
         buttons.push((Icon::Plug, lang.t(Msg::AppAllow), lang.t(Msg::AppAllowAgents)));
     }
+    // "Allow agents" keeps its words.
+    let icons = |icon: Icon| narrow || (small_request && icon != Icon::Plug);
     let taken: f32 = buttons
         .iter()
-        .map(|(icon, text, name)| strip_button(*icon, text, name, narrow, d).measure(ui, f32::INFINITY).x + ui.spacing().item_spacing.x)
+        .map(|(icon, text, name)| strip_button(*icon, text, name, icons(*icon), d).measure(ui, f32::INFINITY).x + ui.spacing().item_spacing.x)
         .sum();
 
     let (mark, colour) = match (connected, link.paused) {
@@ -161,7 +175,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
         ui.spacing_mut().item_spacing.y = 0.0;
         // Where there is no room for the second line, the name says it too.
         let (second, unsaid) = match second {
-            Some((text, colour)) if !narrow || width >= SECOND_LINE_FROM => (Some((text, colour)), None),
+            Some((text, colour)) if drawn && (!narrow || width >= SECOND_LINE_FROM) => (Some((text, colour)), None),
             other => (None, other.map(|(text, _)| text)),
         };
         let whole = unsaid.map(|text| format!("{name}. {text}"));
@@ -170,19 +184,23 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
             Some((text, colour)) => {
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Small.font(small)));
                 ui.add_space(((height - 2.0 * row - 2.0) / 2.0).max(0.0));
-                let first = line(ui, name, 1);
-                let below = line(ui, Text::Small.rich(small, text).color(colour), 1);
+                let first = line(ui, name, 1, small_request);
+                let below = line(ui, Text::Small.rich(small, text).color(colour), 1, small_request);
                 (first, Some(below))
             }
             None => {
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Strong.font(small)));
-                let rows = if link.refusing { 2 } else { 1 };
+                let rows = if link.refusing && !small_request { 2 } else { 1 };
                 ui.add_space(((height - rows as f32 * row) / 2.0).max(0.0));
-                let response = line(ui, name, rows);
+                let response = line(ui, name, rows, small_request);
                 let response = match whole {
                     Some(whole) => {
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &whole));
-                        response.on_hover_text(whole)
+                        if small_request {
+                            response
+                        } else {
+                            response.on_hover_text(whole)
+                        }
                     }
                     None => response,
                 };
@@ -200,7 +218,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
     mark.paint(ui.painter(), egui::pos2(slot.center().x, level), 16.0, colour);
 
     for (icon, text, name) in buttons {
-        let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, narrow, d)).on_hover_text(name);
+        let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, icons(icon), d)).on_hover_text(name);
         if response.clicked() && !second_click(ui, &response) {
             match icon {
                 Icon::Play => core.resume_agent(),

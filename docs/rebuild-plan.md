@@ -638,7 +638,9 @@ watched in Task Manager for CPU and memory.
   records the budget check before and after.
 - **Access.** Keyboard only, visible focus, a name and role for each custom widget, text contrast of
   at least 4.5:1, no meaning by colour alone, Windows' high-contrast mode, scales of 100% to 200%,
-  and the minimum window of 640x400 with nothing cut without a sign.
+  and the minimum window of 640x400 with nothing cut without a sign. A small window shows fewer
+  things, not the same things smaller: no visible sentence repeats another, and no line of the
+  request or of the quarantine's confirmation is half cut by the edge of its list.
 - **Two languages** on every screen.
 - **Evidence.** Each pull request shows its screens before and after, in both themes and both
   languages, with fictional demonstration data labelled as such. No real folder or user name.
@@ -661,6 +663,20 @@ In this order, readable without scrolling at 1120x720:
 4. the items, each with its evidence open, in short form; a sign says how many have not been seen
    yet;
 5. what Windows Hello will show, then Reject and Approve, always in the window.
+
+Items 3 and 5 hold in full in a window of at least 900x600. Below that the owner found the request
+unreadable, too much text, so it shows less first and keeps every fact on the same screen:
+
+- **The four answers** are one row each: how to undo, the space, what may happen, and a row for an
+  exception only (items not touched, or none may be deleted now). From 480x300 the rows stand above
+  the list; where the list would keep under 72 points, the second and third go first in the list.
+  "Cannot be undone" is never off screen for a deletion. Below 480x300 the title and one key line
+  about undoing are fixed, and the other rows are first in the list.
+- **The rest** of the four answers stands under "Details" at the end of the list, in the cards' own
+  sentences, then what Windows Hello will show (which holds the plan's hash), or else the hash.
+- **What Windows Hello will show** is not above the answers. Where it is not set up, one line there
+  still says that the click itself approves; below 480x300 it is in the list until everything was
+  seen, and then where the sign was.
 
 Also:
 
@@ -757,7 +773,8 @@ runs it.
   a line says so. When deleting right away was asked, the whole list must be seen in every case.
 - **The list has one scroll area and the bar is fixed:** the unseen sign, any error, the Windows
   Hello text, then Reject left and Approve right, equal in size and in the same place. The texts
-  scroll above 45% of the height. In low windows the heading scrolls with the list.
+  scroll above 45% of the height. In low windows the heading scrolls with the list (below 900x600,
+  see "What a small window shows").
 - **During the half second Approve keeps its place, size, colour, text and focus;** a small still
   clock stands in place of the button's icon. Assistive technology is told it is disabled, and the
   app refuses the click. Nothing flashes under a pointer.
@@ -814,6 +831,28 @@ Known limits:
 - While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
   the strip in a very small window, a deletion stays off until the pointer moves and the list is
   paged again. It fails on the safe side.
+
+**What a small window shows** (below 900x600; a larger one did not change).
+
+- **The strip of a request has icons alone,** with their names in tooltips, also from 640x400. The
+  agent has its name on one line; a second line says only what is not this request: paused, an
+  error of the link, or another last call. The name's accessible name says the last call whole.
+- **Nothing but those buttons has a tooltip** on the request: what a tooltip covers does not count
+  as seen.
+- **The sign is one line** with the count and what follows from it; its accessible name is the whole
+  sentence of a large window. It never says "to the end": a jump there skips items.
+- **The answers have one line of text.** Where the whole text does not fit, both say the act
+  alone, and the whole text is the accessible name.
+- **Details is not an item:** it never counts as seen.
+- **No line is half drawn** at an edge of the list, and only what is drawn can count as seen.
+- **The drafted plan's cards** say one line each; the result leaves out the rows that the title and
+  the sentence say already.
+
+Known limits of it:
+
+- An item's evidence stays whole in the list, however long, because it is what must be seen.
+- Where an edge would cut a line, the list leaves that room blank, so a low list shows somewhat
+  less than its height.
 
 **Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
 with its card: the plan screen makes it again for each frame.

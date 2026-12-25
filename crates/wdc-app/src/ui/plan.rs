@@ -181,14 +181,10 @@ impl Screen {
                 title(ui, d, lang.t(Msg::CliPlanEmpty));
                 another(ui, lang, core, d, true);
             } else {
-                let n = plan.items.len();
                 title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(on_disk(plan)))]));
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(d.pick(28.0, 24.0, 22.0));
-                    let count = match n {
-                        1 => lang.t(Msg::AppPlanCountOne).to_string(),
-                        n => lang.fmt(Msg::AppPlanCount, &[("n", &n.to_string())]),
-                    };
+                    let count = count_line(lang, d, plan);
                     sentence(ui, d, &count);
                     another(ui, lang, core, d, true);
                 });
@@ -353,6 +349,39 @@ fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
     (moves, deletes, can)
 }
 
+/// How many items the draft holds. A small window says here how many of them no act touches,
+/// which the cards of a full-size one say each.
+fn count_line(lang: Lang, d: Density, plan: &Plan) -> String {
+    let n = plan.items.len();
+    let stay = n - actable(plan).count();
+    if d == Density::Regular || stay == 0 {
+        return match n {
+            1 => lang.t(Msg::AppPlanCountOne).to_string(),
+            n => lang.fmt(Msg::AppPlanCount, &[("n", &n.to_string())]),
+        };
+    }
+    let items = match n {
+        1 => lang.t(Msg::AppCardItemOne).to_string(),
+        n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
+    };
+    match stay {
+        1 => lang.fmt(Msg::AppPlanCountStaysOne, &[("items", &items)]),
+        k => lang.fmt(Msg::AppPlanCountStays, &[("items", &items), ("k", &k.to_string())]),
+    }
+}
+
+/// What each act would do with this plan, in the one line of a small window's card.
+fn short_says(lang: Lang, plan: &Plan) -> (String, String) {
+    let deletes = match Act::for_plan(plan, true) {
+        Act::Delete { freed, .. } => lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(freed))]),
+        Act::DeleteSome { delete, items, .. } => {
+            lang.fmt(Msg::AppPlanShortDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())])
+        }
+        _ => lang.t(Msg::AppPlanDeleteNone).to_string(),
+    };
+    (lang.t(Msg::AppPlanShortMove).into(), deletes)
+}
+
 /// The two acts apart: two cards of the same size, each with its button.
 fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &Plan) {
     let p = Palette::of(ui);
@@ -360,7 +389,11 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
         ui.add(egui::Label::new(Text::Strong.rich(d, lang.t(Msg::AppTitleNothing)).color(p.amber)).wrap());
         return;
     }
-    let (moves, deletes, can_delete) = says(lang, plan);
+    let small = d != Density::Regular;
+    let (mut moves, mut deletes, can_delete) = says(lang, plan);
+    if small {
+        (moves, deletes) = short_says(lang, plan);
+    }
     let ways = [
         Way {
             icon: Icon::Package,
@@ -391,20 +424,33 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
     ];
     let gap = d.pick(12.0, 8.0, 4.0);
     let pad = d.pick(vec2(14.0, 12.0), vec2(8.0, 6.0), vec2(6.0, 4.0));
-    let across = if ui.available_width() >= 420.0 { 2 } else { 1 };
+    // In a small window a card says one line, with its icon, over a button with the act's whole
+    // name: side by side where both fit.
+    let label = |w: &Way| lang.t(if small { w.name } else { w.button });
+    let fits = |w: &Way, inner: f32| {
+        let line = ui.painter().layout_no_wrap(w.says.clone(), Text::Strong.font(d), p.text).size().x + 22.0;
+        let button = Button::new(w.kind, w.icon, label(w), d).measure(ui, f32::INFINITY).x;
+        line.max(button) <= inner
+    };
+    let half = ((ui.available_width() - gap) / 2.0).floor() - 2.0 * pad.x;
+    let side_by_side = if small { ways.iter().all(|w| fits(w, half)) } else { ui.available_width() >= 420.0 };
+    let across = if side_by_side { 2 } else { 1 };
     let width = ((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor();
     let inner = width - 2.0 * pad.x;
     let button_height = Button::base_height(d);
     let laid: Vec<_> = ways
         .iter()
         .map(|w| {
-            let heading = ui.painter().layout(lang.t(w.title).to_string(), Text::Heading.font(d), p.text, inner - 22.0);
-            let says = ui.painter().layout(w.says.clone(), Text::Small.font(d), p.text_2, inner);
+            // A small window's one line stands where the heading does.
+            let (heading, font) = if small { (w.says.as_str(), Text::Strong) } else { (lang.t(w.title), Text::Heading) };
+            let heading = ui.painter().layout(heading.to_string(), font.font(d), p.text, inner - 22.0);
+            let says = (!small).then(|| ui.painter().layout(w.says.clone(), Text::Small.font(d), p.text_2, inner));
             (heading, says)
         })
         .collect();
     let between = d.pick(8.0, 4.0, 2.0);
-    let height = laid.iter().map(|(h, s)| h.size().y + s.size().y).fold(0.0, f32::max) + button_height + 2.0 * between + 2.0 * pad.y;
+    let says_height = |s: &Option<Arc<egui::Galley>>| s.as_ref().map_or(0.0, |s| s.size().y + between);
+    let height = laid.iter().map(|(h, s)| h.size().y + says_height(s)).fold(0.0, f32::max) + button_height + between + 2.0 * pad.y;
     let height = height.ceil();
     let mut laid = laid.into_iter();
     for (row, pair) in ways.chunks(across).enumerate() {
@@ -421,10 +467,11 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
                 ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min))).add(egui::Label::new(galley));
             };
             let heading_rect = Rect::from_min_size(pos2(at.x + 22.0, at.y), heading.size() + vec2(1.0, 0.0));
-            let says_rect = Rect::from_min_size(pos2(at.x, heading_rect.bottom() + between), vec2(inner, says.size().y));
             put(heading_rect, heading);
-            put(says_rect, says);
-            let mut button = Button { name: Some(lang.t(w.name)), ..Button::new(w.kind, w.icon, lang.t(w.button), d) };
+            if let Some(says) = says {
+                put(Rect::from_min_size(pos2(at.x, heading_rect.bottom() + between), vec2(inner, says.size().y)), says);
+            }
+            let mut button = Button { name: Some(lang.t(w.name)), ..Button::new(w.kind, w.icon, label(w), d) };
             let size = button.measure(ui, inner);
             button.size = Some(size);
             let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);

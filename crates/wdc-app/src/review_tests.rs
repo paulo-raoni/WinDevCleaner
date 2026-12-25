@@ -433,6 +433,8 @@ fn rows_under_the_open_language_menu_are_not_seen() {
     end(f, agent);
 }
 
+/// The title and the key line stand between the strip and the list of a small window, so that
+/// the strip's tooltips do not reach the list. What lies under one still does not count.
 #[test]
 fn rows_under_a_tooltip_of_the_strip_are_not_seen() {
     let (f, agent) = request("review-tooltip", 12, false);
@@ -444,13 +446,16 @@ fn rows_under_a_tooltip_of_the_strip_are_not_seen() {
         window.key(Key::ArrowDown);
     }
     let tip = window.tooltip(&button);
-    assert!(window.widgets.iter().any(|w| w.text == "977 KiB" && w.rect.intersects(tip)), "no row under {tip:?}: {:#?}", window.widgets);
+    let list = window.app.request_visible();
+    assert!(!tip.intersects(list), "{tip:?} over {list:?}");
     window.focused = true;
     window.draw();
-    assert_eq!(unseen(&f), 12);
-    window.frame(vec![egui::Event::PointerGone]);
-    window.draw();
-    assert!(unseen(&f) < 12, "{}", unseen(&f));
+    let ctx = f.core.context();
+    assert!(!crate::ui::uncovered(&ctx, tip), "what lies under the tooltip counts as shown");
+    assert!(crate::ui::uncovered(&ctx, window.app.request_visible()));
+    window.key(Key::Home);
+    page_to_the_end(&f, &mut window);
+    assert_eq!(unseen(&f), 0, "a tooltip that lies beside the list holds back none of it");
     end(f, agent);
 }
 

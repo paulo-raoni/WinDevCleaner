@@ -128,7 +128,9 @@ fn a_request_has_the_strip_whole_and_no_navigation() {
             let said = format!("{width} {lang:?} request");
             controls_are_inside(&window, lang, &said);
             assert!(destinations(&window).is_empty(), "{said}");
-            let call = window.widgets.iter().find(|w| w.text.contains(" · ")).expect("the last call");
+            // By its status: a small window's rows of the request have a " · " of their own.
+            let waits = lang.t(Msg::AppStatusWaitingForYou);
+            let call = window.widgets.iter().find(|w| w.text.ends_with(&format!(" \u{b7} {waits}"))).expect("the last call");
             assert!(whole(&window).contains_rect(call.rect), "{said}: {call:?}");
             let strip = egui::Rect::from_min_max(egui::pos2(0.0, call.rect.bottom() + 4.0), egui::pos2(width, height));
             nothing_of_the_frame_is_cut(&window, strip, &said);

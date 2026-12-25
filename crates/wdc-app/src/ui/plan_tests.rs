@@ -72,12 +72,14 @@ fn both_acts_and_their_figures_are_in_the_window() {
             window.draw();
             let size = wdc_core::fmt::bytes(3_000_000);
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
-            let texts = [
-                lang.fmt(Msg::AppPlanIn, &[("size", &size)]),
-                lang.fmt(Msg::AppPlanCount, &[("n", "3")]),
-                lang.t(Msg::AppPlanMoveDetail).to_string(),
-                lang.fmt(Msg::AppPlanDeleteDetail, &[("size", &size)]),
-            ];
+            // A small window's cards say one line each.
+            let (moves, deletes) = if height >= 600.0 {
+                (lang.t(Msg::AppPlanMoveDetail).to_string(), lang.fmt(Msg::AppPlanDeleteDetail, &[("size", &size)]))
+            } else {
+                (lang.t(Msg::AppPlanShortMove).to_string(), lang.fmt(Msg::AppPlanShortDelete, &[("size", &size)]))
+            };
+            let texts =
+                [lang.fmt(Msg::AppPlanIn, &[("size", &size)]), lang.fmt(Msg::AppPlanCount, &[("n", "3")]), moves, deletes];
             for text in texts {
                 let found = window.painted.iter().find(|p| p.text == text);
                 let found = found.unwrap_or_else(|| panic!("{width} {lang:?} {text}: {:#?}", window.painted));

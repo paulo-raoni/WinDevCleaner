@@ -322,4 +322,103 @@ messages! {
     AppMovedUnexplainedOne =>
         "The list was not all shown when you approved: the item moved waits 7 days in the quarantine before it can be deleted.",
         "A lista não apareceu inteira quando você aprovou: o item movido espera 7 dias na quarentena antes de poder ser apagado.";
+    AppRowTitleNothing =>
+        "Nothing here can be moved",
+        "Nada aqui pode ser movido";
+    AppRowRestorable =>
+        "Can be restored",
+        "Dá para restaurar";
+    AppRowRestorableHow =>
+        "nothing is deleted by itself",
+        "nada é apagado sozinho";
+    AppRowUndoNone =>
+        "Cannot be undone",
+        "Não dá para desfazer";
+    AppRowUndoSome =>
+        "{d} of {n} items cannot be undone",
+        "Não dá para desfazer {d} de {n} itens";
+    AppRowUndoSomeRest =>
+        "the others go to quarantine",
+        "os outros vão para a quarentena";
+    AppRowUndoSomeRestOne =>
+        "the other one goes to quarantine",
+        "o outro vai para a quarentena";
+    AppRowFreedNone =>
+        "0 GB freed now",
+        "0 GB liberados agora";
+    AppRowFreedLater =>
+        "up to {size} once the quarantine is deleted",
+        "até {size} ao apagar a quarentena";
+    AppRowFreedUpTo =>
+        "Up to {size} freed",
+        "Até {size} liberados";
+    AppRowNotTouched =>
+        "{n} items are not touched",
+        "{n} itens não são alterados";
+    AppRowNotTouchedOne =>
+        "1 item is not touched",
+        "1 item não é alterado";
+    AppRowSeeList =>
+        "the list says which",
+        "veja quais na lista";
+    AppRowSeeListOne =>
+        "the list says which",
+        "veja qual na lista";
+    AppRowNoneNow =>
+        "None may be deleted now",
+        "Nenhum pode ser apagado agora";
+    AppRowAllMove =>
+        "they all go to quarantine",
+        "todos vão para a quarentena";
+    AppKeyMove =>
+        "Can be restored · 0 GB now",
+        "Dá para restaurar · 0 GB agora";
+    AppKeyDelete =>
+        "Cannot be undone · up to {size}",
+        "Não dá para desfazer · até {size}";
+    AppSignItems =>
+        "{n} of {m} items not seen yet.",
+        "Falta ver {n} de {m} itens.";
+    AppSignItemsTiny =>
+        "{n} of {m} not seen.",
+        "Falta ver {n} de {m}.";
+    AppSignItem =>
+        "Item not seen yet.",
+        "Falta ver o item.";
+    AppSignThenMove =>
+        "Deleting will wait 7 days.",
+        "Sem ver todos, apagar só após 7 dias.";
+    AppSignThenMoveTiny =>
+        "Deleting will wait 7 days.",
+        "Apagar, só após 7 dias.";
+    AppSignThenDelete =>
+        "Scroll through them all to delete.",
+        "Role a lista toda para poder apagar.";
+    AppSignThenDeleteTiny =>
+        "Scroll through all to delete.",
+        "Role tudo para apagar.";
+    AppSignThenApprove =>
+        "Scroll through them all to approve.",
+        "Role a lista toda para poder aprovar.";
+    AppSignThenApproveTiny =>
+        "Scroll through all to approve.",
+        "Role tudo para aprovar.";
+    AppNoHelloClick =>
+        "No Windows Hello: this click itself approves.",
+        "Sem Windows Hello: este clique já aprova.";
+    AppNoHelloDelete =>
+        "No Windows Hello: the click itself deletes for good.",
+        "Sem Windows Hello: o clique já apaga de vez.";
+    AppHelloNow =>
+        "Confirm in Windows Hello.",
+        "Confirme no Windows Hello.";
+    AppDetails =>
+        "Details",
+        "Detalhes";
+    AppDetailsSevenDays =>
+        "If any item was not on screen when you approve, all the items moved wait 7 days in the quarantine before they can be deleted.",
+        "Se algum item não apareceu na tela quando você aprovar, todos os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppDetailsPlan =>
+        "Plan {hash}",
+        "Plano {hash}";
 }

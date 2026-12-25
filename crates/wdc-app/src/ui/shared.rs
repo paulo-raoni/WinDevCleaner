@@ -27,7 +27,7 @@ pub(super) fn class_of(item: &PlanItem) -> Option<Class> {
 
 /// Whether what this frame drew in `visible` was in front of the person: the window has the
 /// focus, no menu is open and no tooltip lies over it.
-pub(super) fn uncovered(ctx: &egui::Context, visible: egui::Rect) -> bool {
+pub(crate) fn uncovered(ctx: &egui::Context, visible: egui::Rect) -> bool {
     let layers = ctx.memory(|m| m.areas().visible_layer_ids());
     let mut tooltips = layers.iter().filter(|l| l.order == egui::Order::Tooltip);
     let under_tooltip = tooltips.any(|l| ctx.memory(|m| m.area_rect(l.id)).is_some_and(|r| r.intersects(visible)));

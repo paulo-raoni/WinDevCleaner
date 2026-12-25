@@ -34,6 +34,21 @@ messages! {
     AppPlanCountOne =>
         "1 item. Nothing has changed yet.",
         "1 item. Nada mudou ainda.";
+    AppPlanCountStays =>
+        "{items}, {k} stay where they are. Nothing has changed yet.",
+        "{items}, {k} ficam onde estão. Nada mudou ainda.";
+    AppPlanCountStaysOne =>
+        "{items}, 1 stays where it is. Nothing has changed yet.",
+        "{items}, 1 fica onde está. Nada mudou ainda.";
+    AppPlanShortMove =>
+        "Can be restored · 0 GB now",
+        "Dá para restaurar · 0 GB agora";
+    AppPlanShortDelete =>
+        "Cannot be undone · up to {size}",
+        "Não dá para desfazer · até {size}";
+    AppPlanShortDeleteSome =>
+        "{d} of {n} items cannot be undone",
+        "Não dá para desfazer {d} de {n} itens";
     AppPlanMove =>
         "Move to quarantine",
         "Mover para a quarentena";

@@ -16,6 +16,8 @@ mod scenarios;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
+mod small_tests;
+#[cfg(test)]
 mod testing;
 
 use std::sync::Arc;
