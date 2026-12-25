@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, vec2, Align, Color32, Layout};
+use eframe::egui::{self, Align, Color32, Layout};
 
 use wdc_core::diff::{Change, Diff};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
+use super::kit::widgets::column;
 use super::kit::{Density, Palette, Text};
 use crate::core::AppCore;
 
@@ -84,14 +85,10 @@ fn colour(p: &Palette, delta: i64) -> Color32 {
 fn row(ui: &mut egui::Ui, density: Density, delta: (i64, Color32), word: &str, path: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let size = vec2(density.pick(88.0, 80.0, 72.0), 0.0);
-        ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Min), |ui| {
-            ui.set_min_width(size.x);
+        column(ui, density.pick(88.0, 80.0, 72.0), Layout::right_to_left(Align::Min), |ui| {
             ui.label(Text::Strong.rich(density, signed(delta.0)).color(delta.1));
         });
-        let what = vec2(density.pick(72.0, 64.0, 56.0), 0.0);
-        ui.allocate_ui_with_layout(what, Layout::top_down(Align::Min), |ui| {
-            ui.set_width(what.x);
+        column(ui, density.pick(72.0, 64.0, 56.0), Layout::top_down(Align::Min), |ui| {
             ui.label(Text::Body.rich(density, word));
         });
         ui.vertical(|ui| {

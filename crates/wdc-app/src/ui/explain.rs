@@ -9,6 +9,7 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::rules::{CondResult, Origin};
 
+use super::kit::widgets::column;
 use super::kit::{Density, Icon, Palette, Text};
 use crate::core::AppCore;
 
@@ -98,9 +99,7 @@ fn rule(ui: &mut egui::Ui, lang: Lang, density: Density, r: &RuleInfo) {
     for (name, text, colour) in texts {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let column = vec2(density.pick(144.0, 112.0, 80.0), 0.0);
-            ui.allocate_ui_with_layout(column, Layout::top_down(Align::Min), |ui| {
-                ui.set_width(column.x);
+            column(ui, density.pick(144.0, 112.0, 80.0), Layout::top_down(Align::Min), |ui| {
                 ui.label(Text::Small.rich(density, lang.t(name)).color(p.text_3));
             });
             ui.vertical(|ui| words(ui, density, text, colour));
@@ -122,9 +121,7 @@ fn manual(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
     ui.label(Text::Heading.rich(density, lang.t(Msg::AppExplainManual)));
     for (n, step) in m.steps(lang).iter().enumerate() {
         ui.horizontal_top(|ui| {
-            let column = vec2(20.0, 0.0);
-            ui.allocate_ui_with_layout(column, Layout::right_to_left(Align::Min), |ui| {
-                ui.set_min_width(column.x);
+            column(ui, 20.0, Layout::right_to_left(Align::Min), |ui| {
                 ui.label(format!("{}.", n + 1));
             });
             ui.vertical(|ui| {
@@ -157,9 +154,7 @@ fn conditions(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) 
             let line = Text::Body.font(density).size;
             let (slot, _) = ui.allocate_exact_size(vec2(16.0, line + 4.0), egui::Sense::hover());
             icon.paint(ui.painter(), slot.center(), 16.0, colour);
-            let column = vec2(density.pick(104.0, 92.0, 80.0), 0.0);
-            ui.allocate_ui_with_layout(column, Layout::top_down(Align::Min), |ui| {
-                ui.set_width(column.x);
+            column(ui, density.pick(104.0, 92.0, 80.0), Layout::top_down(Align::Min), |ui| {
                 ui.label(Text::Strong.rich(density, lang.t(word)).color(colour));
             });
             ui.vertical(|ui| ui.add(egui::Label::new(Text::Body.rich(density, c.found.text(lang))).wrap()));

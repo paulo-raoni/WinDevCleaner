@@ -218,6 +218,16 @@ pub fn bar(
 /// The height of a button in a [`bar`].
 pub const BAR_BUTTON: f32 = 24.0;
 
+/// A column of a row, `width` points wide whatever is in it, so that what stands beside it lines
+/// up from one row to the next.
+pub fn column<R>(ui: &mut Ui, width: f32, layout: egui::Layout, inside: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(vec2(width, 0.0), layout, |ui| {
+        ui.set_width(width);
+        inside(ui)
+    })
+    .inner
+}
+
 /// How far below the top of a line of `font` the middle of its capital letters is.
 pub fn cap_middle(painter: &egui::Painter, font: egui::FontId) -> f32 {
     painter.layout_no_wrap("H".into(), font, Color32::PLACEHOLDER).mesh_bounds.center().y
@@ -261,6 +271,25 @@ mod tests {
             out.drop_without_applying_deltas();
         }
         ringed
+    }
+
+    #[test]
+    fn a_column_takes_its_width_whatever_is_in_it() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        for layout in [egui::Layout::top_down(egui::Align::Min), egui::Layout::right_to_left(egui::Align::Min)] {
+            let (mut start, mut after) = (0.0, 0.0);
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    start = ui.cursor().left();
+                    column(ui, 144.0, layout, |ui| ui.label("a"));
+                    after = ui.cursor().left();
+                });
+            });
+            out.drop_without_applying_deltas();
+            assert_eq!(after - start, 144.0, "{layout:?}");
+        }
     }
 
     #[test]

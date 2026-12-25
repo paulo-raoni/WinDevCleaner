@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, vec2, Align, Layout};
+use eframe::egui::{self, Align, Layout};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::programs::{Program, Report, Scope};
 
-use super::kit::widgets::{Button, Kind};
+use super::kit::widgets::{column, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use crate::core::AppCore;
 
@@ -72,9 +72,7 @@ fn entry(ui: &mut egui::Ui, lang: Lang, density: Density, program: &Program) {
         .collect();
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        let size = vec2(density.pick(88.0, 80.0, 72.0), 0.0);
-        ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Min), |ui| {
-            ui.set_min_width(size.x);
+        column(ui, density.pick(88.0, 80.0, 72.0), Layout::right_to_left(Align::Min), |ui| {
             match program.reported_size_bytes {
                 Some(bytes) => ui.label(Text::Strong.rich(density, fmt::bytes(bytes))),
                 None => ui.label(Text::Small.rich(density, lang.t(Msg::AppProgramsNoSize)).color(p.text_3)),
