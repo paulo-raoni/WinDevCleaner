@@ -448,6 +448,17 @@ fn sums_of_sizes_stop_at_the_largest_number() {
         assert!(window.shows(&size(u64::MAX)), "{:#?}", texts(&window));
         end(f, agent);
     }
+    // The Plan screen, over a draft of such a plan.
+    let f = Fixture::new("review-huge-draft");
+    let mut items = f.long_plan(3).items;
+    items.iter_mut().for_each(|i| (i.bytes_on_disk, i.expected_freed_bytes) = (u64::MAX, u64::MAX));
+    let draft = Draft { plan: Plan::new(items, 0), not_included: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let title = Lang::En.fmt(Msg::AppPlanIn, &[("size", &size(u64::MAX))]);
+    assert!(window.find(&title).is_some(), "{:#?}", texts(&window));
     let f = Fixture::new("review-huge-held");
     let huge = |id: &str| Entry { id: id.into(), bytes_on_disk: u64::MAX, ..entry(r"C:\demo") };
     quarantine::record(&f.data, &[huge("demo-1"), huge("demo-2")]).unwrap();

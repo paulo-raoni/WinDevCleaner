@@ -16,7 +16,7 @@ use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::result;
-use crate::core::act::{actable, sum, Act};
+use crate::core::act::{actable, on_disk, sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
 use crate::core::{AppCore, Loaded, Snapshot};
@@ -160,7 +160,7 @@ impl Screen {
                 another(ui, lang, core, d);
             } else {
                 let n = plan.items.len();
-                title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(plan.bytes_on_disk()))]));
+                title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(on_disk(plan)))]));
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(d.pick(28.0, 24.0, 22.0));
                     let count = match n {
