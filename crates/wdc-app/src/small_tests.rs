@@ -550,6 +550,54 @@ fn without_windows_hello_a_line_outside_the_list_says_that_the_click_approves() 
             }
         }
     }
+    // A long error scrolls among the notes; the line does not go with it.
+    for (width, height) in [(480.0, 300.0), (640.0, 300.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let said = format!("{width} {} long error", lang.tag());
+            let f = Fixture::new(&format!("small-click-long-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.hello(false);
+            let plan = f.long_plan(3);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, false);
+            f.open_id();
+            let detail = "the demo thread did not start ".repeat(8);
+            {
+                let mut s = f.core.shared.lock().unwrap();
+                let card = s.approval.approval.as_mut().unwrap();
+                card.hello = false;
+                card.not_started = Some(detail.clone());
+            }
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            f.core.fake.advance(Duration::from_millis(500));
+            window.draw();
+            let approve = window.widget(lang.t(Msg::AppApproveClick));
+            assert!(!approve.disabled, "{said}");
+            let failed = lang.fmt(Msg::AppNotStarted, &[("detail", &detail)]);
+            let top = |window: &Window| painted(window, &failed).map(|p| p.ink.top());
+            let before = top(&window).unwrap_or_else(|| panic!("{said}: {:#?}", window.painted));
+            let at = egui::pos2(approve.rect.center().x, approve.rect.top() - 14.0);
+            for turn in 0..10 {
+                let line = painted(&window, lang.t(Msg::AppNoHelloClick));
+                assert!(line.is_some_and(|p| whole(&window, p)), "{said} after {turn}: {:#?}", window.painted);
+                window.frame(vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -7.0),
+                        modifiers: Default::default(),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                    },
+                ]);
+                window.draw();
+            }
+            // The wheel was over the notes: the error moved.
+            assert!(top(&window).is_none_or(|y| y < before - 1.0), "{said}: nothing scrolled");
+            end(f, agent);
+        }
+    }
 }
 
 #[test]

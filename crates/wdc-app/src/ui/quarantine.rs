@@ -152,6 +152,7 @@ impl Screen {
             sign_short: None,
             sign_name: None,
             stand_in: Vec::new(),
+            fixed: None,
             notes: vec![Note { name: None, text: approves, icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }],
             yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), short: None, enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
             no: Answer { text: lang.t(Msg::AppCancel).into(), short: None, enabled: true, kind: Kind::Neutral, icon: Icon::Close },

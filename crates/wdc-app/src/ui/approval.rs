@@ -211,6 +211,7 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     // place, and the line without Windows Hello only once the sign has nothing to say. An error
     // there leaves that line its own.
     let mut stand_in = Vec::new();
+    let mut fixed = None;
     if density == Density::Tiny {
         if !notes.is_empty() {
             stand_in.extend(notes.drain(..1));
@@ -219,10 +220,10 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
             stand_in.extend(click);
         }
         notes.clear();
-    } else if let Some(click) = click {
-        // Before an error, which may scroll: the line is never out of sight.
-        let at = if small { 0 } else { notes.len() };
-        notes.insert(at, click);
+    } else if small {
+        fixed = click;
+    } else {
+        notes.extend(click);
     }
     let text = lang.t(match (deletes, a.hello) {
         (false, true) => Msg::AppApproveHello,
@@ -238,6 +239,7 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         sign_name,
         stand_in,
         notes,
+        fixed,
         yes: Answer {
             text: text.into(),
             short,

@@ -167,6 +167,8 @@ pub(super) struct Bar {
     /// Notes that take the sign's place: one in two lines at most, or several of one line each.
     pub stand_in: Vec<Note>,
     pub notes: Vec<Note>,
+    /// A note of one line over `notes` that never scrolls.
+    pub fixed: Option<Note>,
     /// The first answer, on the right.
     pub yes: Answer,
     /// The other one, on the left.
@@ -415,13 +417,14 @@ pub(super) fn screen(
             Some(spill) => h.height - spill.height + h.least,
             None => h.least.max(0.0),
         });
-        let most = (area.height() * NOTES).min(area.height() - height - sign_height - least - 2.0 * gap).max(line + 2.0);
+        let fixed_height = if bar.fixed.is_some() { line + 2.0 } else { 0.0 };
+        let most = (area.height() * NOTES).min(area.height() - height - sign_height - fixed_height - least - 2.0 * gap).max(line + 2.0);
         let notes_height = wanted.min(most);
         let notes = Rect::from_min_size(pos2(area.left(), buttons.top() - gap - notes_height), vec2(area.width(), notes_height));
         // In a small window without notes, one gap over the answers is enough.
-        let over_notes = if small_window && bar.notes.is_empty() { 0.0 } else { gap };
-        let sign = Rect::from_min_size(pos2(area.left(), notes.top() - over_notes - sign_height), vec2(area.width(), sign_height));
-        let list_bottom = if under { sign.top() } else { notes.top() - over_notes };
+        let over_notes = if small_window && bar.notes.is_empty() && bar.fixed.is_none() { 0.0 } else { gap };
+        let sign = Rect::from_min_size(pos2(area.left(), notes.top() - fixed_height - over_notes - sign_height), vec2(area.width(), sign_height));
+        let list_bottom = if under { sign.top() } else { notes.top() - fixed_height - over_notes };
         let mut list_rect = Rect::from_min_max(area.min, pos2(area.right(), list_bottom));
 
         let (mut spilled, mut scrolled) = (None, None);
@@ -501,6 +504,17 @@ pub(super) fn screen(
             }
         } else if let Some(text) = words {
             draw_sign(ui, density, sign, text, bar.sign_name.as_deref());
+        }
+
+        if let Some(n) = &bar.fixed {
+            let at = pos2(notes.left(), notes.top() - fixed_height);
+            let level = at.y + cap_middle(ui.painter(), small.clone());
+            if let Some(icon) = n.icon {
+                icon.paint(ui.painter(), pos2(at.x + 8.0, level), 14.0, p.text_2);
+            }
+            let room = Rect::from_min_size(at + vec2(ICON_ROOM, 0.0), vec2(area.width() - ICON_ROOM, line));
+            let said = egui::RichText::new(&n.text).font(small.clone()).color(p.text_2);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| ui.add(egui::Label::new(said).truncate().show_tooltip_when_elided(false)));
         }
 
         let beside = notes.with_max_x(notes.right() + gutter);
@@ -685,6 +699,17 @@ mod tests {
         let whole = whole_lines(visible, &[(90.0, 110.0), (80.0, 95.0), (-5.0, 10.0), (5.0, 20.0)]);
         assert_eq!((whole.top(), whole.bottom()), (20.0, 80.0));
         assert_eq!(whole_lines(visible, &[(-10.0, 120.0)]), visible);
+    }
+
+    #[test]
+    fn a_rule_that_no_whole_line_follows_is_cut_off_while_the_content_goes_on() {
+        let whole = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 100.0));
+        let lines = [(10.0, 25.0), (30.0, 45.0)];
+        let cut = without_a_last_rule(whole, &lines, &[50.0, 70.0], 200.0);
+        assert_eq!((cut.top(), cut.bottom()), (0.0, 50.0));
+        // A whole line follows it, or nothing goes on below.
+        assert_eq!(without_a_last_rule(whole, &[(10.0, 25.0), (60.0, 75.0)], &[50.0], 200.0), whole);
+        assert_eq!(without_a_last_rule(whole, &lines, &[50.0], 100.0), whole);
     }
 
     #[test]
