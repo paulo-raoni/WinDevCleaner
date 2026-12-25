@@ -14,6 +14,8 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("none", none),
         State::new("none-small", none).size(640.0, 400.0),
+        State::new("none-scanned", none_scanned),
+        State::new("none-scanned-small", none_scanned).size(640.0, 400.0),
         State::new("drafting", drafting),
         State::new("drafting-small", drafting).size(640.0, 400.0),
         State::new("drafted", drafted),
@@ -31,6 +33,13 @@ pub fn states() -> Vec<State> {
 fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
     demo::mark(app);
     app.shared.lock().unwrap().view = View::Plan;
+    None
+}
+
+/// No plan, with a scan loaded.
+fn none_scanned(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    none(app, lang);
+    app.shared.lock().unwrap().space.loaded = Some(demo::loaded());
     None
 }
 
