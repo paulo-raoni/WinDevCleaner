@@ -12,6 +12,7 @@ use wdc_core::presence::PresenceError;
 use wdc_core::tools;
 
 use super::{Keep, State};
+use crate::core::act::Act;
 use wdc_app::platform::{Settings, SystemColors};
 use crate::core::{AppCore, Approval, Snapshot, View};
 use crate::demo::{self, GIB, MIB};
@@ -64,6 +65,9 @@ pub fn states() -> Vec<State> {
         State::new("move-tiny", move_items).scaled(2.0),
         State::new("delete-tiny", delete_items).scaled(2.0),
         State::new("click-approves-tiny", click_approves).scaled(2.0),
+        State::new("delete-some-small", delete_some).size(640.0, 400.0),
+        State::new("delete-some-tiny", delete_some).scaled(2.0),
+        State::new("notice-480", with_notice).size(480.0, 300.0),
         State::new("move-half-screen", move_items).size(683.0, 728.0),
         State::new("move-low", move_items).size(1120.0, 560.0),
     ]
@@ -121,6 +125,26 @@ fn delete_one_not_touched(app: &Arc<AppCore>, _: Lang) -> Keep {
         a.ask(a.plan.clone(), true);
         all_seen(a);
     })
+}
+
+/// A deletion of some of the items, the others only moved. With the built-in rules no request is
+/// one: the card is given the act another set of rules would give.
+fn delete_some(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, known_plan(), |a| {
+        a.ask(a.plan.clone(), true);
+        a.act = Act::DeleteSome { delete: 2, items: 3, hash: a.plan.short_hash().to_string(), freed: 3 * GIB };
+        all_seen(a);
+    })
+}
+
+/// A request below a lasting message.
+fn with_notice(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    let who = crate::core::notice::Who::Agent(demo::AGENT.into());
+    let mut s = app.shared.lock().unwrap();
+    s.notice.push(who, crate::core::notice::Asked::Plan("d3m0".into()), crate::core::notice::Why::Expired);
+    drop(s);
+    keep
 }
 
 /// A request of a single item, said in the singular.
