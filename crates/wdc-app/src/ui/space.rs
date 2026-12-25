@@ -12,7 +12,7 @@ use wdc_core::scan::ScanReport;
 
 use super::kit::widgets::{Button, Kind};
 use super::kit::{Density, Icon, Palette};
-use crate::core::notice::shown_name;
+use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, ScanBy, ScanProgress};
 
 /// Under this height the whole page scrolls.
@@ -93,7 +93,7 @@ impl Screen {
             match r.node {
                 Some(n) => self.node(ui, lang, report, children, n, report.dirs[n as usize].bytes),
                 None => {
-                    ui.label(format!("{}: {}", r.path, r.error.clone().unwrap_or_default()));
+                    ui.label(shown_path(&format!("{}: {}", r.path, r.error.clone().unwrap_or_default())));
                 }
             }
         }
@@ -124,7 +124,7 @@ impl Screen {
             "{:>10}  {:>4.0}%  {}   ({})",
             fmt::bytes(d.bytes),
             share * 100.0,
-            d.name,
+            shown_path(&d.name),
             lang.fmt(Msg::AppFiles, &[("n", &fmt::count(d.files))])
         );
         let kids = &children[n as usize];
@@ -193,7 +193,7 @@ fn status(ui: &mut egui::Ui, lang: Lang, scanning: Option<&ScanProgress>, core: 
     if let Some(sp) = scanning {
         ui.label(scan_figures(lang, sp));
         let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
-        ui.add(egui::Label::new(RichText::new(current).monospace().weak()).truncate());
+        ui.add(egui::Label::new(RichText::new(shown_path(current)).monospace().weak()).truncate());
         return;
     }
     let s = core.shared.lock().unwrap();

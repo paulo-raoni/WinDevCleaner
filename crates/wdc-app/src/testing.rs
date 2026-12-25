@@ -475,3 +475,21 @@ impl Window {
         self.draw();
     }
 }
+
+/// A name from outside that holds a direction override, told apart by `tag`.
+pub fn hostile(tag: &str) -> String {
+    format!("demo-{tag}\u{202e}x")
+}
+
+/// Each of these hostile names is on screen with its override written as a code, and nothing on
+/// screen holds the override itself.
+pub fn shows_and_never_obeys(window: &Window, tags: &[&str]) {
+    let raw: Vec<&Widget> = window.widgets.iter().filter(|w| w.text.contains('\u{202e}')).collect();
+    assert!(raw.is_empty(), "{raw:?}");
+    let painted: Vec<&Painted> = window.painted.iter().filter(|p| p.text.contains('\u{202e}')).collect();
+    assert!(painted.is_empty(), "{painted:?}");
+    for tag in tags {
+        let shown = format!("demo-{tag}<U+202E>x");
+        assert!(window.shows(&shown), "{tag}: {:#?}", window.widgets);
+    }
+}

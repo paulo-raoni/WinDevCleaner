@@ -10,6 +10,7 @@ use wdc_core::programs::{Program, Report, Scope};
 
 use super::kit::widgets::{column, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
+use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -79,8 +80,8 @@ fn entry(ui: &mut egui::Ui, lang: Lang, density: Density, program: &Program) {
             };
         });
         ui.vertical(|ui| {
-            ui.add(egui::Label::new(Text::Strong.rich(density, &program.name)).wrap());
-            ui.add(egui::Label::new(Text::Small.rich(density, facts.join(" · ")).color(p.text_2)).wrap());
+            ui.add(egui::Label::new(Text::Strong.rich(density, shown_path(&program.name))).wrap());
+            ui.add(egui::Label::new(Text::Small.rich(density, shown_path(&facts.join(" · "))).color(p.text_2)).wrap());
             match &program.uninstall_command {
                 Some(c) => command(ui, density, lang.t(Msg::AppProgramsUninstallLabel), c),
                 None => {
@@ -98,7 +99,7 @@ fn entry(ui: &mut egui::Ui, lang: Lang, density: Density, program: &Program) {
 fn command(ui: &mut egui::Ui, density: Density, label: &str, command: &str) {
     let p = Palette::of(ui);
     ui.label(Text::Small.rich(density, label).color(p.text_3));
-    ui.add(egui::Label::new(Text::Mono.rich(density, command)).selectable(true).wrap());
+    ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(command))).selectable(true).wrap());
 }
 
 /// What could not be read, and the folders an uninstall left behind.
@@ -106,7 +107,7 @@ fn leftovers(ui: &mut egui::Ui, lang: Lang, density: Density, report: &Report) {
     let p = Palette::of(ui);
     ui.separator();
     for e in &report.errors {
-        ui.label(Text::Body.rich(density, lang.fmt(Msg::AppProgramsReadError, &[("error", e)])).color(p.red));
+        ui.label(Text::Body.rich(density, lang.fmt(Msg::AppProgramsReadError, &[("error", &shown_path(e))])).color(p.red));
     }
     // The report says when there is a note; the window words it for itself.
     if report.leftovers_note(lang).is_some() {
@@ -127,8 +128,8 @@ fn leftovers(ui: &mut egui::Ui, lang: Lang, density: Density, report: &Report) {
     ui.label(Text::Heading.rich(density, lang.t(Msg::AppProgramsLeftovers)));
     ui.add_space(4.0);
     for l in &report.leftovers {
-        ui.add(egui::Label::new(Text::Mono.rich(density, &l.folder)).selectable(true).wrap());
-        ui.label(Text::Body.rich(density, l.why(lang)));
+        ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(&l.folder))).selectable(true).wrap());
+        ui.label(Text::Body.rich(density, shown_path(&l.why(lang))));
         ui.label(Text::Small.rich(density, lang.t(Msg::AppProgramsCandidate)).color(p.text_3));
         ui.add_space(8.0);
     }

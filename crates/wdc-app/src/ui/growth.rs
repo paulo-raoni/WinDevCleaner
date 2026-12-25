@@ -10,6 +10,7 @@ use wdc_core::i18n::{Lang, Msg};
 
 use super::kit::widgets::column;
 use super::kit::{Density, Palette, Text};
+use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -92,7 +93,7 @@ fn row(ui: &mut egui::Ui, density: Density, delta: (i64, Color32), word: &str, p
             ui.label(Text::Body.rich(density, word));
         });
         ui.vertical(|ui| {
-            ui.add(egui::Label::new(Text::Mono.rich(density, path)).wrap());
+            ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(path))).wrap());
         });
     });
 }

@@ -8,7 +8,7 @@ use wdc_core::activity::{Entry, Status, What};
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::link::DISCONNECTED_BY_HUMAN;
 
-use crate::core::notice::{shown_hash, shown_name};
+use crate::core::notice::{shown_hash, shown_name, shown_path};
 use crate::core::AppCore;
 
 use super::kit::{Icon, Palette};
@@ -57,7 +57,7 @@ fn entry(ui: &mut egui::Ui, lang: Lang, e: &Entry) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(status).color(colour));
                 if let Some(r) = &e.result {
-                    fitted(ui, RichText::new(r).weak());
+                    fitted(ui, RichText::new(shown_path(r)).weak());
                 }
             });
         });
@@ -97,8 +97,10 @@ pub(super) fn status_text(lang: Lang, s: Status, p: &Palette) -> (&'static str, 
     }
 }
 
+/// What a call did or a session went through, in a line: the paths and reasons in it come from
+/// outside the app.
 pub(super) fn describe(lang: Lang, e: &Entry) -> String {
-    match &e.what {
+    let line = match &e.what {
         What::Connected => lang.t(Msg::AppActConnected).to_string(),
         What::Disconnected { reason } => lang.fmt(Msg::AppActDisconnected, &[("reason", &gone_reason(lang, reason))]),
         What::Paused => lang.t(Msg::AppActPaused).to_string(),
@@ -115,7 +117,8 @@ pub(super) fn describe(lang: Lang, e: &Entry) -> String {
             wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", &shown_hash(target))]),
             other => format!("{other} {target}"),
         },
-    }
+    };
+    shown_path(&line)
 }
 
 /// Why an agent is gone, in the person's language, for the reasons the engine gives; any other
@@ -140,7 +143,7 @@ const INVALID: &str = "the agent sent an invalid message";
 mod tests {
     use super::*;
     use crate::core::View;
-    use crate::testing::{Fixture, Window};
+    use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
     #[test]
     fn the_engines_reasons_are_told_in_the_persons_language_and_others_as_they_came() {
@@ -227,5 +230,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_path_from_outside_in_the_activity_and_the_strip_is_shown_and_never_obeyed() {
+        use wdc_core::tools;
+        let f = Fixture::new("agent-hostile");
+        f.core.set_view(View::Agent);
+        for (tool, tag) in [(tools::SCAN, "scan"), (tools::TREE, "tree"), (tools::EXPLAIN, "explain"), ("demo-tool", "other")] {
+            let call = What::Call { tool: tool.into(), target: hostile(tag) };
+            let entry = f.core.log.push("Demo Agent", call, Status::Running);
+            f.core.log.update(entry, Status::Failed, Some(hostile(&format!("result-{tag}"))), None);
+        }
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        shows_and_never_obeys(&window, &["scan", "tree", "explain", "other", "result-scan", "result-other"]);
+        // The strip says the last call, on any screen.
+        f.core.set_view(View::Growth);
+        window.draw();
+        shows_and_never_obeys(&window, &["other"]);
     }
 }

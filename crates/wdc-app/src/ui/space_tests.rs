@@ -4,9 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::core::View;
+use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
+
+use crate::core::{Loaded, View};
 use crate::frame_tests::{scanning, start_scan};
-use crate::testing::{Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
 #[test]
 fn a_scan_asks_for_at_most_4_redraws_a_second_and_shows_the_last_figures() {
@@ -54,4 +56,36 @@ fn a_long_row_of_the_tree_does_not_widen_the_space_screen() {
         let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.right() > width + 0.5).collect();
         assert!(wide.is_empty(), "{width}: {wide:?}");
     }
+}
+
+#[test]
+fn a_folder_name_from_outside_is_shown_and_never_obeyed() {
+    let f = Fixture::new("space-hostile");
+    let dir = |name: String, parent| DirNode { name, parent, depth: 0, bytes: 10, files: 1, own_bytes: 0, own_files: 0 };
+    let root = |path: String, node, error| RootReport { path, node, bytes_on_disk: 10, files: 1, is_link: false, error };
+    let report = ScanReport {
+        started_unix_ms: 0,
+        duration_ms: 0,
+        roots: vec![root("demo".into(), Some(0), None), root(hostile("root"), None, Some(hostile("error")))],
+        totals: Totals::default(),
+        dirs: vec![dir(hostile("top"), NO_PARENT), dir(hostile("child"), 0)],
+        top_files: vec![],
+        links: vec![],
+        errors: vec![],
+        excluded: vec![],
+        cancelled: false,
+        large_files: vec![],
+    };
+    let children = Arc::new(report.children_index());
+    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children });
+    f.core.set_view(View::Space);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    shows_and_never_obeys(&window, &["top", "child", "root", "error"]);
+    // Where a running scan is.
+    start_scan(&f);
+    f.core.shared.lock().unwrap().space.scanning.as_mut().unwrap().progress.current = hostile("current");
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    shows_and_never_obeys(&window, &["current"]);
 }

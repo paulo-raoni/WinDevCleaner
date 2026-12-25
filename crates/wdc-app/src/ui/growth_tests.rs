@@ -5,11 +5,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde_json::json;
-use wdc_core::diff::{Change, Diff, DirChange, Side};
+use wdc_core::diff::{Change, Diff, DirChange, FileChange, Side};
 use wdc_core::i18n::{Lang, Msg};
 
 use crate::core::View;
-use crate::testing::{Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
 fn dir(name: &str, change: Change, delta_bytes: i64) -> DirChange {
     DirChange {
@@ -89,4 +89,20 @@ fn a_finished_scan_brings_the_comparison_and_the_system_items() {
     assert!(matches!(s.growth.diff, Some(Ok(_))));
     assert_eq!(s.system.items.is_some(), summary.get("system_items").is_some());
     assert!(s.space.loaded.is_some());
+}
+
+#[test]
+fn a_path_from_outside_that_grew_is_shown_and_never_obeyed() {
+    let f = Fixture::new("growth-hostile");
+    let mut window = open(&f, 0);
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let mut diff = (**s.growth.diff.as_ref().unwrap().as_ref().unwrap()).clone();
+        diff.dirs = vec![dir(&hostile("folder"), Change::New, 4096)];
+        let large = dir(&hostile("large"), Change::Grown, 4096);
+        diff.files = vec![FileChange { path: large.path, change: Change::Grown, old_bytes: 0, new_bytes: 0, delta_bytes: 4096 }];
+        s.growth.diff = Some(Ok(Arc::new(diff)));
+    }
+    window.draw();
+    shows_and_never_obeys(&window, &["folder", "large"]);
 }

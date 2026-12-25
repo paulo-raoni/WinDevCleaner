@@ -11,6 +11,7 @@ use wdc_core::rules::{CondResult, Origin};
 
 use super::kit::widgets::column;
 use super::kit::{Density, Icon, Palette, Text};
+use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -53,7 +54,7 @@ fn item(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
         "link" => Msg::AppExplainLink,
         _ => Msg::AppExplainMissing,
     });
-    ui.add(egui::Label::new(Text::Mono.rich(density, &e.item).strong()).wrap());
+    ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(&e.item)).strong()).wrap());
     ui.label(Text::Small.rich(density, kind).color(p.text_2));
     if e.exists {
         ui.label(e.size_line(lang));
@@ -68,7 +69,7 @@ fn item(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
         ui.label(lang.fmt(Msg::AppExplainLinked, &[("size", &fmt::bytes(h.bytes_on_disk)), ("n", &h.links.to_string())]));
         for n in &h.names {
             ui.indent(n, |ui| {
-                ui.add(egui::Label::new(Text::Mono.rich(density, n)).wrap());
+                ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(n))).wrap());
                 if h.names_outside.contains(n) {
                     ui.label(Text::Small.rich(density, lang.t(Msg::AppExplainOutside)).color(p.amber));
                 }
@@ -85,7 +86,7 @@ fn rule(ui: &mut egui::Ui, lang: Lang, density: Density, r: &RuleInfo) {
     let kind = lang.fmt(Msg::AppExplainRuleKind, &[("class", r.class.text(lang)), ("action", r.action.text(lang))]);
     ui.label(Text::Small.rich(density, kind).color(p.text_2));
     if let Origin::Local(file) = &r.origin {
-        ui.label(lang.fmt(Msg::AppExplainLocalRule, &[("file", file)]));
+        ui.label(lang.fmt(Msg::AppExplainLocalRule, &[("file", &shown_path(file))]));
     }
     ui.add_space(8.0);
     let mut texts = vec![
@@ -125,10 +126,10 @@ fn manual(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
                 ui.label(format!("{}.", n + 1));
             });
             ui.vertical(|ui| {
-                words(ui, density, &step.text, p.text);
+                words(ui, density, &shown_path(&step.text), p.text);
                 if let Some(command) = &step.command {
                     // The command to copy: monospace, selectable, never translated.
-                    ui.add(egui::Label::new(Text::Mono.rich(density, command)).selectable(true).wrap());
+                    ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(command))).selectable(true).wrap());
                 }
             });
         });
@@ -157,7 +158,7 @@ fn conditions(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) 
             column(ui, density.pick(104.0, 92.0, 80.0), Layout::top_down(Align::Min), |ui| {
                 ui.label(Text::Strong.rich(density, lang.t(word)).color(colour));
             });
-            ui.vertical(|ui| ui.add(egui::Label::new(Text::Body.rich(density, c.found.text(lang))).wrap()));
+            ui.vertical(|ui| ui.add(egui::Label::new(Text::Body.rich(density, shown_path(&c.found.text(lang)))).wrap()));
         });
     }
 }
@@ -171,7 +172,7 @@ fn verdict(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
     }
     ui.label(Text::Strong.rich(density, lang.t(Msg::AppExplainNotActionable)));
     for w in &e.why_not {
-        ui.label(format!("• {}", w.text(lang)));
+        ui.label(format!("• {}", shown_path(&w.text(lang))));
     }
 }
 

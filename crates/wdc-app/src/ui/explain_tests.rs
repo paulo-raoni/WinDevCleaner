@@ -5,11 +5,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde_json::json;
+use wdc_core::explain::{HardLinked, ManualSteps, WhyNot};
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::rules::{CondResult, Condition, Found};
+use wdc_core::rules::{CondResult, Condition, Found, Origin};
 
 use crate::core::View;
-use crate::testing::{Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
 fn condition(passed: bool) -> CondResult {
     let names = vec!["code.exe".to_string()];
@@ -42,4 +43,35 @@ fn conditions_say_in_words_whether_they_are_met() {
         // The mark and the cross are the icon font's, not characters of the text.
         assert!(!window.painted.iter().any(|p| p.text.contains(['✔', '✘'])));
     }
+}
+
+#[test]
+fn a_path_from_outside_on_explain_is_shown_and_never_obeyed() {
+    let f = Fixture::new("explain-hostile");
+    let cache = f.cache("explained");
+    f.core.call_tool("explain", &json!({ "path": cache.to_string_lossy() }), &AtomicBool::new(false)).unwrap();
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let mut e = (**s.explain.explanation.as_ref().unwrap()).clone();
+        e.item = hostile("item");
+        e.hard_links = vec![HardLinked {
+            path: String::new(),
+            bytes_on_disk: 1,
+            links: 2,
+            names: vec![hostile("name")],
+            names_outside: vec![],
+        }];
+        e.rule.as_mut().expect("a rule").origin = Origin::Local(hostile("file"));
+        e.manual = Some(ManualSteps::Remove { command: hostile("command"), parent: hostile("parent") });
+        let found = Found::Listed { file: hostile("found") };
+        e.match_conditions = vec![CondResult { found, ..condition(true) }];
+        e.require_conditions = vec![];
+        e.actionable = false;
+        e.why_not = vec![WhyNot::ResolvesOutsideAllowedRoots { final_path: hostile("why") }];
+        s.explain.explanation = Some(Arc::new(e));
+        s.view = View::Explain;
+    }
+    let mut window = Window::new(&f, 1120.0, 2400.0);
+    window.draw();
+    shows_and_never_obeys(&window, &["item", "name", "file", "command", "parent", "found", "why"]);
 }

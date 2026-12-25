@@ -7,7 +7,7 @@ use wdc_core::programs::{explain_command, Field, Leftover, Program, Report, Scop
 use wdc_core::rules::Class;
 
 use crate::core::View;
-use crate::testing::{Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
 fn program(name: &str, size: Option<u64>) -> Program {
     Program {
@@ -92,4 +92,38 @@ fn why_the_leftovers_were_not_checked_is_a_sentence_for_the_window() {
         assert!(window.shows(&sentence), "{:#?}", window.widgets);
         assert!(!window.shows("(s)") && !window.shows("Run it"));
     }
+}
+
+#[test]
+fn what_the_registry_says_is_shown_and_never_obeyed() {
+    let f = Fixture::new("programs-hostile");
+    let demo = Program {
+        publisher: Some(hostile("publisher")),
+        version: Some(hostile("version")),
+        install_date: Some(hostile("date")),
+        uninstall_command: Some(hostile("uninstall")),
+        quiet_uninstall_command: Some(hostile("quiet")),
+        ..program(&hostile("program"), None)
+    };
+    let left = Leftover {
+        explain: String::new(),
+        folder: hostile("folder"),
+        program: hostile("gone"),
+        publisher: None,
+        matched: Field::Name,
+        class: Class::InstallLeftover,
+        candidate: true,
+        actionable: false,
+        note: "demonstration".into(),
+    };
+    let report = Report {
+        programs: vec![demo],
+        leftovers: vec![left],
+        leftovers_checked: true,
+        errors: vec![hostile("error")],
+        ..Default::default()
+    };
+    let window = open(&f, report);
+    let tags = ["program", "publisher", "version", "date", "uninstall", "quiet", "folder", "gone", "error"];
+    shows_and_never_obeys(&window, &tags);
 }
