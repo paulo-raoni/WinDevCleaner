@@ -30,6 +30,8 @@ pub enum Decision {
 pub(super) struct Answer {
     decision: Decision,
     explained: bool,
+    /// Windows Hello had been asked and had not answered.
+    hello_open: bool,
 }
 
 /// How a request stopped waiting.
@@ -129,6 +131,8 @@ struct Open {
     drawn: Option<Instant>,
     /// Whether the whole list had been on screen at the latest click on Approve.
     explained: bool,
+    /// Windows Hello was asked about this request and has not answered.
+    hello_open: bool,
 }
 
 /// A request that has opened and waits for its answer.
@@ -153,6 +157,15 @@ const TICK: Duration = Duration::from_millis(250);
 
 fn whole_secs(left: Duration) -> u64 {
     left.as_millis().div_ceil(1000) as u64
+}
+
+/// Why a request the person rejected ended, with or without a Windows Hello window left open.
+fn rejected(hello_open: bool) -> Why {
+    if hello_open {
+        Why::RejectedAtHello
+    } else {
+        Why::Rejected
+    }
 }
 
 /// Whether an answer given at `now` is in time.
@@ -214,7 +227,7 @@ impl AppCore {
             // Before the card is there: opening it is not stopped by the request itself.
             s.follow(View::Plan, who);
             s.approval.approval = Some(card);
-            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false });
+            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false, hello_open: false });
         }
         self.ask_attention();
         self.ctx.request_repaint();
@@ -389,7 +402,14 @@ impl AppCore {
     /// Windows Hello is about to ask about the request `id`: its card says so. False when that
     /// request is no longer open, and then it is not to ask.
     fn hello_asks(&self, id: u64) -> bool {
-        let open = Self::open_approval(&mut self.shared.lock().unwrap(), id).map(|a| a.hello = true).is_some();
+        let open = {
+            let mut s = self.shared.lock().unwrap();
+            let open = Self::open_approval(&mut s, id).map(|a| a.hello = true).is_some();
+            if let Some(o) = s.approval.open.as_mut().filter(|_| open) {
+                o.hello_open = true;
+            }
+            open
+        };
         self.ctx.request_repaint();
         open
     }
@@ -399,10 +419,15 @@ impl AppCore {
         match answer {
             Ok(p) => self.accept(id, Decision::Approve(p)),
             Err(e) => {
-                if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
+                let mut s = self.shared.lock().unwrap();
+                if let Some(a) = Self::open_approval(&mut s, id) {
                     a.busy = false;
                     a.error = Some(e);
+                    if let Some(o) = s.approval.open.as_mut() {
+                        o.hello_open = false;
+                    }
                 }
+                drop(s);
                 self.ctx.request_repaint();
             }
         }
@@ -429,7 +454,7 @@ impl AppCore {
             }
             let Some(open) = s.approval.open.take() else { return };
             s.approval.approval = None;
-            let _ = open.answer.send(Answer { decision, explained: open.explained });
+            let _ = open.answer.send(Answer { decision, explained: open.explained, hello_open: open.hello_open });
         }
         self.ask_attention();
         self.ctx.request_repaint();
@@ -493,12 +518,12 @@ impl AppCore {
             return;
         };
         match self.wait_request(w, None) {
-            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 if let Applied::Refused(r) = self.run_apply(&plan, purge_now, explained, &proof, None) {
                     note(Why::Failed(r));
                 }
             }
-            Ended::Answered(Answer { decision: Decision::Reject, .. }) => note(Why::Rejected),
+            Ended::Answered(Answer { decision: Decision::Reject, hello_open, .. }) => note(rejected(hello_open)),
             Ended::Expired => note(Why::Expired),
             Ended::Withdrawn => note(Why::Withdrawn),
         }
@@ -531,7 +556,7 @@ impl AppCore {
         };
         // The agent waits here while the person decides on the card.
         match self.wait_request(w, Some(cancel)) {
-            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 match self.run_apply(&plan, purge_now, explained, &proof, Some(cancel)) {
                     Applied::Done(report) => Ok(serde_json::json!({
                         "status": "approved",
@@ -554,8 +579,8 @@ impl AppCore {
                     }
                 }
             }
-            Ended::Answered(Answer { decision: Decision::Reject, .. }) => {
-                note(Why::Rejected);
+            Ended::Answered(Answer { decision: Decision::Reject, hello_open, .. }) => {
+                note(rejected(hello_open));
                 Ok(serde_json::json!({ "status": "rejected", "changed": false }))
             }
             Ended::Expired => {

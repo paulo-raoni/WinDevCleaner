@@ -37,6 +37,9 @@ messages! {
     NoticeRejected =>
         "You rejected it: nothing was changed.",
         "Você recusou: nada foi alterado.";
+    NoticeHelloStillOpen =>
+        "If a Windows Hello window is still open, you can close it: its answer is not used.",
+        "Se uma janela do Windows Hello ainda estiver aberta, você pode fechá-la: a resposta dela não é usada.";
     NoticeRefused =>
         "Refused: {why} Nothing was changed.",
         "Negado: {why} Nada foi alterado.";

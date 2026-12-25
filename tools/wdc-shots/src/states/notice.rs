@@ -18,6 +18,7 @@ pub fn states() -> Vec<State> {
         State::new("expired", expired),
         State::new("withdrawn", withdrawn),
         State::new("rejected", rejected),
+        State::new("rejected-at-hello-small", rejected_at_hello).size(640.0, 400.0),
         State::new("refused", refused),
         State::new("failed", failed),
         State::new("several", several),
@@ -56,6 +57,10 @@ fn withdrawn(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn rejected(app: &Arc<AppCore>, _: Lang) -> Keep {
     messages(app, [(Who::You, Why::Rejected)])
+}
+
+fn rejected_at_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
+    messages(app, [(Who::You, Why::RejectedAtHello)])
 }
 
 fn refused(app: &Arc<AppCore>, _: Lang) -> Keep {

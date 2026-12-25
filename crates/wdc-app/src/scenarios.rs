@@ -578,3 +578,48 @@ fn an_agent_is_always_called_an_agent_and_its_name_hides_nothing() {
     assert!(messages[0].text(Lang::En).starts_with("The agent You asked: "), "{messages:?}");
     assert!(messages[0].text(Lang::PtBr).starts_with("O agente You pediu: "), "{messages:?}");
 }
+
+#[test]
+fn a_rejection_while_windows_hello_asks_says_its_window_can_be_closed() {
+    let f = Fixture::new("app-reject-at-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    let said = || {
+        let s = f.core.shared.lock().unwrap();
+        let last = s.notice.messages().last().expect("a message");
+        (last.text(Lang::En), last.text(Lang::PtBr))
+    };
+    let closable = |(en, pt): (String, String)| {
+        en.ends_with("nothing was changed. If a Windows Hello window is still open, you can close it: its answer is not used.")
+            && pt.ends_with("nada foi alterado. Se uma janela do Windows Hello ainda estiver aberta, você pode fechá-la: a resposta dela não é usada.")
+    };
+    let ordinary = |(en, pt): (String, String)| en.ends_with("You rejected it: nothing was changed.") && pt.ends_with("Você recusou: nada foi alterado.");
+    let mut asked = 0;
+    let mut reject_after = |answered: Option<bool>| {
+        agent.apply(&plan, false);
+        let id = f.settle();
+        if let Some(failed) = answered {
+            f.core.approve(id);
+            asked += 1;
+            until("the question", || f.core.fake.messages().len() == asked);
+            if failed {
+                f.core.fake.answer(asked - 1, false);
+                until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+            }
+        }
+        f.core.reject(id);
+        assert_eq!(status(&mut agent), "rejected");
+        said()
+    };
+    // Never asked.
+    let message = reject_after(None);
+    assert!(ordinary(message.clone()), "{message:?}");
+    // Asked and not answered.
+    let message = reject_after(Some(false));
+    assert!(closable(message.clone()), "{message:?}");
+    f.core.fake.answer(0, true);
+    // Asked, and already answered with no proof: no window is left.
+    let message = reject_after(Some(true));
+    assert!(ordinary(message.clone()), "{message:?}");
+}

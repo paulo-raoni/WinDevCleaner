@@ -87,6 +87,8 @@ pub enum Why {
     /// The agent was disconnected.
     Withdrawn,
     Rejected,
+    /// Rejected while Windows Hello was asking: its window may still be open.
+    RejectedAtHello,
     /// The plan as a whole was refused; no card opened.
     Refused(PlanRefusal),
     /// Another request was already waiting.
@@ -110,6 +112,7 @@ impl Why {
             Why::Expired => lang.t(Msg::NoticeExpired).into(),
             Why::Withdrawn => lang.t(Msg::NoticeWithdrawn).into(),
             Why::Rejected => lang.t(Msg::NoticeRejected).into(),
+            Why::RejectedAtHello => format!("{} {}", lang.t(Msg::NoticeRejected), lang.t(Msg::NoticeHelloStillOpen)),
             Why::Refused(r) => lang.fmt(Msg::NoticeRefused, &[("why", &r.text(lang))]),
             Why::Busy => lang.t(Msg::NoticeBusy).into(),
             Why::NotFound => lang.t(Msg::NoticeNotFound).into(),
