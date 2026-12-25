@@ -82,7 +82,7 @@ fn item(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
 fn rule(ui: &mut egui::Ui, lang: Lang, density: Density, r: &RuleInfo) {
     let p = Palette::of(ui);
     let full = &r.full;
-    ui.label(Text::Heading.rich(density, lang.fmt(Msg::AppExplainRule, &[("title", full.title(lang))])));
+    ui.label(Text::Heading.rich(density, lang.fmt(Msg::AppExplainRule, &[("title", &shown_path(full.title(lang)))])));
     let kind = lang.fmt(Msg::AppExplainRuleKind, &[("class", r.class.text(lang)), ("action", r.action.text(lang))]);
     ui.label(Text::Small.rich(density, kind).color(p.text_2));
     if let Origin::Local(file) = &r.origin {
@@ -103,7 +103,8 @@ fn rule(ui: &mut egui::Ui, lang: Lang, density: Density, r: &RuleInfo) {
             column(ui, density.pick(144.0, 112.0, 80.0), Layout::top_down(Align::Min), |ui| {
                 ui.label(Text::Small.rich(density, lang.t(name)).color(p.text_3));
             });
-            ui.vertical(|ui| words(ui, density, text, colour));
+            // A rule of the person's own is text from outside.
+            ui.vertical(|ui| words(ui, density, &shown_path(text), colour));
         });
         ui.add_space(4.0);
     }

@@ -75,3 +75,26 @@ fn a_path_from_outside_on_explain_is_shown_and_never_obeyed() {
     window.draw();
     shows_and_never_obeys(&window, &["item", "name", "file", "command", "parent", "found", "why"]);
 }
+
+#[test]
+fn the_texts_of_a_local_rule_are_shown_and_never_obeyed() {
+    let f = Fixture::new("explain-hostile-rule");
+    let cache = f.cache("explained");
+    f.core.call_tool("explain", &json!({ "path": cache.to_string_lossy() }), &AtomicBool::new(false)).unwrap();
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let mut e = (**s.explain.explanation.as_ref().unwrap()).clone();
+        let r = e.rule.as_mut().expect("a rule");
+        r.origin = Origin::Local("demo.toml".into());
+        r.full.title = hostile("title");
+        r.full.evidence = hostile("evidence");
+        r.full.source = hostile("source");
+        r.full.cost = hostile("cost");
+        r.full.instructions = Some(hostile("instructions"));
+        s.explain.explanation = Some(Arc::new(e));
+        s.view = View::Explain;
+    }
+    let mut window = Window::new(&f, 1120.0, 2400.0);
+    window.draw();
+    shows_and_never_obeys(&window, &["title", "evidence", "source", "cost", "instructions"]);
+}
