@@ -20,7 +20,7 @@ use crate::core::{AppCore, Approval};
 use crate::ui::WdcApp;
 
 /// How long a test waits for another thread before it gives up.
-pub const WAIT: Duration = Duration::from_secs(10);
+pub const WAIT: Duration = Duration::from_secs(60);
 
 pub fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + WAIT;

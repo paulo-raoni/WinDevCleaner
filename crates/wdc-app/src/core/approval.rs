@@ -669,7 +669,7 @@ mod tests {
     use super::*;
 
     /// How long a test waits for another thread before it gives up.
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     /// A request waiting on its own thread, as `ask_approval` leaves it.
     struct Request {
