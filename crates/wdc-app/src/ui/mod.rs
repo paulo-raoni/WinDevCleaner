@@ -116,10 +116,12 @@ impl WdcApp {
         zoom::handle(ui.ctx());
 
         // An open request has the window to itself: the strip, the notices and the request.
-        let (view, on_request, entered) = {
+        let (view, request, entered) = {
             let s = core.shared.lock().unwrap();
-            (s.view, s.view == View::Plan && s.approval.approval.is_some(), s.entered)
+            (s.view, s.approval.approval.as_ref().map(|a| a.id).filter(|_| s.view == View::Plan), s.entered)
         };
+        let on_request = request.is_some();
+        shared::watch_clicks(ui.ctx(), request);
 
         frame::strip(ui, lang, &core, on_request);
         notice::show(ui, lang, &core);

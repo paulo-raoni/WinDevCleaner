@@ -10,6 +10,7 @@ use eframe::egui::{self, pos2, text::LayoutJob, vec2, CornerRadius, Rect, Stroke
 
 use super::kit::widgets::{cap_middle, middle, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
+use super::shared::second_click;
 
 /// The share of the height the bar's notes take before they scroll.
 const NOTES: f32 = 0.45;
@@ -387,7 +388,7 @@ pub(super) fn screen(
                     if !ui.input(|i| i.pointer.any_down()) {
                         scroll.early = false;
                     }
-                    out.no = no.clicked();
+                    out.no = no.clicked() && !second_click(ui, &no);
                 });
             });
         });

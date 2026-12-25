@@ -10,6 +10,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::agent::{describe, status_text};
 use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
+use super::shared::second_click;
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
@@ -59,7 +60,8 @@ pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_reque
             if on_request {
                 let text = lang.t(Msg::AppDecideLater);
                 let button = strip_button(Icon::Back, text, text, narrow, d);
-                if show(ui, true, button).on_hover_text(text).clicked() {
+                let later = show(ui, true, button).on_hover_text(text);
+                if later.clicked() && !second_click(ui, &later) {
                     core.decide_later();
                 }
             }
@@ -199,7 +201,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
 
     for (icon, text, name) in buttons {
         let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, narrow, d)).on_hover_text(name);
-        if response.clicked() {
+        if response.clicked() && !second_click(ui, &response) {
             match icon {
                 Icon::Play => core.resume_agent(),
                 Icon::Pause => core.pause_agent(),

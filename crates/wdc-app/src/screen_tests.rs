@@ -1051,3 +1051,120 @@ fn an_approved_act_that_ends_without_a_result_is_no_longer_said_to_run() {
         assert!(cache.exists());
     }
 }
+
+/// Draws frames until a click made now is no second click of the last one.
+fn later(window: &mut Window) {
+    for _ in 0..4 {
+        window.frame(Vec::new());
+    }
+}
+
+/// The agent was neither disconnected nor paused, and its request still waits.
+fn untouched(f: &Fixture, id: u64) -> bool {
+    let link = f.core.control.state();
+    link.client.is_some() && !link.paused && f.card().is_some_and(|c| c.id == id && !c.busy) && f.messages().is_empty()
+}
+
+#[test]
+fn the_second_click_of_a_double_click_on_plan_does_not_reject_the_request_that_opens() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let (f, mut agent) = open_request(&format!("screen-double-plan-{width}"), 1, false, Lang::En);
+        let id = f.open_id();
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let reject = window.widget(REJECT).rect;
+        window.click("Decide later");
+        later(&mut window);
+        let plan = window.widgets.iter().find(|w| w.text == "Plan" && w.role == egui::accesskit::Role::Tab).expect("the tab").rect;
+        let at = plan.intersect(reject).center();
+        assert!(plan.intersects(reject), "{width}: Reject lies over the tab: {plan:?} {reject:?}");
+        window.click_at(at);
+        window.click_at(at);
+        assert!(untouched(&f, id), "{width}: the second click answered");
+        // One click, later, rejects at once.
+        later(&mut window);
+        window.click_at(at);
+        assert_eq!(agent.result().expect("answered")["status"], "rejected", "{width}");
+    }
+}
+
+#[test]
+fn a_double_click_on_decide_later_neither_disconnects_nor_pauses_the_agent() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (427.0, 267.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let (f, agent) = open_request(&format!("screen-double-later-{width}-{}", lang.tag()), 1, false, lang);
+            let id = f.open_id();
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let button = window.widget(lang.t(Msg::AppDecideLater)).rect;
+            for x in [button.left() + 1.0, button.center().x, button.right() - 1.0] {
+                f.core.set_view(View::Plan);
+                later(&mut window);
+                let at = egui::pos2(x, button.center().y);
+                window.click_at(at);
+                window.click_at(at);
+                assert!(untouched(&f, id), "{width} {lang:?} {x}: the second click was taken");
+            }
+            end(f, agent);
+        }
+    }
+}
+
+#[test]
+fn a_second_click_does_not_pause_or_disconnect_on_the_screen_that_came_under_it() {
+    for name in [Msg::AppDecideLater, Msg::AppPauseAgent, Msg::AppDisconnectAgent] {
+        let (f, agent) = open_request(&format!("screen-double-strip-{}", Lang::En.t(name).replace(' ', "-")), 1, false, Lang::En);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let at = window.widget(Lang::En.t(name)).rect.center();
+        f.core.decide_later();
+        later(&mut window);
+        window.click_at(at);
+        // The other screen has its own button at this place, which may be Pause: undone.
+        f.core.resume_agent();
+        assert!(untouched(&f, id), "the request still waits and the agent is connected");
+        // The request comes back under the pointer, with the button there.
+        f.core.set_view(View::Plan);
+        window.click_at(at);
+        assert!(untouched(&f, id), "{:?}: the second click was taken", Lang::En.t(name));
+        assert!(f.core.shared.lock().unwrap().view == View::Plan, "{:?}: the second click left the request", Lang::En.t(name));
+        later(&mut window);
+        window.click_at(at);
+        // The session notices a disconnection on its own thread.
+        let works = || !untouched(&f, id) || f.core.shared.lock().unwrap().view != View::Plan;
+        until("a click of its own to work", works);
+        if name != Msg::AppDisconnectAgent {
+            end(f, agent);
+        }
+    }
+}
+
+#[test]
+fn a_double_click_on_reject_does_not_reject_the_next_request_and_the_keyboard_is_not_held_back() {
+    let (f, mut agent) = open_request("screen-double-reject", 1, false, Lang::En);
+    let first = f.open_id();
+    let plan = f.card().expect("open").plan;
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let at = window.widget(REJECT).rect.center();
+    window.click_at(at);
+    assert_eq!(agent.result().expect("answered")["status"], "rejected");
+    agent.apply(&plan, false);
+    let second = f.open_id();
+    assert_ne!(first, second);
+    // The next card is drawn, and the second click comes after. It takes this window, drawn by
+    // hand at 10 frames a second, two frames to hit a new card: the double-click time is widened
+    // to hold them.
+    f.core.context().options_mut(|o| o.input_options.max_double_click_delay = 1.0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    window.pointer(at, true);
+    window.pointer(at, false);
+    assert!(f.card().is_some_and(|c| c.id == second), "the second click rejected the next request");
+    // The keyboard answers as ever, also before another press of the pointer.
+    window.tab_to(at);
+    assert!(f.card().is_some_and(|c| c.id == second));
+    window.key(Key::Enter);
+    assert_eq!(agent.result().expect("answered")["status"], "rejected");
+}

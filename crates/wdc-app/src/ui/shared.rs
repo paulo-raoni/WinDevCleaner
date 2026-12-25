@@ -21,3 +21,49 @@ pub(super) fn rule_of(id: &str) -> Option<&'static wdc_core::rules::Rule> {
 pub(super) fn clock_text(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
+
+/// What tells a second click from a first one, kept between frames.
+#[derive(Clone, Copy, Default)]
+struct Clicks {
+    /// The open request on screen, by its id.
+    screen: Option<u64>,
+    /// When and where the latest click of the pointer ended.
+    last: Option<(f64, egui::Pos2)>,
+    /// The click after which `screen` became what it is.
+    changed: Option<(f64, egui::Pos2)>,
+    /// The latest press was the second of a double click on what changed under it.
+    second: bool,
+}
+
+fn clicks() -> egui::Id {
+    egui::Id::unique("second-click")
+}
+
+/// Looks at this frame's presses, before anything is drawn. `screen` is the open request on
+/// screen, if one is.
+pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<u64>) {
+    let (delay, near) = ctx.options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
+    let (now, events) = ctx.input(|i| (i.time, i.events.clone()));
+    let mut c: Clicks = ctx.data(|d| d.get_temp(clicks())).unwrap_or_default();
+    if c.screen != screen {
+        c.screen = screen;
+        c.changed = c.last.filter(|(at, _)| now - at < delay);
+    }
+    for event in &events {
+        if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } = *event {
+            if pressed {
+                c.second = c.changed.is_some_and(|(at, from)| now - at < delay && from.distance(pos) <= near);
+            } else {
+                c.last = Some((now, pos));
+            }
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(clicks(), c));
+}
+
+/// Whether this click of the pointer is the second of a double click whose first changed what is
+/// under it: it belongs to the screen of the first, and answers nothing here. A click by the
+/// keyboard is never one.
+pub(super) fn second_click(ui: &egui::Ui, button: &egui::Response) -> bool {
+    button.clicked_by(egui::PointerButton::Primary) && ui.data(|d| d.get_temp::<Clicks>(clicks())).is_some_and(|c| c.second)
+}
