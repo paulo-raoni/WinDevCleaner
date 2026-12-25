@@ -3,6 +3,8 @@
 use std::sync::OnceLock;
 
 use eframe::egui::{self, Color32};
+use wdc_core::plan::PlanItem;
+use wdc_core::rules::Class;
 
 use super::kit::Palette;
 
@@ -15,6 +17,12 @@ pub(super) fn orange(ui: &egui::Ui) -> Color32 {
 pub(super) fn rule_of(id: &str) -> Option<&'static wdc_core::rules::Rule> {
     static RULES: OnceLock<Vec<wdc_core::rules::Rule>> = OnceLock::new();
     RULES.get_or_init(|| wdc_core::rules::RuleSet::built_in().rules).iter().find(|r| r.id == id)
+}
+
+/// The class of the item's built-in rule, the one the engine goes by: none for a rule this
+/// version does not have. What a plan's file says of a class is not read.
+pub(super) fn class_of(item: &PlanItem) -> Option<Class> {
+    rule_of(&item.rule_id).map(|r| r.class)
 }
 
 /// Whether what this frame drew in `visible` was in front of the person: the window has the

@@ -555,3 +555,36 @@ fn the_cost_of_an_item_cut_by_the_sign_is_not_seen() {
     let (height, left) = found.expect("a height that cuts the cost");
     assert_eq!(left, 2, "{height}: the cost is cut and the item counts as seen");
 }
+
+#[test]
+fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("review-class-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        // A plan file that says another class than each rule's, and one of a rule not known.
+        let mut items = f.long_plan(2).items;
+        items[0].class = Class::NeverTouch;
+        items[1].rule_id = "demo-unknown-rule".into();
+        let shown = |window: &Window| {
+            let row = |class: &str| window.widgets.iter().any(|w| w.text == class);
+            (row(Class::RegenerableCache.text(lang)), row(lang.t(Msg::AppClassNotKnown)), row(Class::NeverTouch.text(lang)))
+        };
+
+        // The drafted plan.
+        let draft = Draft { plan: Plan::new(items.clone(), 0), not_included: vec![] };
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert_eq!(shown(&window), (true, true, false), "draft: {:#?}", texts(&window));
+
+        // The request.
+        let plan = saved(&f, items);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        f.open_id();
+        window.draw();
+        assert_eq!(shown(&window), (true, true, false), "request: {:#?}", texts(&window));
+        end(f, agent);
+    }
+}

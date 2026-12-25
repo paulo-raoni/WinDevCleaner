@@ -22,7 +22,7 @@ use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
-use super::shared::{clock_text, rule_of, uncovered};
+use super::shared::{class_of, clock_text, rule_of, uncovered};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card, Snapshot};
@@ -306,7 +306,7 @@ fn classes<I: Borrow<PlanItem>>(lang: Lang, items: &[I]) -> String {
     let counts: Vec<String> = [Class::RegenerableCache, Class::InstallLeftover, Class::AppManaged, Class::NeverTouch]
         .into_iter()
         .filter_map(|c| {
-            let count = items.iter().filter(|&i| i.borrow().class == c).count();
+            let count = items.iter().filter(|&i| class_of(i.borrow()) == Some(c)).count();
             let (one, many) = class_count(c);
             (count > 0).then(|| counted(lang, count, one, many))
         })
@@ -339,7 +339,7 @@ fn happens<I: Borrow<PlanItem>>(lang: Lang, items: &[I]) -> (String, String, usi
         }
         return (counted(lang, unknown, Msg::AppHappensUnknownOne, Msg::AppHappensUnknown), detail, usize::MAX);
     }
-    let class = items.first().map(|i| i.borrow().class).filter(|&c| items.iter().all(|i| i.borrow().class == c));
+    let class = rules.first().copied().flatten().map(|r| r.class).filter(|&c| rules.iter().flatten().all(|r| r.class == c));
     let in_list = || lang.t(Msg::AppCostInList).to_string();
     match (class, rules.first().copied().flatten()) {
         // One rule: its own words on the cost.
@@ -489,11 +489,16 @@ const COLUMNS_FROM: f32 = 460.0;
 /// Between the columns of an item.
 const COLUMN_GAP: f32 = 16.0;
 
+/// What an item's row says of its class.
+fn class_text(lang: Lang, i: &PlanItem) -> &'static str {
+    class_of(i).map_or_else(|| lang.t(Msg::AppClassNotKnown), |c| c.text(lang))
+}
+
 /// The widths of the class and size columns: the widest of each in the plan.
 fn columns(ui: &egui::Ui, lang: Lang, d: Density, items: &[PlanItem]) -> (f32, f32) {
     let width = |text: String, font: Text| ui.painter().layout_no_wrap(text, font.font(d), Color32::PLACEHOLDER).size().x.ceil();
     items.iter().fold((0.0, 0.0), |(class, size), i| {
-        (width(i.class.text(lang).to_string(), Text::Small).max(class), width(fmt::bytes(i.bytes_on_disk), Text::Strong).max(size))
+        (width(class_text(lang, i).to_string(), Text::Small).max(class), width(fmt::bytes(i.bytes_on_disk), Text::Strong).max(size))
     })
 }
 
@@ -505,7 +510,7 @@ fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem),
     let taken = size_column + COLUMN_GAP + if wide { class_column + COLUMN_GAP } else { 0.0 };
     let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
     let name = lay(name, Text::Strong, p.text, width - taken);
-    let class = lay(i.class.text(lang), Text::Small, p.text_3, if wide { class_column + 1.0 } else { width - taken });
+    let class = lay(class_text(lang, i), Text::Small, p.text_3, if wide { class_column + 1.0 } else { width - taken });
     let size = lay(&fmt::bytes(i.bytes_on_disk), Text::Strong, p.text, size_column + 1.0);
     // Beside the name, the class is level with its letters; else it is under it.
     let drop = if wide { cap_middle(ui.painter(), Text::Strong.font(d)) - cap_middle(ui.painter(), Text::Small.font(d)) } else { name.size().y };
@@ -668,12 +673,22 @@ mod tests {
     const CACHE: (&str, Class) = ("vscode-caches", Class::RegenerableCache);
     const PIP: (&str, Class) = ("pip-cache", Class::RegenerableCache);
     const LEFTOVER: (&str, Class) = ("demo-unknown", Class::InstallLeftover);
+    const OBSOLETE: (&str, Class) = ("vscode-obsolete-extension", Class::InstallLeftover);
+
+    #[test]
+    fn the_class_counted_and_spoken_of_is_the_rules_whatever_the_plan_says() {
+        let listed = items(&[("vscode-caches", Class::NeverTouch), ("vscode-obsolete-extension", Class::AppManaged)]);
+        assert_eq!(classes(Lang::En, &listed), "1 regenerable cache and 1 install leftover.");
+        let listed = items(&[("vscode-caches", Class::InstallLeftover), ("pip-cache", Class::AppManaged)]);
+        assert_eq!(happens(Lang::En, &listed).0, "Some programs are slow once");
+        assert_eq!(classes(Lang::En, &items(&[("demo-unknown", Class::RegenerableCache)])), "");
+    }
 
     #[test]
     fn what_leaves_is_counted_in_a_sentence() {
         assert_eq!(classes(Lang::En, &items(&[CACHE; 3])), "3 regenerable caches.");
         assert_eq!(classes(Lang::PtBr, &items(&[CACHE; 3])), "3 caches regeneráveis.");
-        let mixed = items(&[CACHE, CACHE, CACHE, CACHE, CACHE, CACHE, LEFTOVER]);
+        let mixed = items(&[CACHE, CACHE, CACHE, CACHE, CACHE, CACHE, OBSOLETE]);
         assert_eq!(classes(Lang::En, &mixed), "6 regenerable caches and 1 install leftover.");
         assert_eq!(classes(Lang::PtBr, &mixed), "6 caches regeneráveis e 1 sobra de instalação.");
         assert_eq!(counted(Lang::En, 1, Msg::AppRestMovesOne, Msg::AppRestMoves), "The other item goes to quarantine.");
@@ -688,7 +703,7 @@ mod tests {
         let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]));
         assert_eq!(answer, "Some programs are slow once");
         assert_eq!(detail, rule_of(CACHE.0).unwrap().cost(Lang::En));
-        let several = items(&[CACHE, ("pip-cache", Class::AppManaged)]);
+        let several = items(&[CACHE, OBSOLETE]);
         assert_eq!(happens(Lang::En, &several).0, "It depends on each item");
         assert_eq!(happens(Lang::En, &items(&[LEFTOVER])).0, "The cost of 1 item is unknown");
         assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER])).0, "O custo de 2 itens é desconhecido");

@@ -171,6 +171,34 @@ mod tests {
     }
 
     #[test]
+    fn the_class_the_plan_file_says_changes_neither_move_nor_delete() {
+        for rule in &built_in().rules {
+            for class in [Class::RegenerableCache, Class::InstallLeftover, Class::AppManaged, Class::NeverTouch] {
+                let plan = Plan::new(vec![PlanItem { class, ..item(&rule.id) }], 0);
+                // What the engine would say of the moved item, which it gives its rule's class.
+                let entry = Entry {
+                    id: String::new(),
+                    plan_hash: String::new(),
+                    original: String::new(),
+                    stored: String::new(),
+                    file_id: String::new(),
+                    is_dir: true,
+                    rule_id: rule.id.clone(),
+                    class: rule.class,
+                    bytes_on_disk: 1,
+                    expected_freed_bytes: 1,
+                    moved_at: 0,
+                    explained: true,
+                };
+                let deletes = acts_on(&rule.id) && quarantine::early_purge_allowed(&entry, built_in()).is_ok();
+                let act = Act::for_plan(&plan, true);
+                assert_eq!(matches!(act, Act::Delete { .. }), deletes, "{} {class:?}: {act:?}", rule.id);
+                assert!(matches!(Act::for_plan(&plan, false), Act::Move { .. }), "{} {class:?}", rule.id);
+            }
+        }
+    }
+
+    #[test]
     fn deleting_only_some_items_is_not_said_as_deleting_all() {
         let act = Act::of(1, 3, 1, "d3m0".into(), 1);
         assert!(matches!(act, Act::DeleteSome { delete: 1, items: 3, freed: 1, .. }), "{act:?}");

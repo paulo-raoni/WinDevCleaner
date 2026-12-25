@@ -211,6 +211,9 @@ messages! {
     AppWholePlan =>
         "Your answer covers the whole plan",
         "Sua resposta vale para o plano inteiro";
+    AppClassNotKnown =>
+        "class not known",
+        "classe desconhecida";
     AppRuleUnknown =>
         "Unknown rule: {rule}",
         "Regra desconhecida: {rule}";
