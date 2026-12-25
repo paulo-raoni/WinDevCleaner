@@ -434,6 +434,27 @@ fn rows_under_the_open_language_menu_are_not_seen() {
 }
 
 #[test]
+fn rows_under_a_tooltip_of_the_strip_are_not_seen() {
+    let (f, agent) = request("review-tooltip", 12, false);
+    let mut window = Window::new(&f, 427.0, 267.0);
+    window.focused = false;
+    window.draw();
+    let button = window.hover("Language");
+    for _ in 0..15 {
+        window.key(Key::ArrowDown);
+    }
+    let tip = window.tooltip(&button);
+    assert!(window.widgets.iter().any(|w| w.text == "977 KiB" && w.rect.intersects(tip)), "no row under {tip:?}: {:#?}", window.widgets);
+    window.focused = true;
+    window.draw();
+    assert_eq!(unseen(&f), 12);
+    window.frame(vec![egui::Event::PointerGone]);
+    window.draw();
+    assert!(unseen(&f) < 12, "{}", unseen(&f));
+    end(f, agent);
+}
+
+#[test]
 fn sums_of_sizes_stop_at_the_largest_number() {
     for purge_now in [false, true] {
         let (f, agent) = request(&format!("review-huge-{purge_now}"), 3, purge_now);

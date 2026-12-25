@@ -13,7 +13,7 @@ use super::decide::{self, Answer, Bar, Note, Out, Scroll, Tone};
 use super::kit::widgets::Kind;
 use super::kit::{Density, Icon};
 use super::plan::Rows;
-use super::shared::{orange, rule_of};
+use super::shared::{orange, rule_of, uncovered};
 use crate::core::act::{sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::quarantine::{waits_unseen, ConfirmCard, Listing, Place};
@@ -183,9 +183,8 @@ impl Screen {
         }
         if Out::reached_the_person(ui) {
             core.confirm_drawn(c.id);
-            // Nothing under an open menu counts as shown.
-            let uncovered = ui.input(|i| i.focused) && !egui::Popup::is_any_open(ui.ctx());
-            if uncovered && core.confirm_rows_shown(c.id, &rows, out.visible) {
+            // Nothing under an open menu or a tooltip counts as shown.
+            if uncovered(ui.ctx(), out.visible) && core.confirm_rows_shown(c.id, &rows, out.visible) {
                 // The bar is laid out before the list: one more frame for the new count.
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
             }

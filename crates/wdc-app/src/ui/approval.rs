@@ -22,7 +22,7 @@ use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
-use super::shared::{clock_text, rule_of};
+use super::shared::{clock_text, rule_of, uncovered};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card};
@@ -75,9 +75,8 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     // What this frame put in front of the person.
     if Out::reached_the_person(ui) {
         core.request_drawn(a.id);
-        // Nothing under an open menu counts as shown.
-        let uncovered = ui.input(|i| i.focused) && !egui::Popup::is_any_open(ui.ctx());
-        if uncovered && core.rows_shown(a.id, &rows, out.visible) {
+        // Nothing under an open menu or a tooltip counts as shown.
+        if uncovered(ui.ctx(), out.visible) && core.rows_shown(a.id, &rows, out.visible) {
             // The bar is laid out before the list: one more frame for the new count.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
         }

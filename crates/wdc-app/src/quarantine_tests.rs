@@ -1378,6 +1378,29 @@ fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
 }
 
 #[test]
+fn rows_of_a_confirmation_under_a_tooltip_of_the_strip_are_not_seen() {
+    let f = Fixture::new("quarantine-purge-tooltip");
+    listed_only(&f, 48, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 427.0, 267.0);
+    window.focused = false;
+    window.draw();
+    let button = window.hover("Language");
+    for _ in 0..8 {
+        window.key(Key::PageDown);
+    }
+    let tip = window.tooltip(&button);
+    assert!(window.widgets.iter().any(|w| w.text.contains("long-name") && w.rect.intersects(tip)), "no row under {tip:?}: {:#?}", window.widgets);
+    window.focused = true;
+    window.draw();
+    assert_eq!(unseen(&f), 48);
+    window.frame(vec![egui::Event::PointerGone]);
+    window.draw();
+    assert!(unseen(&f) < 48, "{}", unseen(&f));
+}
+
+#[test]
 fn a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click() {
     let f = Fixture::new("quarantine-hello-appears");
     let held = hold(&f, &["CachedData"], true);

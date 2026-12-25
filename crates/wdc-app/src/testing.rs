@@ -468,6 +468,21 @@ impl Window {
         panic!("the focus never reached {at:?}");
     }
 
+    /// Rests the pointer on the button whose name starts with `name`, and returns it.
+    pub fn hover(&mut self, name: &str) -> Widget {
+        let button = self.widgets.iter().find(|w| w.text.starts_with(name)).unwrap_or_else(|| panic!("no {name}")).clone();
+        for _ in 0..25 {
+            self.frame(vec![egui::Event::PointerMoved(button.rect.center())]);
+        }
+        button
+    }
+
+    /// Where the tooltip of `button` is: its name again, below it.
+    pub fn tooltip(&self, button: &Widget) -> egui::Rect {
+        let below = |w: &&Widget| w.text == button.text && w.rect.top() > button.rect.bottom() - 1.0;
+        self.widgets.iter().find(below).unwrap_or_else(|| panic!("no tooltip of {}: {:#?}", button.text, self.widgets)).rect
+    }
+
     pub fn key(&mut self, key: egui::Key) {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);

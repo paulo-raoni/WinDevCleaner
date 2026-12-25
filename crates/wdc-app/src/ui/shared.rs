@@ -17,6 +17,15 @@ pub(super) fn rule_of(id: &str) -> Option<&'static wdc_core::rules::Rule> {
     RULES.get_or_init(|| wdc_core::rules::RuleSet::built_in().rules).iter().find(|r| r.id == id)
 }
 
+/// Whether what this frame drew in `visible` was in front of the person: the window has the
+/// focus, no menu is open and no tooltip lies over it.
+pub(super) fn uncovered(ctx: &egui::Context, visible: egui::Rect) -> bool {
+    let layers = ctx.memory(|m| m.areas().visible_layer_ids());
+    let mut tooltips = layers.iter().filter(|l| l.order == egui::Order::Tooltip);
+    let under_tooltip = tooltips.any(|l| ctx.memory(|m| m.area_rect(l.id)).is_some_and(|r| r.intersects(visible)));
+    ctx.input(|i| i.focused) && !egui::Popup::is_any_open(ctx) && !under_tooltip
+}
+
 /// Seconds as minutes and seconds, such as 4:59.
 pub(super) fn clock_text(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
