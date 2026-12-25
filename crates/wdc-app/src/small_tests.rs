@@ -312,3 +312,30 @@ fn no_line_of_the_list_is_half_drawn_wherever_it_is_scrolled_to() {
         end(f, agent);
     }
 }
+
+#[test]
+fn that_it_cannot_be_undone_stays_on_screen_with_notices_and_an_error() {
+    use crate::core::notice::{Asked, Who, Why};
+    for (width, height) in SIZES {
+        let (f, agent) = request(&format!("undo-kept-{width}"), "delete", Lang::PtBr);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            for n in 0..3 {
+                s.notice.push(Who::You, Asked::Plan(format!("d3m{n}")), Why::Expired);
+            }
+            s.approval.approval.as_mut().unwrap().error = Some(PresenceError::Canceled);
+        }
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let undo = if height < 300.0 {
+            Lang::PtBr.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(48_000_000))])
+        } else {
+            Lang::PtBr.t(Msg::AppRowUndoNone).to_string()
+        };
+        let row = painted(&window, &undo).unwrap_or_else(|| panic!("{width}: {:#?}", window.painted));
+        assert!(!row.elided && row.clip.expand(1.0).contains_rect(row.ink), "{width}: {row:?}");
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, window.size).contains_rect(row.ink), "{width}: {row:?}");
+        assert!(row.ink.bottom() <= window.app.request_visible().top() + 0.5, "{width}: {row:?}");
+        end(f, agent);
+    }
+}
