@@ -25,6 +25,8 @@ pub struct Ring {
     pub under: String,
     /// The sentence that names the image for assistive technology.
     pub name: String,
+    /// The ring of a result: the slice shows where it is now, not where it was asked to go.
+    pub done: bool,
 }
 
 /// The smallest angle a part is drawn with, so that it shows.
@@ -136,6 +138,10 @@ fn hatch(painter: &egui::Painter, c: Pos2, inner: f32, outer: f32, (from, to): (
     }
 }
 
+/// The width of the solid outline of a place that was freed: thicker than the outline of what
+/// stays in high contrast, which has the same colour there.
+const FREED_EDGE: f32 = 3.0;
+
 fn dashed(painter: &egui::Painter, points: &[Pos2], colour: Color32) {
     painter.extend(egui::Shape::dashed_line(points, Stroke::new(1.5, colour), 4.0, 3.0));
 }
@@ -197,6 +203,10 @@ fn stage(painter: &egui::Painter, p: &Palette, c: Pos2, plate: f32, side: f32) {
 
 /// Draws the ring in a square of `side` points; `travel` is how far the slice has moved out,
 /// from 0 to 1. Without what stays, the slices are the whole ring, whole and in place.
+///
+/// When the ring is `done`, `travel` is how far the slice has gone to where it is now: what was
+/// moved ends filled in the quarantine's ring, its place dashed; what was deleted ends gone, its
+/// place outlined in the freed colour. At 1 nothing of the request is left in the picture.
 pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response {
     let p = Palette::of(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
@@ -262,6 +272,20 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
             continue;
         }
         let ink = if delete { p.red_fill } else { p.amber_fill };
+        if data.done {
+            let place = outline(c, inner, outer, span.0, span.1);
+            if delete {
+                painter.add(epaint::Shape::line(place, Stroke::new(FREED_EDGE, p.teal)));
+                if travel < 1.0 {
+                    sector(painter, c, inner, outer, span, ink.gamma_multiply(1.0 - travel));
+                }
+            } else {
+                dashed(painter, &place, ink);
+                let between = |from: f32, to: f32| from + (to - from) * travel;
+                sector(painter, c, between(inner, held_inner), between(outer, held_outer), span, ink);
+            }
+            continue;
+        }
         let mut shift = egui::Vec2::ZERO;
         if !whole_ring {
             // Where it was, and where it goes.
@@ -305,7 +329,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::ui::kit::install(&ctx);
         let slices = vec![Slice { bytes: 30, delete: false }, Slice { bytes: 10, delete: false }];
-        let data = Ring { parts, slices, centre: "40".into(), under: "u".into(), name: "n".into() };
+        let data = Ring { parts, slices, centre: "40".into(), under: "u".into(), name: "n".into(), done: false };
         let mut shapes = Vec::new();
         for _ in 0..2 {
             let out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -354,7 +378,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::ui::kit::install(&ctx);
             let slices = (0..items).map(|n| Slice { bytes: n + 1, delete: delete(n) }).collect();
-            let data = Ring { parts: vec![], slices, centre: "1".into(), under: "u".into(), name: "n".into() };
+            let data = Ring { parts: vec![], slices, centre: "1".into(), under: "u".into(), name: "n".into(), done: false };
             let out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ring(ui, 300.0, &data, 1.0);
             });
@@ -383,5 +407,73 @@ mod tests {
         let even = angles(&[0, 0]);
         assert!((even[1].1 - TAU).abs() < 0.001 && even[0].1 > 3.0);
         assert!(angles(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_done_ring_shows_where_each_thing_is_and_not_what_was_asked() {
+        let system = SystemColors {
+            window: Color32::BLACK,
+            window_text: Color32::WHITE,
+            highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+            highlight_text: Color32::BLACK,
+            hotlight: Color32::YELLOW,
+            gray_text: Color32::GREEN,
+        };
+        for (contrast, p) in [(None, Palette::dark()), (Some(system), Palette::high_contrast(&system))] {
+            let ring_of = |delete: bool, travel: f32| {
+                let ctx = egui::Context::default();
+                crate::ui::kit::install(&ctx);
+                let slices = vec![Slice { bytes: 30, delete }];
+                let data = Ring { parts: vec![100, 50], slices, centre: "1".into(), under: "u".into(), name: "n".into(), done: true };
+                let mut shapes = Vec::new();
+                for _ in 0..2 {
+                    let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        crate::ui::kit::apply(ui, Settings { animations: false, contrast, software: false });
+                        ring(ui, 300.0, &data, travel);
+                    });
+                    shapes = out.shapes.iter().map(|s| s.shape.clone()).collect();
+                    out.drop_without_applying_deltas();
+                }
+                shapes
+            };
+            // Dashes are lines; the freed place is one closed line, heavier than those of what stays.
+            let dashes = |shapes: &[egui::Shape]| shapes.iter().filter(|s| matches!(s, egui::Shape::LineSegment { .. })).count();
+            let freed = |shapes: &[egui::Shape]| {
+                let solid = |c: &egui::epaint::ColorMode| matches!(c, egui::epaint::ColorMode::Solid(c) if *c == p.teal);
+                shapes.iter().filter(|s| matches!(s, egui::Shape::Path(l) if l.stroke.width == FREED_EDGE && solid(&l.stroke.color))).count()
+            };
+            // How far from the centre the filled parts of this colour reach.
+            let reach = |shapes: &[egui::Shape], colour: Color32| -> Vec<f32> {
+                let centre = shapes.iter().find_map(|s| match s {
+                    egui::Shape::Circle(c) => Some(c.center),
+                    _ => None,
+                });
+                let centre = centre.expect("the core");
+                shapes
+                    .iter()
+                    .filter_map(|s| match s {
+                        egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == colour) => {
+                            Some(m.vertices.iter().map(|v| (v.pos - centre).length()).fold(0.0, f32::max))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let held = 300.0 / 2.0 / ROOM * HELD_OUTER;
+
+            let moved = ring_of(false, 1.0);
+            let amber = reach(&moved, p.amber_fill);
+            assert!(amber.len() == 1 && amber[0] <= held + 0.5, "filled, and in the inner ring only: {amber:?}");
+            assert!(dashes(&moved) > 0 && freed(&moved) == 0, "its place is dashed");
+
+            let deleted = ring_of(true, 1.0);
+            assert!(reach(&deleted, p.amber_fill).is_empty());
+            assert!(p.red_fill == p.teal || reach(&deleted, p.red_fill).is_empty(), "nothing is left, inside or out");
+            assert_eq!(dashes(&deleted), 0, "no hatch and no dashes");
+            assert_eq!(freed(&deleted), 1);
+            // On the way, it is still to be seen.
+            assert_ne!(ring_of(true, 0.0), deleted);
+            assert_ne!(ring_of(false, 0.0), moved);
+        }
     }
 }

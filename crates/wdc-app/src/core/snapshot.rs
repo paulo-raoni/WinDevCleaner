@@ -43,11 +43,20 @@ impl Snapshot {
         let left_out = draft.filter(|d| d.plan.hash == plan.hash).map(|d| d.not_included.clone()).unwrap_or_default();
         Snapshot { left_out, scanned: loaded.and_then(|l| scanned(plan, l, held)) }
     }
+
+    /// The last scan's parts with no plan taken out of them.
+    pub fn of_scan(loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
+        parts(&[], &roots(loaded), loaded, held)
+    }
+}
+
+/// The scanned roots: their paths, ready to compare, and their nodes.
+fn roots(loaded: &Loaded) -> Vec<(String, u32)> {
+    loaded.report.roots.iter().filter_map(|r| r.node.map(|n| (key(&r.path), n))).collect()
 }
 
 fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
-    let report = &loaded.report;
-    let roots: Vec<(String, u32)> = report.roots.iter().filter_map(|r| r.node.map(|n| (key(&r.path), n))).collect();
+    let roots = roots(loaded);
     let items: Vec<(String, u64)> = plan.items.iter().map(|i| (key(&i.path), i.bytes_on_disk)).collect();
     if items.is_empty() || !items.iter().all(|(p, _)| roots.iter().any(|(r, _)| within(p, r))) {
         return None;
@@ -55,9 +64,18 @@ fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
     // What `apply` cannot act on stays where it is.
     let leaving: Vec<(String, u64)> =
         plan.items.iter().zip(&items).filter(|(i, _)| acts_on(&i.rule_id)).map(|(_, p)| p.clone()).collect();
+    parts(&leaving, &roots, loaded, held)
+}
+
+/// The ring's parts: the top folders without what is `leaving` and what the quarantine holds.
+fn parts(leaving: &[(String, u64)], roots: &[(String, u32)], loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
+    if roots.is_empty() {
+        return None;
+    }
+    let report = &loaded.report;
     // The top folders: the children of the one root, else the roots. What no folder holds is
     // the rest.
-    let mut folders: Vec<(String, u64)> = match roots.as_slice() {
+    let mut folders: Vec<(String, u64)> = match roots {
         [(path, node)] => loaded.children[*node as usize]
             .iter()
             .map(|&c| {
@@ -76,7 +94,7 @@ fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
         .filter(|(p, _)| roots.iter().any(|(r, _)| within(p, r)))
         .collect();
     bytes = bytes.saturating_sub(sum(quarantined.iter().map(|(_, b)| *b)));
-    for (path, size) in quarantined.iter().chain(&leaving) {
+    for (path, size) in quarantined.iter().chain(leaving) {
         match folders.iter_mut().find(|(folder, _)| within(path, folder)) {
             Some((_, b)) => *b = b.saturating_sub(*size),
             None => rest = rest.saturating_sub(*size),

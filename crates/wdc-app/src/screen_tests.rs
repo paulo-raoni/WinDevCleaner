@@ -353,7 +353,7 @@ fn the_request_hides_the_draft_and_the_result_says_what_waits() {
     f.core.approve(id);
     until("the result", || f.core.shared.lock().unwrap().approval.last_apply.is_some());
     window.draw();
-    assert!(window.shows("the 1 items moved wait 7 days"), "{:#?}", window.widgets);
+    assert!(window.shows("the item moved waits 7 days"), "{:#?}", window.widgets);
 }
 
 #[test]

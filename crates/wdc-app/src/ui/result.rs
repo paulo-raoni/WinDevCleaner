@@ -68,12 +68,50 @@ fn detail(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
     let (n, m, d) = (r.moved.to_string(), r.items.len().to_string(), o.deleted.len().to_string());
     let msg = match o.deleted.len() {
         _ if r.moved == 0 => Msg::AppResultNothingDetail,
-        0 if o.partly.is_empty() => Msg::AppResultMovedDetail,
-        0 => Msg::AppResultNoneCompletely,
-        deleted if deleted == r.moved => Msg::AppResultDeletedDetail,
+        0 if o.partly.is_empty() => one_or(r.moved, Msg::AppResultMovedDetailOne, Msg::AppResultMovedDetail),
+        0 => one_or(r.moved, Msg::AppResultNoneCompletelyOne, Msg::AppResultNoneCompletely),
+        deleted if deleted == r.moved => one_or(deleted, Msg::AppResultDeletedDetailOne, Msg::AppResultDeletedDetail),
         _ => Msg::AppResultMixedDetail,
     };
     lang.fmt(msg, &[("n", &n), ("m", &m), ("d", &d)])
+}
+
+/// A size in the table: nothing is written one way, as the freed space writes it.
+fn amount(lang: Lang, bytes: u64) -> String {
+    match bytes {
+        0 => lang.t(Msg::AppFreedNothing).to_string(),
+        n => fmt::bytes(n),
+    }
+}
+
+/// The singular message for one thing.
+fn one_or(n: usize, one: Msg, many: Msg) -> Msg {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// What a result offers first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// Something of this apply is held in the quarantine.
+    Quarantine,
+    /// Everything moved was deleted: there is more room.
+    Space,
+    /// Nothing moved.
+    Draft,
+}
+
+fn next(r: &ApplyReport, o: &Outcome) -> Next {
+    if r.moved == 0 {
+        Next::Draft
+    } else if o.deleted.len() == r.moved {
+        Next::Space
+    } else {
+        Next::Quarantine
+    }
 }
 
 /// Each volume with its free space before the apply and after all of it.
@@ -98,13 +136,12 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     let purged = r.purged_bytes.unwrap_or(0);
     // After a deletion that failed half-way, how much was freed is not known.
     let freed = match (o.partly.is_empty(), purged) {
-        (true, 0) => lang.t(Msg::AppFreedNothing).to_string(),
-        (true, _) => fmt::bytes(purged),
+        (true, _) => amount(lang, purged),
         (false, 0) => lang.t(Msg::AppResultUnknown).to_string(),
         (false, _) => lang.fmt(Msg::AppResultAtLeast, &[("size", &fmt::bytes(purged))]),
     };
     let mut rows = vec![
-        (lang.t(Msg::AppResultMoved).to_string(), format!("{}  ·  {items}", fmt::bytes(r.moved_bytes))),
+        (lang.t(Msg::AppResultMoved).to_string(), format!("{}  ·  {items}", amount(lang, r.moved_bytes))),
         (lang.t(Msg::AppResultFreed).to_string(), freed),
     ];
     for (volume, before, after) in volumes(r) {
@@ -115,7 +152,7 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
         let volume = shown_path(volume.trim_end_matches('\\'));
         rows.push((lang.fmt(Msg::AppResultVolume, &[("volume", &volume)]), measured));
     }
-    rows.push((lang.t(Msg::AppResultHeld).to_string(), fmt::bytes(r.quarantine_held_bytes)));
+    rows.push((lang.t(Msg::AppResultHeld).to_string(), amount(lang, r.quarantine_held_bytes)));
     rows
 }
 
@@ -130,7 +167,8 @@ impl Screen {
             sentence(ui, d, &detail(lang, &r, &o));
             let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
             if unexplained > 0 {
-                let text = lang.fmt(Msg::AppMovedUnexplained, &[("n", &unexplained.to_string())]);
+                let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
+                let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
                 ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
             }
             ui.add_space(d.pick(8.0, 4.0, 2.0));
@@ -139,32 +177,61 @@ impl Screen {
             }
 
             let skipped: Vec<_> = r.items.iter().filter_map(|i| i.skipped.as_ref().map(|s| (i.path.as_str(), s.text(lang)))).collect();
-            section(ui, d, lang, Msg::AppResultSkipped, p.amber, skipped.len());
+            let msg = one_or(skipped.len(), Msg::AppResultSkippedOne, Msg::AppResultSkipped);
+            section(ui, d, lang, msg, p.amber, skipped.len());
             for (path, why) in &skipped {
                 item(ui, d, path, why);
             }
-            section(ui, d, lang, Msg::AppResultRefused, p.amber, o.refused.len());
+            let msg = one_or(o.refused.len(), Msg::AppResultRefusedOne, Msg::AppResultRefused);
+            section(ui, d, lang, msg, p.amber, o.refused.len());
             for (i, why) in &o.refused {
                 item(ui, d, &i.original, &why.text(lang));
             }
-            section(ui, d, lang, Msg::AppResultPartly, p.red, o.partly.len());
+            let msg = one_or(o.partly.len(), Msg::AppResultPartlyOne, Msg::AppResultPartly);
+            section(ui, d, lang, msg, p.red, o.partly.len());
             for (i, error) in &o.partly {
                 let line = lang.fmt(Msg::AppDeletedInPart, &[("path", &i.original), ("why", error)]);
-                ui.add_space(2.0);
-                ui.add(egui::Label::new(Text::Small.rich(d, shown_path(&line)).color(p.text)).wrap());
+                item(ui, d, &i.original, &line);
             }
 
             ui.add_space(d.pick(12.0, 8.0, 4.0));
             ui.horizontal_wrapped(|ui| {
-                if ui.add(Button::new(Kind::Primary, Icon::Package, lang.t(Msg::AppResultOpen), d)).clicked() {
-                    core.refresh_quarantine();
-                    core.set_view(View::Quarantine);
-                }
-                let mut again = Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d);
-                // As high as the button beside it.
-                again.size = Some(vec2(again.measure(ui, f32::INFINITY).x, Button::base_height(d)));
-                if ui.add(again).clicked() {
-                    core.start_draft();
+                let next = next(&r, &o);
+                let held = r.quarantine_held_bytes > 0;
+                // The one to take first, then the others.
+                let order = match next {
+                    Next::Quarantine => [Next::Quarantine, Next::Draft, Next::Space],
+                    Next::Space => [Next::Space, Next::Draft, Next::Quarantine],
+                    Next::Draft => [Next::Draft, Next::Quarantine, Next::Space],
+                };
+                for way in order {
+                    let shown = match way {
+                        Next::Draft => true,
+                        Next::Space => next == Next::Space,
+                        Next::Quarantine => held || next == Next::Quarantine,
+                    };
+                    if !shown {
+                        continue;
+                    }
+                    let (icon, msg) = match way {
+                        Next::Quarantine => (Icon::Package, Msg::AppResultOpen),
+                        Next::Space => (Icon::Pie, Msg::AppResultSeeSpace),
+                        Next::Draft => (Icon::List, Msg::AppDraftAnother),
+                    };
+                    let kind = if way == next { Kind::Primary } else { Kind::Quiet };
+                    let mut button = Button::new(kind, icon, lang.t(msg), d);
+                    // All as high as the primary one.
+                    button.size = Some(vec2(button.measure(ui, f32::INFINITY).x, Button::base_height(d)));
+                    if ui.add(button).clicked() {
+                        match way {
+                            Next::Quarantine => {
+                                core.refresh_quarantine();
+                                core.set_view(View::Quarantine);
+                            }
+                            Next::Space => core.set_view(View::Space),
+                            Next::Draft => core.start_draft(),
+                        }
+                    }
                 }
                 if newer && ui.add(Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d)).clicked() {
                     core.shared.lock().unwrap().approval.last_apply = None;
@@ -244,8 +311,8 @@ impl Screen {
         let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]));
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels })
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: true };
+        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true })
     }
 }
 
@@ -277,10 +344,12 @@ fn section(ui: &mut egui::Ui, d: Density, lang: Lang, msg: Msg, ink: egui::Color
     ui.add(egui::Label::new(Text::Heading.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
 }
 
-/// An item of such a list: its path and why.
+/// An item of such a list: its path and, below, why. A reason that begins with that path is
+/// written without it.
 fn item(ui: &mut egui::Ui, d: Density, path: &str, why: &str) {
     let p = Palette::of(ui);
     ui.add_space(2.0);
+    let why = why.strip_prefix(path).map_or(why, |rest| rest.trim_start_matches([':', ' ']));
     ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(path)).color(p.text_2)).wrap());
     ui.add(egui::Label::new(Text::Small.rich(d, shown_path(why)).color(p.text)).wrap());
 }

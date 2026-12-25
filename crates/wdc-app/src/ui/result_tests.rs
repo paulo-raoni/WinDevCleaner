@@ -14,6 +14,7 @@ use super::{detail, heading, table, Outcome};
 use crate::core::View;
 use crate::platform::Settings;
 use crate::testing::{Fixture, Window};
+use crate::ui::kit::Palette;
 use crate::ui::plan::tests::{nothing_is_cut_at_a_side, read_through, scan_of_demo};
 
 const MIB: u64 = 1 << 20;
@@ -124,7 +125,7 @@ fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
 
     let (title, sentence, rows) = says(&purged(report(1, 0), vec![failed()]));
     assert_eq!(title, "1.00 MiB moved");
-    assert_eq!(sentence, "Items moved to quarantine: 1 of 1. None of them was deleted completely.");
+    assert_eq!(sentence, "Items moved to quarantine: 1 of 1. It was not deleted completely.");
     assert_eq!(value(&rows, "Freed now"), "Unknown");
 
     let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, failed()]));
@@ -155,10 +156,14 @@ fn each_item_skipped_refused_or_half_deleted_is_named_with_its_reason() {
             for n in 4..8 {
                 assert!(has(&path(n)), "{width} {lang:?}: refused {n}");
             }
+            // The path on its line, as the others, and below it why, without the path again.
+            let line = lang.fmt(Msg::AppDeletedInPart, &[("path", "#"), ("why", "demonstration: access denied")]);
+            let why_partly = line.strip_prefix("#: ").expect("the message begins with the path");
             for n in 8..12 {
-                let line = lang.fmt(Msg::AppDeletedInPart, &[("path", &path(n)), ("why", "demonstration: access denied")]);
-                assert!(has(&line), "{width} {lang:?}: half-deleted {n}: {read:#?}");
+                assert!(has(&path(n)), "{width} {lang:?}: half-deleted {n}: {read:#?}");
             }
+            assert!(has(why_partly), "{width} {lang:?}: {read:#?}");
+            assert!(!read.iter().any(|t| t.starts_with(&format!("{}:", path(8)))), "{width} {lang:?}: the path twice");
             for n in 12..24 {
                 assert!(has(&path(n)), "{width} {lang:?}: skipped {n}");
             }
@@ -183,7 +188,7 @@ fn a_list_not_all_seen_waits_and_the_quarantine_opens() {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    assert!(window.shows("the 1 items moved wait 7 days"), "{:#?}", window.widgets);
+    assert!(window.shows("the item moved waits 7 days"), "{:#?}", window.widgets);
     window.click(Lang::En.t(Msg::AppResultOpen));
     assert!(f.core.shared.lock().unwrap().view == View::Quarantine);
 }
@@ -234,4 +239,120 @@ fn the_ring_of_a_result_moves_once_and_then_no_frame_is_drawn() {
             assert_eq!(window.frame(Vec::new()), Duration::MAX, "{name}");
         }
     }
+}
+
+/// A result on the plan screen, drawn.
+fn drawn(name: &str, r: ApplyReport) -> (Fixture, Window) {
+    let f = Fixture::new(name);
+    scan_of_demo(&f);
+    f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(r));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    (f, window)
+}
+
+#[test]
+fn the_ring_says_and_shows_what_is_after_a_move_a_deletion_and_a_partial_one() {
+    let ring = |name: &str, r: ApplyReport| {
+        let f = Fixture::new(name);
+        scan_of_demo(&f);
+        let r = Arc::new(r);
+        let o = Outcome::of(&r);
+        super::Screen::default().beside(Lang::En, &f.core, &r, &o).map(|b| b.ring)
+    };
+    for (name, r, deleted, said) in [
+        ("moved", report(2, 0), vec![false], Msg::AppResultRingMoved),
+        ("deleted", purged(report(2, 0), vec![None, None]), vec![true], Msg::AppResultRingDeleted),
+        ("some", purged(report(2, 0), vec![None, Some(PurgeRefusal::NotExplained)]), vec![true, false], Msg::AppResultRingSome),
+    ] {
+        let data = ring(&format!("result-ring-{name}"), r.clone()).expect("a ring");
+        assert!(data.done, "{name}: what is, not what was asked");
+        assert_eq!(data.slices.iter().map(|s| s.delete).collect::<Vec<_>>(), deleted, "{name}");
+        assert!(data.name.contains(Lang::En.t(said)), "{name}: {}", data.name);
+        let (_f, window) = drawn(&format!("result-ring-drawn-{name}"), r);
+        assert!(window.find(&data.name).is_some(), "{name}: {:#?}", window.widgets);
+    }
+    assert!(ring("result-ring-partly", purged(report(2, 0), vec![None, failed()])).is_none(), "partly deleted: no ring");
+    assert!(ring("result-ring-nothing", report(0, 2)).is_none());
+}
+
+#[test]
+fn the_primary_button_follows_the_outcome() {
+    let p = Palette::dark();
+    let en = |m| Lang::En.t(m);
+    let (open, space, draft) = (en(Msg::AppResultOpen), en(Msg::AppResultSeeSpace), en(Msg::AppDraftAnother));
+    let cases = [
+        ("moved", report(2, 0), open),
+        ("some", purged(report(2, 0), vec![None, Some(PurgeRefusal::NotExplained)]), open),
+        ("partly", purged(report(1, 0), vec![failed()]), open),
+        ("deleted", purged(report(2, 0), vec![None, None]), space),
+        ("nothing", report(0, 2), draft),
+    ];
+    for (name, mut r, primary) in cases {
+        // Nothing is held after a deletion of all of it, nor where nothing moved.
+        if primary != open {
+            r.quarantine_held_bytes = 0;
+        }
+        let (f, mut window) = drawn(&format!("result-primary-{name}"), r);
+        let filled: Vec<_> = [open, space, draft].into_iter().filter(|b| window.find(b).is_some() && window.boxed(b).0 == p.primary).collect();
+        assert_eq!(filled, [primary], "{name}");
+        assert_eq!(window.find(open).is_some(), primary == open, "{name}: an empty quarantine is not offered");
+        assert_eq!(window.find(space).is_some(), primary == space, "{name}");
+        assert!(window.find(draft).is_some(), "{name}");
+        if primary == space {
+            window.click(space);
+            assert!(f.core.shared.lock().unwrap().view == View::Space);
+        }
+    }
+    // Something from before is held: the quarantine is still there to open, not first.
+    let (_f, window) = drawn("result-primary-held", report(0, 2).held(MIB));
+    assert_eq!(window.boxed(draft).0, p.primary);
+    assert_ne!(window.boxed(open).0, p.primary);
+}
+
+trait Held {
+    fn held(self, bytes: u64) -> ApplyReport;
+}
+
+impl Held for ApplyReport {
+    fn held(mut self, bytes: u64) -> ApplyReport {
+        self.quarantine_held_bytes = bytes;
+        self
+    }
+}
+
+#[test]
+fn one_and_two_are_each_said_in_their_own_form() {
+    let sentence = |r: &ApplyReport| says(r).1;
+    assert!(sentence(&report(1, 0)).ends_with("it still takes up the disk."));
+    assert!(sentence(&report(2, 0)).ends_with("they still take up the disk."));
+    assert!(sentence(&purged(report(1, 0), vec![None])).ends_with("It cannot be restored."));
+    assert!(sentence(&purged(report(2, 0), vec![None, None])).ends_with("They cannot be restored."));
+    assert!(sentence(&purged(report(1, 0), vec![failed()])).ends_with("It was not deleted completely."));
+    assert!(sentence(&purged(report(2, 0), vec![failed(), failed()])).ends_with("None of them was deleted completely."));
+    for (n, heading, unexplained) in [
+        (1, "Ficou onde estava: 1", "o item movido espera 7 dias"),
+        (2, "Ficaram onde estavam: 2", "os 2 itens movidos esperam 7 dias"),
+    ] {
+        let f = Fixture::new(&format!("result-counts-{n}"));
+        *f.core.lang.lock().unwrap() = Lang::PtBr;
+        let mut r = report(n, n);
+        r.items.iter_mut().filter_map(|i| i.moved.as_mut()).for_each(|e| e.explained = false);
+        f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(r));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.find(heading).is_some(), "{:#?}", window.widgets);
+        assert!(window.shows(unexplained), "{:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn the_same_zero_is_written_one_way_in_the_table() {
+    let (_, _, rows) = says(&report(0, 2).held(0));
+    for label in ["Freed now", "Held in quarantine"] {
+        assert_eq!(value(&rows, label), "0 GB");
+    }
+    assert!(value(&rows, "Moved").starts_with("0 GB  "), "{rows:?}");
 }

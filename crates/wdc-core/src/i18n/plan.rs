@@ -49,6 +49,9 @@ messages! {
     AppPlanDeleteSomeDetail =>
         "No way back. Deletes {d} of {n} items now and moves the others to quarantine. Frees up to {size}.",
         "Sem volta. Apaga {d} de {n} itens agora e move os outros para a quarentena. Libera até {size}.";
+    AppPlanDeleteSomeOneDetail =>
+        "No way back. Deletes {d} of {n} items now and moves the other one to quarantine. Frees up to {size}.",
+        "Sem volta. Apaga {d} de {n} itens agora e move o outro para a quarentena. Libera até {size}.";
     AppPlanDeleteNone =>
         "None of these items may be deleted now.",
         "Nenhum destes itens pode ser apagado agora.";
@@ -79,6 +82,9 @@ messages! {
     AppPlanRingCaption =>
         "The slice set apart is what this plan can move. Nothing has moved yet.",
         "A fatia destacada é o que este plano pode mover. Nada saiu do lugar ainda.";
+    AppPlanRingScanned =>
+        "in the last scan",
+        "na última análise";
     AppResultNothing =>
         "Nothing was moved",
         "Nada foi movido";
@@ -94,11 +100,20 @@ messages! {
     AppResultMovedDetail =>
         "Items moved to quarantine: {n} of {m}. Moving did not free space: they still take up the disk.",
         "Itens movidos para a quarentena: {n} de {m}. Mover não liberou espaço: eles ainda ocupam o disco.";
+    AppResultMovedDetailOne =>
+        "Items moved to quarantine: {n} of {m}. Moving did not free space: it still takes up the disk.",
+        "Itens movidos para a quarentena: {n} de {m}. Mover não liberou espaço: ele ainda ocupa o disco.";
     AppResultNoneCompletely =>
         "Items moved to quarantine: {n} of {m}. None of them was deleted completely.",
         "Itens movidos para a quarentena: {n} de {m}. Nenhum deles foi apagado por completo.";
+    AppResultNoneCompletelyOne =>
+        "Items moved to quarantine: {n} of {m}. It was not deleted completely.",
+        "Itens movidos para a quarentena: {n} de {m}. Ele não foi apagado por completo.";
     AppResultDeletedDetail =>
         "Items deleted for good: {d} of {m}. They cannot be restored.",
+        "Itens apagados de vez: {d} de {m}. Não dá para restaurar.";
+    AppResultDeletedDetailOne =>
+        "Items deleted for good: {d} of {m}. It cannot be restored.",
         "Itens apagados de vez: {d} de {m}. Não dá para restaurar.";
     AppResultMixedDetail =>
         "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}. What stays in quarantine still takes up the disk.",
@@ -130,15 +145,27 @@ messages! {
     AppResultSkipped =>
         "Stayed where they were: {n}",
         "Ficaram onde estavam: {n}";
+    AppResultSkippedOne =>
+        "Stayed where it was: {n}",
+        "Ficou onde estava: {n}";
     AppResultRefused =>
         "Not deleted, still in quarantine: {n}",
         "Não apagados, ainda na quarentena: {n}";
+    AppResultRefusedOne =>
+        "Not deleted, still in quarantine: {n}",
+        "Não apagado, ainda na quarentena: {n}";
     AppResultPartly =>
         "Not deleted completely, part may be gone: {n}",
         "Não apagados por completo, parte pode ter sido apagada: {n}";
+    AppResultPartlyOne =>
+        "Not deleted completely, part may be gone: {n}",
+        "Não apagado por completo, parte pode ter sido apagada: {n}";
     AppResultOpen =>
         "Open quarantine",
         "Abrir a quarentena";
+    AppResultSeeSpace =>
+        "See the space",
+        "Ver o espaço";
     AppResultNewer =>
         "See the plan drafted since",
         "Ver o plano montado depois";
@@ -146,12 +173,12 @@ messages! {
         "free on {volume}",
         "livres em {volume}";
     AppResultRingMoved =>
-        "The slice set apart is in the quarantine. It still takes up the disk.",
-        "A fatia destacada está na quarentena. Ela ainda ocupa o disco.";
+        "Dashed in the outer ring: where it was. Filled in the inner ring: in the quarantine, still taking up the disk.",
+        "Tracejado no anel de fora: onde estava. Cheio no anel de dentro: na quarentena, ainda ocupando o disco.";
     AppResultRingDeleted =>
-        "The striped slice left the disk for good.",
-        "A fatia listrada saiu do disco de vez.";
+        "Outlined in the outer ring: the place that was freed. It was deleted for good.",
+        "Contornado no anel de fora: o lugar que ficou livre. Foi apagado de vez.";
     AppResultRingSome =>
-        "The striped slice left the disk. The plain one is in the quarantine.",
-        "A fatia listrada saiu do disco. A lisa está na quarentena.";
+        "Solid outline: freed, deleted for good. Dashed: now filled in the inner ring, in the quarantine.",
+        "Contorno contínuo: liberado, apagado de vez. Tracejado: agora cheio no anel de dentro, na quarentena.";
 }

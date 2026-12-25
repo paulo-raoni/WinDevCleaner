@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use eframe::egui;
+use eframe::egui::{self, Color32};
 use wdc_core::explain::WhyNot;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Draft, NotIncluded, Plan};
@@ -12,7 +12,9 @@ use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
 
 use super::says;
 use crate::core::{Loaded, View};
-use crate::platform::Settings;
+use crate::platform::{Settings, SystemColors};
+use crate::ui::kit::palette::tests::contrast;
+use crate::ui::kit::Palette;
 use crate::testing::{until, Fixture, Window};
 
 const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
@@ -220,5 +222,68 @@ fn the_ring_moves_once_where_motion_is_allowed_and_then_no_frame_is_drawn() {
         for _ in 0..3 {
             assert_eq!(window.frame(Vec::new()), Duration::MAX, "{name}");
         }
+    }
+}
+
+#[test]
+fn delete_for_good_is_outlined_and_reads_and_move_stays_filled() {
+    let system = SystemColors {
+        window: Color32::BLACK,
+        window_text: Color32::WHITE,
+        highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+        highlight_text: Color32::BLACK,
+        hotlight: Color32::YELLOW,
+        gray_text: Color32::GREEN,
+    };
+    let looks = [
+        ("dark", egui::Theme::Dark, None, Palette::dark()),
+        ("light", egui::Theme::Light, None, Palette::light()),
+        ("high contrast", egui::Theme::Dark, Some(system), Palette::high_contrast(&system)),
+    ];
+    for (name, theme, high, p) in looks {
+        let f = drafted(&format!("plan-outlined-{}", name.len()), 2, 0, Lang::En);
+        f.core.platform.replace(Some(Settings { animations: false, contrast: high, software: false }));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.system_theme = Some(theme);
+        window.draw();
+        let (fill, edge) = window.boxed(Lang::En.t(Msg::AppApplyPurgeNow));
+        assert_eq!((fill, edge), (Color32::TRANSPARENT, p.red), "{name}: outlined, not filled");
+        let ink = window.ink(Lang::En.t(Msg::AppApplyDeleteShort));
+        assert_eq!(ink, p.red, "{name}");
+        let read = contrast(ink, p.red_card.fill);
+        assert!(read >= 4.5, "{name}: {read:.2}:1");
+        assert_eq!(window.boxed(Lang::En.t(Msg::AppApplyPlan)).0, p.primary, "{name}: move is filled");
+    }
+}
+
+#[test]
+fn without_a_plan_the_last_scan_is_the_ring_and_nothing_is_said_to_go() {
+    let f = Fixture::new("plan-none-ring");
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let under = Lang::En.t(Msg::AppPlanRingScanned);
+    assert!(!window.shows(under), "no scan, no ring: {:#?}", window.widgets);
+
+    scan_of_demo(&f);
+    window.draw();
+    let name = format!("{} {under}.", wdc_core::fmt::bytes(90_000_000));
+    let ring = window.widget(&name);
+    assert!(ring.rect.width() >= 420.0, "the short page gives the ring room: {ring:?}");
+    assert!(!window.shows(Lang::En.t(Msg::AppPlanRingUnder)), "{:#?}", window.widgets);
+    let amber = Palette::dark().amber_fill;
+    let filled = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == amber));
+    assert!(!window.shapes.iter().any(filled), "no slice");
+    assert_eq!(window.frame(Vec::new()), Duration::MAX);
+}
+
+#[test]
+fn what_stays_and_what_moves_are_counted_in_one_and_in_two() {
+    let f = Fixture::new("plan-counts");
+    for (stay, said) in [(1, "1 item stays where it is."), (2, "2 items stay where they are.")] {
+        let mut items = f.long_plan(stay + 1).items;
+        items.iter_mut().skip(1).for_each(|i| i.rule_id = "demo-unknown-rule".into());
+        let (moves, ..) = says(Lang::En, &Plan::new(items, 0));
+        assert!(moves.ends_with(said), "{moves}");
     }
 }

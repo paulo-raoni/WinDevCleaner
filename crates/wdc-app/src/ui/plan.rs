@@ -13,7 +13,7 @@ use super::approval::{self, RING, RING_FROM, TRAVEL};
 use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
-use super::kit::widgets::{cap_middle, Button, Kind};
+use super::kit::widgets::{cap_middle, focus_ring, middle, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::result;
 use crate::core::act::{actable, on_disk, sum, Act};
@@ -35,6 +35,8 @@ pub(super) struct Screen {
     /// The list of the drafted plan or of the result.
     list: Scroll,
     around: Option<Around>,
+    /// The ring of the last scan alone, and the scan it was worked out from.
+    scanned: Option<(Arc<ScanReport>, Option<Scanned>)>,
     result: result::Screen,
 }
 
@@ -48,7 +50,13 @@ pub(super) struct Beside {
     pub scope: Option<String>,
     /// Names the slice's one journey.
     pub travels: Option<egui::Id>,
+    /// Beside a short text the ring takes more room.
+    pub wide: bool,
 }
+
+/// The widest the ring's column grows beside a short text, and its share of the area.
+const RING_WIDE: f32 = 456.0;
+const RING_SHARE: f32 = 0.43;
 
 /// A page of the plan screen: the ring on the left where there is room for it, and beside it a
 /// column that scrolls.
@@ -65,9 +73,12 @@ pub(super) fn page(
     let area = ui.available_rect_before_wrap();
     let mut rest = area;
     if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() >= RING_FROM.y) {
-        let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
+        let width = if b.wide { (area.width() * RING_SHARE).clamp(RING, RING_WIDE) } else { RING };
+        let stage = Rect::from_min_size(area.min, vec2(width, area.height()));
         rest.min.x = stage.right() + 28.0;
-        let travel = b.travels.map_or(0.0, |id| motion::progress(ui, id, core.platform.read().motion(), TRAVEL));
+        // Without a journey, the ring is at once as it ends.
+        let at_once = if b.ring.done { 1.0 } else { 0.0 };
+        let travel = b.travels.map_or(at_once, |id| motion::progress(ui, id, core.platform.read().motion(), TRAVEL));
         approval::stage(ui, &b.ring, &b.caption, b.scope, travel, stage);
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
@@ -134,11 +145,14 @@ impl Screen {
             return;
         }
         match draft {
-            None => page(ui, core, &mut self.list, 2, None, |ui, d| {
-                title(ui, d, lang.t(Msg::AppPlanNoneTitle));
-                sentence(ui, d, lang.t(Msg::AppPlanNone));
-                draft_button(ui, lang, core, d, true);
-            }),
+            None => {
+                let beside = self.scan_alone(lang, core);
+                page(ui, core, &mut self.list, 2, beside, |ui, d| {
+                    title(ui, d, lang.t(Msg::AppPlanNoneTitle));
+                    sentence(ui, d, lang.t(Msg::AppPlanNone));
+                    draft_button(ui, lang, core, d, true);
+                });
+            }
             Some(Err(e)) => page(ui, core, &mut self.list, 3, None, |ui, d| {
                 let p = Palette::of(ui);
                 title(ui, d, lang.t(Msg::AppPlanFailed));
@@ -178,20 +192,28 @@ impl Screen {
         });
     }
 
+    /// The ring of the last scan, with no slice: there is no plan to say what can go.
+    fn scan_alone(&mut self, lang: Lang, core: &Arc<AppCore>) -> Option<Beside> {
+        let loaded = loaded(core)?;
+        if !self.scanned.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, &loaded.report)) {
+            // Once for a scan: it reads the quarantine's list.
+            let held = wdc_core::quarantine::list(core.data_dir());
+            self.scanned = Some((loaded.report.clone(), Snapshot::of_scan(&loaded, &held)));
+        }
+        let scanned = self.scanned.as_ref()?.1.clone().filter(|s| !s.parts.is_empty())?;
+        let (centre, under) = (fmt::bytes(scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
+        let name = format!("{centre} {under}.");
+        let ring = Ring { parts: scanned.parts, slices: vec![], centre, under, name, done: false };
+        Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true })
+    }
+
     /// The ring of what the plan can move, within the last scan where that holds all of it.
     fn beside(&mut self, lang: Lang, core: &Arc<AppCore>, draft: &Arc<Draft>) -> Option<Beside> {
         let items: Vec<_> = actable(&draft.plan).collect();
         if items.is_empty() {
             return None;
         }
-        let loaded = core
-            .shared
-            .lock()
-            .unwrap()
-            .space
-            .loaded
-            .as_ref()
-            .map(|l| Loaded { report: l.report.clone(), children: l.children.clone() });
+        let loaded = loaded(core);
         let scan = loaded.as_ref().map(|l| l.report.clone());
         let same = |a: &Around| {
             Arc::ptr_eq(&a.draft, draft)
@@ -219,9 +241,15 @@ impl Screen {
         let (centre, under) = (fmt::bytes(bytes), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels })
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: false };
+        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: false })
     }
+}
+
+/// The last scan, if there is one.
+fn loaded(core: &AppCore) -> Option<Loaded> {
+    let s = core.shared.lock().unwrap();
+    s.space.loaded.as_ref().map(|l| Loaded { report: l.report.clone(), children: l.children.clone() })
 }
 
 fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, enabled: bool) {
@@ -245,6 +273,7 @@ struct Way {
     edge: f32,
     title: Msg,
     says: String,
+    /// Deleting is outlined, not filled: the two acts have one calm order.
     kind: Kind,
     button: Msg,
     name: Msg,
@@ -267,7 +296,8 @@ fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
         Act::DeleteSome { delete, items, freed, .. } => {
             let numbers = [("d", delete.to_string()), ("n", items.to_string()), ("size", size(freed))];
             let numbers: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            (format!("{}{stay}", lang.fmt(Msg::AppPlanDeleteSomeDetail, &numbers)), true)
+            let msg = if items - delete == 1 { Msg::AppPlanDeleteSomeOneDetail } else { Msg::AppPlanDeleteSomeDetail };
+            (format!("{}{stay}", lang.fmt(msg, &numbers)), true)
         }
         _ => (lang.t(Msg::AppPlanDeleteNone).to_string(), false),
     };
@@ -350,10 +380,44 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
             button.size = Some(size);
             let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
-            if child.add_enabled(w.enabled, button).clicked() {
+            let response = if w.purge { child.add_enabled(w.enabled, Outlined(button)) } else { child.add_enabled(w.enabled, button) };
+            if response.clicked() {
                 core.start_human_apply(w.purge);
             }
         }
+    }
+}
+
+/// The kit's button, outlined in the danger colour with danger text and nothing filled: it sits
+/// on the red card, whose fill is what its text is read against. Its size is the kit's.
+struct Outlined<'a>(Button<'a>);
+
+impl egui::Widget for Outlined<'_> {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        const ICON: f32 = 16.0;
+        const GAP: f32 = 8.0;
+        let b = self.0;
+        let p = Palette::of(ui);
+        let size = b.size.unwrap_or_else(|| b.measure(ui, ui.available_width()));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ui.is_enabled(), b.name.unwrap_or(b.text)));
+        if !ui.is_rect_visible(rect) {
+            return response;
+        }
+        // Hovered or pressed, the outline is heavier and the focus colour.
+        let hovered = response.hovered() && ui.is_enabled();
+        let edge = if hovered { Stroke::new(2.0, p.focus) } else { Stroke::new(1.5, p.red) };
+        let painter = ui.painter();
+        painter.rect(rect, 8.0, Color32::TRANSPARENT, edge, StrokeKind::Inside);
+        let font = Text::Strong.font(b.density);
+        // As much room as `measure` left beside the icon.
+        let text = painter.layout(b.text.to_string(), font.clone(), p.red, (rect.width() - ICON - 2.0 * GAP).max(1.0));
+        let left = rect.center().x - (ICON + GAP + text.size().x) / 2.0;
+        let top = rect.center().y - text.size().y / 2.0;
+        b.icon.paint(painter, pos2(left + ICON / 2.0, top + middle(painter, font, text.size().y)), ICON, p.red);
+        painter.galley(pos2(left + ICON + GAP, top), text, p.red);
+        focus_ring(ui, &response);
+        response
     }
 }
 

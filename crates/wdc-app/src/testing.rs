@@ -268,6 +268,8 @@ pub struct Window {
     time: f64,
     pub widgets: Vec<Widget>,
     pub painted: Vec<Painted>,
+    /// The shapes of the latest frame, for what only colour and outline say.
+    pub shapes: Vec<egui::epaint::ClippedShape>,
     /// The theme Windows asks for.
     pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
@@ -287,6 +289,7 @@ impl Window {
             time: 0.0,
             widgets: Vec::new(),
             painted: Vec::new(),
+            shapes: Vec::new(),
             system_theme: None,
             commands: Vec::new(),
         }
@@ -323,6 +326,7 @@ impl Window {
                 Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected() })
             })
             .collect();
+        self.shapes = out.shapes.clone();
         self.painted.clear();
         for clipped in &out.shapes {
             painted_texts(&clipped.shape, clipped.clip_rect, &mut self.painted);
@@ -390,6 +394,30 @@ impl Window {
 
     pub fn widget(&self, text: &str) -> Widget {
         self.find(text).unwrap_or_else(|| panic!("no widget {text:?} in {:#?}", self.widgets)).clone()
+    }
+
+    /// The fill and outline of the box drawn exactly where the widget with this text is.
+    pub fn boxed(&self, text: &str) -> (egui::Color32, egui::Color32) {
+        let at = self.widget(text).rect;
+        let found = self.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.min - at.min).length() < 1.0 && (r.rect.max - at.max).length() < 1.0 => {
+                Some((r.fill, r.stroke.color))
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("no box where {text:?} is"))
+    }
+
+    /// The colour the text written as `text` is drawn in.
+    pub fn ink(&self, text: &str) -> egui::Color32 {
+        let found = self.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                let colour = t.galley.job.sections.first().map(|s| s.format.color);
+                colour.map(|c| if c == egui::Color32::PLACEHOLDER { t.fallback_color } else { c })
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("{text:?} is not drawn"))
     }
 
     pub fn shows(&self, part: &str) -> bool {
