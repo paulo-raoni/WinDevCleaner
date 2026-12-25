@@ -69,6 +69,11 @@ impl WdcApp {
         self.plan.list_height()
     }
 
+    /// The part of the open request's list the latest frame showed.
+    pub(crate) fn request_visible(&self) -> egui::Rect {
+        self.plan.list_visible()
+    }
+
     /// The height the open confirmation's list was drawn with.
     pub(crate) fn confirm_height(&self) -> f32 {
         self.quarantine.list_height()

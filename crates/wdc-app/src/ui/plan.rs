@@ -10,6 +10,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::approval;
 use super::decide::Scroll;
 use super::shared::{red, rule_of, rule_text};
+use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
 #[derive(Default)]
@@ -21,6 +22,11 @@ impl Screen {
     #[cfg(test)]
     pub(super) fn bars(&self) -> (f32, f32) {
         self.scroll.bars()
+    }
+
+    #[cfg(test)]
+    pub(super) fn list_visible(&self) -> egui::Rect {
+        self.scroll.visible()
     }
 
     #[cfg(test)]
@@ -74,7 +80,8 @@ impl Screen {
                         ui.label(RichText::new(lang.t(Msg::CliPlanNotIncluded)).strong());
                         for n in d.not_included.iter().take(50) {
                             let why: Vec<String> = n.why_not.iter().map(|w| w.text(lang)).collect();
-                            ui.label(RichText::new(format!("{}  —  {}", n.path, why.join("; "))).weak());
+                            let line = format!("{}  —  {}", n.path, why.join("; "));
+                            ui.label(RichText::new(shown_path(&line)).weak());
                         }
                     }
                 }
@@ -103,9 +110,9 @@ fn plan_items(ui: &mut egui::Ui, lang: Lang, plan: &wdc_core::plan::Plan) {
     );
     for i in &plan.items {
         ui.add_space(4.0);
-        ui.label(RichText::new(&i.path).monospace());
+        ui.label(RichText::new(shown_path(&i.path)).monospace());
         let rule = rule_of(&i.rule_id);
-        let title = rule.as_ref().map(|r| r.title(lang).to_string()).unwrap_or_else(|| i.rule_id.clone());
+        let title = rule.as_ref().map(|r| r.title(lang).to_string()).unwrap_or_else(|| shown_path(&i.rule_id));
         let size = format!(
             "{}  ·  {}  ·  {}  ·  {}",
             fmt::bytes(i.bytes_on_disk),

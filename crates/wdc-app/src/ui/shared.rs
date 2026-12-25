@@ -22,9 +22,9 @@ pub(super) fn red(ui: &egui::Ui) -> Color32 {
 }
 
 /// The built-in rule with this id. Read once: a list of items asks for one per item, each frame.
-pub(super) fn rule_of(id: &str) -> Option<wdc_core::rules::Rule> {
+pub(super) fn rule_of(id: &str) -> Option<&'static wdc_core::rules::Rule> {
     static RULES: OnceLock<Vec<wdc_core::rules::Rule>> = OnceLock::new();
-    RULES.get_or_init(|| wdc_core::rules::RuleSet::built_in().rules).iter().find(|r| r.id == id).cloned()
+    RULES.get_or_init(|| wdc_core::rules::RuleSet::built_in().rules).iter().find(|r| r.id == id)
 }
 
 /// Seconds as minutes and seconds, such as 4:59.

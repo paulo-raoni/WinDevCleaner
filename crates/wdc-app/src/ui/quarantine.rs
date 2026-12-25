@@ -13,7 +13,8 @@ use super::kit::widgets::Kind;
 use super::kit::{Density, Icon};
 use super::plan::Rows;
 use super::shared::{orange, rule_of};
-use crate::core::act::Act;
+use crate::core::act::{sum, Act};
+use crate::core::notice::shown_path;
 use crate::core::quarantine::{waits_unseen, Confirm, Listing, Place};
 use crate::core::AppCore;
 
@@ -36,7 +37,7 @@ struct Held {
 
 fn size_and_rule(e: &Entry, lang: Lang) -> (String, String) {
     let title = rule_of(&e.rule_id).map(|r| r.title(lang).to_string()).unwrap_or_else(|| e.rule_id.clone());
-    (fmt::bytes(e.bytes_on_disk), title)
+    (fmt::bytes(e.bytes_on_disk), shown_path(&title))
 }
 
 impl Screen {
@@ -106,7 +107,7 @@ impl Screen {
 
     fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: Confirm, area: Rect) {
         let count = c.items.len();
-        let bytes = c.items.iter().map(|e| e.bytes_on_disk).sum();
+        let bytes = sum(c.items.iter().map(|e| e.bytes_on_disk));
         let approves = if c.hello {
             lang.fmt(Msg::AppHelloWillShow, &[("act", &Act::DeleteHeld { items: count, bytes }.text(lang))])
         } else {
@@ -132,7 +133,7 @@ impl Screen {
             for (i, e) in c.items.iter().enumerate() {
                 let (size, rule) = size_and_rule(e, lang);
                 ui.add_space(4.0);
-                let path = ui.label(RichText::new(&e.original).monospace());
+                let path = ui.label(RichText::new(shown_path(&e.original)).monospace());
                 let what = ui.label(format!("{size}  ·  {rule}"));
                 rows.extend([(i, 0, path.rect), (i, 1, what.rect)]);
             }
@@ -145,7 +146,9 @@ impl Screen {
         }
         if Out::reached_the_person(ui) {
             core.confirm_drawn(c.id);
-            if ui.input(|i| i.focused) && core.confirm_rows_shown(c.id, &rows, out.visible) {
+            // Nothing under an open menu counts as shown.
+            let uncovered = ui.input(|i| i.focused) && !egui::Popup::is_any_open(ui.ctx());
+            if uncovered && core.confirm_rows_shown(c.id, &rows, out.visible) {
                 // The bar is laid out before the list: one more frame for the new count.
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
             }
@@ -156,7 +159,7 @@ impl Screen {
 /// How much is held, the latest result and the two delete buttons.
 fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changing: Option<u64>) {
     let items = &held.listing.items;
-    let bytes: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
+    let bytes = sum(items.iter().map(|e| e.bytes_on_disk));
     ui.label(
         RichText::new(if items.is_empty() {
             lang.t(Msg::CliQuarantineEmpty).to_string()
@@ -166,7 +169,7 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changin
         .strong(),
     );
     if let Some(change) = &held.listing.last_change {
-        ui.label(change.text(lang));
+        ui.label(shown_path(&change.text(lang)));
     }
     let may = !held.busy && held.listing.hello.is_some() && !items.is_empty();
     ui.horizontal_wrapped(|ui| {
@@ -190,15 +193,15 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changin
 /// What the latest deletion left, then every item held.
 fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
     for line in held.listing.last_change.iter().flat_map(|c| c.details(lang)) {
-        ui.label(RichText::new(line).color(orange(ui)));
+        ui.label(RichText::new(shown_path(&line)).color(orange(ui)));
     }
     let now = wdc_core::time::now_unix_ms() / 1000;
     for e in held.listing.items.iter() {
         let (size, rule) = size_and_rule(e, lang);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&e.id).monospace().weak());
+            ui.label(RichText::new(shown_path(&e.id)).monospace().weak());
             ui.label(format!("{size:>10}"));
-            ui.label(RichText::new(&e.original).monospace());
+            ui.label(RichText::new(shown_path(&e.original)).monospace());
             decide::keep_button_whole(ui, lang.t(Msg::AppRestore));
             // Salted with the entry: a press on one item's button never restores another.
             ui.push_id(&e.id, |ui| {
@@ -208,7 +211,8 @@ fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
             });
         });
         let days = now.saturating_sub(e.moved_at) / 86_400;
-        ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &e.stored)])).weak());
+        let stored = shown_path(&e.stored);
+        ui.label(RichText::new(lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &stored)])).weak());
         if waits_unseen(e, now) {
             ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(orange(ui)));
         }

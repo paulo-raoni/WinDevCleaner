@@ -728,15 +728,16 @@ fn a_deletion_of_some_or_none_of_the_items_says_so_and_nothing_unknown_is_called
     replace(1);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    assert!(window.find("Delete 1 of 2 items for good").is_some(), "{:#?}", window.widgets);
-    assert!(window.find(Lang::En.t(Msg::AppHappensUnknownOne)).is_some());
+    // The one of an unknown rule is not counted, and it is said why.
+    assert!(window.find("Delete 1 item for good").is_some(), "{:#?}", window.widgets);
+    assert!(window.shows(Lang::En.t(Msg::AppNotTouchedOne)));
     assert!(window.find(DELETE).is_some());
 
     replace(2);
     window.draw();
-    assert!(window.find("Move 2 items to quarantine").is_some(), "{:#?}", window.widgets);
-    assert!(window.find(Lang::En.t(Msg::AppNoneDeletableNow)).is_some());
-    assert!(window.find(APPROVE).is_some() && window.find(DELETE).is_none());
+    assert!(window.find(Lang::En.t(Msg::AppTitleNothing)).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(&Lang::En.fmt(Msg::AppHappensUnknown, &[("n", "2")])).is_some());
+    assert!(window.widget(APPROVE).disabled && window.find(DELETE).is_none());
     end(f, agent);
 }
 
@@ -745,7 +746,11 @@ fn nothing_on_an_open_card_changes_when_a_draft_or_a_scan_ends() {
     use wdc_core::explain::WhyNot;
     use wdc_core::plan::{Draft, NotIncluded, Plan};
     let f = Fixture::new("screen-snapshot");
-    let plan = f.long_plan(1);
+    // A real folder, so that a scan of the user's would hold the plan's item.
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    // And one outside the plan, so that a ring of the scan would have a part of its own.
+    f.cache("CachedExtensions");
     // A draft of another plan: nothing is claimed about what was left out.
     let left = NotIncluded { path: r"C:\left".into(), rule_id: None, why_not: vec![WhyNot::NoRule] };
     let other = Draft { plan: Plan::new(vec![], 0), not_included: vec![left.clone()] };
@@ -762,6 +767,21 @@ fn nothing_on_an_open_card_changes_when_a_draft_or_a_scan_ends() {
     f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(own)));
     window.draw();
     assert_eq!(texts(&window), before);
+    // A scan that ends while the card is open, of the folder the plan's item would be in.
+    let folder = f.base.join("u");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    f.core.call_tool("scan", &serde_json::json!({ "roots": [folder.to_string_lossy()] }), &cancel).unwrap();
+    {
+        let s = f.core.shared.lock().unwrap();
+        let loaded = s.space.loaded.as_ref().expect("the scan is loaded");
+        let loaded = crate::core::Loaded { report: loaded.report.clone(), children: loaded.children.clone() };
+        let card = s.approval.approval.as_ref().expect("still open");
+        assert!(crate::core::Snapshot::of(&card.plan, None, Some(&loaded), &[]).scanned.is_some_and(|s| !s.parts.is_empty()), "a ring could be drawn from it");
+    }
+    window.draw();
+    let after = texts(&window);
+    assert!(after.iter().any(|t| t.contains(Lang::En.t(Msg::AppRingPlanOnly))), "{after:#?}");
+    assert!(!after.iter().any(|t| t.contains("in the last scan")), "{after:#?}");
     end(f, agent);
 }
 

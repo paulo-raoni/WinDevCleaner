@@ -1371,3 +1371,24 @@ fn a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click() {
     guard_assert!("click-proof", asked && held_ids(&f).len() == 1, "the click deleted with Windows Hello set up: {change:?}");
     assert!(matches!(change, Change::NotProven(_)), "{change:?}");
 }
+
+#[test]
+fn a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_after() {
+    use crate::review_tests::{hold_over_the_wait, By};
+    for by in [By::Mouse, By::Touch, By::Enter, By::Space] {
+        let f = Fixture::new(&format!("quarantine-press-{by:?}"));
+        listed_only(&f, 1, true);
+        f.hello(true);
+        open_screen(&f);
+        let a = ask_to_delete(&f, false);
+        see_all(&f, a.id);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let at = window.widget("Delete for good").rect.center();
+        if matches!(by, By::Enter | By::Space) {
+            window.tab_to(at);
+        }
+        hold_over_the_wait(&f, &mut window, by, at);
+        guard_assert!("answer-press", confirm(&f).is_some_and(|c| c.id == a.id) && !busy(&f), "{by:?}: a press that began early deleted");
+    }
+}

@@ -1,6 +1,8 @@
 //! What the person is told and keeps being told: a request that ended without being applied,
 //! and the screens that changed while they were deciding.
 
+use std::fmt::Write;
+
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::PlanRefusal;
 
@@ -42,14 +44,32 @@ impl Who {
     }
 }
 
-/// An agent's name without control and invisible format characters, which could reorder or
-/// hide the words around it.
-pub(crate) fn shown_name(name: &str) -> String {
-    let invisible = |c: char| {
-        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+/// A character that could break, reorder or hide the words around it: a line break or another
+/// control, or an invisible format or direction character.
+fn disturbs(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
-    name.chars().filter(|&c| !c.is_control() && !invisible(c)).collect()
+}
+
+/// An agent's name without the characters that disturb.
+pub(crate) fn shown_name(name: &str) -> String {
+    name.chars().filter(|&c| !disturbs(c)).collect()
+}
+
+/// A path, a rule id or a line that holds one, from outside the app: each character that
+/// disturbs is written as its code, so that it is seen and two paths never look the same.
+pub(crate) fn shown_path(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if disturbs(c) {
+            // Writing into a `String` cannot fail.
+            let _ = write!(out, "<U+{:04X}>", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// What was asked, as a message names it.

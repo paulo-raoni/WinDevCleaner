@@ -13,7 +13,7 @@ use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine::{self, Entry as QEntry, PurgeRefusal, PurgeReport, RestoreRefusal, PURGE_AFTER_SECS};
 use wdc_core::tools;
 
-use super::act::{built_in, Act};
+use super::act::{built_in, Act, sum};
 use super::approval::SETTLE;
 use super::seen::Seen;
 use super::{now_secs, AppCore, View};
@@ -478,7 +478,7 @@ impl AppCore {
             q.listed = None;
             confirm
         };
-        let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
+        let bytes = sum(confirm.items.iter().map(|e| e.bytes_on_disk));
         let message = Act::DeleteHeld { items: confirm.items.len(), bytes }.text(lang);
         let hwnd = self.foreground_window();
         self.run_change(move |me| match me.prove(hwnd, &message, !confirm.hello, |asking| me.set_asking(asking)) {

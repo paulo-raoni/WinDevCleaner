@@ -5,6 +5,7 @@
 //! with the two answers. Everything is in its place on the first frame: only the slice of the
 //! ring travels.
 
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Stroke, StrokeKind};
@@ -22,8 +23,8 @@ use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
 use super::shared::{clock_text, green, orange, rule_of};
-use crate::core::act::{deletes_now, Act};
-use crate::core::notice::shown_name;
+use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
+use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card};
 
 /// The width of the ring's column, and the least area that has one.
@@ -38,13 +39,22 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let d = Density::of(window.x, window.y);
     let act = Act::for_plan(&a.plan, a.purge_now);
     let mut column = area;
-    if area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
+    if area.width() >= RING_FROM.x && area.height() >= RING_FROM.y && actable(&a.plan).next().is_some() {
         let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
         column.min.x = stage.right() + 28.0;
         ring(ui, lang, core, &a, &act, stage);
     }
 
-    let header = header(ui, lang, d, &a, &act, column.width());
+    let mut header = header(ui, lang, d, &a, &act, column.width());
+    if super::notice::in_the_list(ui.ctx()) {
+        // With the notices above it, all of this scrolls with the list.
+        let below = header.draw;
+        header.height = f32::INFINITY;
+        header.draw = Box::new(move |ui| {
+            super::notice::listed(ui, lang, core);
+            below(ui);
+        });
+    }
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
@@ -65,7 +75,9 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     // What this frame put in front of the person.
     if Out::reached_the_person(ui) {
         core.request_drawn(a.id);
-        if ui.input(|i| i.focused) && core.rows_shown(a.id, &rows, out.visible) {
+        // Nothing under an open menu counts as shown.
+        let uncovered = ui.input(|i| i.focused) && !egui::Popup::is_any_open(ui.ctx());
+        if uncovered && core.rows_shown(a.id, &rows, out.visible) {
             // The bar is laid out before the list: one more frame for the new count.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
         }
@@ -74,7 +86,13 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
 
 fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time::Duration>) -> Bar {
     let deletes = !matches!(act, Act::Move { .. });
-    let sign = (a.unseen > 0).then(|| {
+    // Why there is nothing to approve, where there is nothing.
+    let nothing = match actable(&a.plan).next() {
+        Some(_) => None,
+        None if a.plan.items.is_empty() => Some(Msg::AppApproveEmpty),
+        None => Some(Msg::AppApproveNothing),
+    };
+    let sign = (a.unseen > 0 && nothing.is_none()).then(|| {
         let msg = match (a.purge_now, deletes, a.total) {
             (false, _, 1) => Msg::AppUnseenMoveOne,
             (false, _, _) => Msg::AppUnseenMove,
@@ -93,7 +111,9 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         notes.push(Note { text: lang.fmt(Msg::AppNotStarted, &[("detail", detail)]), icon: Some(Icon::Alert), tone: Tone::Error });
     }
     // Not while the card only looks for Windows Hello: then nothing asks yet.
-    if a.busy && a.hello {
+    if let Some(why) = nothing {
+        notes.push(Note { text: lang.t(why).into(), icon: Some(Icon::Info), tone: Tone::Strong });
+    } else if a.busy && a.hello {
         notes.push(Note { text: lang.t(Msg::PresenceHelloPrompt).into(), icon: Some(Icon::Face), tone: Tone::Strong });
     } else if a.hello {
         notes.push(Note { text: lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), icon: Some(Icon::Face), tone: Tone::Plain });
@@ -113,20 +133,23 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         notes,
         yes: Answer {
             text: text.into(),
-            enabled: !a.busy && !(a.purge_now && a.unseen > 0),
+            enabled: nothing.is_none() && !a.busy && !(a.purge_now && a.unseen > 0),
             kind: if deletes { Kind::Danger } else { Kind::Primary },
             icon: if a.hello { Icon::Face } else { Icon::Check },
         },
         // Reject waits only while Windows Hello itself asks.
         no: Answer { text: lang.t(Msg::AppReject).into(), enabled: !(a.busy && a.hello), kind: Kind::Neutral, icon: Icon::Close },
-        wait,
+        wait: wait.filter(|_| nothing.is_none()),
     }
 }
 
-/// The who line, the title and what the title needs said under it.
-fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32) -> Header<'a> {
-    let deletes = !matches!(act, Act::Move { .. });
-    let (title, extra) = match act {
+/// The act as the title, and what it needs said under it.
+fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
+    if a.plan.items.is_empty() {
+        return (lang.t(Msg::AppTitleEmpty).into(), None);
+    }
+    match act {
+        Act::Move { items: 0, .. } => (lang.t(Msg::AppTitleNothing).into(), None),
         Act::Delete { items: 1, .. } => (lang.t(Msg::AppTitleDeleteOne).into(), None),
         Act::Delete { items, .. } => (lang.fmt(Msg::AppTitleDelete, &[("n", &items.to_string())]), None),
         Act::DeleteSome { delete, items, .. } => (
@@ -134,13 +157,19 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
             Some(counted(lang, items - delete, Msg::AppRestMovesOne, Msg::AppRestMoves)),
         ),
         _ => (
-            match a.plan.items.len() {
+            match actable(&a.plan).count() {
                 1 => lang.t(Msg::AppTitleMoveOne).into(),
                 n => lang.fmt(Msg::AppTitleMove, &[("n", &n.to_string())]),
             },
             a.purge_now.then(|| lang.t(Msg::AppNoneDeletableNow).to_string()),
         ),
-    };
+    }
+}
+
+/// The who line, the title and what the title needs said under it.
+fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32) -> Header<'a> {
+    let deletes = !matches!(act, Act::Move { .. });
+    let (title, extra) = title(lang, a, act);
     let who_height = d.pick(28.0, 20.0, 16.0);
     let icon = d.pick(30.0, 22.0, 18.0);
     // As wide as the cards and the answers: they share both edges.
@@ -267,11 +296,11 @@ fn class_count(class: Class) -> (Msg, Msg) {
 }
 
 /// The counts of each class as one sentence.
-fn classes(lang: Lang, items: &[PlanItem]) -> String {
+fn classes<I: Borrow<PlanItem>>(lang: Lang, items: &[I]) -> String {
     let counts: Vec<String> = [Class::RegenerableCache, Class::InstallLeftover, Class::AppManaged, Class::NeverTouch]
         .into_iter()
         .filter_map(|c| {
-            let count = items.iter().filter(|i| i.class == c).count();
+            let count = items.iter().filter(|&i| i.borrow().class == c).count();
             let (one, many) = class_count(c);
             (count > 0).then(|| counted(lang, count, one, many))
         })
@@ -294,8 +323,8 @@ fn class_happens(class: Class) -> Msg {
 
 /// What may happen: from the rules the items were found by. A rule this version does not know is
 /// said to be unknown.
-fn happens(lang: Lang, items: &[PlanItem]) -> (String, String, usize) {
-    let rules: Vec<Option<Rule>> = items.iter().map(|i| rule_of(&i.rule_id)).collect();
+fn happens<I: Borrow<PlanItem>>(lang: Lang, items: &[I]) -> (String, String, usize) {
+    let rules: Vec<Option<&Rule>> = items.iter().map(|i| rule_of(&i.borrow().rule_id)).collect();
     let unknown = rules.iter().filter(|r| r.is_none()).count();
     if unknown > 0 {
         let mut detail = counted(lang, unknown, Msg::AppRuleNotKnownOne, Msg::AppRuleNotKnown);
@@ -304,9 +333,9 @@ fn happens(lang: Lang, items: &[PlanItem]) -> (String, String, usize) {
         }
         return (counted(lang, unknown, Msg::AppHappensUnknownOne, Msg::AppHappensUnknown), detail, usize::MAX);
     }
-    let class = items.first().map(|i| i.class).filter(|&c| items.iter().all(|i| i.class == c));
+    let class = items.first().map(|i| i.borrow().class).filter(|&c| items.iter().all(|i| i.borrow().class == c));
     let in_list = || lang.t(Msg::AppCostInList).to_string();
-    match (class, rules.first().and_then(Option::as_ref)) {
+    match (class, rules.first().copied().flatten()) {
         // One rule: its own words on the cost.
         (Some(c), Some(first)) if rules.iter().flatten().all(|r| r.id == first.id) => (lang.t(class_happens(c)).into(), first.cost(lang).into(), 3),
         (Some(c), _) => (lang.t(class_happens(c)).into(), in_list(), usize::MAX),
@@ -315,16 +344,26 @@ fn happens(lang: Lang, items: &[PlanItem]) -> (String, String, usize) {
 }
 
 fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
-    let items = &a.plan.items;
+    let items: Vec<&PlanItem> = actable(&a.plan).collect();
     let how_many = match items.len() {
         1 => lang.t(Msg::AppCardItemOne).to_string(),
         n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
     };
-    let mut leaves = classes(lang, items);
-    if !a.snapshot.left_out.is_empty() {
-        let more = counted(lang, a.snapshot.left_out.len(), Msg::AppLeftOutCountOne, Msg::AppLeftOutCount);
-        leaves = format!("{leaves} {more}");
+    let mut leaves = vec![classes(lang, &items)];
+    // Those of a rule this version does not have, and those of a rule it does not move.
+    let unknown = a.plan.items.iter().filter(|i| rule_of(&i.rule_id).is_none()).count();
+    let kept = a.plan.items.iter().filter(|i| rule_of(&i.rule_id).is_some() && !acts_on(&i.rule_id)).count();
+    if unknown > 0 {
+        leaves.push(counted(lang, unknown, Msg::AppNotTouchedOne, Msg::AppNotTouched));
     }
+    if kept > 0 {
+        leaves.push(counted(lang, kept, Msg::AppCannotActOne, Msg::AppCannotAct));
+    }
+    if !a.snapshot.left_out.is_empty() {
+        leaves.push(counted(lang, a.snapshot.left_out.len(), Msg::AppLeftOutCountOne, Msg::AppLeftOutCount));
+    }
+    leaves.retain(|part| !part.is_empty());
+    let leaves = leaves.join(" ");
     let size = |b: u64| fmt::bytes(b);
     let (freed, when) = match act {
         Act::Delete { freed, .. } => (lang.fmt(Msg::AppFreedUpTo, &[("size", &size(*freed))]), lang.t(Msg::AppFreedAfter).to_string()),
@@ -332,9 +371,14 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
             lang.fmt(Msg::AppFreedUpTo, &[("size", &size(*freed))]),
             format!("{} {}", lang.t(Msg::AppFreedAfter), lang.t(Msg::AppFreedRestLater)),
         ),
-        _ => (lang.t(Msg::AppFreedNow).into(), lang.fmt(Msg::AppFreedLater, &[("size", &size(a.plan.expected_freed_bytes()))])),
+        _ => (lang.t(Msg::AppFreedNow).into(), lang.fmt(Msg::AppFreedLater, &[("size", &size(sum(items.iter().map(|i| i.expected_freed_bytes))))])),
     };
-    let (happens, cost, lines) = happens(lang, items);
+    // What may happen to what goes; where nothing does, what is known of the items.
+    let (happens, cost, lines) = match (a.plan.items.is_empty(), items.is_empty()) {
+        (true, _) => (lang.t(Msg::AppTitleEmpty).into(), String::new(), usize::MAX),
+        (false, true) => happens(lang, &a.plan.items),
+        (false, false) => happens(lang, &items),
+    };
     let red = Some((p.red_card, p.red));
     let (undo, how, tint, edge) = match act {
         Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string(), red, 2.0),
@@ -480,11 +524,17 @@ fn items(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, rows: &mut Rows) {
         separator(ui, p.border);
         ui.add_space(d.pick(4.0, 2.0, 1.0));
         let rule = rule_of(&i.rule_id);
-        let name = rule.as_ref().map(|r| r.title(lang).to_string()).unwrap_or_else(|| lang.fmt(Msg::AppRuleUnknown, &[("rule", &i.rule_id)]));
+        let name = rule.map(|r| r.title(lang).to_string()).unwrap_or_else(|| lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&i.rule_id))]));
         let mut row = |index: usize, response: egui::Response| rows.push((n, index, response.rect));
         row(0, head(ui, lang, d, (&name, i), widths));
-        row(1, ui.label(Text::Mono.rich(d, &i.path).color(p.text_2)));
-        if let Some(r) = &rule {
+        let mut path = ui.label(Text::Mono.rich(d, shown_path(&i.path)).color(p.text_2));
+        if !acts_on(&i.rule_id) {
+            // Read with the path: the two are one row.
+            let msg = if rule.is_some() { Msg::AppItemCannotAct } else { Msg::AppItemNotTouched };
+            path.rect = path.rect.union(ui.label(Text::Small.rich(d, lang.t(msg)).color(p.amber)).rect);
+        }
+        row(1, path);
+        if let Some(r) = rule {
             let text = |ui: &mut egui::Ui, msg: Msg, text: &str, colour| {
                 ui.add(egui::Label::new(code(&lang.fmt(msg, &[("text", text)]), Text::Small.font(d), colour)).wrap())
             };
@@ -509,35 +559,39 @@ fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     separator(ui, p.border);
     ui.add_space(4.0);
     ui.label(Text::Heading.rich(d, lang.t(Msg::AppLeftOut)).color(p.text));
-    for n in a.snapshot.left_out.iter().take(50) {
+    for n in &a.snapshot.left_out {
         let why: Vec<String> = n.why_not.iter().map(|w| w.text(lang)).collect();
         ui.add_space(2.0);
-        ui.label(Text::Mono.rich(d, &n.path).color(p.text_2));
-        ui.label(Text::Small.rich(d, why.join("; ")).color(p.text_3));
+        ui.label(Text::Mono.rich(d, shown_path(&n.path)).color(p.text_2));
+        ui.label(Text::Small.rich(d, shown_path(&why.join("; "))).color(p.text_3));
     }
 }
 
 /// The ring and its caption, in the middle of `stage`.
 fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, stage: Rect) {
     let p = Palette::of(ui);
-    let deleted: Vec<bool> = a.plan.items.iter().map(|i| a.purge_now && deletes_now(&a.plan, i)).collect();
-    let bytes = |delete: bool| a.plan.items.iter().zip(&deleted).filter(|(_, d)| **d == delete).map(|(i, _)| i.bytes_on_disk).sum::<u64>();
+    let items: Vec<&PlanItem> = actable(&a.plan).collect();
+    let deleted: Vec<bool> = items.iter().map(|i| a.purge_now && deletes_now(&a.plan, i)).collect();
+    let bytes = |delete: bool| sum(items.iter().zip(&deleted).filter(|(_, d)| **d == delete).map(|(i, _)| i.bytes_on_disk));
     // Without a scan to compare with, the ring is the plan alone, whole and still.
     let scanned = a.snapshot.scanned.as_ref().filter(|s| !s.parts.is_empty());
     let slices = match scanned {
         Some(_) => [true, false].into_iter().filter(|d| deleted.contains(d)).map(|delete| Slice { bytes: bytes(delete), delete }).collect(),
-        None => a.plan.items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
+        None => items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
     };
+    // Deleting, the figure of the card: what is expected to be freed.
+    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(freed))]);
     let (centre, under, what) = match act {
-        Act::Delete { .. } => (bytes(true), Msg::AppRingLeaves, Msg::AppRingDeleteCaption),
-        Act::DeleteSome { .. } => (bytes(true), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
-        _ => (a.plan.bytes_on_disk(), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        Act::Delete { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingDeleteCaption),
+        Act::DeleteSome { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
+        Act::Move { bytes, .. } => (fmt::bytes(*bytes), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        _ => (fmt::bytes(bytes(false)), Msg::AppRingChanges, Msg::AppRingMoveCaption),
     };
     let (caption, scope) = match scanned {
         Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]))),
         None => (lang.t(Msg::AppRingPlanOnly), None),
     };
-    let (centre, under) = (fmt::bytes(centre), lang.t(under).to_string());
+    let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
     let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, centre, under, name };
     let moves = scanned.is_some();
@@ -570,7 +624,8 @@ pub(super) fn result(ui: &mut egui::Ui, lang: Lang, r: &ApplyReport) {
     }
     for it in &r.items {
         if let Some(sk) = &it.skipped {
-            ui.label(RichText::new(lang.fmt(Msg::CliSkipped, &[("path", &it.path), ("why", &sk.text(lang))])).color(orange(ui)));
+            let line = lang.fmt(Msg::CliSkipped, &[("path", &it.path), ("why", &sk.text(lang))]);
+            ui.label(RichText::new(shown_path(&line)).color(orange(ui)));
         }
     }
     for v in r.volumes.iter().chain(r.purge.iter().flat_map(|p| p.volumes.iter())) {
@@ -634,5 +689,43 @@ mod tests {
         assert_eq!(happens(Lang::En, &several).0, "It depends on each item");
         assert_eq!(happens(Lang::En, &items(&[LEFTOVER])).0, "The cost of 1 item is unknown");
         assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER])).0, "O custo de 2 itens é desconhecido");
+    }
+
+    /// A request of two caches, to be deleted, of which nothing was shown.
+    fn deletion() -> Card {
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
+        crate::core::Approval::new(1, Arc::new(plan), true, None, false).card()
+    }
+
+    // With the built-in rules, everything that can be moved can also be deleted right away: a
+    // deletion of some or none of the items is what another set of rules would give.
+    fn move_of(items: usize) -> Act {
+        Act::Move { items, bytes: 2, hash: "0".into() }
+    }
+
+    #[test]
+    fn approve_waits_for_the_list_when_nothing_may_be_deleted_now() {
+        let card = deletion();
+        assert_eq!(card.unseen, 2);
+        let bar = bar(Lang::En, Density::Regular, &card, &move_of(2), None);
+        assert!(!bar.yes.enabled, "nothing is deleted now, and the list was not seen");
+        assert_eq!(bar.yes.text, "Approve");
+        assert_eq!(title(Lang::En, &card, &move_of(2)).1.as_deref(), Some(Lang::En.t(Msg::AppNoneDeletableNow)));
+    }
+
+    #[test]
+    fn a_deletion_of_some_of_the_items_says_what_is_deleted_and_how_the_rest_returns() {
+        let card = deletion();
+        let act = Act::DeleteSome { delete: 1, items: 2, hash: "0".into(), freed: 1 };
+        assert_eq!(title(Lang::En, &card, &act).0, "Delete 1 of 2 items for good");
+        let [_, freed, _, undo] = facts(Lang::En, &Palette::dark(), &card, &act);
+        assert!(freed.detail.ends_with(Lang::En.t(Msg::AppFreedRestLater)));
+        assert_eq!(
+            undo.detail,
+            "1 item is deleted for good. The other one waits in the quarantine, where Restore puts it back, unless the program has created that folder again."
+        );
+        let act = Act::DeleteSome { delete: 1, items: 3, hash: "0".into(), freed: 1 };
+        let [_, _, _, undo] = facts(Lang::PtBr, &Palette::dark(), &card, &act);
+        assert!(undo.detail.ends_with("a não ser que os programas já tenham criado as pastas de novo."), "{}", undo.detail);
     }
 }

@@ -8,6 +8,8 @@ pub mod ui;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod quarantine_tests;
 #[cfg(test)]
 mod scenarios;

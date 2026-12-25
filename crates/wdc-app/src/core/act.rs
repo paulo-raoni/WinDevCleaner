@@ -1,12 +1,13 @@
 //! What an approval does, named: the same words for Windows Hello and for the messages that
 //! stay.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Plan, PlanItem};
 use wdc_core::quarantine::{self, Entry};
-use wdc_core::rules::RuleSet;
+use wdc_core::rules::{Action, Class, RuleSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -23,16 +24,44 @@ pub enum Act {
     DeleteHeld { items: usize, bytes: u64 },
 }
 
+/// Whether `apply` can act on an item of this rule at all: the rule is one of this version's,
+/// and one that moves. What `apply` finds on the disk when it runs can still make it skip an
+/// item.
+#[allow(unused_mut, unused_assignments)]
+pub(crate) fn acts_on(rule_id: &str) -> bool {
+    // Asked of every item, several times a frame.
+    static MOVING: OnceLock<HashSet<&str>> = OnceLock::new();
+    let moving = MOVING.get_or_init(|| {
+        let moves = built_in().rules.iter().filter(|r| r.action == Action::Quarantine && r.class != Class::NeverTouch);
+        moves.map(|r| r.id.as_str()).collect()
+    });
+    let mut acts = true;
+    // GUARD-BEGIN(act-actable)
+    acts = moving.contains(rule_id);
+    // GUARD-END(act-actable)
+    acts
+}
+
+/// The items of the plan `apply` can act on: what every number of a request counts.
+pub(crate) fn actable(plan: &Plan) -> impl Iterator<Item = &PlanItem> {
+    plan.items.iter().filter(|i| acts_on(&i.rule_id))
+}
+
+/// Sizes added up, stopping at the largest number.
+pub(crate) fn sum(sizes: impl IntoIterator<Item = u64>) -> u64 {
+    sizes.into_iter().fold(0, u64::saturating_add)
+}
+
 impl Act {
-    /// The act of applying `plan`. With `purge_now`, how many items would be deleted now is
-    /// what the engine's own early-purge rule says of each.
+    /// The act of applying `plan`, of the items `apply` can act on. With `purge_now`, how many
+    /// items would be deleted now is what the engine's own early-purge rule says of each.
     pub fn for_plan(plan: &Plan, purge_now: bool) -> Act {
-        let items = plan.items.len();
-        let bytes = plan.bytes_on_disk();
+        let items = actable(plan).count();
+        let bytes = sum(actable(plan).map(|i| i.bytes_on_disk));
         let hash = plan.short_hash().to_string();
-        let now: Vec<_> = plan.items.iter().filter(|i| purge_now && deletes_now(plan, i)).collect();
+        let now: Vec<_> = actable(plan).filter(|i| purge_now && deletes_now(plan, i)).collect();
         let delete = now.len();
-        let freed = now.iter().map(|i| i.expected_freed_bytes).sum();
+        let freed = sum(now.iter().map(|i| i.expected_freed_bytes));
         if delete == 0 {
             Act::Move { items, bytes, hash }
         } else if delete == items {
@@ -114,15 +143,14 @@ mod tests {
     #[test]
     fn the_act_says_how_many_items_the_engine_would_delete() {
         let cache = "vscode-caches";
-        // No built-in rule has this id, so the engine never deletes it early.
         let other = "demo-no-such-rule";
         let act = |rules: &[&str], purge| Act::for_plan(&Plan::new(rules.iter().map(|r| item(r)).collect(), 0), purge);
         assert!(matches!(act(&[cache, cache], true), Act::Delete { items: 2, .. }));
-        assert!(matches!(act(&[cache, other], true), Act::DeleteSome { delete: 1, items: 2, .. }));
-        assert!(matches!(act(&[other], true), Act::Move { items: 1, .. }));
         assert!(matches!(act(&[cache], false), Act::Move { .. }));
-        // The bytes are those of the items deleted now.
-        assert!(matches!(act(&[cache, other], true), Act::DeleteSome { freed: 1, .. }));
         assert!(matches!(act(&[cache, cache], true), Act::Delete { freed: 2, .. }));
+        // A rule this version does not have is not counted.
+        assert!(matches!(act(&[cache, other], true), Act::Delete { items: 1, bytes: 1, freed: 1, .. }));
+        assert!(matches!(act(&[other], true), Act::Move { items: 0, bytes: 0, .. }));
+        assert!(matches!(act(&[cache, other], false), Act::Move { items: 1, bytes: 1, .. }));
     }
 }

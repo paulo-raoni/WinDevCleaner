@@ -5,6 +5,7 @@ use wdc_core::plan::{Draft, NotIncluded, Plan};
 use wdc_core::quarantine::Entry;
 use wdc_core::rules::canon;
 
+use super::act::{acts_on, sum};
 use super::Loaded;
 
 /// The most parts of the ring that are named apart from "other".
@@ -51,6 +52,9 @@ fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
     if items.is_empty() || !items.iter().all(|(p, _)| roots.iter().any(|(r, _)| within(p, r))) {
         return None;
     }
+    // What `apply` cannot act on stays where it is.
+    let leaving: Vec<(String, u64)> =
+        plan.items.iter().zip(&items).filter(|(i, _)| acts_on(&i.rule_id)).map(|(_, p)| p.clone()).collect();
     // The top folders: the children of the one root, else the roots. What no folder holds is
     // the rest.
     let mut folders: Vec<(String, u64)> = match roots.as_slice() {
@@ -63,16 +67,16 @@ fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
             .collect(),
         _ => roots.iter().map(|(p, n)| (p.clone(), report.dirs[*n as usize].bytes)).collect(),
     };
-    let whole: u64 = roots.iter().map(|(_, n)| report.dirs[*n as usize].bytes).sum();
-    let mut rest = whole.saturating_sub(folders.iter().map(|(_, b)| *b).sum());
+    let whole = sum(roots.iter().map(|(_, n)| report.dirs[*n as usize].bytes));
+    let mut rest = whole.saturating_sub(sum(folders.iter().map(|(_, b)| *b)));
     let mut bytes = whole;
     let quarantined: Vec<(String, u64)> = held
         .iter()
         .map(|e| (key(&e.stored), e.bytes_on_disk))
         .filter(|(p, _)| roots.iter().any(|(r, _)| within(p, r)))
         .collect();
-    bytes = bytes.saturating_sub(quarantined.iter().map(|(_, b)| *b).sum());
-    for (path, size) in quarantined.iter().chain(&items) {
+    bytes = bytes.saturating_sub(sum(quarantined.iter().map(|(_, b)| *b)));
+    for (path, size) in quarantined.iter().chain(&leaving) {
         match folders.iter_mut().find(|(folder, _)| within(path, folder)) {
             Some((_, b)) => *b = b.saturating_sub(*size),
             None => rest = rest.saturating_sub(*size),
@@ -83,7 +87,7 @@ fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
     // A part under a thirtieth of the ring is not told apart.
     let small = bytes / 30;
     let keep = parts.iter().take(PARTS).take_while(|&&b| b >= small).count();
-    rest = rest.saturating_add(parts.drain(keep..).sum());
+    rest = rest.saturating_add(sum(parts.drain(keep..)));
     if rest > 0 {
         parts.push(rest);
     }
@@ -171,6 +175,10 @@ mod tests {
     fn a_scan_that_does_not_hold_every_item_is_not_used() {
         let l = loaded();
         assert_eq!(Snapshot::of(&plan(r"C:\Users\demolition\x", 1), None, Some(&l), &[]).scanned, None);
+        // Every item, not one: two, of which one is outside.
+        let mut items = plan(r"C:\Users\demo\code", 1).items;
+        items.extend(plan(r"D:\elsewhere", 1).items);
+        assert_eq!(Snapshot::of(&Plan::new(items, 0), None, Some(&l), &[]).scanned, None);
         assert_eq!(Snapshot::of(&plan(r"C:\Users\demo\code", 1), None, None, &[]).scanned, None);
     }
 

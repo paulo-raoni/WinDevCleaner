@@ -151,6 +151,35 @@ fn the_smallest_enlarged_window_keeps_every_control_of_the_frame() {
 }
 
 #[test]
+fn the_keyboard_zoom_stops_where_the_window_would_be_under_320_by_200() {
+    let f = Fixture::new("frame-zoom");
+    let mut window = Window::new(&f, 336.0, 210.0);
+    window.draw();
+    let plus = egui::Event::Key { key: Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+    window.frame(vec![plus]);
+    window.frame(Vec::new());
+    let zoom = f.core.context().zoom_factor();
+    assert!(zoom > 1.0 && zoom <= 1.0501, "{zoom}");
+}
+
+#[test]
+fn the_plug_of_the_strip_is_level_with_the_middle_of_both_lines() {
+    for (width, height) in SIZES {
+        let f = Fixture::new(&format!("frame-plug-{width}"));
+        let _agent = Agent::connect(&f);
+        let call = last_call(&f);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let second = window.widget(&call).rect;
+        let name = window.widgets.iter().find(|w| w.text.contains(AGENT) && w.rect.bottom() <= second.top() + 0.5).expect("the name").rect;
+        let glyph = crate::ui::kit::Icon::Plug.glyph().to_string();
+        let plug = window.painted.iter().find(|p| p.text == glyph && p.ink.top() < second.bottom() && p.ink.right() < name.left() + 1.0).expect("the plug");
+        let middle = (name.top() + second.bottom()) / 2.0;
+        assert!((plug.ink.center().y - middle).abs() <= 1.0, "{width}: {} {middle}", plug.ink.center().y);
+    }
+}
+
+#[test]
 fn the_navigation_is_walked_with_the_keyboard_alone() {
     for (width, height) in SIZES {
         let f = Fixture::new(&format!("frame-keys-{width}"));

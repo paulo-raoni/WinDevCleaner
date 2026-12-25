@@ -22,6 +22,10 @@ pub(super) struct Scroll {
     offset: f32,
     content: f32,
     view: f32,
+    /// The height of the list that was on screen: a page moves by less.
+    shown: f32,
+    /// A press on the first answer began while a click did not count yet, and is still down.
+    early: bool,
     /// The part of the list the latest frame showed.
     #[cfg(test)]
     visible: Option<Rect>,
@@ -52,7 +56,7 @@ impl Scroll {
         if ctx.any_popup_open() || ctx.text_edit_focused() {
             return None;
         }
-        let page = (self.view * 0.8).max(1.0);
+        let page = (self.view.min(self.shown) * 0.8).max(1.0);
         let max = (self.content - self.view).max(0.0);
         ctx.input_mut(|i| {
             [
@@ -197,7 +201,15 @@ fn sign_galley(ui: &egui::Ui, density: Density, text: &str, colour: egui::Color3
     ui.painter().layout_job(job)
 }
 
+/// Whether this frame has a key that answers held down long enough to repeat.
+fn repeats(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: true, .. }))
+    })
+}
+
 /// Draws the decision `id` of the given kind in all of `area`.
+#[allow(unused_mut, unused_assignments, unused_variables)]
 pub(super) fn screen(
     ui: &mut egui::Ui,
     (kind, id): (&str, u64),
@@ -262,7 +274,12 @@ pub(super) fn screen(
         let jump = scroll.keys(ui.ctx());
         let beside = list_rect.with_max_x(list_rect.right() + gutter);
         ui.scope_builder(egui::UiBuilder::new().max_rect(beside), |ui| {
-            let mut area = egui::ScrollArea::vertical().id_salt(("list", id)).auto_shrink([false, false]).animated(false);
+            // As low as the room there is: egui's own least height would run under the sign.
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt(("list", id))
+                .auto_shrink([false, false])
+                .min_scrolled_height(list_rect.height().max(0.0))
+                .animated(false);
             if let Some(to) = jump {
                 area = area.vertical_scroll_offset(to);
             }
@@ -279,6 +296,7 @@ pub(super) fn screen(
             scroll.offset = shown.state.unclamped_offset().y;
             scroll.content = shown.content_size.y;
             scroll.view = shown.inner_rect.height();
+            scroll.shown = out.visible.height().max(0.0);
             #[cfg(test)]
             {
                 scroll.visible = Some(out.visible);
@@ -338,7 +356,19 @@ pub(super) fn screen(
                     }
                     keep_focus(ui, &yes);
                     keep_focus(ui, &no);
-                    out.yes = yes.clicked();
+                    // A press that began before a click counted does not count when it is
+                    // released after, and a key held down never does.
+                    let early = bar.wait.is_some() && (yes.is_pointer_button_down_on() || yes.clicked());
+                    let repeated = repeats(ui);
+                    let mut stale = false;
+                    // GUARD-BEGIN(answer-press)
+                    scroll.early |= early;
+                    stale = scroll.early || repeated;
+                    // GUARD-END(answer-press)
+                    out.yes = yes.clicked() && !stale;
+                    if !ui.input(|i| i.pointer.any_down()) {
+                        scroll.early = false;
+                    }
                     out.no = no.clicked();
                 });
             });
