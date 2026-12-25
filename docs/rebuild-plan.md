@@ -271,10 +271,11 @@ step in it.
   before each call and switches to it when the app answers (never back to headless; a disconnected
   agent never falls back), and every tool result carries `app` (`connected`, `headless` or `blocked`).
 - **What the app shows.** A banner "Agent connected: <client name>" (the name the MCP client
-  reports, such as Claude Code or Codex), and a live activity panel: each call as it happens
+  reports, such as Claude Code or Codex), and a live list of its activity: each call as it happens
   ("scanning `%LOCALAPPDATA%`", "explaining `.vscode\extensions\...`", "plan drafted: 12 items,
-  6.1 GB"), with its status and result. The views follow along, so the human sees the same folder or
-  plan the agent is looking at.
+  6.1 GB"), with its status and result. That list is on the Agent screen; the strip at the top of
+  every screen shows the connected agent's last call. The views follow along, so the human sees the
+  same folder or plan the agent is looking at.
 - **Human controls.** "Pause agent" and "Disconnect agent" buttons are always visible. A paused
   agent's calls wait; a disconnected one gets an error.
 - **What the agent can do.** Everything a human can do in the app: scan, diff, explain, open views,
@@ -637,7 +638,9 @@ watched in Task Manager for CPU and memory.
   records the budget check before and after.
 - **Access.** Keyboard only, visible focus, a name and role for each custom widget, text contrast of
   at least 4.5:1, no meaning by colour alone, Windows' high-contrast mode, scales of 100% to 200%,
-  and the minimum window of 640x400 with nothing cut without a sign.
+  and the minimum window of 640x400 with nothing cut without a sign. A small window shows fewer
+  things, not the same things smaller: no visible sentence repeats another, and no line of the
+  request or of the quarantine's confirmation is half cut by the edge of its list.
 - **Two languages** on every screen.
 - **Evidence.** Each pull request shows its screens before and after, in both themes and both
   languages, with fictional demonstration data labelled as such. No real folder or user name.
@@ -660,6 +663,23 @@ In this order, readable without scrolling at 1120x720:
 4. the items, each with its evidence open, in short form; a sign says how many have not been seen
    yet;
 5. what Windows Hello will show, then Reject and Approve, always in the window.
+
+Items 3 and 5 hold in full in a window of at least 900x600. Below that the owner found the request
+unreadable, too much text, so it shows less first and keeps every fact on the same screen:
+
+- **The four answers** are one row each: how to undo, the space, what may happen, and a row for an
+  exception only (items not touched, or none may be deleted now). From 480x300 the rows stand above
+  the list; where the list would keep under 72 points, the second and third go first in the list.
+  "Cannot be undone" is never off screen for a deletion. Below 480x300 the title and one key line
+  about undoing are fixed, and the other rows are first in the list.
+- **The rest** of the four answers stands under "Details" at the end of the list, in the cards' own
+  sentences, then what Windows Hello will show (which holds the plan's hash), or else the hash.
+- **What Windows Hello will show** is not above the answers. Where it is not set up, one line there
+  still says that the click itself approves. Below 480x300 there is no room for a line of its own:
+  a move with items unseen says it in the sign ("This click approves.", the 7 days then being under
+  Details), once everything was seen the line stands where the sign was, and an error or "could not
+  start" there takes one line and leaves the click its own. Whenever Approve is on without Windows
+  Hello, a text outside the list says that the click approves.
 
 Also:
 
@@ -738,19 +758,165 @@ runs it.
 - **An id the quarantine holds more than once is neither deleted nor restored:** the engine acts by
   id, and such an id names no one item.
 
+**What slice 11 decided.**
+
+- **One kit draws the window** (`ui/kit/`): one palette of roles with a dark, a light and a high
+  contrast maker (from Windows' own colours), named text styles, fonts and icons shipped with the
+  app, and egui's fonts as fallback because a path may hold any alphabet. Screens write no colour or
+  font size of their own, so contrast and glyph coverage are tested in one place.
+- **Motion needs Windows to allow it and a graphics card** (11.2), read on every frame. Without it
+  the first frame is the final one, so a change of the setting takes effect at once.
+- **The request has the window to itself:** only the agent strip, the notices and the request are
+  drawn. Nothing else can be read as part of what is being approved.
+- **The card is a snapshot** taken when the request opens: what was left out (only when the app's
+  draft had the same hash) and the ring's data. A draft or a scan that finishes meanwhile changes
+  nothing the person is reading.
+- **The title and buttons follow what the engine will do,** not the flag asked for: move, delete for
+  good, or delete some and move the rest. Where nothing may be deleted now, the title says move and
+  a line says so. When deleting right away was asked, the whole list must be seen in every case.
+- **The list has one scroll area and the bar is fixed:** the unseen sign, any error, the Windows
+  Hello text, then Reject left and Approve right, equal in size and in the same place. The texts
+  scroll above 45% of the height. In low windows the heading scrolls with the list (below 900x600,
+  see "What a small window shows").
+- **During the half second Approve keeps its place, size, colour, text and focus;** a small still
+  clock stands in place of the button's icon. Assistive technology is told it is disabled, and the
+  app refuses the click. Nothing flashes under a pointer.
+- **The keyboard's zoom is limited** so that the window always holds at least 320x200 points: below
+  that the answers would not fit.
+- **The undo card says that the folder may have come back:** Restore puts an item back unless the
+  program created that folder again.
+- **An unknown rule is said to be unknown,** never harmless; with several rules the card points to
+  the cost of each item.
+- **The ring shows only data the app has:** the top folders of the last scan when it holds every
+  item, less the quarantine, or else the plan alone. A scanned folder is known by the name it was
+  asked by and by its real one. The engine counts a large file once across the folders of a scan,
+  in the order asked, so a folder inside another is merged into it only where the outer one was
+  scanned first, the inner one's real path lies in the outer's and it was not left out of it. In
+  any other nesting no scan is part of the ring: the totals would be too small. Deleting is red
+  and hatched, so colour is never the only sign.
+- **The class shown is the one of the item's built-in rule,** never the one a plan's file says; an
+  item of an unknown rule says that its class is not known.
+- **A result of a deletion says "Deleted"** for what was deleted, and what else was moved has a row
+  of its own. An item deleted only in part is counted in neither: it has a row of its own,
+  "Deleted in part", and where none was deleted completely no row gives the moved items a size.
+- **A request not yet answered reads "waiting for you"** on the strip and on the Agent screen; the
+  log keeps it as running.
+- **The licences of the built-in fonts are installed** with the program and are in the zip.
+- **A request that ends while Windows Hello asks also says,** in its lasting message, that a
+  Windows Hello window still open can be closed and that its answer is not used: the app cannot
+  close it. While Windows Hello asks, Reject is off on the screen: the request ends when its time
+  runs out, or when the person disconnects the agent, which withdraws it. Neither pausing the
+  agent nor a new draft ends an open request.
+- **While an approved act runs, the Plan screen says so:** moving or deleting, how many items and
+  how much, that it goes on until it ends and for how long it has been running. It offers no act,
+  "Draft another plan" is disabled, and no earlier result is shown. Where the page has room, the
+  ring of the approved request stays at the left as it asked, from the request's own snapshot,
+  and still.
+- **The second click of a double click made on another screen answers nothing:** a press within
+  the system's double-click time (Windows' setting, read at the start; 500 ms elsewhere) and click
+  distance of the click that opened or left a request or a confirmation does not approve, confirm,
+  reject, cancel, put off, pause or disconnect, and neither does a press that follows such an ignored one as closely. A press after
+  that time, or elsewhere, counts. The keyboard is not affected.
+- **In the quarantine's confirmation the title gives way** in a window under 280 points high, as
+  the notices do, so that the list has room.
+- **A row under an open menu or a tooltip does not count as seen.**
+- **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
+  under the head); its redesign is slice 13's.
+
 Known limits:
 
 - A focused window covered by an always-on-top one counts as on screen: Windows does not tell.
 - An agent whose process dies without being disconnected is noticed only when its request ends.
-- With the interface enlarged by Ctrl+Plus at the smallest window (150% at 640x400), the answers no
-  longer fit.
+- A click made at the moment a request opens can land on Reject, which has no delay by decision of
+  slice 10. Nothing is changed on disk, and a message stays.
+- When a scanned folder's real path cannot be found, only the name it was asked by is known, and a
+  plan that names it otherwise gets the ring of the plan alone.
+- While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
+  the strip in a very small window, the confirmation of a deletion from the quarantine stays off
+  until the pointer moves and the list is paged again (a request's list starts below its title, out
+  of those tooltips' reach). It fails on the safe side.
+
+**What a small window shows** (below 900x600; a larger one did not change).
+
+- **The strip of a request has icons alone,** with their names in tooltips, also from 640x400. The
+  agent has its name on one line; a second line says only what is not this request: paused, an
+  error of the link, or another last call. The name's accessible name says the last call whole.
+- **Nothing but those buttons has a tooltip** on the request: what a tooltip covers does not count
+  as seen.
+- **One text column:** the key line, the rows and the line of who asks have their icons on one
+  centre and their words on one left edge. Below 480x300 that line is not drawn where the strip
+  already names the client that asks; its sentence is then the first of Details, as it is from
+  480x300 where it did not fit whole.
+- **A notice above a request** is, from 480x300, one line cut with an ellipsis, with how many more
+  there are and its "Dismiss" whole; every text of it is whole at the end of the list, as the last
+  paragraphs of Details, so that nothing old stands between the title's rows and the items. The
+  confirmation of a deletion from the quarantine does the same, after its last item. Below 480x300
+  the notices are at the start of the list.
+- **The sign is one line** with the count and what follows from it; its accessible name is the whole
+  sentence of a large window. It never says "to the end": a jump there skips items. Where the plan
+  holds more items than the title counts, the count is "of the plan", and what follows it is said
+  shorter where the whole would not fit and the shorter would. A shorter one still reads by itself
+  (a wait or an order, never a bare number or verb); where neither fits on one line, the sign takes
+  two. Below 480x300 and without Windows Hello it is not shortened and may take two lines.
+- **The answers have one line of text.** Where the whole text does not fit, both say the act
+  alone, and the whole text is the accessible name.
+- **Details is not an item:** it never counts as seen.
+- **No line is half drawn** at an edge of the list, nor a button of a notice in it, no line fades,
+  no rule is left with nothing under it, and only what is drawn can count as seen.
+- **The drafted plan's cards** say one line each, and below 480x300 "Draft another plan" comes
+  after them. The result leaves out the rows that the title and the sentence say already, and "Held
+  in quarantine" where it is 0 and nothing was moved; below 480x300 its buttons come before the
+  table where nothing was skipped, refused or deleted in part.
+
+Known limits of it:
+
+- An item's evidence stays whole in the list, however long, because it is what must be seen.
+- Where an edge would cut a line, the list leaves that room blank, so a low list shows somewhat
+  less than its height.
+- At 320x200 the confirmation of a deletion from the quarantine keeps its present texts; they are
+  shortened with that screen's own slice.
+
+**Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
+with its card: the plan screen makes it again for each frame.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
-says he will merge. Slices 12 to 14 write only their own screen's files (interface, state, messages,
-screenshot states). A change to a shared file, such as the app's shared state or the list in
-`ci/guard-check.sh`, is made in slices 9 to 11; if one of the three still needs one, the
-coordinating session lands those slices one after the other.
+says he will merge. What a slice decided ("What slice N decided", as above) is handed to the
+coordinating session in the pull request's text, and that session writes it here one by one.
+
+**What slices 12 to 14 write.** Paths are under `crates/wdc-app/src/` for `ui/` and `core/`,
+`crates/wdc-core/src/` for `i18n/` and `tools/wdc-shots/src/` for `states/`.
+
+| Slice | `ui/` | `core/` | `i18n/` | `states/` | Tests and other |
+|---|---|---|---|---|---|
+| 12 | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `ui/space_tests.rs`, `ui/growth_tests.rs`, `tools/wdc-bench/`, `.github/workflows/windows.yml` |
+| 13 | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `ui/quarantine_tests.rs`, `ui/explain_tests.rs`, `quarantine_tests.rs` (under `crates/wdc-app/src/`) |
+| 14 | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `ui/system_tests.rs` (new), `ui/programs_tests.rs`, the tests inside `ui/agent.rs` |
+
+None of the three writes `ui/mod.rs`, `ui/frame.rs`, `ui/notice.rs`, `ui/shared.rs`,
+`ui/decide.rs`, `ui/approval.rs`, `ui/plan.rs`, `ui/result.rs`, `ui/kit/`, `core/mod.rs`,
+`platform.rs`, `testing.rs`, `tools/wdc-shots/src/{demo,render,main}.rs`, `states/mod.rs` or
+`ci/guard-check.sh`; a file in no row is shared too. A screen declares its own test module in its own
+file. A new guard row, a missing kit part or a shared line is reported to the coordinating session,
+which lands them one by one. A test that pins one screen of these slices is in that screen's test
+file; the tests of every screen stay shared.
+
+What keeps each slice inside its files, and what it needs from outside:
+
+- **12.** The ring (`ui/kit/disk.rs`) is one image with one name. Segments reached by keyboard, a
+  name for each, their numbers and the quarantine in the inner ring are a change to the kit. The
+  share of the scan that each folder holds, with the quarantine taken out, is computed in
+  `core/space.rs`: the one in `core/snapshot.rs` is for a plan. `ui/notice.rs` calls
+  `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
+  takes new keys in `i18n/space.rs`. `space::Loaded` and `ScanProgress` are built field by field in
+  shared files, so the slice adds state in `space::State` only.
+- **13.** `ui/mod.rs` reads the confirmation's height, scroll bars and visible part from the
+  quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
+  button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
+  title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
+  the coordinating session for any change to them, saying what the confirmation is to show.
+- **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
+  in words that the agent is paused, refused or absent.
 
 ### 11.5 Not in the redesign
 

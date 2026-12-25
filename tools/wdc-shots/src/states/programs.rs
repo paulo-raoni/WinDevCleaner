@@ -14,6 +14,7 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("not-read", not_read),
         State::new("list-with-leftovers", with_leftovers).size(1120.0, 900.0),
+        State::new("list-small", with_leftovers).size(640.0, 400.0),
         State::new("none", none),
         State::new("first-look", first_look).size(1120.0, 900.0),
         State::new("read-errors", read_errors).size(1120.0, 900.0),

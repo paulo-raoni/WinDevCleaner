@@ -126,6 +126,11 @@ impl Log {
         self.entries.lock().unwrap().clone()
     }
 
+    /// A copy of the latest entry that `wanted` accepts, without copying the others.
+    pub fn latest(&self, wanted: impl Fn(&Entry) -> bool) -> Option<Entry> {
+        self.entries.lock().unwrap().iter().rev().find(|e| wanted(e)).cloned()
+    }
+
     fn persist(&self, e: &Entry) {
         let Some(path) = &self.file else { return };
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -139,6 +144,18 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_entry_that_matches_is_read_without_the_others() {
+        let log = Log::in_memory();
+        assert!(log.latest(|_| true).is_none());
+        for client in ["first", "second", "third"] {
+            log.push(client, What::Connected, Status::Info);
+        }
+        assert_eq!(log.latest(|e| e.client != "third").map(|e| e.client), Some("second".into()));
+        assert_eq!(log.latest(|_| true).map(|e| e.client), Some("third".into()));
+        assert!(log.latest(|e| e.client == "none").is_none());
+    }
 
     #[test]
     fn updates_are_persisted_as_new_lines() {

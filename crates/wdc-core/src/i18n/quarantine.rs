@@ -1,6 +1,24 @@
 //! Quarantine screen of the app.
 
 messages! {
+    AppHeldEmpty =>
+        "The quarantine is empty.",
+        "A quarentena está vazia.";
+    AppHeld =>
+        "Items held: {n}, {size}. They free nothing until you delete them.",
+        "Itens guardados: {n}, {size}. Eles não liberam nada até você apagá-los.";
+    AppHeldLine =>
+        "{rule} · days in quarantine: {days} · kept at {stored}",
+        "{rule} · dias na quarentena: {days} · guardado em {stored}";
+    AppRestored =>
+        "Restored {path}.",
+        "{path} restaurado.";
+    AppRefused =>
+        "Refused: {why}",
+        "Recusado: {why}";
+    AppDeleted =>
+        "Deleted for good. Items: {n}, {size}.",
+        "Apagado de vez. Itens: {n}, {size}.";
     AppRestore =>
         "Restore",
         "Restaurar";
@@ -13,6 +31,9 @@ messages! {
     AppConfirmDelete =>
         "Delete {n} items for good ({size})? This cannot be undone.",
         "Apagar de vez {n} itens ({size})? Isto não pode ser desfeito.";
+    AppConfirmDeleteOne =>
+        "Delete 1 item for good ({size})? This cannot be undone.",
+        "Apagar de vez 1 item ({size})? Isto não pode ser desfeito.";
     AppDeleteForGood =>
         "Delete for good",
         "Apagar de vez";
@@ -52,4 +73,7 @@ messages! {
     AppWaitsUnseen =>
         "Its list was not all on screen when it was approved: it waits the 7 days.",
         "A lista dele não apareceu inteira na aprovação: ele espera os 7 dias.";
+    AppChangingFor =>
+        "Working on the change: {secs} s",
+        "Fazendo a mudança: {secs} s";
 }

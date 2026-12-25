@@ -103,7 +103,7 @@ fn windows_hello_is_asked_once_and_told_the_act() {
     assert_eq!(status(&mut agent), "approved");
     let asked = f.core.fake.messages();
     assert_eq!(asked.len(), 2, "{asked:?}");
-    assert!(asked[0].starts_with("Move 1 items") && asked[0].contains(plan.short_hash()), "{asked:?}");
+    assert!(asked[0].starts_with("Move 1 item (") && asked[0].contains(plan.short_hash()), "{asked:?}");
     assert!(!cache.exists());
 }
 
@@ -264,7 +264,7 @@ fn a_second_request_is_refused_and_both_sides_are_told() {
     // The person's second request, the same way.
     f.core.start_human_apply(true);
     until("the message", || f.messages().len() == 2);
-    assert!(f.messages()[1].starts_with("You asked: Delete 1 items"), "{:?}", f.messages());
+    assert!(f.messages()[1].starts_with("You asked: Delete 1 item ("), "{:?}", f.messages());
     f.core.reject(id);
     until("the rejection", || f.messages().len() == 3);
     assert!(cache.exists());
@@ -280,7 +280,7 @@ fn a_move_of_the_persons_that_cannot_start_leaves_a_message() {
     f.core.start_human_apply(false);
     let messages = f.messages();
     assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].starts_with("You asked: Move 1 items"), "{messages:?}");
+    assert!(messages[0].starts_with("You asked: Move 1 item ("), "{messages:?}");
     assert!(messages[0].ends_with("It could not start (no more threads). Nothing was changed."), "{messages:?}");
     assert!(f.card().is_none() && cache.exists());
 }
@@ -577,4 +577,107 @@ fn an_agent_is_always_called_an_agent_and_its_name_hides_nothing() {
     let messages = f.core.shared.lock().unwrap().notice.messages().to_vec();
     assert!(messages[0].text(Lang::En).starts_with("The agent You asked: "), "{messages:?}");
     assert!(messages[0].text(Lang::PtBr).starts_with("O agente You pediu: "), "{messages:?}");
+}
+
+#[test]
+fn a_rejection_while_windows_hello_asks_says_its_window_can_be_closed() {
+    let f = Fixture::new("app-reject-at-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    let said = || {
+        let s = f.core.shared.lock().unwrap();
+        let last = s.notice.messages().last().expect("a message");
+        (last.text(Lang::En), last.text(Lang::PtBr))
+    };
+    let closable = |(en, pt): (String, String)| {
+        en.ends_with("nothing was changed. If a Windows Hello window is still open, you can close it: its answer is not used.")
+            && pt.ends_with("nada foi alterado. Se uma janela do Windows Hello ainda estiver aberta, você pode fechá-la: a resposta dela não é usada.")
+    };
+    let ordinary = |(en, pt): (String, String)| en.ends_with("You rejected it: nothing was changed.") && pt.ends_with("Você recusou: nada foi alterado.");
+    let mut asked = 0;
+    let mut reject_after = |answered: Option<bool>| {
+        agent.apply(&plan, false);
+        let id = f.settle();
+        if let Some(failed) = answered {
+            f.core.approve(id);
+            asked += 1;
+            until("the question", || f.core.fake.messages().len() == asked);
+            if failed {
+                f.core.fake.answer(asked - 1, false);
+                until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+            }
+        }
+        f.core.reject(id);
+        assert_eq!(status(&mut agent), "rejected");
+        said()
+    };
+    // Never asked.
+    let message = reject_after(None);
+    assert!(ordinary(message.clone()), "{message:?}");
+    // Asked and not answered.
+    let message = reject_after(Some(false));
+    assert!(closable(message.clone()), "{message:?}");
+    f.core.fake.answer(0, true);
+    // Asked, and already answered with no proof: no window is left.
+    let message = reject_after(Some(true));
+    assert!(ordinary(message.clone()), "{message:?}");
+}
+
+#[test]
+fn a_request_that_ends_in_any_way_while_windows_hello_asks_says_its_window_can_be_closed() {
+    for end in ["expired", "withdrawn", "own"] {
+        for asked in [true, false] {
+            let f = Fixture::new(&format!("app-ends-at-hello-{end}-{asked}"));
+            let plan = f.long_plan(1);
+            f.hello(true);
+            let mut agent = Agent::connect(&f);
+            if end == "own" {
+                f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan, not_included: vec![] })));
+                f.core.start_human_apply(false);
+            } else {
+                agent.apply(&plan, false);
+            }
+            let id = f.settle();
+            if asked {
+                f.core.approve(id);
+                until("the question", || !f.core.fake.messages().is_empty());
+            }
+            if end == "withdrawn" {
+                f.core.disconnect_agent();
+            } else {
+                f.core.fake.advance(Duration::from_secs(300));
+            }
+            until("the message", || !f.messages().is_empty());
+            let (en, pt) = {
+                let s = f.core.shared.lock().unwrap();
+                let m = &s.notice.messages()[0];
+                (m.text(Lang::En), m.text(Lang::PtBr))
+            };
+            let said = (en.ends_with(Lang::En.t(Msg::NoticeHelloStillOpen)), pt.ends_with(Lang::PtBr.t(Msg::NoticeHelloStillOpen)));
+            assert_eq!(said, (asked, asked), "{end} {asked}: {en} / {pt}");
+            let ending = if end == "withdrawn" { "Withdrawn" } else { "No answer in time" };
+            assert!(en.contains(ending), "{end}: {en}");
+            if asked {
+                f.core.fake.answer(0, false);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_request_that_ends_after_windows_hello_answered_says_nothing_of_its_window() {
+    let f = Fixture::new("app-ends-after-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+    f.core.fake.advance(Duration::from_secs(300));
+    assert_eq!(status(&mut agent), TIMED_OUT);
+    assert!(f.messages()[0].ends_with("nothing was changed."), "{:?}", f.messages());
 }

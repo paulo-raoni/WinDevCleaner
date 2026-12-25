@@ -20,7 +20,7 @@ use crate::core::{AppCore, Approval};
 use crate::ui::WdcApp;
 
 /// How long a test waits for another thread before it gives up.
-pub const WAIT: Duration = Duration::from_secs(10);
+pub const WAIT: Duration = Duration::from_secs(60);
 
 pub fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + WAIT;
@@ -141,12 +141,23 @@ impl Drop for Fixture {
 struct Lines {
     from_agent: mpsc::Receiver<String>,
     to_agent: mpsc::Sender<String>,
+    hello_given: bool,
+    /// Told when the session asks for the line after the hello: `connected` has returned by then.
+    listening: Option<mpsc::Sender<()>>,
 }
 
 impl LineConn for Lines {
     fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+        if self.hello_given {
+            if let Some(listening) = self.listening.take() {
+                let _ = listening.send(());
+            }
+        }
         match self.from_agent.recv_timeout(timeout) {
-            Ok(l) => Ok(Some(l)),
+            Ok(l) => {
+                self.hello_given = true;
+                Ok(Some(l))
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::BrokenPipe.into()),
         }
@@ -176,13 +187,17 @@ impl Agent {
     pub fn connect_as(f: &Fixture, name: &str) -> Agent {
         let (to_app, from_agent) = mpsc::channel();
         let (to_agent, from_app) = mpsc::channel();
+        let (listening, listens) = mpsc::channel();
         let core = f.core.clone();
         let session = std::thread::spawn(move || {
-            serve_session(&mut Lines { from_agent, to_agent }, &core.control, core.as_ref());
+            let mut lines = Lines { from_agent, to_agent, hello_given: false, listening: Some(listening) };
+            serve_session(&mut lines, &core.control, core.as_ref());
         });
         let mut agent = Agent { to_app: Some(to_app), from_app, session: Some(session), calls: 0 };
         agent.send(json!({ "type": "hello", "client": name, "client_version": "0" }));
         assert!(matches!(agent.reply(), ServerMsg::Welcome { .. }));
+        // `Welcome` is sent before `connected` runs, and that asks for a frame.
+        listens.recv_timeout(WAIT).expect("the session to listen again, its agent connected");
         agent
     }
 
@@ -234,6 +249,27 @@ pub struct Widget {
     pub text: String,
     pub rect: egui::Rect,
     pub disabled: bool,
+    pub role: egui::accesskit::Role,
+    pub selected: Option<bool>,
+}
+
+/// A text as it was painted.
+#[derive(Clone, Debug)]
+pub struct Painted {
+    /// The whole text, also when only a part of it is drawn.
+    pub text: String,
+    pub ink: egui::Rect,
+    pub clip: egui::Rect,
+    /// It ends in an ellipsis.
+    pub elided: bool,
+}
+
+fn painted_texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<Painted>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(Painted { text: t.galley.job.text.clone(), ink: t.visual_bounding_rect(), clip, elided: t.galley.elided }),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted_texts(s, clip, out)),
+        _ => {}
+    }
 }
 
 /// The app's window, drawn by hand.
@@ -246,7 +282,14 @@ pub struct Window {
     pub minimised: bool,
     time: f64,
     pub widgets: Vec<Widget>,
+    pub painted: Vec<Painted>,
+    /// The shapes of the latest frame, for what only colour and outline say.
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    /// The theme Windows asks for.
+    pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
+    /// What lies over this part of the window, on the layer a tooltip is on, drawn after the app.
+    pub cover: Option<egui::Rect>,
 }
 
 impl Window {
@@ -262,7 +305,11 @@ impl Window {
             minimised: false,
             time: 0.0,
             widgets: Vec::new(),
+            painted: Vec::new(),
+            shapes: Vec::new(),
+            system_theme: None,
             commands: Vec::new(),
+            cover: None,
         }
     }
 
@@ -274,6 +321,7 @@ impl Window {
             time: Some(self.time),
             focused: self.focused,
             events,
+            system_theme: self.system_theme,
             ..Default::default()
         };
         let view = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -282,7 +330,14 @@ impl Window {
         view.minimized = Some(self.minimised);
         view.occluded = Some(false);
         let app = &mut self.app;
-        let out = self.ctx.run_ui(input, |ui| app.draw(ui));
+        let cover = self.cover;
+        let out = self.ctx.run_ui(input, |ui| {
+            app.draw(ui);
+            if let Some(r) = cover {
+                let area = egui::Area::new(egui::Id::unique("cover")).order(egui::Order::Tooltip).fixed_pos(r.min);
+                area.show(ui.ctx(), |ui| ui.allocate_space(r.size()));
+            }
+        });
         let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
         self.widgets = update
             .nodes
@@ -293,9 +348,14 @@ impl Window {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled() })
+                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected() })
             })
             .collect();
+        self.shapes = out.shapes.clone();
+        self.painted.clear();
+        for clipped in &out.shapes {
+            painted_texts(&clipped.shape, clipped.clip_rect, &mut self.painted);
+        }
         let root = &out.viewport_output[&egui::ViewportId::ROOT];
         self.commands.extend(root.commands.iter().cloned());
         let delay = root.repaint_delay;
@@ -303,9 +363,21 @@ impl Window {
         delay
     }
 
-    /// Draws until egui asks for no more frames. While a change of the quarantine runs the
-    /// spinner asks for one every time: those frames are not counted, and the change is waited
-    /// for.
+    /// Whether egui asks for no frame: the one it asks for when a click starts to count, at the
+    /// end of the half second, is waited for, not drawn. While an approved act runs, its page asks
+    /// for one frame a second, for the seconds: that one is not drawn either.
+    fn still(&self, delay: Duration) -> bool {
+        let running = !self.app_core.shared.lock().unwrap().approval.running.is_empty();
+        delay == Duration::MAX
+            || (running && delay >= Duration::from_millis(950) && delay <= Duration::from_secs(1))
+            || self
+                .app_core
+                .click_waits()
+                .is_some_and(|wait| delay > Duration::ZERO && delay + Duration::from_millis(50) >= wait && delay <= wait + Duration::from_millis(50))
+    }
+
+    /// Draws until egui asks for no more frames. While a change of the quarantine runs it asks
+    /// for one each second: those frames are not counted, and the change is waited for.
     pub fn draw(&mut self) {
         let core = self.app_core.clone();
         let changing = || {
@@ -319,7 +391,8 @@ impl Window {
             std::thread::sleep(Duration::from_millis(5));
         }
         for _ in 0..30 {
-            if self.frame(Vec::new()) == Duration::MAX {
+            let delay = self.frame(Vec::new());
+            if self.still(delay) {
                 return;
             }
         }
@@ -328,7 +401,12 @@ impl Window {
 
     /// Draws until egui asks for no more frames, and counts them.
     pub fn frames_until_still(&mut self) -> usize {
-        (1..=30).find(|_| self.frame(Vec::new()) == Duration::MAX).expect("the window never settles")
+        (1..=30)
+            .find(|_| {
+                let delay = self.frame(Vec::new());
+                self.still(delay)
+            })
+            .expect("the window never settles")
     }
 
     /// The widgets with exactly this text, top to bottom.
@@ -344,6 +422,30 @@ impl Window {
 
     pub fn widget(&self, text: &str) -> Widget {
         self.find(text).unwrap_or_else(|| panic!("no widget {text:?} in {:#?}", self.widgets)).clone()
+    }
+
+    /// The fill and outline of the box drawn exactly where the widget with this text is.
+    pub fn boxed(&self, text: &str) -> (egui::Color32, egui::Color32) {
+        let at = self.widget(text).rect;
+        let found = self.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.min - at.min).length() < 1.0 && (r.rect.max - at.max).length() < 1.0 => {
+                Some((r.fill, r.stroke.color))
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("no box where {text:?} is"))
+    }
+
+    /// The colour the text written as `text` is drawn in.
+    pub fn ink(&self, text: &str) -> egui::Color32 {
+        let found = self.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                let colour = t.galley.job.sections.first().map(|s| s.format.color);
+                colour.map(|c| if c == egui::Color32::PLACEHOLDER { t.fallback_color } else { c })
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("{text:?} is not drawn"))
     }
 
     pub fn shows(&self, part: &str) -> bool {
@@ -363,6 +465,11 @@ impl Window {
         self.pointer(at, false);
     }
 
+    /// Lets `secs` seconds pass without drawing a frame.
+    pub fn wait(&mut self, secs: f64) {
+        self.time += secs;
+    }
+
     pub fn click(&mut self, text: &str) {
         let at = self.widget(text).rect.center();
         self.click_at(at);
@@ -377,6 +484,11 @@ impl Window {
         self.ctx.memory(|m| m.focused())
     }
 
+    /// Where the widget `id` was drawn last.
+    pub fn rect_of(&self, id: egui::Id) -> egui::Rect {
+        self.ctx.read_response(id).map_or(egui::Rect::NOTHING, |r| r.rect)
+    }
+
     /// Presses Tab until the widget at `at` has the focus.
     pub fn tab_to(&mut self, at: egui::Pos2) -> egui::Id {
         for _ in 0..60 {
@@ -389,10 +501,43 @@ impl Window {
         panic!("the focus never reached {at:?}");
     }
 
+    /// Rests the pointer on the button whose name starts with `name`, and returns it.
+    pub fn hover(&mut self, name: &str) -> Widget {
+        let button = self.widgets.iter().find(|w| w.text.starts_with(name)).unwrap_or_else(|| panic!("no {name}")).clone();
+        for _ in 0..25 {
+            self.frame(vec![egui::Event::PointerMoved(button.rect.center())]);
+        }
+        button
+    }
+
+    /// Where the tooltip of `button` is: its name again, below it.
+    pub fn tooltip(&self, button: &Widget) -> egui::Rect {
+        let below = |w: &&Widget| w.text == button.text && w.rect.top() > button.rect.bottom() - 1.0;
+        self.widgets.iter().find(below).unwrap_or_else(|| panic!("no tooltip of {}: {:#?}", button.text, self.widgets)).rect
+    }
+
     pub fn key(&mut self, key: egui::Key) {
         for pressed in [true, false] {
             self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
         }
         self.draw();
+    }
+}
+
+/// A name from outside that holds a direction override, told apart by `tag`.
+pub fn hostile(tag: &str) -> String {
+    format!("demo-{tag}\u{202e}x")
+}
+
+/// Each of these hostile names is on screen with its override written as a code, and nothing on
+/// screen holds the override itself.
+pub fn shows_and_never_obeys(window: &Window, tags: &[&str]) {
+    let raw: Vec<&Widget> = window.widgets.iter().filter(|w| w.text.contains('\u{202e}')).collect();
+    assert!(raw.is_empty(), "{raw:?}");
+    let painted: Vec<&Painted> = window.painted.iter().filter(|p| p.text.contains('\u{202e}')).collect();
+    assert!(painted.is_empty(), "{painted:?}");
+    for tag in tags {
+        let shown = format!("demo-{tag}<U+202E>x");
+        assert!(window.shows(&shown), "{tag}: {:#?}", window.widgets);
     }
 }

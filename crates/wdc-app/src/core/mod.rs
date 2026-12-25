@@ -15,12 +15,15 @@ pub mod plan;
 pub mod programs;
 pub mod quarantine;
 pub mod seen;
+pub mod snapshot;
 pub mod space;
 pub mod system;
 
 pub(crate) use agent::start_agent_link;
-pub use approval::{Approval, Decision};
+pub(crate) use approval::Card;
+pub use approval::{Approval, Decision, Running};
 pub use seen::Seen;
+pub use snapshot::Snapshot;
 pub use space::{Loaded, ScanBy, ScanProgress};
 
 use std::path::PathBuf;
@@ -32,6 +35,8 @@ use eframe::egui;
 use wdc_core::activity;
 use wdc_core::i18n::Lang;
 use wdc_core::link::LinkControl;
+
+use crate::platform::Platform;
 
 /// Which view the window shows. It follows the agent: its scan shows the tree, its `diff` the
 /// growth view, its `system_items` the system view, its `programs` the programs view.
@@ -45,11 +50,17 @@ pub enum View {
     Explain,
     Plan,
     Quarantine,
+    /// What the agent did. No tool switches to it.
+    Agent,
 }
 
 #[derive(Default)]
 pub struct Shared {
     pub view: View,
+    /// How many times the person changed the screen; a screen's entrance starts with each.
+    pub(crate) entered: u64,
+    /// The screen the person was on before the open request.
+    pub(crate) back: Option<View>,
     pub link_error: Option<String>,
     pub space: space::State,
     pub growth: growth::State,
@@ -68,6 +79,7 @@ pub struct AppCore {
     data_dir: PathBuf,
     pub(crate) lang: Mutex<Lang>,
     pub shared: Mutex<Shared>,
+    pub platform: Platform,
     pub log: activity::Log,
     pub control: Arc<LinkControl>,
     /// One scan at a time, whoever starts it.
@@ -92,6 +104,7 @@ impl AppCore {
     pub fn new(ctx: egui::Context, data_dir: PathBuf, lang: Lang) -> AppCore {
         AppCore {
             ctx,
+            platform: Platform::default(),
             log: activity::Log::new(&data_dir),
             data_dir,
             lang: Mutex::new(lang),
@@ -117,7 +130,11 @@ impl AppCore {
         wdc_core::link::AgentHandler::call(self, tool, args, cancel)
     }
 
-    #[cfg(test)]
+    /// Where the app keeps its plans, quarantine list and log.
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub(crate) fn context(&self) -> egui::Context {
         self.ctx.clone()
     }
@@ -133,6 +150,16 @@ impl AppCore {
     #[cfg(test)]
     pub(crate) fn hold_changes(&self) -> MutexGuard<'_, ()> {
         self.change_lock()
+    }
+
+    /// How long until the click that is waiting out its half second counts, if one is.
+    #[cfg(test)]
+    pub(crate) fn click_waits(&self) -> Option<std::time::Duration> {
+        let (request, confirm) = {
+            let s = self.shared.lock().unwrap();
+            (s.approval.approval.as_ref().map(|a| a.id), s.quarantine.confirm.as_ref().map(|c| c.id))
+        };
+        request.and_then(|id| self.click_wait(id)).or_else(|| confirm.and_then(|id| self.confirm_wait(id)))
     }
 
     pub(crate) fn lang(&self) -> Lang {

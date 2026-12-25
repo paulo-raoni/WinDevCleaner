@@ -1,5 +1,5 @@
-# Installs the MSI per user, checks both executables, the PATH entry and the Start menu
-# shortcut, runs `wdc` from a fresh shell through PATH, then uninstalls and checks that
+# Installs the MSI per user, checks both executables, the fonts' licences, the PATH entry and
+# the Start menu shortcut, runs `wdc` from a fresh shell through PATH, then uninstalls and checks that
 # everything is gone.
 param([Parameter(Mandatory = $true)][string]$Msi, [Parameter(Mandatory = $true)][string]$Version)
 $ErrorActionPreference = 'Stop'
@@ -11,7 +11,9 @@ $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/l*v', 
 if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "install failed with exit code $($p.ExitCode)" }
 
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\WinDevCleaner'
-foreach ($f in 'wdc.exe', 'WinDevCleaner.exe') {
+# The licences of the fonts built into the app are installed with it.
+$files = 'wdc.exe', 'WinDevCleaner.exe', 'Inter-OFL.txt', 'JetBrainsMono-OFL.txt', 'Lucide-LICENSE.txt'
+foreach ($f in $files) {
     if (-not (Test-Path (Join-Path $dir $f))) { throw "$f was not installed in $dir" }
 }
 $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
@@ -29,7 +31,9 @@ Write-Host "installed: $out, PATH and shortcut in place"
 
 $p = Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn') -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "uninstall failed with exit code $($p.ExitCode)" }
-if (Test-Path (Join-Path $dir 'wdc.exe')) { throw 'wdc.exe still present after uninstall' }
+foreach ($f in $files) {
+    if (Test-Path (Join-Path $dir $f)) { throw "$f still present after uninstall" }
+}
 if (Test-Path $shortcut) { throw 'shortcut still present after uninstall' }
 $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
 if ($userPath -and ($userPath -split ';' | Where-Object { $_.TrimEnd('\') -eq $dir.TrimEnd('\') })) {

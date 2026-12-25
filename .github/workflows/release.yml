@@ -74,7 +74,7 @@ jobs:
       - name: Zip and checksums
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\wdc.exe, target\release\WinDevCleaner.exe, README.md, CHANGELOG.md, LICENSE -DestinationPath "dist\WinDevCleaner-$env:WDC_VERSION-x64.zip"
+          Compress-Archive -Path target\release\wdc.exe, target\release\WinDevCleaner.exe, README.md, CHANGELOG.md, LICENSE, crates\wdc-app\assets\fonts\Inter-OFL.txt, crates\wdc-app\assets\fonts\JetBrainsMono-OFL.txt, crates\wdc-app\assets\fonts\Lucide-LICENSE.txt -DestinationPath "dist\WinDevCleaner-$env:WDC_VERSION-x64.zip"
           Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           } | Set-Content -Encoding ascii dist\SHA256SUMS.txt

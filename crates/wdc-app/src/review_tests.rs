@@ -1,0 +1,595 @@
+//! The request and the confirmation: the numbers the card states, the windows that are small,
+//! the presses that do not count, and the text that comes from outside.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{self, Key};
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::plan::{Draft, NotIncluded, Plan, PlanItem};
+use wdc_core::quarantine::{self, Entry};
+use wdc_core::rules::Class;
+use wdc_testkit::guard_assert;
+
+use crate::core::notice::{Asked, Who, Why};
+use crate::core::View;
+use crate::testing::{until, Agent, Fixture, Widget, Window};
+
+const APPROVE: &str = "Approve";
+
+fn size(b: u64) -> String {
+    wdc_core::fmt::bytes(b)
+}
+
+fn unseen(f: &Fixture) -> usize {
+    f.card().expect("a request").seen.unseen()
+}
+
+fn saved(f: &Fixture, items: Vec<PlanItem>) -> Plan {
+    let plan = Plan::new(items, wdc_core::time::now_unix_ms() / 1000);
+    plan.save_in(&f.data).unwrap();
+    plan
+}
+
+/// Changes the items of the open request's card.
+fn change_items(f: &Fixture, change: impl FnOnce(&mut Vec<PlanItem>)) {
+    let mut s = f.core.shared.lock().unwrap();
+    let card = s.approval.approval.as_mut().unwrap();
+    let mut items = card.plan.items.clone();
+    change(&mut items);
+    card.ask(Arc::new(Plan::new(items, 0)), card.purge_now);
+}
+
+fn request(name: &str, items: usize, purge_now: bool) -> (Fixture, Agent) {
+    let f = Fixture::new(name);
+    let plan = f.long_plan(items);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, purge_now);
+    f.open_id();
+    (f, agent)
+}
+
+fn end(f: Fixture, mut agent: Agent) {
+    f.core.disconnect_agent();
+    assert!(agent.result().is_err());
+}
+
+fn page_to_the_end(f: &Fixture, window: &mut Window) {
+    for _ in 0..400 {
+        if unseen(f) == 0 {
+            return;
+        }
+        window.key(Key::PageDown);
+    }
+}
+
+fn texts(window: &Window) -> Vec<String> {
+    window.widgets.iter().map(|w| w.text.clone()).collect()
+}
+
+#[test]
+fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
+    for (purge_now, lang) in [(false, Lang::En), (true, Lang::En), (false, Lang::PtBr), (true, Lang::PtBr)] {
+        let f = Fixture::new(&format!("review-actable-{purge_now}-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        f.hello(true);
+        let (one, two) = (f.cache("CachedData"), f.cache("GPUCache"));
+        let mut items = f.plan(&[&one, &two]).items;
+        items[1].rule_id = "demo-unknown-rule".into();
+        let known = items[0].clone();
+        let plan = saved(&f, items);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, purge_now);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let title = lang.t(if purge_now { Msg::AppTitleDeleteOne } else { Msg::AppTitleMoveOne });
+        let said = format!("{purge_now} {lang:?}: {:#?}", texts(&window));
+        guard_assert!("act-actable", window.find(title).is_some(), "the title counts what will not move: {said}");
+        assert!(window.shows(lang.t(Msg::AppCardItemOne)), "{said}");
+        assert!(window.shows(lang.t(Msg::AppNotTouchedOne)), "{said}");
+        assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
+        let hash = plan.short_hash();
+        let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
+        let act = lang.fmt(msg, &[("n", "1"), ("size", &size(known.bytes_on_disk)), ("hash", hash)]);
+        assert!(window.shows(&lang.fmt(Msg::AppHelloWillShow, &[("act", &act)])), "{said}");
+
+        page_to_the_end(&f, &mut window);
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
+        window.click(lang.t(if purge_now { Msg::AppDeleteHello } else { Msg::AppApproveHello }));
+        until("the question", || !f.core.fake.messages().is_empty());
+        assert_eq!(f.core.fake.messages(), [act]);
+        f.core.fake.answer(0, true);
+        let result = agent.result().expect("approved");
+        assert_eq!((result["moved"].as_u64(), result["skipped"].as_u64()), (Some(1), Some(1)), "{id}");
+        assert_eq!(result["moved_bytes"].as_u64(), Some(known.bytes_on_disk));
+        assert_eq!(result["purged_bytes"].as_u64(), purge_now.then_some(known.bytes_on_disk));
+        assert!(!one.exists() && two.exists());
+    }
+}
+
+#[test]
+fn a_plan_with_nothing_this_version_can_move_or_nothing_at_all_can_only_be_rejected() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for (empty, purge_now) in [(false, false), (false, true), (true, false), (true, true)] {
+            let f = Fixture::new(&format!("review-nothing-{empty}-{purge_now}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let mut items = f.long_plan(2).items;
+            items.iter_mut().for_each(|i| i.rule_id = "demo-unknown-rule".into());
+            if empty {
+                items.clear();
+            }
+            let plan = saved(&f, items);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, purge_now);
+            f.settle();
+            let mut window = Window::new(&f, 1120.0, 720.0);
+            window.draw();
+            let (title, why) = if empty { (Msg::AppTitleEmpty, Msg::AppApproveEmpty) } else { (Msg::AppTitleNothing, Msg::AppApproveNothing) };
+            let said = format!("{empty} {purge_now} {lang:?}: {:#?}", texts(&window));
+            assert!(window.find(lang.t(title)).is_some(), "{said}");
+            assert!(window.find(lang.t(why)).is_some(), "{said}");
+            let approve = window.widget(lang.t(Msg::AppApproveClick));
+            assert!(approve.disabled, "{said}");
+            window.click_at(approve.rect.center());
+            assert!(f.card().is_some_and(|c| !c.busy), "{said}");
+            window.click(lang.t(Msg::AppReject));
+            assert_eq!(agent.result().expect("a result")["status"], "rejected");
+        }
+    }
+}
+
+#[test]
+fn the_centre_of_the_ring_is_what_deleting_is_expected_to_free() {
+    let (f, agent) = request("review-ring-centre", 2, true);
+    change_items(&f, |items| items.iter_mut().for_each(|i| i.expected_freed_bytes = 100_000));
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let figure = Lang::En.fmt(Msg::AppFreedUpTo, &[("size", &size(200_000))]);
+    let named = format!("{figure} {}.", Lang::En.t(Msg::AppRingLeaves));
+    assert!(window.widgets.iter().any(|w| w.text.starts_with(&named)), "{named}: {:#?}", texts(&window));
+    assert!(window.painted.iter().any(|p| p.text == figure), "the card");
+    assert_eq!(window.painted.iter().filter(|p| p.text == figure).count(), 2, "the card and the ring");
+    end(f, agent);
+}
+
+/// The height, width 320, of the list of a request under three notices.
+#[test]
+fn in_the_smallest_window_with_three_notices_the_list_is_read_to_its_end() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for purge_now in [false, true] {
+            let f = Fixture::new(&format!("review-tiny-{purge_now}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.hello(true);
+            let plan = f.long_plan(12);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, purge_now);
+            f.open_id();
+            {
+                let mut s = f.core.shared.lock().unwrap();
+                s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+                s.follow(View::Growth, Who::You);
+                let scan = crate::core::ScanProgress {
+                    by: crate::core::ScanBy::Human,
+                    target: "demo".into(),
+                    progress: wdc_core::scan::Progress { dirs: 1, files: 1, bytes_on_disk: 1, current: "demo".into() },
+                };
+                s.space.scanning = Some(scan);
+            }
+            let mut window = Window::new(&f, 320.0, 200.0);
+            for _ in 0..6 {
+                window.frame(Vec::new());
+            }
+            let visible = window.app.request_visible();
+            assert!(visible.height() >= 59.5, "{purge_now} {lang:?}: {visible:?}");
+            assert!(window.app.list_height() <= visible.height() + 0.5, "{purge_now} {lang:?}: the list runs past what shows");
+            for _ in 0..600 {
+                if unseen(&f) == 0 {
+                    break;
+                }
+                window.frame(vec![key(Key::PageDown, true)]);
+                window.frame(vec![key(Key::PageDown, false)]);
+                window.frame(Vec::new());
+            }
+            assert_eq!(unseen(&f), 0, "{purge_now} {lang:?}");
+            end(f, agent);
+        }
+    }
+}
+
+fn key(key: Key, pressed: bool) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }
+}
+
+#[test]
+fn a_page_moves_by_less_than_what_shows() {
+    for height in [200.0, 240.0, 400.0, 720.0] {
+        let (f, agent) = request(&format!("review-page-{height}"), 30, false);
+        let mut window = Window::new(&f, 320.0, height);
+        window.draw();
+        for _ in 0..3 {
+            let top = |w: &Window| w.widgets.iter().find(|w| w.text.ends_with("name-20")).map(|w| w.rect.top()).expect("a row");
+            let (before, shown) = (top(&window), window.app.request_visible().height());
+            window.key(Key::PageDown);
+            let moved = before - top(&window);
+            assert!(moved > 0.0 && moved < shown, "{height}: {moved} of {shown}");
+        }
+        end(f, agent);
+    }
+}
+
+#[test]
+fn every_item_left_out_is_listed_and_the_card_counts_the_same() {
+    let (f, agent) = request("review-left-out", 1, false);
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let card = s.approval.approval.as_mut().unwrap();
+        let left_out = (0..60)
+            .map(|i| NotIncluded { path: format!(r"C:\left\{i:02}"), rule_id: None, why_not: vec![wdc_core::explain::WhyNot::NoRule] })
+            .collect();
+        card.snapshot = Arc::new(crate::core::Snapshot { left_out, scanned: None });
+    }
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows(&Lang::En.fmt(Msg::AppLeftOutCount, &[("n", "60")])));
+    let listed = window.widgets.iter().filter(|w| w.text.starts_with(r"C:\left\")).count();
+    assert_eq!(listed, 60);
+    end(f, agent);
+}
+
+#[test]
+fn the_undo_card_of_a_deletion_stays_true_when_one_fails() {
+    let (f, agent) = request("review-undo", 2, true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows("What is deleted cannot be restored."), "{:#?}", texts(&window));
+    end(f, agent);
+}
+
+/// A line break, a direction override and an invisible space.
+const HOSTILE: &str = "C:\\demo\\a\nb\u{202e}c\u{200b}d";
+
+fn obeys_nothing(window: &Window, said: &str) {
+    let bad = |c: char| matches!(c, '\n' | '\u{202e}' | '\u{200b}');
+    // Only the text of a path or a rule may hold the hostile pieces.
+    let found: Vec<&Widget> = window.widgets.iter().filter(|w| w.text.contains("demo\\a")).collect();
+    assert!(!found.is_empty(), "{said}: {:#?}", texts(window));
+    assert!(found.iter().all(|w| !w.text.contains(bad) && w.text.contains("U+202E") && w.text.contains("U+000A")), "{said}: {found:?}");
+}
+
+fn entry(path: &str) -> Entry {
+    Entry {
+        id: "demo-1".into(),
+        plan_hash: "0".repeat(64),
+        original: path.into(),
+        stored: path.into(),
+        file_id: "1".into(),
+        is_dir: true,
+        rule_id: path.into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: 1,
+        expected_freed_bytes: 1,
+        moved_at: 0,
+        explained: true,
+    }
+}
+
+#[test]
+fn a_path_or_rule_from_outside_is_shown_and_never_obeyed() {
+    // The card: the items and what was left out.
+    let (f, agent) = request("review-hostile-card", 1, false);
+    change_items(&f, |items| {
+        items[0].path = HOSTILE.into();
+        items[0].rule_id = HOSTILE.into();
+    });
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let left = NotIncluded { path: HOSTILE.into(), rule_id: None, why_not: vec![wdc_core::explain::WhyNot::NoRule] };
+        s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![left], scanned: None });
+    }
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    obeys_nothing(&window, "card");
+    let rule = Lang::En.fmt(Msg::AppRuleUnknown, &[("rule", "")]);
+    assert!(window.widgets.iter().any(|w| w.text.starts_with(&rule) && w.text.contains("U+202E")), "{:#?}", texts(&window));
+    end(f, agent);
+
+    // The drafted plan.
+    let f = Fixture::new("review-hostile-plan");
+    let mut items = f.long_plan(1).items;
+    items[0].path = HOSTILE.into();
+    items[0].rule_id = HOSTILE.into();
+    let left = NotIncluded { path: HOSTILE.into(), rule_id: None, why_not: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan: Plan::new(items, 0), not_included: vec![left] })));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    obeys_nothing(&window, "plan");
+
+    // The result.
+    let skipped = wdc_core::apply::ItemOutcome {
+        path: HOSTILE.into(),
+        rule_id: "demo".into(),
+        expected_freed_bytes: 0,
+        moved: None,
+        skipped: Some(wdc_core::apply::Skip::NoLongerMatches { final_path: HOSTILE.into() }),
+    };
+    let report = wdc_core::apply::ApplyReport {
+        plan_hash: String::new(),
+        items: vec![skipped],
+        moved: 0,
+        skipped: 1,
+        moved_bytes: 0,
+        skipped_bytes: 0,
+        purged_bytes: None,
+        expected_freed_bytes: 0,
+        volumes: vec![],
+        purge: None,
+        quarantine_held_bytes: 0,
+        proof: wdc_core::presence::Proof::new(wdc_core::presence::Method::AppApproval),
+    };
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.plan.draft = None;
+        s.approval.last_apply = Some(Arc::new(report));
+    }
+    window.draw();
+    obeys_nothing(&window, "result");
+
+    // The quarantine and its confirmation.
+    let f = Fixture::new("review-hostile-held");
+    quarantine::record(&f.data, &[entry(HOSTILE)]).unwrap();
+    f.core.set_view(View::Quarantine);
+    f.core.refresh_quarantine();
+    until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    obeys_nothing(&window, "quarantine");
+    f.core.fake.advance(Duration::from_secs(1));
+    f.core.start_delete(false);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    window.draw();
+    obeys_nothing(&window, "confirmation");
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum By {
+    Mouse,
+    Touch,
+    Enter,
+    Space,
+}
+
+/// Presses, or releases, at `at` or on what has the focus.
+fn press(window: &mut Window, by: By, at: egui::Pos2, pressed: bool) {
+    let button = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    match by {
+        By::Mouse => window.pointer(at, pressed),
+        By::Touch => {
+            let phase = if pressed { egui::TouchPhase::Start } else { egui::TouchPhase::End };
+            let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: at, force: None };
+            let mut events = vec![touch, egui::Event::PointerMoved(at), button];
+            if !pressed {
+                events.push(egui::Event::PointerGone);
+            }
+            window.frame(events);
+        }
+        By::Enter => {
+            window.frame(vec![key(Key::Enter, pressed)]);
+        }
+        By::Space => {
+            window.frame(vec![key(Key::Space, pressed)]);
+        }
+    }
+}
+
+/// A press that begins while a click does not count yet, held until after. A held key repeats.
+pub(crate) fn hold_over_the_wait(f: &Fixture, window: &mut Window, by: By, at: egui::Pos2) {
+    press(window, by, at, true);
+    window.frame(Vec::new());
+    f.core.fake.advance(Duration::from_millis(500));
+    window.frame(Vec::new());
+    if matches!(by, By::Enter | By::Space) {
+        press(window, by, at, true);
+    }
+    press(window, by, at, false);
+    window.frame(Vec::new());
+}
+
+#[test]
+fn a_press_that_began_before_a_click_counts_does_not_count_when_released_after() {
+    for by in [By::Mouse, By::Touch, By::Enter, By::Space] {
+        let (f, mut agent) = request(&format!("review-press-{by:?}"), 1, false);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let at = window.widget(APPROVE).rect.center();
+        if matches!(by, By::Enter | By::Space) {
+            window.tab_to(at);
+        }
+        hold_over_the_wait(&f, &mut window, by, at);
+        guard_assert!("answer-press", f.card().is_some_and(|c| !c.busy), "{by:?}: a press that began early approved");
+        // A press that begins now counts.
+        press(&mut window, by, at, true);
+        press(&mut window, by, at, false);
+        assert_eq!(agent.result().expect("approved")["status"], "approved", "{by:?}");
+    }
+}
+
+#[test]
+fn rows_under_the_open_language_menu_are_not_seen() {
+    let (f, agent) = request("review-popup", 1, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.focused = false;
+    window.draw();
+    window.click("Language: English");
+    window.focused = true;
+    window.draw();
+    assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    assert_eq!(unseen(&f), 1);
+    window.key(Key::Escape);
+    assert!(window.find("Português (Brasil)").is_none());
+    assert_eq!(unseen(&f), 0);
+    end(f, agent);
+}
+
+/// The title and the key line stand between the strip and the list of a small window, so that
+/// the strip's tooltips do not reach the list. What lies under one still does not count.
+#[test]
+fn rows_under_a_tooltip_of_the_strip_are_not_seen() {
+    let (f, agent) = request("review-tooltip", 12, false);
+    let mut window = Window::new(&f, 427.0, 267.0);
+    window.focused = false;
+    window.draw();
+    let button = window.hover("Language");
+    for _ in 0..15 {
+        window.key(Key::ArrowDown);
+    }
+    let tip = window.tooltip(&button);
+    let list = window.app.request_visible();
+    assert!(!tip.intersects(list), "{tip:?} over {list:?}");
+    window.focused = true;
+    window.draw();
+    let ctx = f.core.context();
+    assert!(!crate::ui::uncovered(&ctx, tip), "what lies under the tooltip counts as shown");
+    assert!(crate::ui::uncovered(&ctx, window.app.request_visible()));
+    window.key(Key::Home);
+    page_to_the_end(&f, &mut window);
+    assert_eq!(unseen(&f), 0, "a tooltip that lies beside the list holds back none of it");
+    end(f, agent);
+}
+
+#[test]
+fn sums_of_sizes_stop_at_the_largest_number() {
+    for purge_now in [false, true] {
+        let (f, agent) = request(&format!("review-huge-{purge_now}"), 3, purge_now);
+        change_items(&f, |items| {
+            for i in items {
+                i.bytes_on_disk = u64::MAX;
+                i.expected_freed_bytes = u64::MAX;
+            }
+        });
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.shows(&size(u64::MAX)), "{:#?}", texts(&window));
+        end(f, agent);
+    }
+    // The Plan screen, over a draft of such a plan.
+    let f = Fixture::new("review-huge-draft");
+    let mut items = f.long_plan(3).items;
+    items.iter_mut().for_each(|i| (i.bytes_on_disk, i.expected_freed_bytes) = (u64::MAX, u64::MAX));
+    let draft = Draft { plan: Plan::new(items, 0), not_included: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let title = Lang::En.fmt(Msg::AppPlanIn, &[("size", &size(u64::MAX))]);
+    assert!(window.find(&title).is_some(), "{:#?}", texts(&window));
+    let f = Fixture::new("review-huge-held");
+    let huge = |id: &str| Entry { id: id.into(), bytes_on_disk: u64::MAX, ..entry(r"C:\demo") };
+    quarantine::record(&f.data, &[huge("demo-1"), huge("demo-2")]).unwrap();
+    f.core.set_view(View::Quarantine);
+    f.core.refresh_quarantine();
+    until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.start_delete(false);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    window.draw();
+    assert!(window.shows(&size(u64::MAX)), "{:#?}", texts(&window));
+}
+
+/// Rows that stick out of the list by a point, at each of its edges, are not seen.
+#[test]
+fn a_row_across_an_edge_of_the_list_is_not_seen() {
+    let across = |visible: egui::Rect| {
+        let row = |top: f32| egui::Rect::from_min_size(egui::pos2(visible.left(), top), egui::vec2(10.0, 10.0));
+        for top in [visible.top() - 1.0, visible.bottom() - 9.0] {
+            let mut seen = crate::core::Seen::new([1]);
+            seen.report(0, 0, row(top), visible);
+            assert_eq!(seen.unseen(), 1);
+        }
+    };
+    let (f, agent) = request("review-edges", 12, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let title = window.widget(&Lang::En.fmt(Msg::AppTitleMove, &[("n", "12")])).rect;
+    let sign = window.widget(&Lang::En.fmt(Msg::AppUnseenMove, &[("n", &unseen(&f).to_string()), ("m", "12")])).rect;
+    let visible = window.app.request_visible();
+    // The header ends 12 points under the title; the sign's words are 4 points under its top.
+    assert!(visible.top() >= title.bottom() + 11.5, "{visible:?} {title:?}");
+    assert!(visible.bottom() <= sign.top() - 3.5, "{visible:?} {sign:?}");
+    across(visible);
+    page_to_the_end(&f, &mut window);
+    let hello = window.widget(Lang::En.t(Msg::AppClickApproves)).rect;
+    let visible = window.app.request_visible();
+    assert!(visible.bottom() <= hello.top() - 7.5, "{visible:?} {hello:?}");
+    across(visible);
+    end(f, agent);
+}
+
+#[test]
+fn the_cost_of_an_item_cut_by_the_sign_is_not_seen() {
+    let cost = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().cost(Lang::En).to_string();
+    let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", &cost)]).replace('`', "");
+    // Where the cost stands in a tall window, and where the sign does.
+    let measure = |height: f32| {
+        let (f, agent) = // Two items, so that the sign stays whatever is counted of the first.
+        request(&format!("review-cost-{height}"), 2, false);
+        let mut window = Window::new(&f, 640.0, height);
+        window.draw();
+        let row = window.all(&cost).first().expect("the first cost").rect;
+        let list = window.app.request_visible();
+        let left = unseen(&f);
+        end(f, agent);
+        (row, list, left)
+    };
+    // The height at which the list ends half way down the cost: the window is shortened by what
+    // is shown beyond that half.
+    let mut height = 600.0;
+    let mut found = None;
+    for _ in 0..8 {
+        let (row, list, left) = measure(height);
+        let shown = list.bottom() - row.top();
+        if shown > 3.0 && shown < row.height() - 3.0 {
+            found = Some((height, left));
+            break;
+        }
+        height -= (shown - row.height() / 2.0).round();
+    }
+    let (height, left) = found.expect("a height that cuts the cost");
+    assert_eq!(left, 2, "{height}: the cost is cut and the item counts as seen");
+}
+
+#[test]
+fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("review-class-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        // A plan file that says another class than each rule's, and one of a rule not known.
+        let mut items = f.long_plan(2).items;
+        items[0].class = Class::NeverTouch;
+        items[1].rule_id = "demo-unknown-rule".into();
+        let shown = |window: &Window| {
+            let row = |class: &str| window.widgets.iter().any(|w| w.text == class);
+            (row(Class::RegenerableCache.text(lang)), row(lang.t(Msg::AppClassNotKnown)), row(Class::NeverTouch.text(lang)))
+        };
+
+        // The drafted plan.
+        let draft = Draft { plan: Plan::new(items.clone(), 0), not_included: vec![] };
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert_eq!(shown(&window), (true, true, false), "draft: {:#?}", texts(&window));
+
+        // The request.
+        let plan = saved(&f, items);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        f.open_id();
+        window.draw();
+        assert_eq!(shown(&window), (true, true, false), "request: {:#?}", texts(&window));
+        end(f, agent);
+    }
+}

@@ -1,4 +1,4 @@
-//! The activity panel: every status and every kind of line.
+//! The Agent screen: every status and every kind of line.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::tools;
 
 use super::{Keep, State};
-use crate::core::AppCore;
+use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, HOME};
 
 pub fn states() -> Vec<State> {
@@ -16,11 +16,53 @@ pub fn states() -> Vec<State> {
         State::new("session", session),
         State::new("calls-read", calls_read).size(1120.0, 900.0),
         State::new("calls-change", calls_change).size(1120.0, 900.0),
+        State::new("connected", connected),
+        State::new("paused", paused),
+        State::new("refused", refused),
+        State::new("no-activity-small", no_activity).size(640.0, 400.0),
+        State::new("session-small", session).size(640.0, 400.0),
+        State::new("calls-change-small", calls_change).size(640.0, 400.0),
+        State::new("long-words-small", long_words).size(640.0, 400.0),
     ]
 }
 
 fn no_activity(app: &Arc<AppCore>, _: Lang) -> Keep {
-    app.shared.lock().unwrap().space.loaded = Some(demo::loaded());
+    let mut s = app.shared.lock().unwrap();
+    s.space.loaded = Some(demo::loaded());
+    s.view = View::Agent;
+    None
+}
+
+/// The demonstration agent at work, with a call of its own.
+fn connected(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    no_activity(app, lang);
+    let agent = demo::connect_agent(app);
+    call(app, tools::PLAN, "", Status::Done, None);
+    Some(agent)
+}
+
+fn paused(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = connected(app, lang);
+    app.pause_agent();
+    call(app, tools::DIFF, "", Status::Waiting, None);
+    agent
+}
+
+fn refused(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = connected(app, lang);
+    app.disconnect_agent();
+    demo::wait("the disconnection", || {
+        app.control.state().client.is_none() && app.log.entries().iter().any(|e| matches!(e.what, What::Disconnected { .. }))
+    });
+    agent
+}
+
+/// Words longer than a line, in every part of a call.
+fn long_words(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    no_activity(app, lang);
+    let long = format!(r"{HOME}\{}", "demo-folder-with-no-space-".repeat(8));
+    let id = app.log.push(&"demo-client-".repeat(6), What::Call { tool: tools::TREE.into(), target: long.clone() }, Status::Failed);
+    app.log.update(id, Status::Failed, Some(format!("demonstration:{long}")), None);
     None
 }
 
@@ -30,7 +72,8 @@ fn session(app: &Arc<AppCore>, lang: Lang) -> Keep {
         What::Connected,
         What::Paused,
         What::Resumed,
-        What::Disconnected { reason: "demonstration: the agent ended the session".into() },
+        What::Disconnected { reason: "the agent ended the session".into() },
+        What::Disconnected { reason: "demonstration: a reason the app does not know".into() },
     ] {
         app.log.push(demo::AGENT, what, Status::Info);
     }

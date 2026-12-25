@@ -148,7 +148,7 @@ fn only_the_listed_items_are_deleted() {
     assert!(!PathBuf::from(&listed[0].stored).exists());
     assert!(matches!(&change, Change::Deleted { deleted: 1, left, .. } if left.is_empty()), "{change:?}");
     let asked = f.core.fake.messages();
-    assert!(asked[0].starts_with("Delete 1 items") && asked[0].contains("quarantine for good"), "{asked:?}");
+    assert!(asked[0].starts_with("Delete 1 item (") && asked[0].contains("quarantine for good"), "{asked:?}");
 }
 
 #[test]
@@ -612,6 +612,9 @@ fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
         let (yes, no) = (lang.t(Msg::AppDeleteForGood), lang.t(Msg::AppCancel));
         assert!(inside(&window, yes) && inside(&window, no), "{lang:?}: {:#?}", window.widgets);
         page_through(&f, &mut window);
+        // The click counts once the half second is over.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         assert!(!window.widget(yes).disabled);
         let last_item = "demo-cache-with-a-rather-long-name-47";
         window.key(Key::End);
@@ -637,6 +640,36 @@ fn a_double_click_on_a_delete_button_deletes_nothing() {
     window.click_at(at);
     assert!(confirm(&f).is_some() && !busy(&f), "too soon to count");
     f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    assert!(matches!(done(&f), Change::Deleted { deleted: 1, .. }));
+}
+
+#[test]
+fn the_second_click_of_a_double_click_does_not_answer_a_confirmation_that_came_under_it() {
+    let f = Fixture::new("quarantine-double-confirm");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    // Where the answer of a confirmation is.
+    let first = ask_to_delete(&f, false);
+    window.draw();
+    let at = window.widget("Delete for good").rect.center();
+    f.core.cancel_delete(first.id);
+    window.draw();
+    // Windows' double-click time may be longer than the half second.
+    f.core.context().options_mut(|o| o.input_options.max_double_click_delay = 5.0);
+    // A click there on the list, after which a confirmation comes under the pointer and is on
+    // screen for the half second.
+    window.wait(6.0);
+    window.click_at(at);
+    let c = ask_to_delete(&f, false);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    let waits = confirm(&f).is_some_and(|open| open.id == c.id) && !busy(&f);
+    guard_assert!("answer-second", waits, "the second click deleted");
+    window.wait(6.0);
     window.click_at(at);
     assert!(matches!(done(&f), Change::Deleted { deleted: 1, .. }));
 }
@@ -796,7 +829,8 @@ fn the_sentence_that_a_click_approves_stays_in_the_small_window_with_the_restore
             let rect = window.widget(sentence).rect;
             assert!(screen.contains_rect(rect) && rect == at_first, "{lang:?} {turn}: {rect:?}");
             window.frame(vec![
-                egui::Event::PointerMoved(egui::pos2(at_first.center().x, at_first.bottom() + 20.0)),
+                // Over the list, which scrolls in its own area below the count and the buttons.
+                egui::Event::PointerMoved(egui::pos2(at_first.center().x, window.size.y - 90.0)),
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -200.0),
@@ -822,8 +856,8 @@ fn a_restore_button_stays_whole_after_a_long_path() {
             open_screen(&f);
             let mut window = Window::new(&f, width, height);
             window.draw();
-            // The central area ends where the activity panel begins.
-            let edge = window.widget(lang.t(Msg::AppActivity)).rect.left();
+            // The central area ends at the window's side margin.
+            let edge = width - if width > 900.0 { 20.0 } else { 10.0 };
             let buttons = window.all(lang.t(Msg::AppRestore));
             assert_eq!(buttons.len(), 3);
             for b in buttons {
@@ -1308,6 +1342,9 @@ fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_
         ask_to_delete(&f, false);
         let mut window = Window::new(&f, 640.0, 400.0);
         window.draw();
+        // Past the half second, so that what keeps the button off is the list alone.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         let yes = lang.t(Msg::AppDeleteForGood);
         assert!(window.widget(yes).disabled && !window.widget(lang.t(Msg::AppCancel)).disabled);
         let sign = |n: usize| lang.fmt(Msg::AppUnseenPurge, &[("n", &n.to_string()), ("m", "48")]);
@@ -1315,6 +1352,9 @@ fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_
         assert!(inside(&window, &sign(unseen(&f))), "{lang:?}: the sign follows the count: {:#?}", window.widgets);
 
         page_through(&f, &mut window);
+        // The click counts once the half second is over.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         assert!(!window.widget(yes).disabled);
         assert!(!window.shows(&sign(1)) && !window.shows(&sign(0)));
         f.core.fake.advance(Duration::from_millis(500));
@@ -1335,11 +1375,59 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
     window.focused = false;
     window.draw();
     assert_eq!(unseen(&f), 1);
+    // Past the half second, so that what keeps the button off is the list alone.
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
     assert!(window.widget("Delete for good").disabled);
     window.focused = true;
     window.draw();
     assert_eq!(unseen(&f), 0);
+    // The click counts once the half second is over.
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
     assert!(!window.widget("Delete for good").disabled);
+}
+
+#[test]
+fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
+    let f = Fixture::new("quarantine-purge-popup");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.focused = false;
+    window.draw();
+    window.click("Language: English");
+    window.focused = true;
+    window.draw();
+    assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    assert_eq!(unseen(&f), 1);
+    window.key(Key::Escape);
+    assert!(window.find("Português (Brasil)").is_none());
+    assert_eq!(unseen(&f), 0);
+}
+
+#[test]
+fn rows_of_a_confirmation_under_a_tooltip_of_the_strip_are_not_seen() {
+    let f = Fixture::new("quarantine-purge-tooltip");
+    listed_only(&f, 48, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 427.0, 267.0);
+    window.focused = false;
+    window.draw();
+    let button = window.hover("Language");
+    for _ in 0..8 {
+        window.key(Key::PageDown);
+    }
+    let tip = window.tooltip(&button);
+    assert!(window.widgets.iter().any(|w| w.text.contains("long-name") && w.rect.intersects(tip)), "no row under {tip:?}: {:#?}", window.widgets);
+    window.focused = true;
+    window.draw();
+    assert_eq!(unseen(&f), 48);
+    window.frame(vec![egui::Event::PointerGone]);
+    window.draw();
+    assert!(unseen(&f) < 48, "{}", unseen(&f));
 }
 
 #[test]
@@ -1361,4 +1449,76 @@ fn a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click() {
     let change = done(&f);
     guard_assert!("click-proof", asked && held_ids(&f).len() == 1, "the click deleted with Windows Hello set up: {change:?}");
     assert!(matches!(change, Change::NotProven(_)), "{change:?}");
+}
+
+#[test]
+fn a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_after() {
+    use crate::review_tests::{hold_over_the_wait, By};
+    for by in [By::Mouse, By::Touch, By::Enter, By::Space] {
+        let f = Fixture::new(&format!("quarantine-press-{by:?}"));
+        listed_only(&f, 1, true);
+        f.hello(true);
+        open_screen(&f);
+        let a = ask_to_delete(&f, false);
+        see_all(&f, a.id);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let at = window.widget("Delete for good").rect.center();
+        if matches!(by, By::Enter | By::Space) {
+            window.tab_to(at);
+        }
+        hold_over_the_wait(&f, &mut window, by, at);
+        guard_assert!("answer-press", confirm(&f).is_some_and(|c| c.id == a.id) && !busy(&f), "{by:?}: a press that began early deleted");
+    }
+}
+
+#[test]
+fn a_confirmation_of_one_item_is_said_in_the_singular() {
+    for (lang, title, sign) in [
+        (Lang::En, "Delete 1 item for good (", "The item was not shown yet."),
+        (Lang::PtBr, "Apagar de vez 1 item (", "O item ainda não apareceu."),
+    ] {
+        let f = Fixture::new(&format!("quarantine-one-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 1, true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        // Nothing counts as seen without the focus, so the sign stays.
+        window.focused = false;
+        window.draw();
+        assert!(window.widgets.iter().any(|w| w.text.starts_with(title)), "{lang:?}: {:#?}", window.widgets);
+        assert!(window.widgets.iter().any(|w| w.text.starts_with(sign)), "{lang:?}: {:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn the_smallest_confirmation_with_notices_keeps_two_lines_of_list_and_is_read_to_its_end() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-smallest-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 3, true);
+        f.hello(true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+            s.notice.push(Who::Agent("Demo Agent".into()), Asked::Plan("d3m0".into()), Why::Busy);
+            s.follow(View::Growth, Who::You);
+        }
+        // 640x400 enlarged to 200%.
+        let mut window = Window::new(&f, 320.0, 200.0);
+        window.draw();
+        // Two lines of the list's text are 34 points.
+        assert!(window.app.confirm_height() >= 34.0, "{lang:?}: {}", window.app.confirm_height());
+        let yes = lang.t(Msg::AppDeleteForGood);
+        assert!(inside(&window, yes) && inside(&window, lang.t(Msg::AppCancel)), "{lang:?}: {:#?}", window.widgets);
+        // The notices are there, at the start of what scrolls.
+        assert!(window.find(lang.t(Msg::NoticeDismiss)).is_some(), "{lang:?}: {:#?}", window.widgets);
+        page_through(&f, &mut window);
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
+        assert!(!window.widget(yes).disabled, "{lang:?}");
+    }
 }

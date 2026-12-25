@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use serde_json::Value;
@@ -13,7 +13,7 @@ use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine::{self, Entry as QEntry, PurgeRefusal, PurgeReport, RestoreRefusal, PURGE_AFTER_SECS};
 use wdc_core::tools;
 
-use super::act::{built_in, Act};
+use super::act::{built_in, Act, sum};
 use super::approval::SETTLE;
 use super::seen::Seen;
 use super::{now_secs, AppCore, View};
@@ -23,7 +23,7 @@ use super::{now_secs, AppCore, View};
 pub struct Confirm {
     /// Unique for the life of the process; a click names the confirmation it is for.
     pub id: u64,
-    /// Shared: the screen takes a copy of the confirmation on every frame.
+    /// Shared with the screen, which draws from a [`ConfirmCard`].
     pub items: Arc<Vec<QEntry>>,
     /// Caches and leftovers younger than 7 days are among what may go.
     pub early: bool,
@@ -39,6 +39,20 @@ impl Confirm {
         let seen = Seen::new(items.iter().map(|_| 2));
         Confirm { id, items, early, hello, seen }
     }
+
+    pub(crate) fn card(&self) -> ConfirmCard {
+        ConfirmCard { id: self.id, items: self.items.clone(), hello: self.hello, unseen: self.seen.unseen(), total: self.seen.len() }
+    }
+}
+
+/// What one frame of the confirmation is drawn from: shared items and counts, never a copy of
+/// which rows were seen.
+pub(crate) struct ConfirmCard {
+    pub id: u64,
+    pub items: Arc<Vec<QEntry>>,
+    pub hello: bool,
+    pub unseen: usize,
+    pub total: usize,
 }
 
 /// What the list of held items is drawn from: when any of it changes, its buttons move or mean
@@ -101,10 +115,10 @@ impl Change {
     /// The result in one sentence.
     pub fn text(&self, lang: Lang) -> String {
         match self {
-            Change::Restored(path) => lang.fmt(Msg::CliRestored, &[("path", path)]),
-            Change::RestoreRefused(why) => lang.fmt(Msg::CliRefused, &[("why", &why.text(lang))]),
-            Change::NotAsListed => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
-            Change::HeldTwice => lang.fmt(Msg::CliRefused, &[("why", lang.t(Msg::AppHeldTwice))]),
+            Change::Restored(path) => lang.fmt(Msg::AppRestored, &[("path", path)]),
+            Change::RestoreRefused(why) => lang.fmt(Msg::AppRefused, &[("why", &why.text(lang))]),
+            Change::NotAsListed => lang.fmt(Msg::AppRefused, &[("why", lang.t(Msg::AppNotAsListed))]),
+            Change::HeldTwice => lang.fmt(Msg::AppRefused, &[("why", lang.t(Msg::AppHeldTwice))]),
             Change::NotProven(e) => e.text(lang),
             Change::NotStarted(detail) => lang.fmt(Msg::AppNotStarted, &[("detail", detail)]),
             Change::Deleted { deleted: 0, left, .. } if left.iter().any(|(_, why)| matches!(why, Left::Refused(PurgeRefusal::DeleteFailed { .. }))) => {
@@ -112,7 +126,7 @@ impl Change {
             }
             Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
             Change::Deleted { deleted, bytes, .. } => {
-                lang.fmt(Msg::CliPurged, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
+                lang.fmt(Msg::AppDeleted, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
             }
             Change::NothingToDelete => lang.t(Msg::AppNothingToDelete).into(),
         }
@@ -155,6 +169,8 @@ pub struct State {
     finished: u64,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
+    /// The id of the latest confirmation the app opened.
+    opened: u64,
     /// The list as it was last drawn, where it stood, and since when it has looked like that
     /// there. None once the screen was left or a confirmation covered it.
     listed: Option<(Listing, Place, Instant)>,
@@ -339,6 +355,7 @@ impl AppCore {
             } else {
                 q.last_change = None;
                 q.drawn = None;
+                q.opened = id;
                 q.confirm = Some(Confirm::new(id, Arc::new(listed), early, hello));
             }
         }
@@ -362,6 +379,19 @@ impl AppCore {
         let mut s = self.shared.lock().unwrap();
         if s.quarantine.confirm.as_ref().is_some_and(|c| c.id == id) {
             s.quarantine.drawn.get_or_insert(now);
+        }
+    }
+
+    /// How long until a click on "Delete for good" counts for the confirmation `id`; none once
+    /// it does, and for a confirmation the app did not open (the image tool).
+    pub(crate) fn confirm_wait(&self, id: u64) -> Option<Duration> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        let q = &s.quarantine;
+        q.confirm.as_ref().filter(|c| c.id == id && q.opened == id)?;
+        match q.drawn {
+            Some(drawn) => SETTLE.checked_sub(now.saturating_duration_since(drawn)).filter(|w| !w.is_zero()),
+            None => Some(SETTLE),
         }
     }
 
@@ -462,7 +492,7 @@ impl AppCore {
             q.listed = None;
             confirm
         };
-        let bytes = confirm.items.iter().map(|e| e.bytes_on_disk).sum();
+        let bytes = sum(confirm.items.iter().map(|e| e.bytes_on_disk));
         let message = Act::DeleteHeld { items: confirm.items.len(), bytes }.text(lang);
         let hwnd = self.foreground_window();
         self.run_change(move |me| match me.prove(hwnd, &message, !confirm.hello, |asking| me.set_asking(asking)) {

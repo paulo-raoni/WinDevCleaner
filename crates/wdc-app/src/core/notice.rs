@@ -1,6 +1,8 @@
 //! What the person is told and keeps being told: a request that ended without being applied,
 //! and the screens that changed while they were deciding.
 
+use std::fmt::Write;
+
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::PlanRefusal;
 
@@ -42,14 +44,32 @@ impl Who {
     }
 }
 
-/// An agent's name without control and invisible format characters, which could reorder or
-/// hide the words around it.
-pub(crate) fn shown_name(name: &str) -> String {
-    let invisible = |c: char| {
-        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+/// A character that could break, reorder or hide the words around it: a line break or another
+/// control, or an invisible format or direction character.
+fn disturbs(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
-    name.chars().filter(|&c| !c.is_control() && !invisible(c)).collect()
+}
+
+/// An agent's name without the characters that disturb.
+pub(crate) fn shown_name(name: &str) -> String {
+    name.chars().filter(|&c| !disturbs(c)).collect()
+}
+
+/// A path, a rule id or a line that holds one, from outside the app: each character that
+/// disturbs is written as its code, so that it is seen and two paths never look the same.
+pub(crate) fn shown_path(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if disturbs(c) {
+            // Writing into a `String` cannot fail.
+            let _ = write!(out, "<U+{:04X}>", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// What was asked, as a message names it.
@@ -67,6 +87,8 @@ pub enum Why {
     /// The agent was disconnected.
     Withdrawn,
     Rejected,
+    /// It ended so while Windows Hello was asking: its window may still be open.
+    HelloOpen(Box<Why>),
     /// The plan as a whole was refused; no card opened.
     Refused(PlanRefusal),
     /// Another request was already waiting.
@@ -80,6 +102,15 @@ pub enum Why {
 }
 
 impl Why {
+    /// Why a request ended, told whether a Windows Hello window was then still open.
+    pub(super) fn with_hello_window(self, open: bool) -> Why {
+        if open {
+            Why::HelloOpen(Box::new(self))
+        } else {
+            self
+        }
+    }
+
     /// The request never reached the person as a card.
     fn refused(&self) -> bool {
         matches!(self, Why::Refused(_) | Why::Busy | Why::NotFound)
@@ -90,6 +121,7 @@ impl Why {
             Why::Expired => lang.t(Msg::NoticeExpired).into(),
             Why::Withdrawn => lang.t(Msg::NoticeWithdrawn).into(),
             Why::Rejected => lang.t(Msg::NoticeRejected).into(),
+            Why::HelloOpen(why) => format!("{} {}", why.text(lang), lang.t(Msg::NoticeHelloStillOpen)),
             Why::Refused(r) => lang.fmt(Msg::NoticeRefused, &[("why", &r.text(lang))]),
             Why::Busy => lang.t(Msg::NoticeBusy).into(),
             Why::NotFound => lang.t(Msg::NoticeNotFound).into(),
@@ -203,6 +235,12 @@ impl Shared {
 
     /// The person opens a screen: it has nothing left to tell them.
     pub(super) fn open_screen(&mut self, view: View) {
+        if view == View::Plan && self.view != View::Plan && self.approval.approval.is_some() {
+            self.back = Some(self.view);
+        }
+        if view != self.view {
+            self.entered += 1;
+        }
         self.show_view(view);
         self.notice.changed.retain(|(v, _)| *v != view);
     }

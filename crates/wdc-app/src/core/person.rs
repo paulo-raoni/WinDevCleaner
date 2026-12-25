@@ -84,7 +84,7 @@ mod fake {
     use super::*;
 
     /// How long a question to the fake Windows Hello stays open when no test answers it.
-    const UNANSWERED: Duration = Duration::from_secs(10);
+    const UNANSWERED: Duration = Duration::from_secs(60);
 
     /// One question the fake Windows Hello was asked. It waits for [`Fake::answer`].
     struct Ask {

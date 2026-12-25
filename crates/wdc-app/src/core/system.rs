@@ -13,6 +13,17 @@ pub struct State {
     pub items: Option<Arc<Vec<wdc_core::system::SystemItem>>>,
 }
 
+impl State {
+    /// Takes the system items in a finished scan's summary. A summary without them leaves the
+    /// ones already read.
+    pub(super) fn scan_finished(&mut self, summary: &Value) {
+        let items = summary.get("system_items").and_then(|v| serde_json::from_value(v.clone()).ok());
+        if let Some(items) = items {
+            self.items = Some(Arc::new(items));
+        }
+    }
+}
+
 impl AppCore {
     /// Reads the system items for the human (the button of the system view).
     pub(crate) fn start_system_items(self: &Arc<Self>) {

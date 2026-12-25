@@ -1,0 +1,433 @@
+//! The result of an apply, on the plan screen: what was moved and freed, and each item that was
+//! skipped, refused by the deletion or deleted only in part, with why.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, vec2, Stroke};
+
+use wdc_core::apply::ApplyReport;
+use wdc_core::fmt;
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::plan::{Plan, PlanItem};
+use wdc_core::quarantine::{PurgeOutcome, PurgeRefusal};
+
+use super::decide::Scroll;
+use super::kit::disk::{Ring, Slice};
+use super::kit::widgets::{Button, Kind};
+use super::kit::{Density, Icon, Palette, Text};
+use super::plan::{page, sentence, title, Beside};
+use crate::core::act::sum;
+use crate::core::notice::shown_path;
+use crate::core::snapshot::Scanned;
+use crate::core::{AppCore, Snapshot, View};
+
+#[derive(Default)]
+pub(super) struct Screen {
+    /// What the ring of the latest result is drawn within, worked out when it is first shown.
+    around: Option<(Arc<ApplyReport>, Option<Scanned>)>,
+}
+
+/// What became of the items, from the report alone.
+struct Outcome<'a> {
+    /// What the deletion refused, and left whole in the quarantine.
+    refused: Vec<(&'a PurgeOutcome, &'a PurgeRefusal)>,
+    /// What the deletion failed on half-way: part of it may be gone.
+    partly: Vec<(&'a PurgeOutcome, &'a str)>,
+    /// The ids of what was deleted for good.
+    deleted: Vec<&'a str>,
+}
+
+impl<'a> Outcome<'a> {
+    fn of(r: &'a ApplyReport) -> Outcome<'a> {
+        let mut out = Outcome { refused: vec![], partly: vec![], deleted: vec![] };
+        for i in r.purge.iter().flat_map(|p| &p.items) {
+            match &i.refused {
+                _ if i.purged => out.deleted.push(&i.id),
+                Some(PurgeRefusal::DeleteFailed { error }) => out.partly.push((i, error)),
+                Some(why) => out.refused.push((i, why)),
+                None => {}
+            }
+        }
+        out
+    }
+}
+
+/// The large title: nothing moved is said first.
+fn heading(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
+    if r.moved == 0 {
+        lang.t(Msg::AppResultNothing).into()
+    } else if !o.deleted.is_empty() {
+        lang.fmt(Msg::AppResultDeletedTitle, &[("size", &fmt::bytes(r.purged_bytes.unwrap_or(0)))])
+    } else {
+        lang.fmt(Msg::AppResultMovedTitle, &[("size", &fmt::bytes(r.moved_bytes))])
+    }
+}
+
+/// How many of how many, and what that means for the disk.
+fn detail(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
+    let (n, m, d) = (r.moved.to_string(), r.items.len().to_string(), o.deleted.len().to_string());
+    let msg = match o.deleted.len() {
+        _ if r.moved == 0 => Msg::AppResultNothingDetail,
+        0 if o.partly.is_empty() => one_or(r.moved, Msg::AppResultMovedDetailOne, Msg::AppResultMovedDetail),
+        0 => one_or(r.moved, Msg::AppResultNoneCompletelyOne, Msg::AppResultNoneCompletely),
+        deleted if deleted == r.moved => one_or(deleted, Msg::AppResultDeletedDetailOne, Msg::AppResultDeletedDetail),
+        _ => Msg::AppResultMixedDetail,
+    };
+    lang.fmt(msg, &[("n", &n), ("m", &m), ("d", &d)])
+}
+
+/// A size in the table: nothing is written one way, as the freed space writes it.
+fn amount(lang: Lang, bytes: u64) -> String {
+    match bytes {
+        0 => lang.t(Msg::AppFreedNothing).to_string(),
+        n => fmt::bytes(n),
+    }
+}
+
+/// The singular message for one thing.
+fn one_or(n: usize, one: Msg, many: Msg) -> Msg {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// What a result offers first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// Something of this apply is held in the quarantine.
+    Quarantine,
+    /// Everything moved was deleted: there is more room.
+    Space,
+    /// Nothing moved.
+    Draft,
+}
+
+fn next(r: &ApplyReport, o: &Outcome) -> Next {
+    if r.moved == 0 {
+        Next::Draft
+    } else if o.deleted.len() == r.moved {
+        Next::Space
+    } else {
+        Next::Quarantine
+    }
+}
+
+/// Each volume with its free space before the apply and after all of it.
+fn volumes(r: &ApplyReport) -> Vec<(String, Option<u64>, Option<u64>)> {
+    let mut out: Vec<_> = r.volumes.iter().map(|v| (v.volume.clone(), v.free_before, v.free_after)).collect();
+    // A deletion measures again, later: its reading is the one after.
+    for v in r.purge.iter().flat_map(|p| &p.volumes) {
+        match out.iter_mut().find(|(name, ..)| name.eq_ignore_ascii_case(&v.volume)) {
+            Some(known) => known.2 = v.free_after,
+            None => out.push((v.volume.clone(), v.free_before, v.free_after)),
+        }
+    }
+    out
+}
+
+/// What deleting the deleted items was expected to free, the figure their approval gave. The
+/// size the report adds up is what they took on disk, which may be far more than was freed. None
+/// where the report does not hold each of them.
+fn expected_of_deleted(r: &ApplyReport, o: &Outcome) -> Option<u64> {
+    let of = |id: &str| r.items.iter().filter_map(|i| i.moved.as_ref()).find(|e| e.id == id).map(|e| e.expected_freed_bytes);
+    o.deleted.iter().try_fold(0, |all, id| of(id).map(|bytes| sum([all, bytes])))
+}
+
+/// What the result says was freed: nothing where nothing was deleted, else at most what was
+/// expected. After a deletion that failed half-way it is not known.
+fn freed(lang: Lang, r: &ApplyReport, o: &Outcome) -> Option<String> {
+    if !o.partly.is_empty() {
+        return Some(lang.t(Msg::AppResultUnknown).into());
+    }
+    Some(match expected_of_deleted(r, o)? {
+        0 => lang.t(Msg::AppFreedNothing).into(),
+        bytes => lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(bytes))]),
+    })
+}
+
+/// So many items, in words.
+fn counted_items(lang: Lang, n: usize) -> String {
+    match n {
+        1 => lang.t(Msg::AppCardItemOne).to_string(),
+        n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
+    }
+}
+
+/// The first rows: what was deleted for good, what was deleted only in part, and what else was
+/// moved. An item whose deletion stopped half-way is in neither of the other two counts, and with
+/// one the moved items are not given a size: what is left of them is not known.
+fn left(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let row = |label: Msg, value: String| (lang.t(label).to_string(), value);
+    let sized = |bytes: u64, n: usize| format!("{}  ·  {}", amount(lang, bytes), counted_items(lang, n));
+    let (deleted, partly) = (o.deleted.len(), o.partly.len());
+    if deleted == 0 && partly == 0 {
+        return vec![row(Msg::AppResultMoved, sized(r.moved_bytes, r.moved))];
+    }
+    let mut rows = Vec::new();
+    if deleted > 0 {
+        rows.push(row(Msg::AppResultDeleted, sized(r.purged_bytes.unwrap_or(0), deleted)));
+    }
+    if partly > 0 {
+        rows.push(row(Msg::AppResultInPart, counted_items(lang, partly)));
+    }
+    if let Some(rest) = r.moved.checked_sub(deleted + partly).filter(|&n| n > 0) {
+        rows.push(row(Msg::AppResultNotDeleted, counted_items(lang, rest)));
+    }
+    rows
+}
+
+/// The table: what each row is, and its value.
+fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let mut rows = left(lang, r, o);
+    rows.extend(freed(lang, r, o).map(|value| (lang.t(Msg::AppResultFreed).to_string(), value)));
+    for (volume, before, after) in volumes(r) {
+        let measured = match (before, after) {
+            (Some(b), Some(a)) => lang.fmt(Msg::AppResultBeforeAfter, &[("before", &fmt::bytes(b)), ("after", &fmt::bytes(a))]),
+            _ => lang.t(Msg::AppResultNotMeasured).to_string(),
+        };
+        let volume = shown_path(volume.trim_end_matches('\\'));
+        rows.push((lang.fmt(Msg::AppResultVolume, &[("volume", &volume)]), measured));
+    }
+    rows.push((lang.t(Msg::AppResultHeld).to_string(), amount(lang, r.quarantine_held_bytes)));
+    rows
+}
+
+/// The table of a small window: no row for what the title and the sentence say already, which
+/// is where everything had one end; none that nothing was freed where nothing was deleted, nor
+/// that the quarantine holds nothing where nothing was moved.
+fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
+    let mut rows = table(lang, r, o);
+    if d != Density::Regular && o.partly.is_empty() {
+        let freed = lang.t(Msg::AppResultFreed);
+        if o.deleted.is_empty() {
+            rows.retain(|(label, _)| label != freed);
+        }
+        if left(lang, r, o).len() == 1 {
+            rows.remove(0);
+        }
+        if r.moved == 0 && r.quarantine_held_bytes == 0 {
+            let held = lang.t(Msg::AppResultHeld);
+            rows.retain(|(label, _)| label != held);
+        }
+    }
+    rows
+}
+
+impl Screen {
+    /// The result `r`; `newer` says that a plan was drafted while it was on screen.
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, newer: bool) {
+        let o = Outcome::of(&r);
+        let beside = self.beside(lang, core, &r, &o);
+        page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
+            let p = Palette::of(ui);
+            title(ui, d, &heading(lang, &r, &o));
+            sentence(ui, d, &detail(lang, &r, &o));
+            let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
+            if unexplained > 0 {
+                let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
+                let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
+                ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
+            }
+            let skipped: Vec<_> = r.items.iter().filter_map(|i| i.skipped.as_ref().map(|s| (i.path.as_str(), s.text(lang)))).collect();
+            // The smallest window has the buttons before the table where the table is all that
+            // follows.
+            let first = d == Density::Tiny && skipped.is_empty() && o.refused.is_empty() && o.partly.is_empty();
+            let buttons = |ui: &mut egui::Ui| {
+                ui.add_space(d.pick(12.0, 8.0, 4.0));
+                ui.horizontal_wrapped(|ui| {
+                    let next = next(&r, &o);
+                    let held = r.quarantine_held_bytes > 0;
+                    // The one to take first, then the others.
+                    let order = match next {
+                        Next::Quarantine => [Next::Quarantine, Next::Draft, Next::Space],
+                        Next::Space => [Next::Space, Next::Draft, Next::Quarantine],
+                        Next::Draft => [Next::Draft, Next::Quarantine, Next::Space],
+                    };
+                    for way in order {
+                        let shown = match way {
+                            Next::Draft => true,
+                            Next::Space => next == Next::Space,
+                            Next::Quarantine => held || next == Next::Quarantine,
+                        };
+                        if !shown {
+                            continue;
+                        }
+                        let (icon, msg) = match way {
+                            Next::Quarantine => (Icon::Package, Msg::AppResultOpen),
+                            Next::Space => (Icon::Pie, Msg::AppResultSeeSpace),
+                            Next::Draft => (Icon::List, Msg::AppDraftAnother),
+                        };
+                        let kind = if way == next { Kind::Primary } else { Kind::Quiet };
+                        let mut button = Button::new(kind, icon, lang.t(msg), d);
+                        // All as high as the primary one.
+                        button.size = Some(vec2(button.measure(ui, f32::INFINITY).x, Button::base_height(d)));
+                        if ui.add(button).clicked() {
+                            match way {
+                                Next::Quarantine => {
+                                    core.refresh_quarantine();
+                                    core.set_view(View::Quarantine);
+                                }
+                                Next::Space => core.set_view(View::Space),
+                                Next::Draft => core.start_draft(),
+                            }
+                        }
+                    }
+                    if newer && ui.add(Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d)).clicked() {
+                        core.shared.lock().unwrap().approval.last_apply = None;
+                        ui.ctx().request_repaint();
+                    }
+                });
+            };
+            if first {
+                buttons(ui);
+            }
+
+            ui.add_space(d.pick(8.0, 4.0, 2.0));
+            for (label, value) in shown(lang, d, &r, &o) {
+                row(ui, d, &label, &value);
+            }
+
+            let msg = one_or(skipped.len(), Msg::AppResultSkippedOne, Msg::AppResultSkipped);
+            section(ui, d, lang, msg, p.amber, skipped.len());
+            for (path, why) in &skipped {
+                item(ui, d, path, why);
+            }
+            let msg = one_or(o.refused.len(), Msg::AppResultRefusedOne, Msg::AppResultRefused);
+            section(ui, d, lang, msg, p.amber, o.refused.len());
+            for (i, why) in &o.refused {
+                item(ui, d, &i.original, &why.text(lang));
+            }
+            let msg = one_or(o.partly.len(), Msg::AppResultPartlyOne, Msg::AppResultPartly);
+            section(ui, d, lang, msg, p.red, o.partly.len());
+            for (i, error) in &o.partly {
+                let line = lang.fmt(Msg::AppDeletedInPart, &[("path", &i.original), ("why", error)]);
+                item(ui, d, &i.original, &line);
+            }
+
+            if !first {
+                buttons(ui);
+            }
+        });
+    }
+
+    /// The ring of what left: within the scan that was made before the apply, or alone. None when
+    /// nothing moved, or when a deletion left it unknown what is still on the disk.
+    fn beside(&mut self, lang: Lang, core: &Arc<AppCore>, r: &Arc<ApplyReport>, o: &Outcome) -> Option<Beside> {
+        if r.moved == 0 || !o.partly.is_empty() {
+            return None;
+        }
+        let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).collect();
+        if !self.around.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, r)) {
+            let first_move = moved.iter().map(|e| e.moved_at).min().unwrap_or(0);
+            // A scan started after the move no longer holds what left.
+            let loaded = core
+                .shared
+                .lock()
+                .unwrap()
+                .space
+                .loaded
+                .as_ref()
+                .filter(|l| l.report.started_unix_ms / 1000 <= first_move)
+                .cloned();
+            let items = moved
+                .iter()
+                .map(|e| PlanItem {
+                    path: e.original.clone(),
+                    file_id: e.file_id.clone(),
+                    is_dir: e.is_dir,
+                    large_files: vec![],
+                    rule_id: e.rule_id.clone(),
+                    rule_title: String::new(),
+                    class: e.class,
+                    bytes_on_disk: e.bytes_on_disk,
+                    expected_freed_bytes: e.expected_freed_bytes,
+                    files: 0,
+                    measured_at: 0,
+                })
+                .collect();
+            let mut held = wdc_core::quarantine::list(core.data_dir());
+            // What this apply moved was not in the quarantine when the scan was made.
+            held.retain(|h| !moved.iter().any(|e| e.id == h.id));
+            let scanned = Snapshot::of(&Plan::new(items, 0), None, loaded.as_ref(), &held).scanned.filter(|s| !s.parts.is_empty());
+            self.around = Some((r.clone(), scanned));
+        }
+        let scanned = self.around.as_ref().and_then(|a| a.1.clone());
+        let slices: Vec<Slice> = moved.iter().map(|e| Slice { bytes: e.bytes_on_disk, delete: o.deleted.contains(&e.id.as_str()) }).collect();
+        let slices = match &scanned {
+            // One slice for each way of leaving.
+            Some(_) => [true, false]
+                .into_iter()
+                .filter(|&way| slices.iter().any(|s| s.delete == way))
+                .map(|delete| Slice { bytes: sum(slices.iter().filter(|s| s.delete == delete).map(|s| s.bytes)), delete })
+                .collect(),
+            None => slices,
+        };
+        let caption = lang.t(match o.deleted.len() {
+            0 => Msg::AppResultRingMoved,
+            n if n == moved.len() => Msg::AppResultRingDeleted,
+            _ => Msg::AppResultRingSome,
+        });
+        // The free space there is now, where it was measured.
+        let free = volumes(r).into_iter().find_map(|(volume, _, after)| Some((volume, after?)));
+        let (centre, under) = match free {
+            Some((volume, after)) => {
+                let volume = shown_path(volume.trim_end_matches('\\'));
+                (fmt::bytes(after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
+            }
+            None if o.deleted.is_empty() => (fmt::bytes(r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
+            None => {
+                let size = || fmt::bytes(r.purged_bytes.unwrap_or(0));
+                (freed(lang, r, o).unwrap_or_else(size), lang.t(Msg::AppRingLeaves).to_string())
+            }
+        };
+        let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]));
+        let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
+        let travels = scanned.is_some().then(|| egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: true };
+        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true })
+    }
+}
+
+/// One row of the table: the label at the left, the value at the right of a line of its own where
+/// both do not fit.
+fn row(ui: &mut egui::Ui, d: Density, label: &str, value: &str) {
+    let p = Palette::of(ui);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
+    let width = ui.available_width();
+    let (name, gap) = ((width * 0.34).floor(), ui.spacing().item_spacing.x);
+    let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
+    let label = lay(label, Text::Body, p.text_2, name);
+    let value = lay(value, Text::Strong, p.text, width - name - gap);
+    let height = label.size().y.max(value.size().y) + d.pick(8.0, 4.0, 2.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height.ceil()), egui::Sense::hover());
+    for (left, galley) in [(0.0, label), (name + gap, value)] {
+        let at = egui::Rect::from_min_size(rect.min + vec2(left, d.pick(4.0, 2.0, 1.0)), galley.size() + vec2(1.0, 0.0));
+        ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min))).add(egui::Label::new(galley));
+    }
+}
+
+/// The heading of a list of items, when it has any.
+fn section(ui: &mut egui::Ui, d: Density, lang: Lang, msg: Msg, ink: egui::Color32, n: usize) {
+    if n == 0 {
+        return;
+    }
+    ui.add_space(d.pick(12.0, 8.0, 4.0));
+    ui.add(egui::Label::new(Text::Heading.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
+}
+
+/// An item of such a list: its path and, below, why. A reason that begins with that path is
+/// written without it.
+fn item(ui: &mut egui::Ui, d: Density, path: &str, why: &str) {
+    let p = Palette::of(ui);
+    ui.add_space(2.0);
+    let why = why.strip_prefix(path).map_or(why, |rest| rest.trim_start_matches([':', ' ']));
+    ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(path)).color(p.text_2)).wrap());
+    ui.add(egui::Label::new(Text::Small.rich(d, shown_path(why)).color(p.text)).wrap());
+}
+
+#[cfg(test)]
+#[path = "result_tests.rs"]
+mod tests;
