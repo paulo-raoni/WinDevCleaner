@@ -38,11 +38,11 @@ fn tab(view: View) -> Msg {
     }
 }
 
-/// Under this height a request's list would be left too low below the panel: the notices give
-/// way, and scroll with the request instead.
+/// Under this height the list of a request or of a confirmation would be left too low below the
+/// panel: the notices give way, and scroll with the list instead.
 const IN_THE_LIST_UNDER: f32 = 280.0;
 
-/// Whether the notices are drawn at the start of an open request's list rather than above it.
+/// Whether the notices are drawn at the start of the list being decided on rather than above it.
 pub(super) fn in_the_list(ctx: &egui::Context) -> bool {
     ctx.viewport_rect().height() < IN_THE_LIST_UNDER
 }
@@ -133,7 +133,7 @@ impl Said {
     }
 }
 
-/// The notices inside a request's list, where there is no room above it.
+/// The notices inside the list being decided on, where there is no room above it.
 pub(super) fn listed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     let said = Said::now(core);
     if !said.nothing() {
@@ -144,11 +144,11 @@ pub(super) fn listed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
 
 pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     let said = Said::now(core);
-    if said.nothing() || (said.view == View::Plan && said.waiting && in_the_list(ui.ctx())) {
+    let deciding = (said.view == View::Plan && said.waiting) || (said.view == View::Quarantine && said.confirming);
+    if said.nothing() || (deciding && in_the_list(ui.ctx())) {
         return;
     }
     let line = ui.spacing().interact_size.y;
-    let deciding = (said.view == View::Plan && said.waiting) || (said.view == View::Quarantine && said.confirming);
     let room = if deciding {
         (ui.available_height() - REQUEST_NEEDS).clamp(line, MOST)
     } else {

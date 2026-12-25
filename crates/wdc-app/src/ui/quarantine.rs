@@ -8,6 +8,7 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 
+use super::notice;
 use super::decide::{self, Answer, Bar, Note, Out, Scroll, Tone};
 use super::kit::widgets::Kind;
 use super::kit::{Density, Icon};
@@ -155,7 +156,13 @@ impl Screen {
         };
         let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
         let mut rows: Rows = Vec::new();
-        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, None, |ui| {
+        // In the smallest windows the notices scroll with the list.
+        let header = notice::in_the_list(ui.ctx()).then(|| {
+            let draw = Box::new(|ui: &mut egui::Ui| notice::listed(ui, lang, core));
+            // As high as no window is: it always scrolls.
+            decide::Header { height: f32::INFINITY, least: 80.0, draw }
+        });
+        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
             let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(orange(ui)));

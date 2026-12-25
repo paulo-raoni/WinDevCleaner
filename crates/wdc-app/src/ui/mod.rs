@@ -116,9 +116,10 @@ impl WdcApp {
         zoom::handle(ui.ctx());
 
         // An open request has the window to itself: the strip, the notices and the request.
-        let (view, request, entered) = {
+        let (view, request, confirming, entered) = {
             let s = core.shared.lock().unwrap();
-            (s.view, s.approval.approval.as_ref().map(|a| a.id).filter(|_| s.view == View::Plan), s.entered)
+            let request = s.approval.approval.as_ref().map(|a| a.id).filter(|_| s.view == View::Plan);
+            (s.view, request, s.view == View::Quarantine && s.quarantine.confirm.is_some(), s.entered)
         };
         let on_request = request.is_some();
         shared::watch_clicks(ui.ctx(), request);
@@ -158,8 +159,9 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                // The plan's pages write titles of their own.
-                if view != View::Plan {
+                // The plan's pages write titles of their own, and in the smallest windows the list
+                // of a confirmation needs the room.
+                if view != View::Plan && !(confirming && notice::in_the_list(ui.ctx())) {
                     ui.add(egui::Label::new(kit::Text::Title.rich(density, lang.t(frame::title(view))).color(p.text)).wrap());
                     ui.add_space(density.pick(12.0, 4.0, 2.0));
                 }

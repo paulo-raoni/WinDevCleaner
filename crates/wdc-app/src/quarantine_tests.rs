@@ -1413,3 +1413,34 @@ fn a_confirmation_of_one_item_is_said_in_the_singular() {
         assert!(window.widgets.iter().any(|w| w.text.starts_with(sign)), "{lang:?}: {:#?}", window.widgets);
     }
 }
+
+#[test]
+fn the_smallest_confirmation_with_notices_keeps_two_lines_of_list_and_is_read_to_its_end() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-smallest-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 3, true);
+        f.hello(true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+            s.notice.push(Who::Agent("Demo Agent".into()), Asked::Plan("d3m0".into()), Why::Busy);
+            s.follow(View::Growth, Who::You);
+        }
+        // 640x400 enlarged to 200%.
+        let mut window = Window::new(&f, 320.0, 200.0);
+        window.draw();
+        // Two lines of the list's text are 34 points.
+        assert!(window.app.confirm_height() >= 34.0, "{lang:?}: {}", window.app.confirm_height());
+        let yes = lang.t(Msg::AppDeleteForGood);
+        assert!(inside(&window, yes) && inside(&window, lang.t(Msg::AppCancel)), "{lang:?}: {:#?}", window.widgets);
+        // The notices are there, at the start of what scrolls.
+        assert!(window.find(lang.t(Msg::NoticeDismiss)).is_some(), "{lang:?}: {:#?}", window.widgets);
+        page_through(&f, &mut window);
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
+        assert!(!window.widget(yes).disabled, "{lang:?}");
+    }
+}
