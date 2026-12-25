@@ -32,7 +32,7 @@ messages! {
         "Class: {class}. What can be done: {action}.",
         "Classe: {class}. O que dá para fazer: {action}.";
     AppExplainLocalRule =>
-        "This rule comes from your file {file}, so it only reports.",
+        "This rule comes from your file {file}, so it only reports: nothing is moved or deleted.",
         "Esta regra vem do seu arquivo {file}, por isso ela só informa: nada é movido nem apagado.";
     AppExplainUnknown =>
         "No rule knows this path, so the app only reports it and never acts on it. An agent can investigate it and propose a rule with its evidence.",

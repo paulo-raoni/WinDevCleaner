@@ -98,3 +98,11 @@ fn the_texts_of_a_local_rule_are_shown_and_never_obeyed() {
     window.draw();
     shows_and_never_obeys(&window, &["title", "evidence", "source", "cost", "instructions"]);
 }
+
+#[test]
+fn a_rule_from_the_persons_file_is_said_to_move_and_delete_nothing_in_both_languages() {
+    for (lang, said) in [(Lang::En, "it only reports: nothing is moved or deleted."), (Lang::PtBr, "ela só informa: nada é movido nem apagado.")] {
+        let text = lang.fmt(Msg::AppExplainLocalRule, &[("file", "demo.toml")]);
+        assert!(text.ends_with(said), "{text}");
+    }
+}
