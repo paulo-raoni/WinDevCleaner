@@ -410,3 +410,16 @@ fn freed_now_is_what_deleting_was_expected_to_free_and_never_the_size_deleted() 
     let ring = super::Screen::default().beside(Lang::En, &f.core, &r, &o).expect("a ring").ring;
     assert_eq!((ring.centre.as_str(), ring.under.as_str()), ("Up to 16.0 KiB", "leaves the disk"));
 }
+
+#[test]
+fn a_deletion_failed_half_way_with_nothing_measured_says_nowhere_that_the_unknown_left_the_disk() {
+    for refused in [vec![failed()], vec![None, failed()]] {
+        let mut r = purged(report(refused.len(), 0), refused);
+        r.volumes.clear();
+        r.purge.as_mut().expect("a deletion").volumes.clear();
+        let (_, window) = drawn(&format!("result-unmeasured-{}", r.moved), r);
+        assert!(window.find("Unknown").is_some(), "{:#?}", window.widgets);
+        assert!(!window.shows(Lang::En.t(Msg::AppRingLeaves)), "{:#?}", window.widgets);
+        assert!(!window.widgets.iter().any(|w| w.role == eframe::egui::accesskit::Role::Image), "{:#?}", window.widgets);
+    }
+}
