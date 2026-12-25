@@ -68,6 +68,12 @@ impl Act {
         let now: Vec<_> = actable(plan).filter(|i| purge_now && deletes_now(plan, i)).collect();
         let delete = now.len();
         let freed = sum(now.iter().map(|i| i.expected_freed_bytes));
+        Act::of(delete, items, bytes, hash, freed)
+    }
+
+    /// The act of applying `items` items, `delete` of which are deleted right away. With the
+    /// built-in rules that is all of them or none.
+    fn of(delete: usize, items: usize, bytes: u64, hash: String, freed: u64) -> Act {
         if delete == 0 {
             Act::Move { items, bytes, hash }
         } else if delete == items {
@@ -162,6 +168,15 @@ mod tests {
         assert!(matches!(act(&[cache, other], true), Act::Delete { items: 1, bytes: 1, freed: 1, .. }));
         assert!(matches!(act(&[other], true), Act::Move { items: 0, bytes: 0, .. }));
         assert!(matches!(act(&[cache, other], false), Act::Move { items: 1, bytes: 1, .. }));
+    }
+
+    #[test]
+    fn deleting_only_some_items_is_not_said_as_deleting_all() {
+        let act = Act::of(1, 3, 1, "d3m0".into(), 1);
+        assert!(matches!(act, Act::DeleteSome { delete: 1, items: 3, freed: 1, .. }), "{act:?}");
+        assert_eq!(act.text(Lang::En), Lang::En.fmt(Msg::AppActDeleteSome, &[("d", "1"), ("n", "3"), ("hash", "d3m0")]));
+        assert!(matches!(Act::of(3, 3, 1, "d3m0".into(), 1), Act::Delete { items: 3, .. }));
+        assert!(matches!(Act::of(0, 3, 1, "d3m0".into(), 0), Act::Move { items: 3, .. }));
     }
 
     #[test]

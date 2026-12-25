@@ -499,3 +499,14 @@ fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
         }
     }
 }
+
+#[test]
+fn the_strips_last_call_is_the_connected_agents() {
+    let f = Fixture::new("frame-last-call");
+    let _agent = Agent::connect(&f);
+    f.core.log.push(AGENT, What::Call { tool: wdc_core::tools::TREE.into(), target: "demo-own".into() }, Status::Done);
+    f.core.log.push("Another Agent", What::Call { tool: wdc_core::tools::TREE.into(), target: "demo-other".into() }, Status::Done);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows("demo-own") && !window.shows("demo-other"), "{:#?}", window.widgets);
+}

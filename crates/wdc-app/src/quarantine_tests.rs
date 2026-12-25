@@ -1359,6 +1359,25 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
 }
 
 #[test]
+fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
+    let f = Fixture::new("quarantine-purge-popup");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.focused = false;
+    window.draw();
+    window.click("Language: English");
+    window.focused = true;
+    window.draw();
+    assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    assert_eq!(unseen(&f), 1);
+    window.key(Key::Escape);
+    assert!(window.find("Português (Brasil)").is_none());
+    assert_eq!(unseen(&f), 0);
+}
+
+#[test]
 fn a_deletion_is_asked_of_windows_hello_when_it_appears_by_the_click() {
     let f = Fixture::new("quarantine-hello-appears");
     let held = hold(&f, &["CachedData"], true);

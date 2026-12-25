@@ -10,7 +10,7 @@ use wdc_core::presence::{Method, Proof};
 use wdc_core::quarantine::{Entry, PurgeOutcome, PurgeRefusal, PurgeReport, VolumeMeasure};
 use wdc_core::rules::Class;
 
-use super::{detail, heading, table, Outcome};
+use super::{detail, heading, next, table, Next, Outcome};
 use crate::core::View;
 use crate::platform::Settings;
 use crate::testing::{Fixture, Window};
@@ -132,6 +132,15 @@ fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
     assert_eq!(title, "1.00 MiB deleted for good");
     assert!(sentence.contains("Of those, deleted for good: 1."), "{sentence}");
     assert_eq!(value(&rows, "Freed now"), "Unknown");
+}
+
+#[test]
+fn everything_moved_was_deleted_reads_so_when_another_item_was_skipped() {
+    let r = purged(report(2, 1), vec![None, None]);
+    let (title, sentence, _) = says(&r);
+    assert_eq!(title, "2.00 MiB deleted for good");
+    assert_eq!(sentence, Lang::En.fmt(Msg::AppResultDeletedDetail, &[("d", "2"), ("n", "2"), ("m", "3")]));
+    assert!(next(&r, &Outcome::of(&r)) == Next::Space);
 }
 
 #[test]
