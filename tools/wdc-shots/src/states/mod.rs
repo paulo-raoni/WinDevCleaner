@@ -17,6 +17,7 @@ mod notice;
 mod plan;
 mod programs;
 mod quarantine;
+mod result;
 mod space;
 mod system;
 
@@ -63,6 +64,7 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("explain", explain::states()),
         ("plan", plan::states()),
         ("approval", approval::states()),
+        ("result", result::states()),
         ("quarantine", quarantine::states()),
         ("notice", notice::states()),
         ("system", system::states()),

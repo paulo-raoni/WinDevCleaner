@@ -13,18 +13,30 @@ use crate::demo;
 pub fn states() -> Vec<State> {
     vec![
         State::new("none", none),
+        State::new("none-small", none).size(640.0, 400.0),
+        State::new("drafting", drafting),
+        State::new("drafting-small", drafting).size(640.0, 400.0),
         State::new("drafted", drafted),
         State::new("drafted-small", drafted).size(640.0, 400.0),
         State::new("left-out", left_out).size(1120.0, 900.0),
         State::new("left-out-many", left_out_many).size(1120.0, 1400.0),
+        State::new("left-out-many-first", left_out_many),
+        State::new("left-out-many-small", left_out_many).size(640.0, 400.0),
         State::new("nothing-to-clean", nothing_to_clean),
         State::new("error", error),
+        State::new("error-small", error).size(640.0, 400.0),
     ]
 }
 
 fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
     demo::mark(app);
     app.shared.lock().unwrap().view = View::Plan;
+    None
+}
+
+fn drafting(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    none(app, lang);
+    app.shared.lock().unwrap().plan.drafting = 1;
     None
 }
 
