@@ -55,31 +55,54 @@ impl Snapshot {
     }
 }
 
-/// A scanned folder: the names it goes by, ready to compare, and its node.
+/// A scanned folder: the names it goes by, ready to compare, each with where below the folder
+/// it leads (nothing for the folder's own names), and its node.
 struct Root {
-    names: Vec<String>,
+    names: Vec<(String, String)>,
     node: u32,
 }
 
+impl Root {
+    /// What of `path` is below this root, by any of its names.
+    fn holds(&self, path: &str) -> Option<String> {
+        self.names.iter().find_map(|(name, at)| below(path, name).map(|rest| format!("{at}{rest}")))
+    }
+}
+
 /// The scanned roots, each by the name it was asked by and by its real one. A folder asked by
-/// two names is one root.
+/// two names is one root. A root inside another is in that one's figures already: the outer one
+/// stays, and the inner one's names lead into it.
 fn roots(loaded: &Loaded) -> Vec<Root> {
     let mut roots: Vec<Root> = Vec::new();
     for (n, r) in loaded.report.roots.iter().enumerate() {
         let Some(node) = r.node else { continue };
         let real = loaded.real.get(n).and_then(Option::as_deref);
-        let names: Vec<String> = std::iter::once(r.path.as_str()).chain(real).map(key).collect();
+        let names: Vec<(String, String)> = std::iter::once(r.path.as_str()).chain(real).map(|n| (key(n), String::new())).collect();
         match roots.iter_mut().find(|known| names.iter().any(|n| known.names.contains(n))) {
             Some(known) => known.names.extend(names),
             None => roots.push(Root { names, node }),
         }
     }
+    while let Some((inner, outer, at)) = nested(&roots) {
+        let names = std::mem::take(&mut roots[inner].names);
+        roots[outer].names.extend(names.into_iter().map(|(name, then)| (name, format!("{at}{then}"))));
+        roots.remove(inner);
+    }
     roots
+}
+
+/// A root that lies inside another by one of its own names: both, and where in the outer it is.
+fn nested(roots: &[Root]) -> Option<(usize, usize, String)> {
+    roots.iter().enumerate().find_map(|(i, inner)| {
+        inner.names.iter().filter(|(_, at)| at.is_empty()).find_map(|(name, _)| {
+            roots.iter().enumerate().filter(|&(o, _)| o != i).find_map(|(o, outer)| outer.holds(name).map(|at| (i, o, at)))
+        })
+    })
 }
 
 /// The root that holds `path`, by any of its names, and what of the path is below it.
 fn place(path: &str, roots: &[Root]) -> Option<(usize, String)> {
-    roots.iter().enumerate().find_map(|(n, r)| r.names.iter().find_map(|name| below(path, name)).map(|rest| (n, rest.to_string())))
+    roots.iter().enumerate().find_map(|(n, r)| r.holds(path).map(|rest| (n, rest)))
 }
 
 fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
@@ -246,6 +269,44 @@ mod tests {
         l.real = Arc::new(vec![Some(r"C:\Users\demo".into()), Some(r"C:\Users\demo".into())]);
         let s = Snapshot::of(&plan(r"C:\Users\DEMO~1\code", 100), None, Some(&l), &[]);
         assert_eq!(s.scanned, Some(Scanned { parts: vec![600, 200, 100], bytes: 1000 }));
+    }
+
+    /// The scan of `loaded` with one more root, a folder of 500 bytes, before or after it.
+    fn and_root(mut l: Loaded, path: &str, real: Option<&str>, first: bool) -> Loaded {
+        let mut report = (*l.report).clone();
+        let node = report.dirs.len() as u32;
+        report.dirs.push(DirNode { name: path.into(), parent: NO_PARENT, depth: 0, bytes: 500, files: 1, own_bytes: 500, own_files: 1 });
+        let root = RootReport { path: path.into(), node: Some(node), bytes_on_disk: 500, ..report.roots[0].clone() };
+        let at = if first { 0 } else { report.roots.len() };
+        report.roots.insert(at, root);
+        let mut reals = vec![None; report.roots.len()];
+        reals[at] = real.map(str::to_string);
+        l.real = Arc::new(reals);
+        l.children = Arc::new(report.children_index());
+        l.report = Arc::new(report);
+        l
+    }
+
+    #[test]
+    fn what_leaves_a_root_comes_out_of_that_roots_part() {
+        let l = and_root(loaded(), r"D:\demo", None, false);
+        let s = Snapshot::of(&plan(r"D:\demo\cache", 100), None, Some(&l), &[]);
+        assert_eq!(s.scanned, Some(Scanned { parts: vec![1000, 400], bytes: 1500 }));
+    }
+
+    #[test]
+    fn a_root_inside_another_is_not_counted_again() {
+        // Inside by the name it was asked by, and by its real one alone.
+        for (asked, real) in [(r"C:\Users\demo\code", None), (r"E:\alias", Some(r"C:\Users\demo\code"))] {
+            for inner_first in [false, true] {
+                let l = and_root(loaded(), asked, real, inner_first);
+                // What is named through the inner root leaves the folder of the outer that holds it.
+                for path in [format!(r"{asked}\q"), r"C:\Users\demo\code\q".to_string()] {
+                    let s = Snapshot::of(&plan(&path, 100), None, Some(&l), &[]);
+                    assert_eq!(s.scanned, Some(Scanned { parts: vec![600, 200, 100], bytes: 1000 }), "{inner_first} {path}");
+                }
+            }
+        }
     }
 
     #[cfg(unix)]
