@@ -534,35 +534,3 @@ fn the_cost_of_an_item_cut_by_the_sign_is_not_seen() {
     let (height, left) = found.expect("a height that cuts the cost");
     assert_eq!(left, 2, "{height}: the cost is cut and the item counts as seen");
 }
-
-#[test]
-fn a_long_path_in_the_agents_activity_keeps_every_line_inside_it() {
-    use wdc_core::activity::{Status, What};
-    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
-        for lang in [Lang::En, Lang::PtBr] {
-            for drawn_before in [false, true] {
-                let f = Fixture::new(&format!("review-activity-{width}-{}-{drawn_before}", lang.tag()));
-                *f.core.lang.lock().unwrap() = lang;
-                f.core.set_view(View::Agent);
-                // Where the list begins with an empty history.
-                let mut empty = Window::new(&f, width, height);
-                empty.draw();
-                let begins = empty.widget(lang.t(Msg::AppNoActivity)).rect.left();
-                let mut window = Window::new(&f, width, height);
-                if drawn_before {
-                    window.draw();
-                }
-                let path = format!(r"C:\{}", "y".repeat(297));
-                let entry = f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: path.clone() }, Status::Running);
-                f.core.log.update(entry, Status::Done, None, None);
-                window.draw();
-                let title = window.all(lang.t(Msg::AppActivity)).into_iter().next().expect("the title").rect;
-                assert!((title.left() - begins).abs() < 0.5, "{width} {lang:?} {drawn_before}: {title:?} {begins}");
-                let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
-                assert!(line.left() >= begins - 0.5 && line.right() <= window.size.x, "{width} {lang:?} {drawn_before}: {line:?}");
-                let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.left() < -0.5 || w.rect.right() > width + 0.5).collect();
-                assert!(wide.is_empty(), "{width} {lang:?} {drawn_before}: {wide:?}");
-            }
-        }
-    }
-}

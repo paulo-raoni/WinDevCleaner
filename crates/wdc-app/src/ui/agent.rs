@@ -139,6 +139,8 @@ const INVALID: &str = "the agent sent an invalid message";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::View;
+    use crate::testing::{Fixture, Window};
 
     #[test]
     fn the_engines_reasons_are_told_in_the_persons_language_and_others_as_they_came() {
@@ -170,5 +172,60 @@ mod tests {
         let entry = log.entries().remove(0);
         wdc_testkit::remove_tree(&folder);
         entry
+    }
+
+    #[test]
+    fn a_long_client_name_or_failure_does_not_widen_the_activity_panel() {
+        use wdc_core::activity::{Status, What};
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+            for (n, word) in [format!("x.{}", "x".repeat(400)), format!("C:\\{}", "y".repeat(400)), "z".repeat(400)].iter().enumerate() {
+                let f = Fixture::new(&format!("screen-activity-{width}-{n}"));
+                let mut window = Window::new(&f, width, height);
+                f.core.set_view(View::Agent);
+                window.draw();
+                let edge = |window: &Window| window.widget("Agent activity").rect.left();
+                let before = edge(&window);
+                let client: String = word.chars().take(80).collect();
+                let entry = f.core.log.push(&client, What::Call { tool: "tree".into(), target: "demo".into() }, Status::Running);
+                f.core.log.update(entry, Status::Failed, Some(word.clone()), None);
+                window.draw();
+                assert!((edge(&window) - before).abs() < 0.5, "{width} {n}: the panel grew from {before} to {}", edge(&window));
+                let texts: Vec<_> = window.widgets.iter().filter(|w| w.text.contains(&word[word.len() - 40..]) || w.text == client).collect();
+                assert_eq!(texts.len(), 2, "the client and the result");
+                assert!(texts.iter().all(|w| w.rect.left() >= before - 0.5 && w.rect.right() <= width), "{width} {n}: {texts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_path_in_the_agents_activity_keeps_every_line_inside_it() {
+        use wdc_core::activity::{Status, What};
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+            for lang in [Lang::En, Lang::PtBr] {
+                for drawn_before in [false, true] {
+                    let f = Fixture::new(&format!("review-activity-{width}-{}-{drawn_before}", lang.tag()));
+                    *f.core.lang.lock().unwrap() = lang;
+                    f.core.set_view(View::Agent);
+                    // Where the list begins with an empty history.
+                    let mut empty = Window::new(&f, width, height);
+                    empty.draw();
+                    let begins = empty.widget(lang.t(Msg::AppNoActivity)).rect.left();
+                    let mut window = Window::new(&f, width, height);
+                    if drawn_before {
+                        window.draw();
+                    }
+                    let path = format!(r"C:\{}", "y".repeat(297));
+                    let entry = f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: path.clone() }, Status::Running);
+                    f.core.log.update(entry, Status::Done, None, None);
+                    window.draw();
+                    let title = window.all(lang.t(Msg::AppActivity)).into_iter().next().expect("the title").rect;
+                    assert!((title.left() - begins).abs() < 0.5, "{width} {lang:?} {drawn_before}: {title:?} {begins}");
+                    let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
+                    assert!(line.left() >= begins - 0.5 && line.right() <= window.size.x, "{width} {lang:?} {drawn_before}: {line:?}");
+                    let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.left() < -0.5 || w.rect.right() > width + 0.5).collect();
+                    assert!(wide.is_empty(), "{width} {lang:?} {drawn_before}: {wide:?}");
+                }
+            }
+        }
     }
 }

@@ -210,3 +210,7 @@ fn status(ui: &mut egui::Ui, lang: Lang, scanning: Option<&ScanProgress>, core: 
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "space_tests.rs"]
+mod tests;

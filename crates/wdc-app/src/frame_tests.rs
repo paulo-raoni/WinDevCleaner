@@ -1,8 +1,6 @@
 //! The frame around every screen: the strip, the navigation, the notices, the theme, the motion
 //! and the redraws.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui::{self, accesskit::Role, Key, Theme};
@@ -305,11 +303,11 @@ fn a_request_put_off_is_not_answered_and_its_rows_count_only_on_screen() {
     assert!(agent.result().is_err());
 }
 
-fn scanning(files: u64) -> Progress {
+pub(crate) fn scanning(files: u64) -> Progress {
     Progress { dirs: 1, files, bytes_on_disk: 2048, current: "demo".into() }
 }
 
-fn start_scan(f: &Fixture) {
+pub(crate) fn start_scan(f: &Fixture) {
     let sp = ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: scanning(0) };
     f.core.shared.lock().unwrap().space.scanning = Some(sp);
 }
@@ -336,53 +334,5 @@ fn a_scan_is_named_on_every_screen_with_its_figures() {
                 assert!(whole(&window).contains_rect(found[0].rect), "{width} {lang:?} {view:?}: {found:?}");
             }
         }
-    }
-}
-
-#[test]
-fn a_scan_asks_for_at_most_4_redraws_a_second_and_shows_the_last_figures() {
-    let f = Fixture::new("frame-redraws");
-    start_scan(&f);
-    f.core.set_view(View::Space);
-    let mut window = Window::new(&f, 1120.0, 720.0);
-    window.draw();
-    let reporting = Arc::new(AtomicBool::new(false));
-    let delays = Arc::new(Mutex::new(Vec::new()));
-    let (on, seen) = (reporting.clone(), delays.clone());
-    f.core.context().set_request_repaint_callback(move |info| {
-        if on.load(Ordering::SeqCst) {
-            seen.lock().unwrap().push(info.delay);
-        }
-    });
-    for n in 1..=200 {
-        reporting.store(true, Ordering::SeqCst);
-        f.core.scan_progress(&scanning(n));
-        reporting.store(false, Ordering::SeqCst);
-        if n % 40 == 0 {
-            window.frame(Vec::new());
-        }
-    }
-    let delays = delays.lock().unwrap().clone();
-    assert!(!delays.is_empty() && delays.len() <= 6, "{delays:?}");
-    assert!(delays.iter().all(|d| *d >= Duration::from_millis(250)), "{delays:?}");
-    window.frame(Vec::new());
-    assert!(window.widgets.iter().any(|w| w.text.contains("200 files")), "{:#?}", window.widgets);
-}
-
-/// The page is never wider than the window, so that its scroll bar stays on screen.
-#[test]
-fn a_long_row_of_the_tree_does_not_widen_the_space_screen() {
-    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
-        let f = Fixture::new(&format!("frame-tree-{width}"));
-        let deep = f.base.join("u").join("demo-folder-with-a-very-long-name-".repeat(4));
-        std::fs::create_dir_all(&deep).unwrap();
-        std::fs::write(deep.join("demo.bin"), [7u8; 5000]).unwrap();
-        let cancel = AtomicBool::new(false);
-        let root = f.base.join("u").to_string_lossy().into_owned();
-        f.core.call_tool("scan", &serde_json::json!({ "roots": [root] }), &cancel).unwrap();
-        let mut window = Window::new(&f, width, height);
-        window.draw();
-        let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.right() > width + 0.5).collect();
-        assert!(wide.is_empty(), "{width}: {wide:?}");
     }
 }
