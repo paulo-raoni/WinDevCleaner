@@ -250,30 +250,48 @@ messages! {
     AppActDelete =>
         "Delete {n} items ({size}) of WinDevCleaner plan {hash} for good",
         "Apagar de vez {n} itens ({size}) do plano {hash} do WinDevCleaner";
+    AppActDeleteOne =>
+        "Delete 1 item ({size}) of WinDevCleaner plan {hash} for good",
+        "Apagar de vez 1 item ({size}) do plano {hash} do WinDevCleaner";
     AppActDeleteSome =>
         "Delete {d} of {n} items of WinDevCleaner plan {hash} for good and move the others to quarantine",
         "Apagar de vez {d} de {n} itens do plano {hash} do WinDevCleaner e mover os outros para a quarentena";
+    AppActDeleteSomeOne =>
+        "Delete {d} of {n} items of WinDevCleaner plan {hash} for good and move the other one to quarantine",
+        "Apagar de vez {d} de {n} itens do plano {hash} do WinDevCleaner e mover o outro para a quarentena";
     AppActRestore =>
         "Restore {path} from the WinDevCleaner quarantine",
         "Restaurar {path} da quarentena do WinDevCleaner";
     AppActDeleteHeld =>
         "Delete {n} items ({size}) from the WinDevCleaner quarantine for good",
         "Apagar de vez {n} itens ({size}) da quarentena do WinDevCleaner";
+    AppActDeleteHeldOne =>
+        "Delete 1 item ({size}) from the WinDevCleaner quarantine for good",
+        "Apagar de vez 1 item ({size}) da quarentena do WinDevCleaner";
     AppUnseenDelete =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Approve.",
         "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Aprovar.";
+    AppUnseenDeleteLast =>
+        "{n} of {m} items not shown yet. Scroll through the whole list to enable Approve.",
+        "{n} de {m} itens ainda não apareceu. Role a lista inteira para liberar o Aprovar.";
     AppUnseenDeleteOne =>
         "The item was not shown yet. Scroll through the whole list to enable Approve.",
         "O item ainda não apareceu. Role a lista inteira para liberar o Aprovar.";
     AppUnseenDeleteForGood =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
         "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
+    AppUnseenDeleteForGoodLast =>
+        "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
+        "{n} de {m} itens ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenDeleteForGoodOne =>
         "The item was not shown yet. Scroll through the whole list to enable Delete for good.",
         "O item ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenMove =>
         "{n} of {m} items not shown yet. If you approve now, the items moved wait 7 days in the quarantine before they can be deleted.",
         "{n} de {m} itens ainda não apareceram. Se aprovar agora, os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppUnseenMoveLast =>
+        "{n} of {m} items not shown yet. If you approve now, the items moved wait 7 days in the quarantine before they can be deleted.",
+        "{n} de {m} itens ainda não apareceu. Se aprovar agora, os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppUnseenMoveOne =>
         "The item was not shown yet. If you approve now, it waits 7 days in the quarantine before it can be deleted.",
         "O item ainda não apareceu. Se aprovar agora, ele espera 7 dias na quarentena antes de poder ser apagado.";
@@ -292,4 +310,7 @@ messages! {
     AppMovedUnexplained =>
         "The list was not all shown when you approved: the {n} items moved wait 7 days in the quarantine before they can be deleted.",
         "A lista não apareceu inteira quando você aprovou: os {n} itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppMovedUnexplainedOne =>
+        "The list was not all shown when you approved: the item moved waits 7 days in the quarantine before it can be deleted.",
+        "A lista não apareceu inteira quando você aprovou: o item movido espera 7 dias na quarentena antes de poder ser apagado.";
 }

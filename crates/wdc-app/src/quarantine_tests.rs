@@ -148,7 +148,7 @@ fn only_the_listed_items_are_deleted() {
     assert!(!PathBuf::from(&listed[0].stored).exists());
     assert!(matches!(&change, Change::Deleted { deleted: 1, left, .. } if left.is_empty()), "{change:?}");
     let asked = f.core.fake.messages();
-    assert!(asked[0].starts_with("Delete 1 items") && asked[0].contains("quarantine for good"), "{asked:?}");
+    assert!(asked[0].starts_with("Delete 1 item (") && asked[0].contains("quarantine for good"), "{asked:?}");
 }
 
 #[test]

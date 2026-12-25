@@ -93,14 +93,16 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         None => Some(Msg::AppApproveNothing),
     };
     let sign = (a.unseen > 0 && nothing.is_none()).then(|| {
-        let msg = match (a.purge_now, deletes, a.total) {
-            (false, _, 1) => Msg::AppUnseenMoveOne,
-            (false, _, _) => Msg::AppUnseenMove,
-            (true, false, 1) => Msg::AppUnseenDeleteOne,
-            (true, false, _) => Msg::AppUnseenDelete,
-            (true, true, 1) => Msg::AppUnseenDeleteForGoodOne,
-            (true, true, _) => Msg::AppUnseenDeleteForGood,
-        };
+        // The only item of the plan, the last one of several not yet shown, or several.
+        let msg = match (a.purge_now, deletes) {
+            (false, _) => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveLast, Msg::AppUnseenMove],
+            (true, false) => [Msg::AppUnseenDeleteOne, Msg::AppUnseenDeleteLast, Msg::AppUnseenDelete],
+            (true, true) => [Msg::AppUnseenDeleteForGoodOne, Msg::AppUnseenDeleteForGoodLast, Msg::AppUnseenDeleteForGood],
+        }[match (a.total, a.unseen) {
+            (1, _) => 0,
+            (_, 1) => 1,
+            _ => 2,
+        }];
         lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
     });
     let mut notes = Vec::new();
@@ -701,6 +703,17 @@ mod tests {
             // Only the title says that the plan is empty.
             let bar = bar(Lang::En, Density::Regular, &card, &act, None);
             assert!(!bar.notes.iter().any(|n| n.text.contains("empty")));
+        }
+    }
+
+    #[test]
+    fn the_sign_agrees_with_one_and_with_two_not_yet_shown() {
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
+        for (purge_now, unseen, verb) in [(false, 1, "ainda não apareceu."), (false, 2, "ainda não apareceram."), (true, 1, "ainda não apareceu."), (true, 2, "ainda não apareceram.")] {
+            let mut card = crate::core::Approval::new(1, Arc::new(plan.clone()), purge_now, None, false).card();
+            card.unseen = unseen;
+            let sign = bar(Lang::PtBr, Density::Regular, &card, &Act::for_plan(&card.plan, purge_now), None).sign.expect("unseen");
+            assert!(sign.starts_with(&format!("{unseen} de 2 itens {verb}")), "{sign}");
         }
     }
 

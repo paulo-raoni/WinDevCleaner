@@ -84,15 +84,17 @@ impl Act {
                 lang.fmt(Msg::CliApplyWhat, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
             }
             Act::Delete { items, bytes, hash, .. } => {
-                lang.fmt(Msg::AppActDelete, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
+                let msg = if *items == 1 { Msg::AppActDeleteOne } else { Msg::AppActDelete };
+                lang.fmt(msg, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
             }
-            Act::DeleteSome { delete, items, hash, .. } => lang.fmt(
-                Msg::AppActDeleteSome,
-                &[("d", &delete.to_string()), ("n", &items.to_string()), ("hash", hash)],
-            ),
+            Act::DeleteSome { delete, items, hash, .. } => {
+                let msg = if items - delete == 1 { Msg::AppActDeleteSomeOne } else { Msg::AppActDeleteSome };
+                lang.fmt(msg, &[("d", &delete.to_string()), ("n", &items.to_string()), ("hash", hash)])
+            }
             Act::Restore { path } => lang.fmt(Msg::AppActRestore, &[("path", path)]),
             Act::DeleteHeld { items, bytes } => {
-                lang.fmt(Msg::AppActDeleteHeld, &[("n", &items.to_string()), ("size", &size(bytes))])
+                let msg = if *items == 1 { Msg::AppActDeleteHeldOne } else { Msg::AppActDeleteHeld };
+                lang.fmt(msg, &[("n", &items.to_string()), ("size", &size(bytes))])
             }
         }
     }

@@ -264,7 +264,7 @@ fn a_second_request_is_refused_and_both_sides_are_told() {
     // The person's second request, the same way.
     f.core.start_human_apply(true);
     until("the message", || f.messages().len() == 2);
-    assert!(f.messages()[1].starts_with("You asked: Delete 1 items"), "{:?}", f.messages());
+    assert!(f.messages()[1].starts_with("You asked: Delete 1 item ("), "{:?}", f.messages());
     f.core.reject(id);
     until("the rejection", || f.messages().len() == 3);
     assert!(cache.exists());
