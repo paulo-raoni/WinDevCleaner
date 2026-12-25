@@ -768,8 +768,15 @@ runs it.
 - **An unknown rule is said to be unknown,** never harmless; with several rules the card points to
   the cost of each item.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
-  item, less the quarantine, or else the plan alone. Deleting is red and hatched, so colour is never
-  the only sign.
+  item, less the quarantine, or else the plan alone. A scanned folder is known by the name it was
+  asked by and by its real one. Deleting is red and hatched, so colour is never the only sign.
+- **The class shown is the one of the item's built-in rule,** never the one a plan's file says; an
+  item of an unknown rule says that its class is not known.
+- **A result of a deletion says "Deleted"** for what was deleted, and what else was moved has a row
+  of its own; an item deleted only in part is not counted as deleted.
+- **A request not yet answered reads "waiting for you"** on the strip and on the Agent screen; the
+  log keeps it as running.
+- **The licences of the built-in fonts are installed** with the program and are in the zip.
 - **A request that ends while Windows Hello asks also says,** in its lasting message, that a
   Windows Hello window still open can be closed and that its answer is not used: the app cannot
   close it. While Windows Hello asks, Reject is off on the screen: the request ends when its time
@@ -782,8 +789,8 @@ runs it.
   and still.
 - **The second click of a double click made on another screen answers nothing:** a press within
   the system's double-click time (Windows' setting, read at the start; 500 ms elsewhere) and click
-  distance of the click that opened or left a request does not reject, put off, pause or
-  disconnect, and neither does a press that follows such an ignored one as closely. A press after
+  distance of the click that opened or left a request or a confirmation does not approve, confirm,
+  reject, cancel, put off, pause or disconnect, and neither does a press that follows such an ignored one as closely. A press after
   that time, or elsewhere, counts. The keyboard is not affected.
 - **In the quarantine's confirmation the title gives way** in a window under 280 points high, as
   the notices do, so that the list has room.
@@ -797,9 +804,14 @@ Known limits:
 - An agent whose process dies without being disconnected is noticed only when its request ends.
 - A click made at the moment a request opens can land on Reject, which has no delay by decision of
   slice 10. Nothing is changed on disk, and a message stays.
+- When a scanned folder's real path cannot be found, only the name it was asked by is known, and a
+  plan that names it otherwise gets the ring of the plan alone.
 - While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
   the strip in a very small window, a deletion stays off until the pointer moves and the list is
   paged again. It fails on the safe side.
+
+**Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
+with its card: the plan screen makes it again for each frame.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
@@ -837,7 +849,7 @@ What keeps each slice inside its files, and what it needs from outside:
   button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
   title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
   the coordinating session for any change to them, saying what the confirmation is to show.
-- **14.** `ui/frame.rs` calls `describe` and `status_text` of `ui/agent.rs`. The strip already says
+- **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
 
 ### 11.5 Not in the redesign
