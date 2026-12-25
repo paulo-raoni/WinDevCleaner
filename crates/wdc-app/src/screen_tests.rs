@@ -1036,6 +1036,60 @@ fn an_approved_act_that_ends_without_a_result_is_no_longer_said_to_run() {
     }
 }
 
+/// Presses at `at` `secs` seconds after the last click ended, and lets go.
+fn click_after(window: &mut Window, secs: f64, at: egui::Pos2) {
+    // The move of the pointer and the press are a frame of a tenth of a second each.
+    window.wait(secs - 0.2);
+    window.click_at(at);
+}
+
+/// The request left with "Decide later", and the place of the Plan tab that lies over Reject.
+fn left_for_later(f: &Fixture) -> (Window, egui::Pos2, egui::Rect) {
+    let mut window = Window::new(f, 1120.0, 720.0);
+    window.draw();
+    let reject = window.widget(REJECT).rect;
+    window.click("Decide later");
+    later(&mut window);
+    let plan = window.widgets.iter().find(|w| w.text == "Plan" && w.role == egui::accesskit::Role::Tab).expect("the tab").rect;
+    assert!(plan.intersects(reject), "Reject lies over the tab: {plan:?} {reject:?}");
+    (window, plan.intersect(reject).center(), reject)
+}
+
+#[test]
+fn a_slower_double_click_than_egui_knows_is_still_one_and_so_is_a_third_click() {
+    let (f, mut agent) = open_request("screen-double-slow", 1, false, Lang::En);
+    let id = f.open_id();
+    let (mut window, at, _) = left_for_later(&f);
+    window.click_at(at);
+    // Windows gives 500 ms where nothing else was chosen.
+    click_after(&mut window, 0.35, at);
+    assert!(untouched(&f, id), "the second click answered");
+    // Long after the first, and soon after one that answered nothing.
+    click_after(&mut window, 0.35, at);
+    assert!(untouched(&f, id), "the third click answered");
+    // It does not stay so: after the time, a click counts.
+    click_after(&mut window, 0.6, at);
+    assert_eq!(agent.result().expect("answered")["status"], "rejected");
+}
+
+#[test]
+fn a_quick_click_elsewhere_is_no_double_click() {
+    for chained in [false, true] {
+        let (f, mut agent) = open_request(&format!("screen-double-elsewhere-{chained}"), 1, false, Lang::En);
+        let id = f.open_id();
+        let (mut window, at, reject) = left_for_later(&f);
+        window.click_at(at);
+        if chained {
+            click_after(&mut window, 0.3, at);
+            assert!(untouched(&f, id), "the second click answered");
+        }
+        let elsewhere = egui::pos2(reject.right() - 4.0, reject.center().y);
+        assert!(elsewhere.distance(at) > 20.0, "{elsewhere:?} {at:?}");
+        click_after(&mut window, 0.3, elsewhere);
+        assert_eq!(agent.result().expect("answered")["status"], "rejected", "{chained}");
+    }
+}
+
 /// Draws frames until a click made now is no second click of the last one.
 fn later(window: &mut Window) {
     for _ in 0..4 {

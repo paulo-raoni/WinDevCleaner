@@ -40,8 +40,11 @@ struct Clicks {
     last: Option<(f64, egui::Pos2)>,
     /// The click after which `screen` became what it is.
     changed: Option<(f64, egui::Pos2)>,
-    /// The latest press was the second of a double click on what changed under it.
+    /// The latest press was the second of a double click on what changed under it, or of one
+    /// with a press that was such a second.
     second: bool,
+    /// When and where the latest such press began: a chain of fast presses is one click.
+    ignored: Option<(f64, egui::Pos2)>,
 }
 
 fn clicks() -> egui::Id {
@@ -61,7 +64,9 @@ pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<u64>) {
     for event in &events {
         if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } = *event {
             if pressed {
-                c.second = c.changed.is_some_and(|(at, from)| now - at < delay && from.distance(pos) <= near);
+                let follows = |first: Option<(f64, egui::Pos2)>| first.is_some_and(|(at, from)| now - at < delay && from.distance(pos) <= near);
+                c.second = follows(c.changed) || follows(c.ignored);
+                c.ignored = c.second.then_some((now, pos));
             } else {
                 c.last = Some((now, pos));
             }

@@ -25,7 +25,7 @@ eframe.workspace = true
 # Windows' software renderer (WARP) also provides on machines without a GPU, such as CI.
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(windows))'.dependencies]
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "gles"] }

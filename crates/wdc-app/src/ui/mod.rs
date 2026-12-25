@@ -48,7 +48,11 @@ impl WdcApp {
         let ctx = core.context();
         kit::install(&ctx);
         // The app's own zoom keeps the window at 320x200 points at least.
-        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let double_click = crate::platform::double_click_delay();
+        ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.input_options.max_double_click_delay = double_click;
+        });
         WdcApp {
             core,
             space: Default::default(),

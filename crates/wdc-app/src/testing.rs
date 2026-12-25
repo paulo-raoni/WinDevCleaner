@@ -437,6 +437,11 @@ impl Window {
         self.pointer(at, false);
     }
 
+    /// Lets `secs` seconds pass without drawing a frame.
+    pub fn wait(&mut self, secs: f64) {
+        self.time += secs;
+    }
+
     pub fn click(&mut self, text: &str) {
         let at = self.widget(text).rect.center();
         self.click_at(at);

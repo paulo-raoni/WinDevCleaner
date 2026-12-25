@@ -1,6 +1,6 @@
 //! What Windows says that changes how the window is drawn: whether animations are wanted, the
-//! high contrast colours, and whether the renderer is software. On other systems: motion is
-//! allowed and there is no high contrast. A test, or the image tool, puts its own answer in
+//! high contrast colours, and whether the renderer is software; and how long a double click may
+//! take. On other systems: motion is allowed, there is no high contrast, and 500 ms. A test, or the image tool, puts its own answer in
 //! place of the system's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +63,12 @@ impl Platform {
     }
 }
 
+/// The longest two presses may be apart and still be a double click, in seconds: Windows'
+/// setting. Read once, at the start.
+pub fn double_click_delay() -> f64 {
+    f64::from(system::double_click_ms()) / 1000.0
+}
+
 #[cfg(windows)]
 mod system {
     use eframe::egui::Color32;
@@ -70,9 +76,15 @@ mod system {
         GetSysColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     };
     use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST};
 
     use super::SystemColors;
+
+    pub(super) fn double_click_ms() -> u32 {
+        // SAFETY: takes nothing and returns a number.
+        unsafe { GetDoubleClickTime() }
+    }
 
     pub(super) fn animations() -> bool {
         let mut on: windows_sys::core::BOOL = 1;
@@ -109,6 +121,10 @@ mod system {
 #[cfg(not(windows))]
 mod system {
     use super::SystemColors;
+
+    pub(super) fn double_click_ms() -> u32 {
+        500
+    }
 
     pub(super) fn animations() -> bool {
         true
