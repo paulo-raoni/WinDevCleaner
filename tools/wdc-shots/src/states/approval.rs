@@ -51,6 +51,21 @@ pub fn states() -> Vec<State> {
         State::new("move-48-150", unseen_move).scaled(1.5),
         State::new("move-48-200", unseen_move).scaled(2.0),
         State::new("delete-48-200", unseen_delete).scaled(2.0),
+        State::new("seen-delete-small", seen_delete).size(640.0, 400.0),
+        State::new("seen-delete-tiny", seen_delete).scaled(2.0),
+        State::new("hello-asking-small", hello_asking).size(640.0, 400.0),
+        State::new("hello-asking-tiny", hello_asking).scaled(2.0),
+        State::new("card-error-small", card_error).size(640.0, 400.0),
+        State::new("card-error-tiny", card_error).scaled(2.0),
+        State::new("one-item-small", one_item).size(640.0, 400.0),
+        State::new("one-item-tiny", one_item).scaled(2.0),
+        State::new("not-touched-small", delete_one_not_touched).size(640.0, 400.0),
+        State::new("not-touched-tiny", delete_one_not_touched).scaled(2.0),
+        State::new("move-tiny", move_items).scaled(2.0),
+        State::new("delete-tiny", delete_items).scaled(2.0),
+        State::new("click-approves-tiny", click_approves).scaled(2.0),
+        State::new("move-half-screen", move_items).size(683.0, 728.0),
+        State::new("move-low", move_items).size(1120.0, 560.0),
     ]
 }
 

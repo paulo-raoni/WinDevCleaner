@@ -24,6 +24,7 @@ pub fn states() -> Vec<State> {
     ]
     .into_iter()
     .flatten()
+    .chain([State::new("moved-tiny", moved).scaled(2.0)])
     .collect()
 }
 

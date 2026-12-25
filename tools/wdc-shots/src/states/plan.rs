@@ -22,6 +22,7 @@ pub fn states() -> Vec<State> {
         State::new("drafting-small", drafting).size(640.0, 400.0),
         State::new("drafted", drafted),
         State::new("drafted-small", drafted).size(640.0, 400.0),
+        State::new("drafted-tiny", drafted).scaled(2.0),
         State::new("left-out", left_out).size(1120.0, 900.0),
         State::new("left-out-many", left_out_many).size(1120.0, 1400.0),
         State::new("left-out-many-first", left_out_many),
