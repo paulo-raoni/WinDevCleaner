@@ -8,6 +8,7 @@ use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
 
 use super::{Keep, State};
+use crate::core::notice::{Asked, Who, Why};
 use crate::core::quarantine::{Change, Confirm};
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
@@ -24,6 +25,7 @@ pub fn states() -> Vec<State> {
         State::new("confirm-click", confirm_click),
         State::new("confirm-small", confirm_small).size(640.0, 400.0),
         State::new("confirm-unseen-small", confirm_unseen_small).size(640.0, 400.0),
+        State::new("confirm-notice-320", confirm_notice).size(320.0, 200.0),
         State::new("not-explained", not_explained),
         State::new("nothing-to-delete", nothing_to_delete),
         State::new("no-hello", no_hello),
@@ -67,6 +69,15 @@ fn confirm_small(app: &Arc<AppCore>, lang: Lang) -> Keep {
 fn confirm_unseen_small(app: &Arc<AppCore>, _: Lang) -> Keep {
     let item = |n| entry(n, &format!(r"AppData\Roaming\Code\demo-cache-with-a-rather-long-name-{n:02}"), "vscode-caches", 64 * MIB);
     confirm(app, (1..=48).map(item).collect(), true);
+    None
+}
+
+/// The smallest window: the message of a request that ended scrolls with the list being
+/// confirmed.
+fn confirm_notice(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    confirm_unseen_small(app, lang);
+    let who = Who::Agent(demo::AGENT.into());
+    app.shared.lock().unwrap().notice.push(who, Asked::Plan("d3m0".into()), Why::Expired);
     None
 }
 

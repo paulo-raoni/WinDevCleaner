@@ -123,13 +123,14 @@ fn deleted(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, purged(report(3), |_| None))
 }
 
+/// One item deleted, one no longer what was moved, one that failed half-way: refusals one apply
+/// can give together. Whether the list was seen is one answer for the whole plan.
 fn refused_partial(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut r = purged(report(3), |n| match n {
         0 => None,
-        1 => Some(PurgeRefusal::NotExplained),
+        1 => Some(PurgeRefusal::Changed),
         _ => Some(PurgeRefusal::DeleteFailed { error: "demonstration: access denied".into() }),
     });
-    r.items[1].moved.as_mut().unwrap().explained = false;
     // A volume with no measure after.
     r.volumes.push(volume(r"D:\", Some(10 * GIB), None));
     show(app, r)

@@ -33,7 +33,8 @@ pub fn states() -> Vec<State> {
         State::new("announced-own", announced_own),
         State::new("move", move_items),
         State::new("delete", delete_items),
-        State::new("delete-some", delete_some),
+        State::new("delete-one-not-touched", delete_one_not_touched),
+        State::new("one-item", one_item),
         State::new("own-click", own_click),
         State::new("half-second", half_second),
         State::new("unknown-rule", agent_hello),
@@ -98,11 +99,20 @@ fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
     })
 }
 
-fn delete_some(app: &Arc<AppCore>, _: Lang) -> Keep {
+/// A deletion of a plan with one item of a rule this version does not have: that one is not
+/// touched. With the built-in rules no request deletes some items and only moves the others.
+fn delete_one_not_touched(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, demo::plan(), |a| {
         a.purge_now = true;
         all_seen(a);
     })
+}
+
+/// A request of a single item, said in the singular.
+fn one_item(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let mut plan = known_plan();
+    plan.items.truncate(1);
+    request(app, Plan::new(plan.items, demo::T0), |_| {})
 }
 
 fn own_click(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -194,7 +204,7 @@ fn high_contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
         gray_text: Color32::from_rgb(0x3f, 0xf2, 0x3f),
     };
     app.platform.replace(Some(Settings { animations: false, contrast: Some(system), software: false }));
-    delete_some(app, lang)
+    delete_one_not_touched(app, lang)
 }
 
 fn card(app: &AppCore, mut approval: Approval) {
