@@ -769,11 +769,16 @@ runs it.
   the cost of each item.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
   item, less the quarantine, or else the plan alone. A scanned folder is known by the name it was
-  asked by and by its real one. Deleting is red and hatched, so colour is never the only sign.
+  asked by and by its real one. The engine counts a large file once across the folders of a scan,
+  in the order asked, so a folder inside another is merged into it only where the outer one was
+  scanned first, the inner one's real path lies in the outer's and it was not left out of it. In
+  any other nesting no scan is part of the ring: the totals would be too small. Deleting is red
+  and hatched, so colour is never the only sign.
 - **The class shown is the one of the item's built-in rule,** never the one a plan's file says; an
   item of an unknown rule says that its class is not known.
 - **A result of a deletion says "Deleted"** for what was deleted, and what else was moved has a row
-  of its own; an item deleted only in part is not counted as deleted.
+  of its own. An item deleted only in part is counted in neither: it has a row of its own,
+  "Deleted in part", and where none was deleted completely no row gives the moved items a size.
 - **A request not yet answered reads "waiting for you"** on the strip and on the Agent screen; the
   log keeps it as running.
 - **The licences of the built-in fonts are installed** with the program and are in the zip.
