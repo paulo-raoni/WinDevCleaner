@@ -1312,6 +1312,9 @@ fn a_long_confirmation_is_enabled_by_scrolling_it_and_deletes_with_the_keyboard_
         ask_to_delete(&f, false);
         let mut window = Window::new(&f, 640.0, 400.0);
         window.draw();
+        // Past the half second, so that what keeps the button off is the list alone.
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
         let yes = lang.t(Msg::AppDeleteForGood);
         assert!(window.widget(yes).disabled && !window.widget(lang.t(Msg::AppCancel)).disabled);
         let sign = |n: usize| lang.fmt(Msg::AppUnseenPurge, &[("n", &n.to_string()), ("m", "48")]);
@@ -1342,6 +1345,9 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
     window.focused = false;
     window.draw();
     assert_eq!(unseen(&f), 1);
+    // Past the half second, so that what keeps the button off is the list alone.
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
     assert!(window.widget("Delete for good").disabled);
     window.focused = true;
     window.draw();
