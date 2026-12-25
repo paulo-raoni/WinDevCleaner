@@ -120,7 +120,7 @@ fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
     let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, None]));
     assert_eq!(title, "2.00 MiB deleted for good");
     assert_eq!(sentence, "Items deleted for good: 2 of 2. They cannot be restored.");
-    assert_eq!(value(&rows, "Freed now"), "2.00 MiB");
+    assert_eq!(value(&rows, "Freed now"), "Up to 2.00 MiB");
     assert_eq!(value(&rows, "Free on C:"), "before 100 MiB, after 102 MiB");
 
     let (title, sentence, rows) = says(&purged(report(1, 0), vec![failed()]));
@@ -131,7 +131,7 @@ fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
     let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, failed()]));
     assert_eq!(title, "1.00 MiB deleted for good");
     assert!(sentence.contains("Of those, deleted for good: 1."), "{sentence}");
-    assert_eq!(value(&rows, "Freed now"), "At least 1.00 MiB");
+    assert_eq!(value(&rows, "Freed now"), "Unknown");
 }
 
 #[test]
@@ -355,4 +355,49 @@ fn the_same_zero_is_written_one_way_in_the_table() {
         assert_eq!(value(&rows, label), "0 GB");
     }
     assert!(value(&rows, "Moved").starts_with("0 GB  "), "{rows:?}");
+}
+
+/// A deleted item that takes 4 MiB and whose deletion is expected to free 8 KiB: its data has
+/// another name elsewhere. The sizes of the report are sizes on disk.
+fn linked(refused: Vec<Option<PurgeRefusal>>) -> ApplyReport {
+    let mut r = report(refused.len(), 0);
+    for i in &mut r.items {
+        i.expected_freed_bytes = 8 << 10;
+        let e = i.moved.as_mut().expect("moved");
+        (e.bytes_on_disk, e.expected_freed_bytes) = (4 * MIB, 8 << 10);
+    }
+    let mut r = purged(r, refused);
+    let p = r.purge.as_mut().expect("purged");
+    p.items.iter_mut().for_each(|i| i.bytes_on_disk = 4 * MIB);
+    p.purged_bytes = p.items.iter().filter(|i| i.purged).count() as u64 * 4 * MIB;
+    r.purged_bytes = Some(p.purged_bytes);
+    r
+}
+
+#[test]
+fn freed_now_is_what_deleting_was_expected_to_free_and_never_the_size_deleted() {
+    let (title, _, rows) = says(&linked(vec![None, None]));
+    assert_eq!(title, "8.00 MiB deleted for good", "the title speaks of the size deleted");
+    assert_eq!(value(&rows, "Freed now"), "Up to 16.0 KiB");
+    // Only what was deleted is added up.
+    let (_, _, rows) = says(&linked(vec![None, Some(PurgeRefusal::NotExplained)]));
+    assert_eq!(value(&rows, "Freed now"), "Up to 8.00 KiB");
+    // Half a deletion leaves it unknown.
+    let (_, _, rows) = says(&linked(vec![None, failed()]));
+    assert_eq!(value(&rows, "Freed now"), "Unknown");
+    // A deleted item the report does not hold has no figure: the free space alone is told.
+    let mut r = linked(vec![None, None]);
+    r.items[1].moved = None;
+    let (_, _, rows) = says(&r);
+    assert!(rows.iter().all(|row| row.0 != "Freed now") && rows.iter().any(|row| row.0 == "Free on C:"), "{rows:?}");
+
+    // The ring says the same where no free space was measured.
+    let mut r = linked(vec![None, None]);
+    r.volumes.clear();
+    r.purge.as_mut().unwrap().volumes.clear();
+    let f = Fixture::new("result-ring-unmeasured");
+    let r = Arc::new(r);
+    let o = Outcome::of(&r);
+    let ring = super::Screen::default().beside(Lang::En, &f.core, &r, &o).expect("a ring").ring;
+    assert_eq!((ring.centre.as_str(), ring.under.as_str()), ("Up to 16.0 KiB", "leaves the disk"));
 }

@@ -127,23 +127,34 @@ fn volumes(r: &ApplyReport) -> Vec<(String, Option<u64>, Option<u64>)> {
     out
 }
 
+/// What deleting the deleted items was expected to free, the figure their approval gave. The
+/// size the report adds up is what they took on disk, which may be far more than was freed. None
+/// where the report does not hold each of them.
+fn expected_of_deleted(r: &ApplyReport, o: &Outcome) -> Option<u64> {
+    let of = |id: &str| r.items.iter().filter_map(|i| i.moved.as_ref()).find(|e| e.id == id).map(|e| e.expected_freed_bytes);
+    o.deleted.iter().try_fold(0, |all, id| of(id).map(|bytes| sum([all, bytes])))
+}
+
+/// What the result says was freed: nothing where nothing was deleted, else at most what was
+/// expected. After a deletion that failed half-way it is not known.
+fn freed(lang: Lang, r: &ApplyReport, o: &Outcome) -> Option<String> {
+    if !o.partly.is_empty() {
+        return Some(lang.t(Msg::AppResultUnknown).into());
+    }
+    Some(match expected_of_deleted(r, o)? {
+        0 => lang.t(Msg::AppFreedNothing).into(),
+        bytes => lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(bytes))]),
+    })
+}
+
 /// The table: what each row is, and its value.
 fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     let items = match r.moved {
         1 => lang.t(Msg::AppCardItemOne).to_string(),
         n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
     };
-    let purged = r.purged_bytes.unwrap_or(0);
-    // After a deletion that failed half-way, how much was freed is not known.
-    let freed = match (o.partly.is_empty(), purged) {
-        (true, _) => amount(lang, purged),
-        (false, 0) => lang.t(Msg::AppResultUnknown).to_string(),
-        (false, _) => lang.fmt(Msg::AppResultAtLeast, &[("size", &fmt::bytes(purged))]),
-    };
-    let mut rows = vec![
-        (lang.t(Msg::AppResultMoved).to_string(), format!("{}  ·  {items}", amount(lang, r.moved_bytes))),
-        (lang.t(Msg::AppResultFreed).to_string(), freed),
-    ];
+    let mut rows = vec![(lang.t(Msg::AppResultMoved).to_string(), format!("{}  ·  {items}", amount(lang, r.moved_bytes)))];
+    rows.extend(freed(lang, r, o).map(|value| (lang.t(Msg::AppResultFreed).to_string(), value)));
     for (volume, before, after) in volumes(r) {
         let measured = match (before, after) {
             (Some(b), Some(a)) => lang.fmt(Msg::AppResultBeforeAfter, &[("before", &fmt::bytes(b)), ("after", &fmt::bytes(a))]),
@@ -306,7 +317,10 @@ impl Screen {
                 (fmt::bytes(after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
             }
             None if o.deleted.is_empty() => (fmt::bytes(r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
-            None => (fmt::bytes(r.purged_bytes.unwrap_or(0)), lang.t(Msg::AppRingLeaves).to_string()),
+            None => {
+                let size = || fmt::bytes(r.purged_bytes.unwrap_or(0));
+                (freed(lang, r, o).unwrap_or_else(size), lang.t(Msg::AppRingLeaves).to_string())
+            }
         };
         let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]));
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();

@@ -124,9 +124,6 @@ messages! {
     AppResultFreed =>
         "Freed now",
         "Liberado agora";
-    AppResultAtLeast =>
-        "At least {size}",
-        "Pelo menos {size}";
     AppResultUnknown =>
         "Unknown",
         "Não se sabe";
