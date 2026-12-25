@@ -105,8 +105,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
     let connected = link.client.is_some();
     let error = core.shared.lock().unwrap().link_error.clone();
 
-    let entries = core.log.entries();
-    let last = entries.iter().rev().find(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+    let last = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
     let name = match &link.client {
         Some(client) => {
             let client = shown_name(client);
@@ -125,7 +124,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
     } else if link.paused {
         Some((lang.t(Msg::AppAgentPausedBanner).into(), p.amber))
     } else {
-        last.map(|e| {
+        last.as_ref().map(|e| {
             let (status, _) = status_text(lang, e.status, p);
             (lang.fmt(Msg::AppLastCall, &[("call", &describe(lang, e)), ("status", status)]), p.text_2)
         })
@@ -170,27 +169,32 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Small.font(small)));
                 ui.add_space(((height - 2.0 * row - 2.0) / 2.0).max(0.0));
                 let first = line(ui, name, 1);
-                line(ui, Text::Small.rich(small, text).color(colour), 1);
-                first
+                let below = line(ui, Text::Small.rich(small, text).color(colour), 1);
+                (first, Some(below))
             }
             None => {
                 let row = ui.fonts_mut(|f| f.row_height(&Text::Strong.font(small)));
                 let rows = if link.refusing { 2 } else { 1 };
                 ui.add_space(((height - rows as f32 * row) / 2.0).max(0.0));
                 let response = line(ui, name, rows);
-                match whole {
+                let response = match whole {
                     Some(whole) => {
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &whole));
                         response.on_hover_text(whole)
                     }
                     None => response,
-                }
+                };
+                (response, None)
             }
         }
     });
-    // Level with the capitals of the name beside it.
+    // In the middle of both lines; with one line, level with the capitals of the name.
     // Never against the window's top edge, where the two lines fill a low strip.
-    let level = (words.inner.rect.top() + cap_middle(ui.painter(), Text::Strong.font(small))).max(words.response.rect.top() + 9.0);
+    let level = match &words.inner {
+        (first, Some(below)) => (first.rect.top() + below.rect.bottom()) / 2.0,
+        (first, None) => first.rect.top() + cap_middle(ui.painter(), Text::Strong.font(small)),
+    };
+    let level = level.max(words.response.rect.top() + 9.0);
     mark.paint(ui.painter(), egui::pos2(slot.center().x, level), 16.0, colour);
 
     for (icon, text, name) in buttons {
