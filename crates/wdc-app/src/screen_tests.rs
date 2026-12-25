@@ -306,7 +306,7 @@ fn a_waiting_request_is_announced_elsewhere_and_in_the_taskbar() {
     until("the countdown", || f.card().is_some_and(|c| c.left_secs == 299));
     window.draw();
     assert!(window.shows("(4:59)"));
-    window.click("Open Plan");
+    window.click("Review");
     window.draw();
     assert!(f.core.shared.lock().unwrap().view == View::Plan && window.find(REJECT).is_some());
     f.core.reject(id);
@@ -363,6 +363,7 @@ fn a_long_client_name_or_failure_does_not_widen_the_activity_panel() {
         for (n, word) in [format!("x.{}", "x".repeat(400)), format!("C:\\{}", "y".repeat(400)), "z".repeat(400)].iter().enumerate() {
             let f = Fixture::new(&format!("screen-activity-{width}-{n}"));
             let mut window = Window::new(&f, width, height);
+            f.core.set_view(View::Agent);
             window.draw();
             let edge = |window: &Window| window.widget("Agent activity").rect.left();
             let before = edge(&window);
@@ -817,7 +818,7 @@ fn decide_later_goes_back_and_the_theme_and_language_change_here() {
     window.draw();
     assert!(f.core.shared.lock().unwrap().view == View::Growth);
     assert!(f.card().is_some() && window.shows("waits for your answer"));
-    window.click("Open Plan");
+    window.click("Review");
     window.draw();
     window.click("Decide later");
     window.draw();

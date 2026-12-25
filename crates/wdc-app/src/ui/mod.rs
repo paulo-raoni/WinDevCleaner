@@ -25,10 +25,13 @@ use eframe::egui;
 
 use crate::core::{AppCore, View};
 
+/// How long a screen takes to rise into place, in seconds, and from how far below.
+const ENTRANCE: f64 = 0.2;
+const RISE: f32 = 8.0;
+
 pub struct WdcApp {
     core: Arc<AppCore>,
     // One per screen, so that a screen can keep interface state without editing this file.
-    frame: frame::Screen,
     space: space::Screen,
     growth: growth::Screen,
     explain: explain::Screen,
@@ -47,7 +50,6 @@ impl WdcApp {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         WdcApp {
             core,
-            frame: Default::default(),
             space: Default::default(),
             growth: Default::default(),
             explain: Default::default(),
@@ -108,26 +110,29 @@ impl WdcApp {
         zoom::handle(ui.ctx());
 
         // An open request has the window to itself: the strip, the notices and the request.
-        let on_request = {
+        let (view, on_request, entered) = {
             let s = core.shared.lock().unwrap();
-            s.view == View::Plan && s.approval.approval.is_some()
+            (s.view, s.view == View::Plan && s.approval.approval.is_some(), s.entered)
         };
 
-        if !on_request {
-            self.frame.toolbar(ui, lang, &core);
-        }
         frame::strip(ui, lang, &core, on_request);
         notice::show(ui, lang, &core);
 
+        // The entrance of a screen the person just opened; a request has none.
+        let motion = !on_request && entered > 0 && core.platform.read().motion();
+        let arrived = kit::motion::progress(ui, egui::Id::unique(("entrance", entered)), motion, ENTRANCE);
+
+        let window = ui.ctx().viewport_rect().size();
+        let density = kit::Density::of(window.x, window.y);
+        let p = kit::Palette::of(ui);
         if on_request {
-            let window = ui.ctx().viewport_rect().size();
-            let margin = match kit::Density::of(window.x, window.y) {
+            let margin = match density {
                 kit::Density::Regular => egui::Margin { left: 28, right: 28, top: 4, bottom: 12 },
                 kit::Density::Compact => egui::Margin { left: 10, right: 10, top: 2, bottom: 8 },
                 // At the right, room for the scroll bar.
                 kit::Density::Tiny => egui::Margin { left: 8, right: 8, top: 0, bottom: 4 },
             };
-            let frame = egui::Frame::new().fill(kit::Palette::of(ui).bg).inner_margin(margin);
+            let frame = egui::Frame::new().fill(p.bg).inner_margin(margin);
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 let area = ui.max_rect();
                 self.plan.show(ui, lang, &core, area);
@@ -135,26 +140,29 @@ impl WdcApp {
             return;
         }
 
-        // Status line.
-        egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));
+        frame::navigation(ui, lang, &core, view);
 
-        // Activity panel.
-        self.agent.show(ui, lang, &core);
-
-        // Where is my space?
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            let view = core.shared.lock().unwrap().view;
-            let area = ui.max_rect();
-            frame::tabs(ui, lang, &core, view);
-            match view {
-                View::Growth => self.growth.show(ui, lang, &core),
-                View::System => self.system.show(ui, lang, &core),
-                View::Programs => self.programs.show(ui, lang, &core),
-                View::Explain => self.explain.show(ui, lang, &core),
-                View::Plan => self.plan.show(ui, lang, &core, area),
-                View::Quarantine => self.quarantine.show(ui, lang, &core, area),
-                View::Space => self.space.show(ui, lang, &core),
-            }
+        // The same edges as the strip above.
+        let side = density.pick(20, 10, 6);
+        let margin = egui::Margin { left: side, right: side, top: density.pick(12, 4, 2), bottom: 0 };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(margin)).show(ui, |ui| {
+            let mut area = ui.max_rect();
+            // It rises into place; all of it is readable on the way.
+            area.min.y += (1.0 - arrived) * RISE;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                ui.add(egui::Label::new(kit::Text::Title.rich(density, lang.t(frame::title(view))).color(p.text)).wrap());
+                ui.add_space(density.pick(12.0, 4.0, 2.0));
+                match view {
+                    View::Growth => self.growth.show(ui, lang, &core),
+                    View::System => self.system.show(ui, lang, &core),
+                    View::Programs => self.programs.show(ui, lang, &core),
+                    View::Explain => self.explain.show(ui, lang, &core),
+                    View::Plan => self.plan.show(ui, lang, &core, area),
+                    View::Quarantine => self.quarantine.show(ui, lang, &core, area),
+                    View::Space => self.space.show(ui, lang, &core),
+                    View::Agent => self.agent.show(ui, lang, &core),
+                }
+            });
         });
     }
 }

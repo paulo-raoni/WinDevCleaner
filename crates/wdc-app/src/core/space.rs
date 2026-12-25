@@ -2,6 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -13,6 +14,10 @@ use super::{AppCore, View};
 
 /// Threads of a scan started with the "Scan faster" switch.
 const FASTER_JOBS: usize = wdc_core::scan::MAX_JOBS;
+
+/// The least time between two redraws that a scan's progress asks for: with the frame egui
+/// takes off the wait, at most 4 a second.
+const PROGRESS_REDRAW: Duration = Duration::from_millis(270);
 
 /// Who started the scan in progress.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,13 +60,7 @@ impl AppCore {
             s.space.scanning = Some(ScanProgress { by: by.clone(), target: args.target.clone(), progress: Progress::default() });
         }
         self.ctx.request_repaint();
-        let ctx = self.ctx.clone();
-        let mut on_progress = |p: &Progress| {
-            if let Some(sp) = self.shared.lock().unwrap().space.scanning.as_mut() {
-                sp.progress = p.clone();
-            }
-            ctx.request_repaint();
-        };
+        let mut on_progress = |p: &Progress| self.scan_progress(p);
         let (report, summary) = tools::run_scan(args, &self.data_dir, Some(&mut on_progress), cancel);
         let children = report.children_index();
         // What grew since the previous scan of the same folders, ready in the growth view.
@@ -86,6 +85,15 @@ impl AppCore {
         }
         self.ctx.request_repaint();
         summary
+    }
+
+    /// Keeps the figures of the running scan, and asks for the redraw that shows the latest
+    /// ones: a later report before it asks for nothing more.
+    pub(crate) fn scan_progress(&self, progress: &Progress) {
+        if let Some(sp) = self.shared.lock().unwrap().space.scanning.as_mut() {
+            sp.progress = progress.clone();
+        }
+        self.ctx.request_repaint_after(PROGRESS_REDRAW);
     }
 
     /// Starts a scan of the default read scope for the human (the Scan button). With `faster`

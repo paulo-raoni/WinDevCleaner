@@ -50,11 +50,15 @@ pub enum View {
     Explain,
     Plan,
     Quarantine,
+    /// What the agent did. No tool switches to it.
+    Agent,
 }
 
 #[derive(Default)]
 pub struct Shared {
     pub view: View,
+    /// How many times the person changed the screen; a screen's entrance starts with each.
+    pub(crate) entered: u64,
     /// The screen the person was on before the open request.
     pub(crate) back: Option<View>,
     pub link_error: Option<String>,

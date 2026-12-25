@@ -70,7 +70,7 @@ impl AgentHandler for AppCore {
     fn call_started(&self, client: &str, tool: &str, args: &Value, waiting: bool) -> u64 {
         let status = if waiting { Status::Waiting } else { Status::Running };
         let mut entry = 0;
-        // Every agent call is shown in the activity panel as it happens.
+        // Every agent call is shown on the Agent screen as it happens.
         // GUARD-BEGIN(activity-mirror)
         entry = self.log.push(client, What::Call { tool: tool.to_string(), target: call_target(tool, args) }, status);
         // GUARD-END(activity-mirror)

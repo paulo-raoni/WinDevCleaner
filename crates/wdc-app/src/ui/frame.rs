@@ -1,4 +1,4 @@
-//! The frame around every screen: toolbar, agent strip and tab row.
+//! The frame around every screen: the agent strip, the navigation and each page's title.
 
 use std::sync::Arc;
 
@@ -8,43 +8,13 @@ use wdc_core::activity::What;
 use wdc_core::i18n::{Lang, Msg};
 
 use super::agent::{describe, status_text};
-use super::kit::widgets::{cap_middle, Button, Kind};
+use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
 /// Under this width the strip's buttons are icons with a name.
 const ICONS_UNDER: f32 = 520.0;
-
-#[derive(Default)]
-pub(super) struct Screen {
-    /// The "Scan faster" switch: off at every start, not saved.
-    scan_faster: bool,
-}
-
-impl Screen {
-    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.heading("WinDevCleaner");
-                ui.separator();
-                let scanning = core.shared.lock().unwrap().space.scanning.is_some();
-                if ui.add_enabled(!scanning, egui::Button::new(lang.t(Msg::AppScan))).clicked() {
-                    core.start_human_scan(self.scan_faster);
-                }
-                // A box with nothing in it is seen by its outline alone.
-                let own = ui.visuals().widgets.inactive.bg_stroke.color;
-                ui.visuals_mut().widgets.inactive.bg_stroke.color = Palette::of(ui).outline;
-                ui.checkbox(&mut self.scan_faster, lang.t(Msg::AppScanFaster))
-                    .on_hover_text(lang.t(Msg::AppScanFasterHint));
-                ui.visuals_mut().widgets.inactive.bg_stroke.color = own;
-                ui.label(RichText::new(lang.t(Msg::AppReadOnlyNote)).weak());
-            });
-            ui.add_space(4.0);
-        });
-    }
-}
 
 /// A button of the strip: with its text where there is room, else the icon alone; its name says
 /// the whole of it either way.
@@ -236,25 +206,109 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow:
     }
 }
 
-/// The row of tabs at the top of the central panel.
-pub(super) fn tabs(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, view: View) {
-    ui.horizontal(|ui| {
-        for (v, label) in [
-            (View::Space, Msg::AppWhereIsMySpace),
-            (View::Growth, Msg::AppTabGrowth),
-            (View::System, Msg::AppTabSystem),
-            (View::Programs, Msg::AppTabPrograms),
-            (View::Explain, Msg::AppTabExplain),
-            (View::Plan, Msg::AppTabPlan),
-            (View::Quarantine, Msg::AppTabQuarantine),
-        ] {
-            if ui.selectable_label(view == v, RichText::new(lang.t(label)).heading()).clicked() {
-                if v == View::Quarantine {
-                    core.refresh_quarantine();
-                }
-                core.set_view(v);
+/// The destinations of the navigation in their order: the screen, its icon, its name there and
+/// the title of its page.
+const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
+    (View::Space, Icon::Pie, Msg::NavSpace, Msg::AppWhereIsMySpace),
+    (View::Growth, Icon::Trend, Msg::NavGrowth, Msg::AppTabGrowth),
+    (View::Explain, Icon::Help, Msg::NavExplain, Msg::AppTabExplain),
+    (View::Plan, Icon::List, Msg::NavPlan, Msg::AppTabPlan),
+    (View::Quarantine, Icon::Package, Msg::NavQuarantine, Msg::AppTabQuarantine),
+    (View::System, Icon::Grid, Msg::NavSystem, Msg::AppTabSystem),
+    (View::Programs, Icon::Programs, Msg::NavPrograms, Msg::AppTabPrograms),
+    (View::Agent, Icon::Plug, Msg::NavAgent, Msg::AppActivity),
+];
+
+/// The title of a screen's page.
+pub(super) fn title(view: View) -> Msg {
+    DESTINATIONS.iter().find(|d| d.0 == view).map_or(Msg::AppTabPlan, |d| d.3)
+}
+
+fn destination_id(view: View) -> egui::Id {
+    egui::Id::unique(("destination", view as u8))
+}
+
+/// The person opens a screen from the navigation.
+fn open(core: &Arc<AppCore>, view: View) {
+    if view == View::Quarantine {
+        core.refresh_quarantine();
+    }
+    core.set_view(view);
+}
+
+/// The navigation at the bottom of every screen but an open request's. Tab stops on the screen
+/// in use; Left and Right go to its neighbours.
+pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View) {
+    let at = DESTINATIONS.iter().position(|d| d.0 == view).unwrap_or(0);
+    if ui.memory(|m| m.focused()) == Some(destination_id(view)) {
+        let count = DESTINATIONS.len();
+        let step = ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1)
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(count - 1)
+            } else {
+                None
             }
+        });
+        if let Some(step) = step {
+            view = DESTINATIONS[(at + step) % count].0;
+            open(core, view);
+            ui.memory_mut(|m| m.request_focus(destination_id(view)));
         }
-    });
-    ui.separator();
+    }
+
+    let window = ui.ctx().viewport_rect().size();
+    let d = Density::of(window.x, window.y);
+    let (height, pad, gap) = (d.pick(50.0, 38.0, 30.0), d.pick(5.0, 3.0, 2.0), d.pick(4.0, 2.0, 2.0));
+    let (above, below) = (d.pick(6.0, 4.0, 2.0), d.pick(14.0, 6.0, 2.0));
+    let p = Palette::of(ui);
+    egui::Panel::bottom("navigation")
+        .frame(egui::Frame::new().fill(p.bg))
+        .exact_size(above + height + 2.0 * pad + below)
+        .resizable(false)
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            let area = ui.max_rect();
+            // A floating panel where there is room around it.
+            let width = if d == Density::Regular { (area.width() - 24.0).min(900.0) } else { area.width() - 12.0 };
+            let top = area.top() + above;
+            let dock = egui::Rect::from_min_size(egui::pos2(area.center().x - width / 2.0, top), vec2(width, height + 2.0 * pad));
+            ui.painter().rect(dock, d.pick(18.0, 12.0, 10.0), p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+
+            let room = width - 2.0 * pad - gap * (DESTINATIONS.len() as f32 - 1.0);
+            // What each needs with its name whole, in the heavier weight.
+            let needs: Vec<f32> = DESTINATIONS
+                .iter()
+                .map(|d_| {
+                    let name = lang.t(d_.2).to_string();
+                    ui.painter().layout_no_wrap(name, Destination::font(true, d), p.text).size().x.max(16.0) + 6.0
+                })
+                .collect();
+            let total: f32 = needs.iter().sum();
+            let labelled = d != Density::Tiny && total <= room;
+            let even = room / DESTINATIONS.len() as f32;
+            let widths: Vec<f32> = if !labelled || needs.iter().all(|n| *n <= even) {
+                vec![even; needs.len()]
+            } else {
+                needs.iter().map(|n| n + (room - total) / needs.len() as f32).collect()
+            };
+
+            ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
+            let mut left = dock.left() + pad;
+            for (&(to, icon, name, _), width) in DESTINATIONS.iter().zip(widths) {
+                let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
+                left += width + gap;
+                let destination = Destination { icon, label: lang.t(name), current: to == view, labelled, density: d };
+                let response = destination.show(ui, rect, destination_id(to));
+                // The arrows are the navigation's while the focus is on it.
+                if response.has_focus() {
+                    let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+                    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+                }
+                if response.clicked() {
+                    open(core, to);
+                }
+            }
+        });
 }

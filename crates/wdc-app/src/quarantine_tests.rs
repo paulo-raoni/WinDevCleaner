@@ -825,8 +825,8 @@ fn a_restore_button_stays_whole_after_a_long_path() {
             open_screen(&f);
             let mut window = Window::new(&f, width, height);
             window.draw();
-            // The central area ends where the activity panel begins.
-            let edge = window.widget(lang.t(Msg::AppActivity)).rect.left();
+            // The central area ends at the window's side margin.
+            let edge = width - if width > 900.0 { 20.0 } else { 10.0 };
             let buttons = window.all(lang.t(Msg::AppRestore));
             assert_eq!(buttons.len(), 3);
             for b in buttons {

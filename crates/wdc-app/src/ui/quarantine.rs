@@ -23,6 +23,8 @@ const SHORT: f32 = 360.0;
 #[derive(Default)]
 pub(super) struct Screen {
     scroll: Scroll,
+    /// When the change under way was first drawn.
+    changing: Option<f64>,
 }
 
 /// What the screen shows of the shared state.
@@ -54,7 +56,7 @@ impl Screen {
     }
 
     /// "Quarantine": the open confirmation alone when one waits, else what is held. `area` is the
-    /// central area, which the tabs may have widened past the window.
+    /// central area, which may be wider than the window.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, area: Rect) {
         let (held, confirm) = {
             let s = core.shared.lock().unwrap();
@@ -62,6 +64,10 @@ impl Screen {
             let held = Held { listing: q.listing(), busy: q.busy, asking: q.asking };
             (held, q.confirm.clone())
         };
+        // A figure that counts the seconds is the sign of a change under way: nothing spins.
+        let now = ui.input(|i| i.time);
+        self.changing = (held.busy && !held.asking).then(|| self.changing.unwrap_or(now));
+        let changing = self.changing.map(|since| (now - since) as u64);
         if let Some(confirm) = confirm {
             self.confirmation(ui, lang, core, confirm, area);
             return;
@@ -82,11 +88,11 @@ impl Screen {
             };
             let shown = if area.height() < SHORT {
                 super::kit::scroll(ui, scroll, |ui| {
-                    head(ui, lang, core, &held);
+                    head(ui, lang, core, &held, changing);
                     list(ui);
                 })
             } else {
-                head(ui, lang, core, &held);
+                head(ui, lang, core, &held, changing);
                 super::kit::scroll(ui, scroll, list)
             };
             place.left = shown.inner_rect.left();
@@ -148,7 +154,7 @@ impl Screen {
 }
 
 /// How much is held, the latest result and the two delete buttons.
-fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
+fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changing: Option<u64>) {
     let items = &held.listing.items;
     let bytes: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
     ui.label(
@@ -170,11 +176,12 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
         if ui.add_enabled(may, egui::Button::new(lang.t(Msg::AppPurgeNow))).clicked() {
             core.start_delete(true);
         }
-        // While Windows Hello asks, the words alone: a spinner would redraw all the time.
+        // While Windows Hello asks, the words alone, and no redraw.
         if held.asking {
             ui.label(RichText::new(lang.t(Msg::PresenceHelloPrompt)).strong());
-        } else if held.busy {
-            ui.spinner();
+        } else if let Some(secs) = changing {
+            ui.label(RichText::new(lang.fmt(Msg::AppChangingFor, &[("secs", &secs.to_string())])).strong());
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         }
     });
     ui.separator();

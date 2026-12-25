@@ -8,8 +8,8 @@ messages! {
         "Your request waits for your answer ({time})",
         "Seu pedido espera sua resposta ({time})";
     NoticeOpenPlan =>
-        "Open Plan",
-        "Abrir o Plano";
+        "Review",
+        "Revisar";
     NoticeYou =>
         "You",
         "Você";

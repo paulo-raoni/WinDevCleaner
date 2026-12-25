@@ -206,6 +206,9 @@ impl Shared {
         if view == View::Plan && self.view != View::Plan && self.approval.approval.is_some() {
             self.back = Some(self.view);
         }
+        if view != self.view {
+            self.entered += 1;
+        }
         self.show_view(view);
         self.notice.changed.retain(|(v, _)| *v != view);
     }

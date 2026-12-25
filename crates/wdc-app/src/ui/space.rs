@@ -1,4 +1,5 @@
-//! "Where is my space?": the tree of the scan, and the status line: the running scan or the last scan's summary.
+//! "Where is my space?": the Scan button, the running scan or the last one's summary, and the
+//! tree of the scan.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,13 +10,21 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::scan::ScanReport;
 
-use crate::core::{AppCore, ScanBy};
+use super::kit::widgets::{Button, Kind};
+use super::kit::{Density, Icon, Palette};
+use crate::core::notice::shown_name;
+use crate::core::{AppCore, ScanBy, ScanProgress};
+
+/// Under this height the whole page scrolls.
+const SHORT: f32 = 220.0;
 
 /// Children shown per folder before "... and N more".
 const MAX_CHILDREN: usize = 300;
 
 #[derive(Default)]
 pub(super) struct Screen {
+    /// The "Scan faster" switch: off at every start, not saved.
+    scan_faster: bool,
     seen_focus: u64,
     /// Folders to force open once, so the view follows the agent.
     open_path: HashSet<u32>,
@@ -26,14 +35,42 @@ pub(super) struct Screen {
 
 impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let (loaded, focus, focus_seq) = {
+        let (loaded, focus, focus_seq, scanning) = {
             let s = core.shared.lock().unwrap();
-            (s.space.loaded.as_ref().map(|l| (l.report.clone(), l.children.clone())), s.space.focus, s.space.focus_seq)
+            let loaded = s.space.loaded.as_ref().map(|l| (l.report.clone(), l.children.clone()));
+            (loaded, s.space.focus, s.space.focus_seq, s.space.scanning.clone())
         };
-        let Some((report, children)) = loaded else {
-            ui.label(lang.t(Msg::AppNoScanYet));
-            return;
+        // Where little height is left the whole page scrolls, not the tree alone.
+        let short = ui.available_height() < SHORT;
+        let page = |screen: &mut Screen, ui: &mut egui::Ui| {
+            screen.controls(ui, lang, core, scanning.is_some());
+            status(ui, lang, scanning.as_ref(), core);
+            ui.add_space(8.0);
+            let Some((report, children)) = &loaded else {
+                ui.label(lang.t(Msg::AppNoScanYet));
+                return;
+            };
+            screen.follow(report, focus, focus_seq);
+            if short {
+                screen.tree(ui, lang, report, children);
+            } else {
+                super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
+                    screen.tree(ui, lang, report, children);
+                });
+            }
         };
+        if short {
+            super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| page(self, ui));
+        } else {
+            page(self, ui);
+        }
+        if let (Some(n), Some((report, _))) = (self.pending_explain.take(), &loaded) {
+            core.start_explain(report.dir_path(n));
+        }
+    }
+
+    /// Opens the folders down to the one the view should show, once each time it changes.
+    fn follow(&mut self, report: &ScanReport, focus: Option<u32>, focus_seq: u64) {
         if focus_seq != self.seen_focus {
             self.seen_focus = focus_seq;
             self.open_path.clear();
@@ -45,19 +82,39 @@ impl Screen {
                 n = if p == wdc_core::scan::NO_PARENT { None } else { Some(p) };
             }
         }
-        super::kit::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
-            for r in &report.roots {
-                match r.node {
-                    Some(n) => self.node(ui, lang, &report, &children, n, report.dirs[n as usize].bytes),
-                    None => {
-                        ui.label(format!("{}: {}", r.path, r.error.clone().unwrap_or_default()));
-                    }
+    }
+
+    /// Every root of the scan with what is open below it.
+    fn tree(&mut self, ui: &mut egui::Ui, lang: Lang, report: &ScanReport, children: &[Vec<u32>]) {
+        // A row too long for the window ends in an ellipsis, whole in its tooltip and name: it
+        // never widens the page past its scroll bar.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        for r in &report.roots {
+            match r.node {
+                Some(n) => self.node(ui, lang, report, children, n, report.dirs[n as usize].bytes),
+                None => {
+                    ui.label(format!("{}: {}", r.path, r.error.clone().unwrap_or_default()));
                 }
             }
-        });
-        if let Some(n) = self.pending_explain.take() {
-            core.start_explain(report.dir_path(n));
         }
+    }
+
+    /// The Scan button, "Scan faster" and what a scan never does.
+    fn controls(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scanning: bool) {
+        let window = ui.ctx().viewport_rect().size();
+        let d = Density::of(window.x, window.y);
+        ui.horizontal_wrapped(|ui| {
+            let scan = Button::new(Kind::Quiet, Icon::Disk, lang.t(Msg::AppScan), d);
+            if ui.add_enabled(!scanning, scan).clicked() {
+                core.start_human_scan(self.scan_faster);
+            }
+            // A box with nothing in it is seen by its outline alone.
+            let own = ui.visuals().widgets.inactive.bg_stroke.color;
+            ui.visuals_mut().widgets.inactive.bg_stroke.color = Palette::of(ui).outline;
+            ui.checkbox(&mut self.scan_faster, lang.t(Msg::AppScanFaster)).on_hover_text(lang.t(Msg::AppScanFasterHint));
+            ui.visuals_mut().widgets.inactive.bg_stroke.color = own;
+        });
+        ui.label(RichText::new(lang.t(Msg::AppReadOnlyNote)).weak());
     }
 
     fn node(&mut self, ui: &mut egui::Ui, lang: Lang, report: &ScanReport, children: &[Vec<u32>], n: u32, parent_bytes: u64) {
@@ -120,26 +177,27 @@ impl Screen {
     }
 }
 
-/// The bottom line: the scan as it runs, else what the last one found.
-pub(super) fn status_line(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
+/// The running scan's figures and who started it.
+pub(super) fn scan_figures(lang: Lang, sp: &ScanProgress) -> String {
+    let who = match &sp.by {
+        ScanBy::Human => lang.t(Msg::AppHumanScan).to_string(),
+        ScanBy::Agent(name) => shown_name(name),
+    };
+    let figures = [("files", fmt::count(sp.progress.files)), ("size", fmt::bytes(sp.progress.bytes_on_disk))];
+    let figures: Vec<(&str, &str)> = figures.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    format!("{} ({who})", lang.fmt(Msg::AppScanning, &figures))
+}
+
+/// The scan as it runs, with where it is, else what the last one found.
+fn status(ui: &mut egui::Ui, lang: Lang, scanning: Option<&ScanProgress>, core: &Arc<AppCore>) {
+    if let Some(sp) = scanning {
+        ui.label(scan_figures(lang, sp));
+        let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
+        ui.add(egui::Label::new(RichText::new(current).monospace().weak()).truncate());
+        return;
+    }
     let s = core.shared.lock().unwrap();
-    if let Some(sp) = &s.space.scanning {
-        let who = match &sp.by {
-            ScanBy::Human => lang.t(Msg::AppHumanScan).to_string(),
-            ScanBy::Agent(name) => name.clone(),
-        };
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(format!(
-                "{} ({who})  {}",
-                lang.fmt(
-                    Msg::AppScanning,
-                    &[("files", &fmt::count(sp.progress.files)), ("size", &fmt::bytes(sp.progress.bytes_on_disk))]
-                ),
-                if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current }
-            ));
-        });
-    } else if let Some(l) = &s.space.loaded {
+    if let Some(l) = &s.space.loaded {
         let t = &l.report.totals;
         ui.label(lang.fmt(
             Msg::AppScanSummary,
@@ -150,7 +208,5 @@ pub(super) fn status_line(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
                 ("secs", &format!("{:.1}", l.report.duration_ms as f64 / 1000.0)),
             ],
         ));
-    } else {
-        ui.label(" ");
     }
 }

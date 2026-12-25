@@ -234,6 +234,27 @@ pub struct Widget {
     pub text: String,
     pub rect: egui::Rect,
     pub disabled: bool,
+    pub role: egui::accesskit::Role,
+    pub selected: Option<bool>,
+}
+
+/// A text as it was painted.
+#[derive(Clone, Debug)]
+pub struct Painted {
+    /// The whole text, also when only a part of it is drawn.
+    pub text: String,
+    pub ink: egui::Rect,
+    pub clip: egui::Rect,
+    /// It ends in an ellipsis.
+    pub elided: bool,
+}
+
+fn painted_texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<Painted>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(Painted { text: t.galley.job.text.clone(), ink: t.visual_bounding_rect(), clip, elided: t.galley.elided }),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted_texts(s, clip, out)),
+        _ => {}
+    }
 }
 
 /// The app's window, drawn by hand.
@@ -246,6 +267,9 @@ pub struct Window {
     pub minimised: bool,
     time: f64,
     pub widgets: Vec<Widget>,
+    pub painted: Vec<Painted>,
+    /// The theme Windows asks for.
+    pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
 }
 
@@ -262,6 +286,8 @@ impl Window {
             minimised: false,
             time: 0.0,
             widgets: Vec::new(),
+            painted: Vec::new(),
+            system_theme: None,
             commands: Vec::new(),
         }
     }
@@ -274,6 +300,7 @@ impl Window {
             time: Some(self.time),
             focused: self.focused,
             events,
+            system_theme: self.system_theme,
             ..Default::default()
         };
         let view = input.viewports.entry(egui::ViewportId::ROOT).or_default();
@@ -293,9 +320,13 @@ impl Window {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled() })
+                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected() })
             })
             .collect();
+        self.painted.clear();
+        for clipped in &out.shapes {
+            painted_texts(&clipped.shape, clipped.clip_rect, &mut self.painted);
+        }
         let root = &out.viewport_output[&egui::ViewportId::ROOT];
         self.commands.extend(root.commands.iter().cloned());
         let delay = root.repaint_delay;
@@ -313,9 +344,8 @@ impl Window {
                 .is_some_and(|wait| delay > Duration::ZERO && delay + Duration::from_millis(50) >= wait && delay <= wait + Duration::from_millis(50))
     }
 
-    /// Draws until egui asks for no more frames. While a change of the quarantine runs the
-    /// spinner asks for one every time: those frames are not counted, and the change is waited
-    /// for.
+    /// Draws until egui asks for no more frames. While a change of the quarantine runs it asks
+    /// for one each second: those frames are not counted, and the change is waited for.
     pub fn draw(&mut self) {
         let core = self.app_core.clone();
         let changing = || {
@@ -391,6 +421,11 @@ impl Window {
 
     pub fn focused(&self) -> Option<egui::Id> {
         self.ctx.memory(|m| m.focused())
+    }
+
+    /// Where the widget `id` was drawn last.
+    pub fn rect_of(&self, id: egui::Id) -> egui::Rect {
+        self.ctx.read_response(id).map_or(egui::Rect::NOTHING, |r| r.rect)
     }
 
     /// Presses Tab until the widget at `at` has the focus.
