@@ -31,6 +31,9 @@ messages! {
     AppConfirmDelete =>
         "Delete {n} items for good ({size})? This cannot be undone.",
         "Apagar de vez {n} itens ({size})? Isto não pode ser desfeito.";
+    AppConfirmDeleteOne =>
+        "Delete 1 item for good ({size})? This cannot be undone.",
+        "Apagar de vez 1 item ({size})? Isto não pode ser desfeito.";
     AppDeleteForGood =>
         "Delete for good",
         "Apagar de vez";

@@ -137,7 +137,13 @@ impl Screen {
             lang.t(Msg::AppClickDeletes).to_string()
         };
         let unseen = c.unseen;
-        let sign = (unseen > 0).then(|| lang.fmt(Msg::AppUnseenPurge, &[("n", &unseen.to_string()), ("m", &c.total.to_string())]));
+        // The only item, the last one of several not yet shown, or several.
+        let msg = match (c.total, unseen) {
+            (1, _) => Msg::AppUnseenDeleteForGoodOne,
+            (_, 1) => Msg::AppUnseenDeleteForGoodLast,
+            _ => Msg::AppUnseenPurge,
+        };
+        let sign = (unseen > 0).then(|| lang.fmt(msg, &[("n", &unseen.to_string()), ("m", &c.total.to_string())]));
         let window = ui.ctx().viewport_rect().size();
         let bar = Bar {
             density: Density::of(window.x, window.y),
@@ -150,7 +156,8 @@ impl Screen {
         let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
         let mut rows: Rows = Vec::new();
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, None, |ui| {
-            let title = lang.fmt(Msg::AppConfirmDelete, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
+            let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
+            let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(orange(ui)));
             ui.separator();
             for (i, e) in c.items.iter().enumerate() {

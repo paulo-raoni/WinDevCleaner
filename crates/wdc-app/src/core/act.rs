@@ -81,7 +81,9 @@ impl Act {
         let size = |b: &u64| wdc_core::fmt::bytes(*b);
         match self {
             Act::Move { items, bytes, hash } => {
-                lang.fmt(Msg::CliApplyWhat, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
+                // The command line's sentence, with the app's own for one item.
+                let msg = if *items == 1 { Msg::AppActMoveOne } else { Msg::CliApplyWhat };
+                lang.fmt(msg, &[("n", &items.to_string()), ("size", &size(bytes)), ("hash", hash)])
             }
             Act::Delete { items, bytes, hash, .. } => {
                 let msg = if *items == 1 { Msg::AppActDeleteOne } else { Msg::AppActDelete };
@@ -160,5 +162,15 @@ mod tests {
         assert!(matches!(act(&[cache, other], true), Act::Delete { items: 1, bytes: 1, freed: 1, .. }));
         assert!(matches!(act(&[other], true), Act::Move { items: 0, bytes: 0, .. }));
         assert!(matches!(act(&[cache, other], false), Act::Move { items: 1, bytes: 1, .. }));
+    }
+
+    #[test]
+    fn a_move_of_one_item_is_said_in_the_singular() {
+        let act = |n: usize| Act::for_plan(&Plan::new(vec![item("vscode-caches"); n], 0), false);
+        assert!(act(1).text(Lang::En).starts_with("Move 1 item ("), "{}", act(1).text(Lang::En));
+        assert!(act(1).text(Lang::PtBr).starts_with("Mover 1 item ("), "{}", act(1).text(Lang::PtBr));
+        assert!(act(1).text(Lang::En).ends_with("to quarantine") && act(1).text(Lang::PtBr).ends_with("para a quarentena"));
+        assert!(act(2).text(Lang::En).starts_with("Move 2 items ("));
+        assert!(act(2).text(Lang::PtBr).starts_with("Mover 2 itens ("));
     }
 }

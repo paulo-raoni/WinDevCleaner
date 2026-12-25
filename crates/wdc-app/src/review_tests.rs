@@ -90,7 +90,7 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         assert!(window.shows(lang.t(Msg::AppNotTouchedOne)), "{said}");
         assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
         let hash = plan.short_hash();
-        let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::CliApplyWhat };
+        let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
         let act = lang.fmt(msg, &[("n", "1"), ("size", &size(known.bytes_on_disk)), ("hash", hash)]);
         assert!(window.shows(&lang.fmt(Msg::AppHelloWillShow, &[("act", &act)])), "{said}");
 

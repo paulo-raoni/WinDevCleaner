@@ -94,8 +94,13 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     };
     let sign = (a.unseen > 0 && nothing.is_none()).then(|| {
         // The only item of the plan, the last one of several not yet shown, or several.
+        // With one item that can move among several, what follows speaks of that one.
+        let moved = match actable(&a.plan).count() {
+            1 => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveOfOneLast, Msg::AppUnseenMoveOfOne],
+            _ => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveLast, Msg::AppUnseenMove],
+        };
         let msg = match (a.purge_now, deletes) {
-            (false, _) => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveLast, Msg::AppUnseenMove],
+            (false, _) => moved,
             (true, false) => [Msg::AppUnseenDeleteOne, Msg::AppUnseenDeleteLast, Msg::AppUnseenDelete],
             (true, true) => [Msg::AppUnseenDeleteForGoodOne, Msg::AppUnseenDeleteForGoodLast, Msg::AppUnseenDeleteForGood],
         }[match (a.total, a.unseen) {
@@ -722,7 +727,16 @@ mod tests {
         let plan = wdc_core::plan::Plan::new(items(&[CACHE, LEFTOVER]), 0);
         let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
         let sign = bar(Lang::En, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
-        assert!(sign.contains("2 of 2") && sign.contains("the items moved wait 7 days"), "{sign}");
+        assert!(sign.contains("2 of 2") && sign.contains("the item moved waits 7 days"), "{sign}");
+        let mut one_left = card.clone();
+        one_left.unseen = 1;
+        let sign = bar(Lang::PtBr, Density::Regular, &one_left, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
+        assert!(sign.contains("1 de 2 itens ainda não apareceu.") && sign.contains("o item movido espera 7 dias"), "{sign}");
+        // With more than one that can move, the plural stands.
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE, LEFTOVER]), 0);
+        let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
+        let sign = bar(Lang::En, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
+        assert!(sign.contains("the items moved wait 7 days"), "{sign}");
     }
 
     // With the built-in rules, everything that can be moved can also be deleted right away: a

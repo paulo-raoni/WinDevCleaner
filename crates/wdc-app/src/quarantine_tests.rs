@@ -1393,3 +1393,23 @@ fn a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_af
         guard_assert!("answer-press", confirm(&f).is_some_and(|c| c.id == a.id) && !busy(&f), "{by:?}: a press that began early deleted");
     }
 }
+
+#[test]
+fn a_confirmation_of_one_item_is_said_in_the_singular() {
+    for (lang, title, sign) in [
+        (Lang::En, "Delete 1 item for good (", "The item was not shown yet."),
+        (Lang::PtBr, "Apagar de vez 1 item (", "O item ainda não apareceu."),
+    ] {
+        let f = Fixture::new(&format!("quarantine-one-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        listed_only(&f, 1, true);
+        open_screen(&f);
+        ask_to_delete(&f, false);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        // Nothing counts as seen without the focus, so the sign stays.
+        window.focused = false;
+        window.draw();
+        assert!(window.widgets.iter().any(|w| w.text.starts_with(title)), "{lang:?}: {:#?}", window.widgets);
+        assert!(window.widgets.iter().any(|w| w.text.starts_with(sign)), "{lang:?}: {:#?}", window.widgets);
+    }
+}

@@ -103,7 +103,7 @@ fn windows_hello_is_asked_once_and_told_the_act() {
     assert_eq!(status(&mut agent), "approved");
     let asked = f.core.fake.messages();
     assert_eq!(asked.len(), 2, "{asked:?}");
-    assert!(asked[0].starts_with("Move 1 items") && asked[0].contains(plan.short_hash()), "{asked:?}");
+    assert!(asked[0].starts_with("Move 1 item (") && asked[0].contains(plan.short_hash()), "{asked:?}");
     assert!(!cache.exists());
 }
 
@@ -280,7 +280,7 @@ fn a_move_of_the_persons_that_cannot_start_leaves_a_message() {
     f.core.start_human_apply(false);
     let messages = f.messages();
     assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].starts_with("You asked: Move 1 items"), "{messages:?}");
+    assert!(messages[0].starts_with("You asked: Move 1 item ("), "{messages:?}");
     assert!(messages[0].ends_with("It could not start (no more threads). Nothing was changed."), "{messages:?}");
     assert!(f.card().is_none() && cache.exists());
 }

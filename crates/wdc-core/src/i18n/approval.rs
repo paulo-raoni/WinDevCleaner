@@ -247,6 +247,9 @@ messages! {
     AppFreeSpace =>
         "Free space on {volume}: {before} before, {after} after.",
         "Espaço livre em {volume}: {before} antes, {after} depois.";
+    AppActMoveOne =>
+        "Move 1 item ({size}) of WinDevCleaner plan {hash} to quarantine",
+        "Mover 1 item ({size}) do plano {hash} do WinDevCleaner para a quarentena";
     AppActDelete =>
         "Delete {n} items ({size}) of WinDevCleaner plan {hash} for good",
         "Apagar de vez {n} itens ({size}) do plano {hash} do WinDevCleaner";
@@ -295,6 +298,12 @@ messages! {
     AppUnseenMoveOne =>
         "The item was not shown yet. If you approve now, it waits 7 days in the quarantine before it can be deleted.",
         "O item ainda não apareceu. Se aprovar agora, ele espera 7 dias na quarentena antes de poder ser apagado.";
+    AppUnseenMoveOfOne =>
+        "{n} of {m} items not shown yet. If you approve now, the item moved waits 7 days in the quarantine before it can be deleted.",
+        "{n} de {m} itens ainda não apareceram. Se aprovar agora, o item movido espera 7 dias na quarentena antes de poder ser apagado.";
+    AppUnseenMoveOfOneLast =>
+        "{n} of {m} items not shown yet. If you approve now, the item moved waits 7 days in the quarantine before it can be deleted.",
+        "{n} de {m} itens ainda não apareceu. Se aprovar agora, o item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppNotStarted =>
         "It could not start ({detail}). Nothing was changed.",
         "Não foi possível começar ({detail}). Nada foi alterado.";
