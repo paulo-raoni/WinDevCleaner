@@ -933,3 +933,121 @@ fn the_small_window_says_the_last_call_on_every_screen() {
     assert!(named.text.contains(" · "), "{named:?}");
     end(f, agent);
 }
+
+/// The plan screen while the approved act runs, drawn for a few frames: the act asks for one a
+/// second, so the window never goes quiet.
+fn while_it_runs(f: &Fixture, window: &mut Window, title: &str, figure: &str) {
+    for _ in 0..3 {
+        window.frame(Vec::new());
+    }
+    assert!(window.find(title).is_some(), "{title}: {:#?}", window.widgets);
+    assert!(window.shows(figure), "{figure}: {:#?}", window.widgets);
+    assert!(window.shows("until it ends") && !window.shows("%"), "{:#?}", window.widgets);
+    assert!(!window.shows("Nothing has changed yet") && !window.shows("Nothing has moved yet"), "{:#?}", window.widgets);
+    // No act can be asked for, and no earlier result is read as this one's.
+    for act in [Msg::AppApplyPlan, Msg::AppApplyPurgeNow] {
+        assert!(window.find(Lang::En.t(act)).is_none(), "{:#?}", window.widgets);
+    }
+    assert!(!window.shows("8.00 KiB moved") && !window.shows("Held in quarantine"), "{:#?}", window.widgets);
+    assert!(window.widget(Lang::En.t(Msg::AppDraftAnother)).disabled);
+    f.core.fake.advance(Duration::from_secs(65));
+    let delay = window.frame(Vec::new());
+    assert!(window.shows("Working on the change: 65 s"), "{:#?}", window.widgets);
+    assert!(delay > Duration::from_millis(800) && delay <= Duration::from_secs(1), "{delay:?}");
+}
+
+/// The result of an earlier apply of 8 KiB, still on the plan screen.
+fn earlier_result() -> Arc<wdc_core::apply::ApplyReport> {
+    Arc::new(wdc_core::apply::ApplyReport {
+        plan_hash: "d3m0".into(),
+        items: vec![],
+        moved: 1,
+        skipped: 0,
+        moved_bytes: 8 << 10,
+        skipped_bytes: 0,
+        purged_bytes: None,
+        expected_freed_bytes: 8 << 10,
+        volumes: vec![],
+        purge: None,
+        quarantine_held_bytes: 8 << 10,
+        proof: wdc_core::presence::Proof::new(wdc_core::presence::Method::AppApproval),
+    })
+}
+
+#[test]
+fn while_an_approved_act_runs_the_plan_screen_says_so_and_offers_no_act() {
+    for (purge_now, own) in [(true, true), (false, true), (true, false), (false, false)] {
+        let f = Fixture::new(&format!("screen-running-{purge_now}-{own}"));
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        let mut agent = Agent::connect(&f);
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan: plan.clone(), not_included: vec![] })));
+        f.core.shared.lock().unwrap().approval.last_apply = Some(earlier_result());
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        if own {
+            f.core.start_human_apply(purge_now);
+        } else {
+            agent.apply(&plan, purge_now);
+        }
+        let id = f.open_id();
+        window.draw();
+        f.core.fake.advance(Duration::from_millis(500));
+        let held = f.core.hold_changes();
+        f.core.approve(id);
+        until("the answer", || f.card().is_none());
+        let size = wdc_core::fmt::bytes(plan.items[0].bytes_on_disk);
+        let freed = format!("Up to {}", wdc_core::fmt::bytes(plan.items[0].expected_freed_bytes));
+        let (title, figure) = if purge_now { ("Deleting for good", freed) } else { ("Moving to the quarantine", size) };
+        while_it_runs(&f, &mut window, title, &format!("1 item  \u{b7}  {figure}"));
+        drop(held);
+        until("the act to end", || f.core.shared.lock().unwrap().approval.last_apply.is_some());
+        if !own {
+            assert_eq!(agent.result().expect("approved")["status"], "approved");
+        }
+        window.draw();
+        assert!(!window.shows(title), "{:#?}", window.widgets);
+        assert!(window.shows(if purge_now { "deleted for good" } else { " moved" }), "{:#?}", window.widgets);
+        assert!(!window.widget(Lang::En.t(Msg::AppDraftAnother)).disabled);
+    }
+}
+
+#[test]
+fn an_approved_act_that_ends_without_a_result_is_no_longer_said_to_run() {
+    for end in ["refused", "withdrawn"] {
+        let f = Fixture::new(&format!("screen-running-{end}"));
+        let cache = f.cache("CachedData");
+        let mut plan = f.plan(&[&cache]);
+        let mut agent = Agent::connect(&f);
+        f.core.set_view(View::Plan);
+        f.core.shared.lock().unwrap().approval.last_apply = Some(earlier_result());
+        if end == "refused" {
+            // Too old by the time it is applied: the person's own way has no check before.
+            plan = wdc_core::plan::Plan::new(plan.items, plan.created_at - 3 * 24 * 3600);
+            f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan, not_included: vec![] })));
+            f.core.start_human_apply(false);
+        } else {
+            agent.apply(&plan, false);
+        }
+        let id = f.settle();
+        let held = f.core.hold_changes();
+        f.core.approve(id);
+        until("the answer", || f.card().is_none());
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.frame(Vec::new());
+        assert!(window.find("Moving to the quarantine").is_some(), "{end}: {:#?}", window.widgets);
+        if end == "withdrawn" {
+            f.core.disconnect_agent();
+        }
+        drop(held);
+        until("the message", || !f.messages().is_empty());
+        until("the screen to leave the act", || {
+            window.frame(Vec::new());
+            window.find("Moving to the quarantine").is_none()
+        });
+        // The result of an earlier approval does not come back as if it were this one's.
+        assert!(!window.shows("8.00 KiB moved"), "{end}: {:#?}", window.widgets);
+        assert!(cache.exists());
+    }
+}

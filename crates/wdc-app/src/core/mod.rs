@@ -21,7 +21,7 @@ pub mod system;
 
 pub(crate) use agent::start_agent_link;
 pub(crate) use approval::Card;
-pub use approval::{Approval, Decision};
+pub use approval::{Approval, Decision, Running};
 pub use seen::Seen;
 pub use snapshot::Snapshot;
 pub use space::{Loaded, ScanBy, ScanProgress};

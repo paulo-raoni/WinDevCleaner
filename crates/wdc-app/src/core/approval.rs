@@ -142,9 +142,33 @@ pub(super) struct Waiting {
     hello_open: Arc<AtomicBool>,
 }
 
+/// An approved request whose act has not ended.
+#[derive(Clone, Debug)]
+pub struct Running {
+    /// The request that approved it.
+    pub id: u64,
+    pub act: Act,
+    /// When the answer was accepted.
+    pub since: Instant,
+}
+
+/// Ends the running act `id` however the request that approved it is left.
+struct Over<'a>(&'a AppCore, u64);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.0.shared.lock() {
+            s.approval.running.retain(|r| r.id != self.1);
+        }
+        self.0.ctx.request_repaint();
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub approval: Option<Approval>,
+    /// The approved acts that have not ended, in the order they were approved.
+    pub running: Vec<Running>,
     /// Goes with `approval`, under the same lock.
     open: Option<Open>,
     pub last_apply: Option<Arc<ApplyReport>>,
@@ -302,6 +326,14 @@ impl AppCore {
         }
     }
 
+    /// The approved act that has not ended, the latest approved, and for how many seconds it
+    /// has been running.
+    pub(crate) fn running(&self) -> Option<(Act, u64)> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        s.approval.running.last().map(|r| (r.act.clone(), now.saturating_duration_since(r.since).as_secs()))
+    }
+
     /// The interface drew the request `id` for the person.
     pub(crate) fn request_drawn(&self, id: u64) {
         let now = self.clock();
@@ -447,7 +479,13 @@ impl AppCore {
                 return;
             }
             let Some(open) = s.approval.open.take() else { return };
-            s.approval.approval = None;
+            let card = s.approval.approval.take();
+            if let (Decision::Approve(_), Some(card)) = (&decision, card) {
+                let act = Act::for_plan(&card.plan, card.purge_now);
+                s.approval.running.push(Running { id: open.id, act, since: now });
+                // What an earlier approval did is not to be read as what this one does.
+                s.approval.last_apply = None;
+            }
             let _ = open.answer.send(Answer { decision, explained: open.explained });
         }
         self.ask_attention();
@@ -455,7 +493,7 @@ impl AppCore {
     }
 
     #[allow(unused_mut, unused_assignments, unused_variables)]
-    fn run_apply(&self, plan: &Plan, purge_now: bool, explained: bool, proof: &Proof, cancel: Option<&AtomicBool>) -> Applied {
+    fn run_apply(&self, id: u64, plan: &Plan, purge_now: bool, explained: bool, proof: &Proof, cancel: Option<&AtomicBool>) -> Applied {
         let _background = wdc_core::background::ThreadBackground::enter();
         let mut shown = true;
         // GUARD-BEGIN(approval-explained)
@@ -482,6 +520,8 @@ impl AppCore {
         let held = Arc::new(quarantine::list(&self.data_dir));
         {
             let mut s = self.shared.lock().unwrap();
+            // With the result on the screen, the act is over.
+            s.approval.running.retain(|running| running.id != id);
             if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
             }
@@ -511,13 +551,14 @@ impl AppCore {
             note(Why::Busy);
             return;
         };
-        let hello_open = w.hello_open.clone();
+        let (id, hello_open) = (w.id, w.hello_open.clone());
+        let _over = Over(self, id);
         let ended = self.wait_request(w, None);
         // However it ended, a Windows Hello window still open is spoken of.
         let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
         match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
-                if let Applied::Refused(r) = self.run_apply(&plan, purge_now, explained, &proof, None) {
+                if let Applied::Refused(r) = self.run_apply(id, &plan, purge_now, explained, &proof, None) {
                     note(Why::Failed(r));
                 }
             }
@@ -553,12 +594,13 @@ impl AppCore {
             return Err("another approval is already waiting for the person".into());
         };
         // The agent waits here while the person decides on the card.
-        let hello_open = w.hello_open.clone();
+        let (id, hello_open) = (w.id, w.hello_open.clone());
+        let _over = Over(self, id);
         let ended = self.wait_request(w, Some(cancel));
         let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
         match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
-                match self.run_apply(&plan, purge_now, explained, &proof, Some(cancel)) {
+                match self.run_apply(id, &plan, purge_now, explained, &proof, Some(cancel)) {
                     Applied::Done(report) => Ok(serde_json::json!({
                         "status": "approved",
                         "changed": report.moved > 0,

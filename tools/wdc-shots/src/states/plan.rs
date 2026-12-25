@@ -1,13 +1,15 @@
 //! "Plan": the drafted plan, with what was left out.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use wdc_core::explain::WhyNot;
 use wdc_core::i18n::Lang;
 use wdc_core::plan::{Draft, NotIncluded, Plan};
 
 use super::{Keep, State};
-use crate::core::{AppCore, View};
+use crate::core::act::Act;
+use crate::core::{AppCore, Running, View};
 use crate::demo;
 
 pub fn states() -> Vec<State> {
@@ -25,6 +27,8 @@ pub fn states() -> Vec<State> {
         State::new("left-out-many-first", left_out_many),
         State::new("left-out-many-small", left_out_many).size(640.0, 400.0),
         State::new("nothing-to-clean", nothing_to_clean),
+        State::new("applying", applying),
+        State::new("applying-small", applying).size(640.0, 400.0),
         State::new("error", error),
         State::new("error-small", error).size(640.0, 400.0),
     ]
@@ -87,6 +91,14 @@ fn left_out_many(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn nothing_to_clean(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, Ok(Draft { plan: Plan::new(vec![], demo::T0), not_included: reasons() }));
+    None
+}
+
+/// An approved deletion that has not ended.
+fn applying(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    drafted(app, lang);
+    let act = Act::for_plan(&demo::plan(), true);
+    app.shared.lock().unwrap().approval.running = vec![Running { id: 1, act, since: Instant::now() }];
     None
 }
 

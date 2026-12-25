@@ -1,6 +1,7 @@
 //! "Plan": the open request when one waits, else the last result or the drafted plan.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke, StrokeKind};
 
@@ -132,6 +133,12 @@ impl Screen {
             let newer = last.as_ref().zip(s.plan.after.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
             (s.plan.drafting > 0, s.plan.draft.clone(), last, newer)
         };
+        if let Some((act, secs)) = core.running() {
+            page(ui, core, &mut self.list, 4, None, |ui, d| running(ui, lang, core, d, &act, secs));
+            // For the seconds: nothing moves.
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return;
+        }
         if let Some(report) = last {
             self.result.show(ui, lang, core, &mut self.list, report, newer);
             return;
@@ -172,7 +179,7 @@ impl Screen {
             let plan = &draft.plan;
             if plan.items.is_empty() {
                 title(ui, d, lang.t(Msg::CliPlanEmpty));
-                another(ui, lang, core, d);
+                another(ui, lang, core, d, true);
             } else {
                 let n = plan.items.len();
                 title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(on_disk(plan)))]));
@@ -183,7 +190,7 @@ impl Screen {
                         n => lang.fmt(Msg::AppPlanCount, &[("n", &n.to_string())]),
                     };
                     sentence(ui, d, &count);
-                    another(ui, lang, core, d);
+                    another(ui, lang, core, d, true);
                 });
                 ui.add_space(d.pick(8.0, 4.0, 2.0));
                 acts(ui, lang, core, d, plan);
@@ -260,8 +267,35 @@ fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, 
     }
 }
 
-fn another(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
-    if ui.add(Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d)).clicked() {
+/// The page while an approved act runs: what it does, to how much, and for how long so far.
+/// How far it got is not known, and no act is offered.
+fn running(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, act: &Act, secs: u64) {
+    let p = Palette::of(ui);
+    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(freed))]);
+    let (heading, items, figure, rest) = match act {
+        Act::Move { items, bytes, .. } => (Msg::AppRunningMove, *items, fmt::bytes(*bytes), 0),
+        Act::Delete { items, freed, .. } => (Msg::AppRunningDelete, *items, up_to(*freed), 0),
+        Act::DeleteSome { delete, items, freed, .. } => (Msg::AppRunningDelete, *items, up_to(*freed), items - delete),
+        // No request approves these: they are the quarantine screen's.
+        Act::Restore { .. } | Act::DeleteHeld { .. } => return,
+    };
+    title(ui, d, lang.t(heading));
+    let items = match items {
+        1 => lang.t(Msg::AppCardItemOne).to_string(),
+        n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
+    };
+    sentence(ui, d, &format!("{items}  \u{b7}  {figure}"));
+    if rest > 0 {
+        sentence(ui, d, &approval::counted(lang, rest, Msg::AppRestMovesOne, Msg::AppRestMoves));
+    }
+    sentence(ui, d, lang.t(Msg::AppRunningGoesOn));
+    ui.add(egui::Label::new(Text::Strong.rich(d, lang.fmt(Msg::AppChangingFor, &[("secs", &secs.to_string())])).color(p.text)).wrap());
+    ui.add_space(8.0);
+    another(ui, lang, core, d, false);
+}
+
+fn another(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, enabled: bool) {
+    if ui.add_enabled(enabled, Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d)).clicked() {
         core.start_draft();
     }
 }

@@ -85,6 +85,15 @@ messages! {
     AppPlanRingScanned =>
         "in the last scan",
         "na última análise";
+    AppRunningMove =>
+        "Moving to the quarantine",
+        "Movendo para a quarentena";
+    AppRunningDelete =>
+        "Deleting for good",
+        "Apagando de vez";
+    AppRunningGoesOn =>
+        "You approved it, and it goes on until it ends.",
+        "Você aprovou, e isso continua até terminar.";
     AppResultNothing =>
         "Nothing was moved",
         "Nada foi movido";

@@ -286,7 +286,7 @@ struct Fact {
 }
 
 /// A sentence about `n` things: the singular one has no number to fill in.
-fn counted(lang: Lang, n: usize, one: Msg, many: Msg) -> String {
+pub(super) fn counted(lang: Lang, n: usize, one: Msg, many: Msg) -> String {
     match n {
         1 => lang.t(one).to_string(),
         n => lang.fmt(many, &[("n", &n.to_string())]),
