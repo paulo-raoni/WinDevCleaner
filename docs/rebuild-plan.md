@@ -271,10 +271,11 @@ step in it.
   before each call and switches to it when the app answers (never back to headless; a disconnected
   agent never falls back), and every tool result carries `app` (`connected`, `headless` or `blocked`).
 - **What the app shows.** A banner "Agent connected: <client name>" (the name the MCP client
-  reports, such as Claude Code or Codex), and a live activity panel: each call as it happens
+  reports, such as Claude Code or Codex), and a live list of its activity: each call as it happens
   ("scanning `%LOCALAPPDATA%`", "explaining `.vscode\extensions\...`", "plan drafted: 12 items,
-  6.1 GB"), with its status and result. The views follow along, so the human sees the same folder or
-  plan the agent is looking at.
+  6.1 GB"), with its status and result. That list is on the Agent screen; the strip at the top of
+  every screen shows the connected agent's last call. The views follow along, so the human sees the
+  same folder or plan the agent is looking at.
 - **Human controls.** "Pause agent" and "Disconnect agent" buttons are always visible. A paused
   agent's calls wait; a disconnected one gets an error.
 - **What the agent can do.** Everything a human can do in the app: scan, diff, explain, open views,
@@ -768,10 +769,20 @@ runs it.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
   item, less the quarantine, or else the plan alone. Deleting is red and hatched, so colour is never
   the only sign.
-- **A request that ends while Windows Hello asks also says,** in its lasting message, that a
+- **A request that ends while Windows Hello asks also says,** whatever ends it (its time, a
+  withdrawal, the agent disconnected or paused, the plan replaced), in its lasting message, that a
   Windows Hello window still open can be closed and that its answer is not used: the app cannot
   close it. While Windows Hello asks, Reject is off on the screen: the request ends when its time
   runs out or the agent is disconnected.
+- **While an approved act runs, the Plan screen says so:** moving or deleting, how many items and
+  how much, that it goes on until it ends and for how long it has been running. It offers no act,
+  "Draft another plan" is disabled, and no earlier result is shown.
+- **The second click of a double click made on another screen answers nothing:** a press within
+  the system's double-click time and click distance of the click that opened or left a request does
+  not reject, put off, pause or disconnect. The keyboard is not affected.
+- **In the quarantine's confirmation the title gives way** in a window under 280 points high, as
+  the notices do, so that the list has room.
+- **A row under an open menu or a tooltip does not count as seen.**
 - **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
   under the head); its redesign is slice 13's.
 
@@ -782,14 +793,15 @@ Known limits:
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
-says he will merge.
+says he will merge. What a slice decided ("What slice N decided", as above) is handed to the
+coordinating session in the pull request's text, and that session writes it here one by one.
 
 **What slices 12 to 14 write.** Paths are under `crates/wdc-app/src/` for `ui/` and `core/`,
 `crates/wdc-core/src/` for `i18n/` and `tools/wdc-shots/src/` for `states/`.
 
 | Slice | `ui/` | `core/` | `i18n/` | `states/` | Tests and other |
 |---|---|---|---|---|---|
-| 12 | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `ui/space_tests.rs` (new), `ui/growth_tests.rs`, `tools/wdc-bench/`, `.github/workflows/windows.yml` |
+| 12 | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `space.rs`, `growth.rs` | `ui/space_tests.rs`, `ui/growth_tests.rs`, `tools/wdc-bench/`, `.github/workflows/windows.yml` |
 | 13 | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `quarantine.rs`, `explain.rs` | `ui/quarantine_tests.rs`, `ui/explain_tests.rs`, `quarantine_tests.rs` (under `crates/wdc-app/src/`) |
 | 14 | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `system.rs`, `programs.rs`, `agent.rs` | `ui/system_tests.rs` (new), `ui/programs_tests.rs`, the tests inside `ui/agent.rs` |
 
@@ -798,7 +810,8 @@ None of the three writes `ui/mod.rs`, `ui/frame.rs`, `ui/notice.rs`, `ui/shared.
 `platform.rs`, `testing.rs`, `tools/wdc-shots/src/{demo,render,main}.rs`, `states/mod.rs` or
 `ci/guard-check.sh`; a file in no row is shared too. A screen declares its own test module in its own
 file. A new guard row, a missing kit part or a shared line is reported to the coordinating session,
-which lands them one by one.
+which lands them one by one. A test that pins one screen of these slices is in that screen's test
+file; the tests of every screen stay shared.
 
 What keeps each slice inside its files, and what it needs from outside:
 
@@ -807,10 +820,13 @@ What keeps each slice inside its files, and what it needs from outside:
   share of the scan that each folder holds, with the quarantine taken out, is computed in
   `core/space.rs`: the one in `core/snapshot.rs` is for a plan. `ui/notice.rs` calls
   `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
-  takes new keys in `i18n/space.rs`.
+  takes new keys in `i18n/space.rs`. `space::Loaded` and `ScanProgress` are built field by field in
+  shared files, so the slice adds state in `space::State` only.
 - **13.** `ui/mod.rs` reads the confirmation's height, scroll bars and visible part from the
   quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
-  button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line.
+  button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
+  title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
+  the coordinating session for any change to them, saying what the confirmation is to show.
 - **14.** `ui/frame.rs` calls `describe` and `status_text` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
 
