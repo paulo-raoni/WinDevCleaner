@@ -273,6 +273,8 @@ pub struct Window {
     /// The theme Windows asks for.
     pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
+    /// What lies over this part of the window, on the layer a tooltip is on, drawn after the app.
+    pub cover: Option<egui::Rect>,
 }
 
 impl Window {
@@ -292,6 +294,7 @@ impl Window {
             shapes: Vec::new(),
             system_theme: None,
             commands: Vec::new(),
+            cover: None,
         }
     }
 
@@ -312,7 +315,14 @@ impl Window {
         view.minimized = Some(self.minimised);
         view.occluded = Some(false);
         let app = &mut self.app;
-        let out = self.ctx.run_ui(input, |ui| app.draw(ui));
+        let cover = self.cover;
+        let out = self.ctx.run_ui(input, |ui| {
+            app.draw(ui);
+            if let Some(r) = cover {
+                let area = egui::Area::new(egui::Id::unique("cover")).order(egui::Order::Tooltip).fixed_pos(r.min);
+                area.show(ui.ctx(), |ui| ui.allocate_space(r.size()));
+            }
+        });
         let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
         self.widgets = update
             .nodes

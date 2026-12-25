@@ -11,6 +11,7 @@
 //! smallest, the title and one line about undoing above one list that holds everything else.
 
 use std::borrow::Borrow;
+use std::cell::Cell;
 use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke, StrokeKind};
@@ -49,7 +50,14 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
         ring(ui, lang, core, &a, &act, stage);
     }
 
-    let header = header(ui, lang, d, &a, &act, column.width());
+    // Whether the who line of a compact window cut its sentence.
+    let cut = Cell::new(false);
+    // The strip names the client that asks: the smallest window says it once.
+    let named = a.agent.is_some() && core.control.state().client == a.agent;
+    let mut header = header(ui, lang, d, &a, &act, column.width(), &cut);
+    if d == Density::Compact {
+        header.lead = Some(Box::new(|ui: &mut egui::Ui| super::notice::said_whole(ui, lang, core)));
+    }
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
@@ -58,12 +66,16 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
         match d {
             Density::Regular => cards(ui, lang, d, &a, &act),
             Density::Compact => {}
-            Density::Tiny => first_in_the_list(ui, lang, core, &a, &act),
+            Density::Tiny => first_in_the_list(ui, lang, core, &a, &act, named),
         }
         items(ui, lang, d, &a.plan, Msg::AppWholePlan, &mut rows);
         left_out(ui, lang, d, &a.snapshot.left_out);
         if d != Density::Regular {
-            details(ui, lang, d, &a, &act);
+            let who = match d {
+                Density::Tiny => named,
+                _ => cut.get(),
+            };
+            details(ui, lang, d, &a, &act, who);
         }
         ui.add_space(4.0);
     });
@@ -85,22 +97,41 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     }
 }
 
-/// The sign of a small window: its words, and today's whole sentence is its name.
-fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> String {
+/// The sign of a small window: its words, and today's whole sentence is its name. The smallest
+/// window without Windows Hello says here that the click approves, where it can. The second text
+/// is what is written where the first, which says "in the plan", does not fit on one line.
+fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> (String, Option<String>) {
     let tiny = density == Density::Tiny;
+    // Where the title counts fewer than the plan holds, the sign says which it counts.
+    let of_the_plan = a.total > 1 && a.total != actable(&a.plan).count();
     let count = match a.total {
         1 => lang.t(Msg::AppSignItem).to_string(),
         total => {
-            let msg = if tiny { Msg::AppSignItemsTiny } else { Msg::AppSignItems };
+            let msg = match (of_the_plan, tiny) {
+                (false, false) => Msg::AppSignItems,
+                (false, true) => Msg::AppSignItemsTiny,
+                (true, false) => Msg::AppSignItemsPlan,
+                (true, true) => Msg::AppSignItemsPlanTiny,
+            };
             lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &total.to_string())])
         }
     };
     let then = match (a.purge_now, deletes) {
+        (false, _) if tiny && !a.hello => [Msg::AppSignThenClick; 2],
         (false, _) => [Msg::AppSignThenMove, Msg::AppSignThenMoveTiny],
         (true, true) => [Msg::AppSignThenDelete, Msg::AppSignThenDeleteTiny],
         (true, false) => [Msg::AppSignThenApprove, Msg::AppSignThenApproveTiny],
     }[usize::from(tiny)];
-    format!("{count} {}", lang.t(then))
+    // Without Windows Hello the smallest window keeps its sentence whole, on two lines if it
+    // must: it is what says that the click approves.
+    let shorter = match (a.purge_now, deletes) {
+        (false, _) if tiny && !a.hello => None,
+        (false, _) => Some(if tiny { Msg::AppSignShortMoveTiny } else { Msg::AppSignShortMove }),
+        (true, true) => Some(if tiny { Msg::AppSignShortScroll } else { Msg::AppSignShortDelete }),
+        (true, false) => Some(if tiny { Msg::AppSignShortScroll } else { Msg::AppSignShortApprove }),
+    };
+    let say = |msg: Msg| format!("{count} {}", lang.t(msg));
+    (say(then), shorter.filter(|_| of_the_plan).map(say))
 }
 
 fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time::Duration>) -> Bar {
@@ -130,27 +161,38 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         }];
         lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
     });
-    let (sign, sign_name) = match sign {
-        Some(whole) if small => (Some(short_sign(lang, density, a, deletes)), Some(whole)),
-        sign => (sign, None),
+    let (sign, sign_short, sign_name) = match sign {
+        Some(whole) if small => {
+            let (said, shorter) = short_sign(lang, density, a, deletes);
+            (Some(said), shorter, Some(whole))
+        }
+        sign => (sign, None, None),
     };
+    let note = |text: String, icon: Icon, tone: Tone| Note { text, name: None, icon: Some(icon), tone };
     let mut notes = Vec::new();
     if let Some(e) = &a.error {
-        notes.push(Note { text: e.text(lang), icon: Some(Icon::Alert), tone: Tone::Error });
+        notes.push(note(e.text(lang), Icon::Alert, Tone::Error));
     }
     if let Some(detail) = &a.not_started {
-        notes.push(Note { text: lang.fmt(Msg::AppNotStarted, &[("detail", detail)]), icon: Some(Icon::Alert), tone: Tone::Error });
+        notes.push(note(lang.fmt(Msg::AppNotStarted, &[("detail", detail)]), Icon::Alert, Tone::Error));
     }
+    // That the click itself approves, without Windows Hello.
+    let mut click = None;
     // Not while the card only looks for Windows Hello: then nothing asks yet.
     if let Some(why) = nothing {
-        notes.push(Note { text: lang.t(why).into(), icon: Some(Icon::Info), tone: Tone::Strong });
+        let whole = lang.t(why).to_string();
+        notes.push(match small {
+            // The title says why.
+            true => Note { name: Some(whole), ..note(lang.t(Msg::AppApproveOff).into(), Icon::Info, Tone::Strong) },
+            false => note(whole, Icon::Info, Tone::Strong),
+        });
     } else if a.busy && a.hello {
         // The smallest window has one line for it.
         let msg = if density == Density::Tiny { Msg::AppHelloNow } else { Msg::PresenceHelloPrompt };
-        notes.push(Note { text: lang.t(msg).into(), icon: Some(Icon::Face), tone: Tone::Strong });
+        notes.push(note(lang.t(msg).into(), Icon::Face, Tone::Strong));
     } else if a.hello {
         if !small {
-            notes.push(Note { text: lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), icon: Some(Icon::Face), tone: Tone::Plain });
+            notes.push(note(lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), Icon::Face, Tone::Plain));
         }
     } else {
         let msg = match (small, deletes) {
@@ -159,17 +201,24 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
             (true, false) => Msg::AppNoHelloClick,
             (true, true) => Msg::AppNoHelloDelete,
         };
-        notes.push(Note { text: lang.t(msg).into(), icon: Some(Icon::Info), tone: Tone::Plain });
+        click = Some(note(lang.t(msg).into(), Icon::Info, Tone::Plain));
     }
     // The smallest window has no room over the answers: what must be said takes the sign's
-    // place, and the line without Windows Hello only once the sign has nothing to say.
-    let mut stand_in = None;
+    // place, and the line without Windows Hello only once the sign has nothing to say. An error
+    // there leaves that line its own.
+    let mut stand_in = Vec::new();
     if density == Density::Tiny {
-        let urgent = a.error.is_some() || a.not_started.is_some() || nothing.is_some() || (a.busy && a.hello);
-        if urgent || (!a.hello && sign.is_none()) {
-            stand_in = notes.drain(..).next();
+        if !notes.is_empty() {
+            stand_in.extend(notes.drain(..1));
+            stand_in.extend(click);
+        } else if sign.is_none() {
+            stand_in.extend(click);
         }
         notes.clear();
+    } else if let Some(click) = click {
+        // Before an error, which may scroll: the line is never out of sight.
+        let at = if small { 0 } else { notes.len() };
+        notes.insert(at, click);
     }
     let text = lang.t(match (deletes, a.hello) {
         (false, true) => Msg::AppApproveHello,
@@ -181,6 +230,7 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     Bar {
         density,
         sign,
+        sign_short,
         sign_name,
         stand_in,
         notes,
@@ -220,6 +270,10 @@ fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
     }
 }
 
+/// Where, from the left edge, the icons of the rows of a small window are centred and their
+/// words start.
+const ICON_AT: f32 = 8.0;
+const TEXT_AT: f32 = 22.0;
 /// The height of a row of a small window, and of the smallest one's key line.
 const ROW: f32 = 19.0;
 const KEY_LINE: f32 = 17.0;
@@ -229,7 +283,7 @@ const LEAST_UNDER_ROWS: f32 = 72.0;
 /// What stands above the list. Regular: the who line, the title and what the title needs said
 /// under it. Compact: the who line, the title and the rows, of which the second and third go
 /// into the list where it would be too low. Tiny: the title and the key line alone.
-fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32) -> Header<'a> {
+fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32, cut: &'a Cell<bool>) -> Header<'a> {
     let deletes = !matches!(act, Act::Move { .. });
     let (mut title, mut extra) = title(lang, a, act);
     if d != Density::Regular {
@@ -284,6 +338,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
         }
     });
     Header {
+        lead: None,
         height,
         least,
         spill,
@@ -294,7 +349,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                 let room = vec2(inner, who_height);
                 ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.set_min_size(room);
-                    who(ui, lang, d, a);
+                    who(ui, lang, d, a, cut);
                 });
             }
             ui.add_space(before);
@@ -325,7 +380,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
 }
 
 /// Who asks, and on the right the time left; in a full-size window the plan too.
-fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
+fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, cut: &Cell<bool>) {
     let p = Palette::of(ui);
     let time = |ui: &mut egui::Ui, text: Text, value: String, colour| ui.label(text.rich(d, value).color(colour));
     if d == Density::Regular {
@@ -340,7 +395,7 @@ fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     let level = left.rect.top() + cap_middle(ui.painter(), Text::Figure.font(d));
     Icon::Clock.paint(ui.painter(), pos2(r.center().x, level), 16.0, p.text_2);
     ui.add_space(8.0);
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| who_asks(ui, lang, d, a));
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| cut.set(who_asks(ui, lang, d, a)));
 }
 
 /// The time left as a name: what the figure alone does not say.
@@ -348,18 +403,28 @@ fn time_left(lang: Lang, secs: u64) -> String {
     format!("{} {}", clock_text(secs), lang.t(Msg::AppTimeToDecide))
 }
 
-/// Who asks: its icon and the sentence; in a full-size window the plan after it, where it fits.
-fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
-    let p = Palette::of(ui);
-    let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-    let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
-    let (text, name) = match &a.agent {
+/// Who asks, as a sentence.
+fn who_sentence(lang: Lang, a: &Card) -> (String, Option<String>) {
+    match &a.agent {
         Some(client) => {
             let name = shown_name(client);
             (lang.fmt(Msg::AppApprovalTitle, &[("client", &name)]), Some(name))
         }
         None => (lang.t(Msg::AppApprovalTitleYou).to_string(), None),
-    };
+    }
+}
+
+/// Who asks: its icon and the sentence; in a full-size window the plan after it, where it fits.
+/// Returns whether the sentence was wider than the room for it.
+fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) -> bool {
+    let p = Palette::of(ui);
+    // In a small window the words start where the rows' do.
+    if d != Density::Regular {
+        ui.spacing_mut().item_spacing.x = TEXT_AT - 16.0;
+    }
+    let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+    let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
+    let (text, name) = who_sentence(lang, a);
     let size = Text::Heading.font(d).size;
     let format = |strong: bool| {
         let weight = if strong { Text::Heading } else { Text::Body };
@@ -382,6 +447,7 @@ fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     // Where the sentence would be cut, the plan is left to what Windows Hello shows.
     let whole = ui.painter().layout_job(job.clone()).size().x;
     let show_hash = d == Density::Regular && whole + hash_width + 8.0 <= ui.available_width();
+    let wider = whole > ui.available_width();
     let label = egui::Label::new(job);
     // In the list it wraps; no tooltip may lie over the list of a small window.
     let sentence = ui.add(match d {
@@ -394,6 +460,7 @@ fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) {
     if show_hash {
         ui.label(Text::Small.rich(d, hash).color(p.text_3));
     }
+    wider
 }
 
 /// One line about the request in a small window: an icon, what counts in the weight of a figure
@@ -471,12 +538,13 @@ fn short_row(ui: &mut egui::Ui, lang: Lang, d: Density, row: &Row) {
     let bold = ui.painter().layout_no_wrap(row.bold.clone(), Text::Figure.font(d), row.ink.1);
     let top = (rect.center().y - bold.size().y / 2.0).round();
     let level = top + cap_middle(ui.painter(), Text::Figure.font(d));
-    row.icon.paint(ui.painter(), pos2(rect.left() + 8.0, level), 14.0, row.ink.0);
-    let left = rect.left() + 22.0;
-    let after = left + bold.size().x + 6.0;
+    row.icon.paint(ui.painter(), pos2(rect.left() + ICON_AT, level), 14.0, row.ink.0);
+    let left = rect.left() + TEXT_AT;
+    // The space before the dot is the one after it: both are of the regular part.
+    let after = left + bold.size().x;
     ui.painter().galley(pos2(left, top), bold, row.ink.1);
     if let Some(rest) = &row.rest {
-        let mut job = egui::text::LayoutJob::simple_singleline(format!("\u{b7} {rest}"), Text::Small.font(d), p.text_2);
+        let mut job = egui::text::LayoutJob::simple_singleline(format!(" \u{b7} {rest}"), Text::Small.font(d), p.text_2);
         job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - after).max(0.0));
         let rest = ui.painter().layout_job(job);
         ui.painter().galley(pos2(after, level - cap_middle(ui.painter(), Text::Small.font(d))), rest, p.text_2);
@@ -513,8 +581,8 @@ fn draw_key_line(ui: &mut egui::Ui, lang: Lang, d: Density, key: &Key, secs: u64
     let text = ui.painter().layout_no_wrap(key.text.clone(), Text::Strong.font(d), key.ink.1);
     let top = (rect.center().y - text.size().y / 2.0).round();
     let level = top + cap_middle(ui.painter(), Text::Strong.font(d));
-    key.icon.paint(ui.painter(), pos2(rect.left() + 7.0, level), 13.0, key.ink.0);
-    let at = egui::Rect::from_min_size(pos2(rect.left() + 18.0, top), text.size());
+    key.icon.paint(ui.painter(), pos2(rect.left() + ICON_AT, level), 13.0, key.ink.0);
+    let at = egui::Rect::from_min_size(pos2(rect.left() + TEXT_AT, top), text.size());
     ui.painter().galley(at.min, text, key.ink.1);
     let time = ui.painter().layout_no_wrap(clock_text(secs), Text::Strong.font(d), p.text);
     let clock = egui::Rect::from_min_size(pos2(rect.right() - time.size().x, top), time.size());
@@ -526,31 +594,50 @@ fn draw_key_line(ui: &mut egui::Ui, lang: Lang, d: Density, key: &Key, secs: u64
     }
 }
 
-/// What the smallest window's list begins with: what the notices and an error say, the line
-/// without Windows Hello until it takes the sign's place, who asks and the rows the key line
-/// does not say.
-fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act) {
+/// What the smallest window's list begins with: what the notices say, an error that the sign's
+/// place cuts, who asks where the strip does not say it and the rows the key line does not say.
+fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, named: bool) {
     let d = Density::Tiny;
     let p = Palette::of(ui);
     if super::notice::in_the_list(ui.ctx()) {
         super::notice::listed(ui, lang, core);
     }
-    let failed = a.not_started.as_ref().map(|detail| lang.fmt(Msg::AppNotStarted, &[("detail", detail)]));
-    for error in a.error.iter().map(|e| e.text(lang)).chain(failed) {
-        ui.add(egui::Label::new(Text::Small.rich(d, error).color(p.red)).wrap());
-    }
-    // As `bar` decides: it takes the sign's place once nothing else is to be said there.
+    // As `bar` decides: the first of them is in the sign's place.
     let bar = bar(lang, d, a, act, None);
-    let in_the_bar = bar.stand_in.as_ref().is_some_and(|n| n.tone == Tone::Plain);
-    let deletes = !matches!(act, Act::Move { .. });
-    if !a.hello && !in_the_bar && actable(&a.plan).next().is_some() {
-        let msg = if deletes { Msg::AppNoHelloDelete } else { Msg::AppNoHelloClick };
-        ui.add(egui::Label::new(Text::Small.rich(d, lang.t(msg)).color(p.text_2)).wrap());
+    let failed = a.not_started.as_ref().map(|detail| lang.fmt(Msg::AppNotStarted, &[("detail", detail)]));
+    for (n, error) in a.error.iter().map(|e| e.text(lang)).chain(failed).enumerate() {
+        if n == 0 && !decide::stand_in_cuts(ui, d, &bar.stand_in, ui.available_width()) {
+            continue;
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = TEXT_AT - 16.0;
+            let line = ui.fonts_mut(|f| f.row_height(&Text::Small.font(d)));
+            let (slot, _) = ui.allocate_exact_size(vec2(16.0, line), egui::Sense::hover());
+            let level = slot.top() + cap_middle(ui.painter(), Text::Small.font(d));
+            Icon::Alert.paint(ui.painter(), pos2(slot.left() + ICON_AT, level), 14.0, p.red);
+            ui.add(egui::Label::new(Text::Small.rich(d, error).color(p.red)).wrap());
+        });
     }
-    ui.horizontal(|ui| who_asks(ui, lang, d, a));
+    if !named {
+        // As high as the rows under it, and as close.
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let room = vec2(ui.available_width(), ROW);
+        ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(room);
+            who_asks(ui, lang, d, a);
+        });
+        ui.spacing_mut().item_spacing.y = spacing;
+    }
     let [_, space, happens, exception] = rows(lang, &p, a, act);
-    // The key line says a deletion's space whole.
-    let space = space.filter(|_| !matches!(act, Act::Delete { .. }));
+    // The key line says a deletion's space whole, and that a move frees nothing now.
+    let space = space.filter(|_| !matches!(act, Act::Delete { .. })).map(|row| match act {
+        Act::Move { .. } => {
+            let size = fmt::bytes(sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
+            Row { bold: lang.fmt(Msg::AppRowFreedLaterAlone, &[("size", &size)]), rest: None, ..row }
+        }
+        _ => row,
+    });
     for row in exception.iter().chain(&happens).chain(&space) {
         short_row(ui, lang, d, row);
     }
@@ -558,7 +645,7 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
 
 /// What the first view of a small window does not say, in the full-size cards' own sentences,
 /// each led by its card's label; then what Windows Hello will show, or else the plan.
-fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
+fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: bool) {
     let p = Palette::of(ui);
     ui.add_space(8.0);
     separator(ui, p.border);
@@ -576,6 +663,10 @@ fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
         }
         ui.add(egui::Label::new(job).wrap());
     };
+    // Where the first view does not say it whole.
+    if who {
+        paragraph(ui, None, &who_sentence(lang, a).0);
+    }
     for fact in facts(lang, &p, a, act) {
         if !fact.detail.is_empty() {
             paragraph(ui, Some(fact.label), &fact.detail);
@@ -855,17 +946,32 @@ fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem),
 /// its cost.
 pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, whole: Msg, rows: &mut Rows) {
     let p = Palette::of(ui);
-    ui.add_space(d.pick(4.0, 2.0, 1.0));
-    ui.horizontal_wrapped(|ui| {
-        ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
-        ui.add_space(8.0);
-        ui.label(Text::Small.rich(d, lang.t(whole)).color(p.text_2));
-    });
+    // The smallest window's request has the heading alone, its name saying the rest, and close
+    // under the rows, so that the first item shows with it.
+    let close = d == Density::Tiny && whole == Msg::AppWholePlan;
+    if close {
+        ui.add_space(2.0);
+        let heading = ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
+        let name = format!("{}. {}", lang.t(Msg::AppItemsHeading), lang.t(whole));
+        heading.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
+    } else {
+        ui.add_space(d.pick(4.0, 2.0, 1.0));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
+            ui.add_space(8.0);
+            ui.label(Text::Small.rich(d, lang.t(whole)).color(p.text_2));
+        });
+    }
     let widths = columns(ui, lang, d, &plan.items);
     for (n, i) in plan.items.iter().enumerate() {
-        ui.add_space(d.pick(6.0, 4.0, 3.0));
+        let first = close && n == 0;
+        if !first {
+            ui.add_space(d.pick(6.0, 4.0, 3.0));
+        }
         separator(ui, p.border);
-        ui.add_space(d.pick(4.0, 2.0, 1.0));
+        if !first {
+            ui.add_space(d.pick(4.0, 2.0, 1.0));
+        }
         let rule = rule_of(&i.rule_id);
         let name = rule.map(|r| r.title(lang).to_string()).unwrap_or_else(|| lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&i.rule_id))]));
         let mut row = |index: usize, response: egui::Response| rows.push((n, index, response.rect));
@@ -1150,7 +1256,7 @@ mod tests {
                 card.unseen = unseen;
                 let tiny = bar(Lang::En, Density::Tiny, &card, &Act::for_plan(&card.plan, true), None);
                 assert!(tiny.notes.is_empty());
-                let stands = tiny.stand_in.map(|n| n.text);
+                let stands = tiny.stand_in.first().map(|n| n.text.clone());
                 let wanted = match (busy, hello) {
                     (true, _) => Some(Msg::AppHelloNow),
                     (false, false) if unseen == 0 => Some(Msg::AppNoHelloDelete),

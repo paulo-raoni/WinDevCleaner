@@ -186,10 +186,16 @@ impl Screen {
                     ui.set_row_height(d.pick(28.0, 24.0, 22.0));
                     let count = count_line(lang, d, plan);
                     sentence(ui, d, &count);
-                    another(ui, lang, core, d, true);
+                    if d != Density::Tiny {
+                        another(ui, lang, core, d, true);
+                    }
                 });
                 ui.add_space(d.pick(8.0, 4.0, 2.0));
                 acts(ui, lang, core, d, plan);
+                // The smallest window has the two acts first.
+                if d == Density::Tiny {
+                    another(ui, lang, core, d, true);
+                }
                 approval::items(ui, lang, d, plan, Msg::AppPlanWhole, &mut Vec::new());
             }
             approval::left_out(ui, lang, d, &draft.not_included);

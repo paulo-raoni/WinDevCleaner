@@ -149,9 +149,10 @@ impl Screen {
         let bar = Bar {
             density: Density::of(window.x, window.y),
             sign,
+            sign_short: None,
             sign_name: None,
-            stand_in: None,
-            notes: vec![Note { text: approves, icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }],
+            stand_in: Vec::new(),
+            notes: vec![Note { name: None, text: approves, icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }],
             yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), short: None, enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
             no: Answer { text: lang.t(Msg::AppCancel).into(), short: None, enabled: true, kind: Kind::Neutral, icon: Icon::Close },
             wait: core.confirm_wait(c.id),
@@ -162,9 +163,10 @@ impl Screen {
         let header = notice::in_the_list(ui.ctx()).then(|| {
             let draw = Box::new(|ui: &mut egui::Ui, _| notice::listed(ui, lang, core));
             // As high as no window is: it always scrolls.
-            decide::Header { height: f32::INFINITY, least: 80.0, draw, spill: None }
+            decide::Header { lead: None, height: f32::INFINITY, least: 80.0, draw, spill: None }
         });
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
+            notice::said_whole(ui, lang, core);
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
             let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(orange(ui)));

@@ -514,7 +514,11 @@ fn a_scroll_bar_marks_what_does_not_fit_in_the_request_and_the_notices() {
         window.draw();
         let (list, texts) = window.app.request_bars();
         assert!(list > 0.0 && texts > 0.0, "{lang:?}: {list} {texts}");
-        assert!(window.notice_bar().is_some_and(|w| w > 0.0), "{lang:?}: {:?}", window.notice_bar());
+        // In a small window the panel is one line, which says that there is more; the list starts
+        // with all of it, and its scroll bar is the mark.
+        assert!(window.shows(&lang.fmt(Msg::NoticeMore, &[("n", "1")])), "{lang:?}: {:#?}", window.widgets);
+        let changed = lang.t(Msg::NoticeChanged).split("{list}").next().unwrap();
+        assert!(window.shows(changed), "{lang:?}: {:#?}", window.widgets);
         f.core.disconnect_agent();
         assert!(agent.result().is_err());
     }

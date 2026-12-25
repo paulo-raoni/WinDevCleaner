@@ -412,6 +412,36 @@ messages! {
     AppHelloNow =>
         "Confirm in Windows Hello.",
         "Confirme no Windows Hello.";
+    AppSignThenClick =>
+        "This click approves.",
+        "Este clique já aprova.";
+    AppSignItemsPlan =>
+        "{n} of {m} in the plan not seen yet.",
+        "Falta ver {n} de {m} do plano.";
+    AppSignItemsPlanTiny =>
+        "{n} of {m} in the plan not seen.",
+        "Falta ver {n} de {m} do plano.";
+    AppSignShortMove =>
+        "7-day wait.",
+        "Apagar, só após 7 dias.";
+    AppSignShortMoveTiny =>
+        "7 days.",
+        "7 dias.";
+    AppSignShortDelete =>
+        "Scroll to delete.",
+        "Role tudo para apagar.";
+    AppSignShortApprove =>
+        "Scroll to approve.",
+        "Role tudo para aprovar.";
+    AppSignShortScroll =>
+        "Scroll.",
+        "Role.";
+    AppRowFreedLaterAlone =>
+        "Up to {size} once the quarantine is deleted",
+        "Até {size} ao apagar a quarentena";
+    AppApproveOff =>
+        "Approve is off.",
+        "O Aprovar está desligado.";
     AppDetails =>
         "Details",
         "Detalhes";

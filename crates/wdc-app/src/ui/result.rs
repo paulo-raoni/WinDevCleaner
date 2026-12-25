@@ -195,7 +195,8 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
 }
 
 /// The table of a small window: no row for what the title and the sentence say already, which
-/// is where everything had one end, and none that nothing was freed where nothing was deleted.
+/// is where everything had one end; none that nothing was freed where nothing was deleted, nor
+/// that the quarantine holds nothing where nothing was moved.
 fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     let mut rows = table(lang, r, o);
     if d != Density::Regular && o.partly.is_empty() {
@@ -205,6 +206,10 @@ fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, S
         }
         if left(lang, r, o).len() == 1 {
             rows.remove(0);
+        }
+        if r.moved == 0 && r.quarantine_held_bytes == 0 {
+            let held = lang.t(Msg::AppResultHeld);
+            rows.retain(|(label, _)| label != held);
         }
     }
     rows
@@ -225,12 +230,65 @@ impl Screen {
                 let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
                 ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
             }
+            let skipped: Vec<_> = r.items.iter().filter_map(|i| i.skipped.as_ref().map(|s| (i.path.as_str(), s.text(lang)))).collect();
+            // The smallest window has the buttons before the table where the table is all that
+            // follows.
+            let first = d == Density::Tiny && skipped.is_empty() && o.refused.is_empty() && o.partly.is_empty();
+            let buttons = |ui: &mut egui::Ui| {
+                ui.add_space(d.pick(12.0, 8.0, 4.0));
+                ui.horizontal_wrapped(|ui| {
+                    let next = next(&r, &o);
+                    let held = r.quarantine_held_bytes > 0;
+                    // The one to take first, then the others.
+                    let order = match next {
+                        Next::Quarantine => [Next::Quarantine, Next::Draft, Next::Space],
+                        Next::Space => [Next::Space, Next::Draft, Next::Quarantine],
+                        Next::Draft => [Next::Draft, Next::Quarantine, Next::Space],
+                    };
+                    for way in order {
+                        let shown = match way {
+                            Next::Draft => true,
+                            Next::Space => next == Next::Space,
+                            Next::Quarantine => held || next == Next::Quarantine,
+                        };
+                        if !shown {
+                            continue;
+                        }
+                        let (icon, msg) = match way {
+                            Next::Quarantine => (Icon::Package, Msg::AppResultOpen),
+                            Next::Space => (Icon::Pie, Msg::AppResultSeeSpace),
+                            Next::Draft => (Icon::List, Msg::AppDraftAnother),
+                        };
+                        let kind = if way == next { Kind::Primary } else { Kind::Quiet };
+                        let mut button = Button::new(kind, icon, lang.t(msg), d);
+                        // All as high as the primary one.
+                        button.size = Some(vec2(button.measure(ui, f32::INFINITY).x, Button::base_height(d)));
+                        if ui.add(button).clicked() {
+                            match way {
+                                Next::Quarantine => {
+                                    core.refresh_quarantine();
+                                    core.set_view(View::Quarantine);
+                                }
+                                Next::Space => core.set_view(View::Space),
+                                Next::Draft => core.start_draft(),
+                            }
+                        }
+                    }
+                    if newer && ui.add(Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d)).clicked() {
+                        core.shared.lock().unwrap().approval.last_apply = None;
+                        ui.ctx().request_repaint();
+                    }
+                });
+            };
+            if first {
+                buttons(ui);
+            }
+
             ui.add_space(d.pick(8.0, 4.0, 2.0));
             for (label, value) in shown(lang, d, &r, &o) {
                 row(ui, d, &label, &value);
             }
 
-            let skipped: Vec<_> = r.items.iter().filter_map(|i| i.skipped.as_ref().map(|s| (i.path.as_str(), s.text(lang)))).collect();
             let msg = one_or(skipped.len(), Msg::AppResultSkippedOne, Msg::AppResultSkipped);
             section(ui, d, lang, msg, p.amber, skipped.len());
             for (path, why) in &skipped {
@@ -248,50 +306,9 @@ impl Screen {
                 item(ui, d, &i.original, &line);
             }
 
-            ui.add_space(d.pick(12.0, 8.0, 4.0));
-            ui.horizontal_wrapped(|ui| {
-                let next = next(&r, &o);
-                let held = r.quarantine_held_bytes > 0;
-                // The one to take first, then the others.
-                let order = match next {
-                    Next::Quarantine => [Next::Quarantine, Next::Draft, Next::Space],
-                    Next::Space => [Next::Space, Next::Draft, Next::Quarantine],
-                    Next::Draft => [Next::Draft, Next::Quarantine, Next::Space],
-                };
-                for way in order {
-                    let shown = match way {
-                        Next::Draft => true,
-                        Next::Space => next == Next::Space,
-                        Next::Quarantine => held || next == Next::Quarantine,
-                    };
-                    if !shown {
-                        continue;
-                    }
-                    let (icon, msg) = match way {
-                        Next::Quarantine => (Icon::Package, Msg::AppResultOpen),
-                        Next::Space => (Icon::Pie, Msg::AppResultSeeSpace),
-                        Next::Draft => (Icon::List, Msg::AppDraftAnother),
-                    };
-                    let kind = if way == next { Kind::Primary } else { Kind::Quiet };
-                    let mut button = Button::new(kind, icon, lang.t(msg), d);
-                    // All as high as the primary one.
-                    button.size = Some(vec2(button.measure(ui, f32::INFINITY).x, Button::base_height(d)));
-                    if ui.add(button).clicked() {
-                        match way {
-                            Next::Quarantine => {
-                                core.refresh_quarantine();
-                                core.set_view(View::Quarantine);
-                            }
-                            Next::Space => core.set_view(View::Space),
-                            Next::Draft => core.start_draft(),
-                        }
-                    }
-                }
-                if newer && ui.add(Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d)).clicked() {
-                    core.shared.lock().unwrap().approval.last_apply = None;
-                    ui.ctx().request_repaint();
-                }
-            });
+            if !first {
+                buttons(ui);
+            }
         });
     }
 

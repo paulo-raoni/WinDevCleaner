@@ -142,6 +142,8 @@ pub(super) struct Answer {
 /// A line of the bar.
 pub(super) struct Note {
     pub text: String,
+    /// Its name, where that says more than what is written.
+    pub name: Option<String>,
     pub icon: Option<Icon>,
     pub tone: Tone,
 }
@@ -158,10 +160,12 @@ pub(super) struct Bar {
     pub density: Density,
     /// What was not seen yet, and what follows from that.
     pub sign: Option<String>,
+    /// What is written instead where `sign` does not fit on one line.
+    pub sign_short: Option<String>,
     /// The name of the sign, where it says more than what is written.
     pub sign_name: Option<String>,
-    /// A note that takes the sign's place, in two lines at most.
-    pub stand_in: Option<Note>,
+    /// Notes that take the sign's place: one in two lines at most, or several of one line each.
+    pub stand_in: Vec<Note>,
     pub notes: Vec<Note>,
     /// The first answer, on the right.
     pub yes: Answer,
@@ -191,12 +195,17 @@ impl Out {
 /// list less than `least`, its `spill` goes first in the list and the rest stays; without one,
 /// all of it scrolls with the list.
 pub(super) struct Header<'a> {
+    /// Drawn first in the list, before anything of the header that scrolls.
+    pub lead: Option<Lead<'a>>,
     pub height: f32,
     pub least: f32,
     /// Draws it; without what may spill where the flag is false.
     pub draw: Draw<'a>,
     pub spill: Option<Spill<'a>>,
 }
+
+/// Draws what comes first in the list.
+pub(super) type Lead<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
 
 /// Draws a header: the flag says whether with what may spill.
 pub(super) type Draw<'a> = Box<dyn FnOnce(&mut egui::Ui, bool) + 'a>;
@@ -239,11 +248,15 @@ fn sign_galley(ui: &egui::Ui, density: Density, text: &str, colour: egui::Color3
     ui.painter().layout_job(job)
 }
 
-/// The lines of the texts in these shapes: the top and the bottom of each.
-fn lines(shape: &egui::Shape, out: &mut Vec<(f32, f32)>) {
+/// The lines of the texts in these shapes: the top and the bottom of each. And the horizontal
+/// rules at least `wide` across.
+fn lines(shape: &egui::Shape, wide: f32, out: &mut Vec<(f32, f32)>, rules: &mut Vec<f32>) {
     match shape {
         egui::Shape::Text(t) => out.extend(t.galley.rows.iter().map(|r| (t.pos.y + r.rect().top(), t.pos.y + r.rect().bottom()))),
-        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| lines(s, out)),
+        egui::Shape::LineSegment { points: [a, b], stroke } if (a.y - b.y).abs() < 0.01 && (b.x - a.x).abs() >= wide => {
+            rules.push(a.y - stroke.width / 2.0);
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| lines(s, wide, out, rules)),
         _ => {}
     }
 }
@@ -275,21 +288,49 @@ fn whole_lines(visible: Rect, lines: &[(f32, f32)]) -> Rect {
     }
 }
 
+/// `whole` with its lower edge raised to a rule that no whole line follows, where the content
+/// goes on below: no rule is followed by nothing.
+fn without_a_last_rule(whole: Rect, lines: &[(f32, f32)], rules: &[f32], content_end: f32) -> Rect {
+    const ROUNDING: f32 = 0.5;
+    if content_end <= whole.bottom() + ROUNDING {
+        return whole;
+    }
+    let inside = lines.iter().filter(|l| l.0 >= whole.top() - ROUNDING && l.1 <= whole.bottom() + ROUNDING);
+    let last = inside.map(|l| l.1).fold(whole.top(), f32::max);
+    let after = rules.iter().copied().filter(|&y| y >= last - ROUNDING && y < whole.bottom());
+    match after.reduce(f32::min) {
+        Some(y) if y > whole.top() => Rect::from_min_max(whole.min, pos2(whole.right(), y)),
+        _ => whole,
+    }
+}
+
+/// Where what must not be half drawn, besides the lines of texts, is kept for the frame.
+fn kept_whole() -> egui::Id {
+    egui::Id::unique("kept-whole")
+}
+
+/// Keeps `rect`, drawn in the list being decided on, from being half drawn.
+pub(super) fn keep_whole(ui: &egui::Ui, rect: Rect) {
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(f32, f32)>>(kept_whole()).push((rect.top(), rect.bottom())));
+}
+
 /// Draws `content` and, so that no line of it is half drawn, returns the part of `visible` with
 /// whole lines only, after cutting what `content` drew to it.
 fn draw_whole_lines(ui: &mut egui::Ui, visible: Rect, content: impl FnOnce(&mut egui::Ui)) -> Rect {
     let layer = ui.layer_id();
     let end = |ui: &egui::Ui| ui.ctx().graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+    ui.ctx().data_mut(|d| d.remove::<Vec<(f32, f32)>>(kept_whole()));
     let from = end(ui);
     content(ui);
     let to = end(ui);
-    let mut found = Vec::new();
+    let mut found = ui.ctx().data_mut(|d| d.remove_temp::<Vec<(f32, f32)>>(kept_whole())).unwrap_or_default();
+    let mut rules = Vec::new();
     ui.ctx().graphics(|g| {
         for clipped in g.get(layer).into_iter().flat_map(|l| l.all_entries().take(to).skip(from)) {
-            lines(&clipped.shape, &mut found);
+            lines(&clipped.shape, visible.width() / 2.0, &mut found, &mut rules);
         }
     });
-    let whole = whole_lines(visible, &found);
+    let whole = without_a_last_rule(whole_lines(visible, &found), &found, &rules, ui.min_rect().bottom());
     ui.ctx().graphics_mut(|g| {
         let list = g.entry(layer);
         for at in from..to {
@@ -330,6 +371,10 @@ pub(super) fn screen(
         let p = Palette::of(ui);
         let gap = density.pick(8.0, 6.0, 4.0);
         let small_window = density != Density::Regular;
+        // In a small window a line is drawn whole and in its own colour, or not at all.
+        if small_window {
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         // The answers: the same width and height, at the bottom edge.
         let width = ((area.width() - gap) / 2.0).floor();
         let wraps = |a: &Answer, ui: &egui::Ui| Button::new(a.kind, a.icon, &a.text, density).measure(ui, f32::INFINITY).x > width;
@@ -344,18 +389,30 @@ pub(super) fn screen(
 
         let small = Text::Small.font(density);
         let pad = sign_pad(density);
-        let sign_height = match (&bar.stand_in, &bar.sign) {
-            // A note has no box around it: less room over and under than the sign.
-            (Some(n), _) => stand_in_galley(ui, density, n, p.text, area.width() - ICON_ROOM).size().y + pad.y,
-            (None, Some(s)) => sign_galley(ui, density, s, p.text, area.width() - 2.0 * pad.x - ICON_ROOM).size().y + 2.0 * pad.y,
-            (None, None) => 0.0,
+        let sign_room = area.width() - 2.0 * pad.x - ICON_ROOM;
+        let one_line = |s: &String| sign_galley(ui, density, s, p.text, f32::INFINITY).size().x <= sign_room;
+        let words = match (&bar.sign, &bar.sign_short) {
+            (Some(whole), Some(short)) if !one_line(whole) => Some(short),
+            (sign, _) => sign.as_ref(),
         };
-        let under = bar.sign.is_some() || bar.stand_in.is_some();
+        let rows = stand_in_rows(&bar.stand_in);
+        let sign_height = match (bar.stand_in.as_slice(), words) {
+            ([], Some(s)) => sign_galley(ui, density, s, p.text, sign_room).size().y + 2.0 * pad.y,
+            ([], None) => 0.0,
+            // A note has no box around it: less room over and under than the sign.
+            (notes, _) => {
+                let high = |n| stand_in_galley(ui, density, n, p.text, rows, area.width() - ICON_ROOM).size().y;
+                notes.iter().map(high).sum::<f32>() + pad.y
+            }
+        };
+        let under = words.is_some() || !bar.stand_in.is_empty();
         let line = ui.fonts_mut(|f| f.row_height(&small));
+        // A small window measures each note in the font it is drawn in.
+        let measured = |n: &Note| if small_window && n.tone == Tone::Strong { Text::Strong.font(density) } else { small.clone() };
         let wanted: f32 = bar
             .notes
             .iter()
-            .map(|n| height_of(ui, &n.text, small.clone(), area.width() - if n.icon.is_some() { ICON_ROOM } else { 0.0 }) + 2.0)
+            .map(|n| height_of(ui, &n.text, measured(n), area.width() - if n.icon.is_some() { ICON_ROOM } else { 0.0 }) + 2.0)
             .sum();
         // What the header keeps fixed, and the list with it.
         let least = header.as_ref().map_or(80.0, |h| match &h.spill {
@@ -371,8 +428,9 @@ pub(super) fn screen(
         let list_bottom = if under { sign.top() } else { notes.top() - over_notes };
         let mut list_rect = Rect::from_min_max(area.min, pos2(area.right(), list_bottom));
 
-        let (mut spilled, mut scrolled) = (None, None);
+        let (mut lead, mut spilled, mut scrolled) = (None, None, None);
         if let Some(h) = header {
+            lead = h.lead;
             let fits = list_rect.height() - h.height >= h.least;
             if fits || h.spill.is_some() {
                 let kept = h.height - h.spill.as_ref().filter(|_| !fits).map_or(0.0, |s| s.height);
@@ -410,6 +468,9 @@ pub(super) fn screen(
                     scroll.visible = Some(visible);
                 }
                 let content = |ui: &mut egui::Ui| {
+                    if let Some(draw) = lead {
+                        draw(ui);
+                    }
                     if let Some(draw) = scrolled {
                         draw(ui, true);
                     }
@@ -436,9 +497,12 @@ pub(super) fn screen(
         });
 
         ui.painter().hline(area.x_range(), list_bottom, Stroke::new(1.0, p.border));
-        if let Some(note) = &bar.stand_in {
-            draw_stand_in(ui, density, sign, note);
-        } else if let Some(text) = &bar.sign {
+        if !bar.stand_in.is_empty() {
+            let mut at = sign;
+            for note in &bar.stand_in {
+                at.min.y += draw_stand_in(ui, density, at, note, rows);
+            }
+        } else if let Some(text) = words {
             draw_sign(ui, density, sign, text, bar.sign_name.as_deref());
         }
 
@@ -463,7 +527,10 @@ pub(super) fn screen(
                             let level = r.top() + cap_middle(ui.painter(), font.clone());
                             icon.paint(ui.painter(), pos2(r.center().x, level), 14.0, colour);
                         }
-                        ui.add(egui::Label::new(egui::RichText::new(&n.text).font(font).color(colour)).wrap());
+                        let said = ui.add(egui::Label::new(egui::RichText::new(&n.text).font(font).color(colour)).wrap());
+                        if let Some(name) = &n.name {
+                            said.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
+                        }
                     });
                 }
             });
@@ -523,17 +590,32 @@ pub(super) fn screen(
     out
 }
 
-/// The words of a note in the sign's place, in two lines at most.
-fn stand_in_galley(ui: &egui::Ui, density: Density, note: &Note, colour: egui::Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+/// How many lines each of the notes in the sign's place has.
+fn stand_in_rows(notes: &[Note]) -> usize {
+    if notes.len() > 1 {
+        1
+    } else {
+        2
+    }
+}
+
+/// The words of a note in the sign's place, in `rows` lines at most.
+fn stand_in_galley(ui: &egui::Ui, density: Density, note: &Note, colour: egui::Color32, rows: usize, width: f32) -> std::sync::Arc<egui::Galley> {
     let font = if note.tone == Tone::Strong { Text::Strong } else { Text::Small }.font(density);
     let mut job = LayoutJob::simple(note.text.clone(), font, colour, width.max(1.0));
-    job.wrap.max_rows = 2;
+    job.wrap.max_rows = rows;
+    job.wrap.break_anywhere = rows == 1;
     job.halign = egui::Align::Center;
     ui.painter().layout_job(job)
 }
 
-/// A note where the sign is: its icon and its words.
-fn draw_stand_in(ui: &mut egui::Ui, density: Density, rect: Rect, note: &Note) {
+/// Whether the first note in the sign's place is cut there, the place being `width` wide.
+pub(super) fn stand_in_cuts(ui: &egui::Ui, density: Density, notes: &[Note], width: f32) -> bool {
+    notes.first().is_none_or(|n| stand_in_galley(ui, density, n, egui::Color32::PLACEHOLDER, stand_in_rows(notes), width - ICON_ROOM).elided)
+}
+
+/// A note where the sign is, at the top of `rect`: its icon and its words. Returns its height.
+fn draw_stand_in(ui: &mut egui::Ui, density: Density, rect: Rect, note: &Note, rows: usize) -> f32 {
     let p = Palette::of(ui);
     let colour = match note.tone {
         Tone::Plain => p.text_2,
@@ -541,18 +623,21 @@ fn draw_stand_in(ui: &mut egui::Ui, density: Density, rect: Rect, note: &Note) {
         Tone::Error => p.red,
     };
     let pad = sign_pad(density) / 2.0;
-    let galley = stand_in_galley(ui, density, note, colour, rect.width() - ICON_ROOM);
+    let galley = stand_in_galley(ui, density, note, colour, rows, rect.width() - ICON_ROOM);
     let width = galley.size().x;
+    let height = galley.size().y;
     let left = (rect.center().x - (width + ICON_ROOM) / 2.0).max(rect.left()).floor();
     let first = galley.rows.first().map_or(0.0, |r| r.rect().height());
     if let Some(icon) = note.icon {
         icon.paint(ui.painter(), pos2(left + 8.0, rect.top() + pad.y + first / 2.0), 14.0, colour);
     }
-    let at = Rect::from_min_size(pos2(left + ICON_ROOM, rect.top() + pad.y), vec2(width + 1.0, galley.size().y));
+    let at = Rect::from_min_size(pos2(left + ICON_ROOM, rect.top() + pad.y), vec2(width + 1.0, height));
+    let name = note.name.as_ref().unwrap_or(&note.text);
     // The galley is centred on the point it is put at.
-    let response = ui.interact(at, ui.unique_id().with("stand-in"), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &note.text));
+    let response = ui.interact(at, ui.unique_id().with(("stand-in", &note.text)), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, name));
     ui.painter().galley(pos2(at.left() + width / 2.0, at.top()), galley, colour);
+    height
 }
 
 /// The sign attached to the lower edge of the list: its words and a down arrow. `name` is what
