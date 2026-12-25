@@ -257,7 +257,7 @@ impl Screen {
 /// The last scan, if there is one.
 fn loaded(core: &AppCore) -> Option<Loaded> {
     let s = core.shared.lock().unwrap();
-    s.space.loaded.as_ref().map(|l| Loaded { report: l.report.clone(), children: l.children.clone() })
+    s.space.loaded.clone()
 }
 
 fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, enabled: bool) {

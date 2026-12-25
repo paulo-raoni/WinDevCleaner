@@ -65,7 +65,7 @@ impl Tree {
             large_files: vec![],
         };
         let children = report.children_index();
-        Loaded { report: Arc::new(report), children: Arc::new(children) }
+        Loaded { report: Arc::new(report), children: Arc::new(children), real: Default::default() }
     }
 }
 

@@ -18,7 +18,7 @@ use super::act::Act;
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
 use super::snapshot::Snapshot;
-use super::{now_secs, AppCore, Loaded, Shared, View};
+use super::{now_secs, AppCore, Shared, View};
 
 /// The person's answer on the approval card.
 pub enum Decision {
@@ -228,9 +228,8 @@ impl AppCore {
         let (draft, loaded) = {
             let s = self.shared.lock().unwrap();
             let draft = s.plan.draft.as_ref().and_then(|d| d.as_ref().ok()).cloned();
-            (draft, s.space.loaded.as_ref().map(|l| (l.report.clone(), l.children.clone())))
+            (draft, s.space.loaded.clone())
         };
-        let loaded = loaded.map(|(report, children)| Loaded { report, children });
         let held = quarantine::list(&self.data_dir);
         card.snapshot = Arc::new(Snapshot::of(&card.plan, draft.as_deref(), loaded.as_ref(), &held));
         let who = Who::from(card.agent.as_deref());

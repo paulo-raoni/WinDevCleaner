@@ -750,20 +750,18 @@ fn nothing_on_an_open_card_changes_when_a_draft_or_a_scan_ends() {
     assert!(!window.shows(Lang::En.t(Msg::AppLeftOut)));
     let texts = |window: &Window| window.widgets.iter().map(|w| w.text.clone()).filter(|t| !t.contains("asking you")).collect::<Vec<_>>();
     let before = texts(&window);
-    // The folder the plan's item would be in, as the plan names it: the fixture's base may be the
-    // same folder by another name (a short name on Windows), and then a scan would not hold it.
-    let folder = wdc_core::rules::native(&plan.items[0].path).ancestors().nth(4).expect("the user's folder").to_path_buf();
     let own = Draft { plan, not_included: vec![left] };
     f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(own)));
     window.draw();
     assert_eq!(texts(&window), before);
     // A scan that ends while the card is open, of the folder the plan's item would be in.
+    let folder = f.base.join("u");
     let cancel = std::sync::atomic::AtomicBool::new(false);
     f.core.call_tool("scan", &serde_json::json!({ "roots": [folder.to_string_lossy()] }), &cancel).unwrap();
     {
         let s = f.core.shared.lock().unwrap();
         let loaded = s.space.loaded.as_ref().expect("the scan is loaded");
-        let loaded = crate::core::Loaded { report: loaded.report.clone(), children: loaded.children.clone() };
+        let loaded = loaded.clone();
         let card = s.approval.approval.as_ref().expect("still open");
         assert!(crate::core::Snapshot::of(&card.plan, None, Some(&loaded), &[]).scanned.is_some_and(|s| !s.parts.is_empty()), "a ring could be drawn from it");
     }

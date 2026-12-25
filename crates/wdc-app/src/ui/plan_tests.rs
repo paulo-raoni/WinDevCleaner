@@ -205,7 +205,7 @@ pub(crate) fn scan_of_demo(f: &Fixture) {
         large_files: vec![],
     };
     let children = Arc::new(report.children_index());
-    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children });
+    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
 }
 
 #[test]

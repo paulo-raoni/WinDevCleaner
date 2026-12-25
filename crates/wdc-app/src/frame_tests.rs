@@ -435,7 +435,7 @@ fn fill_every_screen(f: &Fixture) {
     {
         let mut s = f.core.shared.lock().unwrap();
         let children = Arc::new(report.children_index());
-        s.space.loaded = Some(Loaded { report: Arc::new(report), children });
+        s.space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
         s.growth.diff = Some(Ok(Arc::new(diff)));
         s.system.items = Some(Arc::new(items));
         s.programs.report = Some(Arc::new(programs));

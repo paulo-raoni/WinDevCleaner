@@ -34,9 +34,28 @@ pub struct ScanProgress {
 }
 
 /// The latest scan and the index the tree view needs.
+#[derive(Clone)]
 pub struct Loaded {
     pub report: Arc<ScanReport>,
     pub children: Arc<Vec<Vec<u32>>>,
+    /// The real path of each of the report's roots, in their order, where it was found: a root
+    /// is named as it was asked, which may be a short name or go through a link.
+    pub real: Arc<Vec<Option<String>>>,
+}
+
+/// The real, long path of a scanned root, without the verbatim prefix Windows gives it. None
+/// when it cannot be found, and then the root has the given name alone.
+fn real_path(given: &str) -> Option<String> {
+    let real = std::fs::canonicalize(wdc_core::rules::native(given)).ok()?;
+    Some(plain(&real.to_string_lossy()))
+}
+
+/// `\\?\C:\dir` as `C:\dir`, and `\\?\UNC\server\share` as `\\server\share`.
+fn plain(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    }
 }
 
 #[derive(Default)]
@@ -63,6 +82,8 @@ impl AppCore {
         let mut on_progress = |p: &Progress| self.scan_progress(p);
         let (report, summary) = tools::run_scan(args, &self.data_dir, Some(&mut on_progress), cancel);
         let children = report.children_index();
+        // Here, on the scan's own thread and with nothing locked: it asks the disk.
+        let real = report.roots.iter().map(|r| real_path(&r.path)).collect();
         // What grew since the previous scan of the same folders, ready in the growth view.
         let diff = tools::run_diff(&self.data_dir, wdc_core::diff::DiffOptions::default()).map(Arc::new);
         {
@@ -77,7 +98,7 @@ impl AppCore {
             s.system.scan_finished(&summary);
             s.space.focus = report.roots.iter().find_map(|r| r.node);
             s.space.focus_seq += 1;
-            s.space.loaded = Some(Loaded { report: Arc::new(report), children: Arc::new(children) });
+            s.space.loaded = Some(Loaded { report: Arc::new(report), children: Arc::new(children), real: Arc::new(real) });
         }
         self.ctx.request_repaint();
         summary
@@ -141,5 +162,18 @@ impl AppCore {
         drop(s);
         self.ctx.request_repaint();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_path_is_written_without_the_verbatim_prefix() {
+        assert_eq!(plain(r"\\?\C:\Users\demo"), r"C:\Users\demo");
+        assert_eq!(plain(r"\\?\UNC\server\share\demo"), r"\\server\share\demo");
+        assert_eq!(plain("/home/demo"), "/home/demo");
+        assert_eq!(real_path("/demo/no/such/folder"), None);
     }
 }

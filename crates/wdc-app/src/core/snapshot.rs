@@ -33,9 +33,14 @@ fn key(path: &str) -> String {
     canon(path).replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
+/// What of `path` is below `folder`: nothing for the folder itself, none outside it.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    path.strip_prefix(folder).filter(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
 /// Whether `path` is `folder` or lies inside it.
 fn within(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+    below(path, folder).is_some()
 }
 
 impl Snapshot {
@@ -50,57 +55,74 @@ impl Snapshot {
     }
 }
 
-/// The scanned roots: their paths, ready to compare, and their nodes.
-fn roots(loaded: &Loaded) -> Vec<(String, u32)> {
-    loaded.report.roots.iter().filter_map(|r| r.node.map(|n| (key(&r.path), n))).collect()
+/// A scanned folder: the names it goes by, ready to compare, and its node.
+struct Root {
+    names: Vec<String>,
+    node: u32,
+}
+
+/// The scanned roots, each by the name it was asked by and by its real one. A folder asked by
+/// two names is one root.
+fn roots(loaded: &Loaded) -> Vec<Root> {
+    let mut roots: Vec<Root> = Vec::new();
+    for (n, r) in loaded.report.roots.iter().enumerate() {
+        let Some(node) = r.node else { continue };
+        let real = loaded.real.get(n).and_then(Option::as_deref);
+        let names: Vec<String> = std::iter::once(r.path.as_str()).chain(real).map(key).collect();
+        match roots.iter_mut().find(|known| names.iter().any(|n| known.names.contains(n))) {
+            Some(known) => known.names.extend(names),
+            None => roots.push(Root { names, node }),
+        }
+    }
+    roots
+}
+
+/// The root that holds `path`, by any of its names, and what of the path is below it.
+fn place(path: &str, roots: &[Root]) -> Option<(usize, String)> {
+    roots.iter().enumerate().find_map(|(n, r)| r.names.iter().find_map(|name| below(path, name)).map(|rest| (n, rest.to_string())))
 }
 
 fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
     let roots = roots(loaded);
-    let items: Vec<(String, u64)> = plan.items.iter().map(|i| (key(&i.path), i.bytes_on_disk)).collect();
-    if items.is_empty() || !items.iter().all(|(p, _)| roots.iter().any(|(r, _)| within(p, r))) {
-        return None;
-    }
+    let places: Option<Vec<_>> = plan.items.iter().map(|i| place(&key(&i.path), &roots)).collect();
+    let places = places.filter(|p| !p.is_empty())?;
     // What `apply` cannot act on stays where it is.
-    let leaving: Vec<(String, u64)> =
-        plan.items.iter().zip(&items).filter(|(i, _)| acts_on(&i.rule_id)).map(|(_, p)| p.clone()).collect();
+    let leaving: Vec<((usize, String), u64)> =
+        plan.items.iter().zip(places).filter(|(i, _)| acts_on(&i.rule_id)).map(|(i, at)| (at, i.bytes_on_disk)).collect();
     parts(&leaving, &roots, loaded, held)
 }
 
 /// The ring's parts: the top folders without what is `leaving` and what the quarantine holds.
-fn parts(leaving: &[(String, u64)], roots: &[(String, u32)], loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
+fn parts(leaving: &[((usize, String), u64)], roots: &[Root], loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
     if roots.is_empty() {
         return None;
     }
     let report = &loaded.report;
     // The top folders: the children of the one root, else the roots. What no folder holds is
-    // the rest.
-    let mut folders: Vec<(String, u64)> = match roots {
-        [(path, node)] => loaded.children[*node as usize]
+    // the rest. Each is (its root, its path below the root, its bytes).
+    let mut folders: Vec<(usize, String, u64)> = match roots {
+        [root] => loaded.children[root.node as usize]
             .iter()
             .map(|&c| {
                 let dir = &report.dirs[c as usize];
-                (format!("{path}\\{}", key(&dir.name)), dir.bytes)
+                (0, format!("\\{}", key(&dir.name)), dir.bytes)
             })
             .collect(),
-        _ => roots.iter().map(|(p, n)| (p.clone(), report.dirs[*n as usize].bytes)).collect(),
+        _ => roots.iter().enumerate().map(|(n, r)| (n, String::new(), report.dirs[r.node as usize].bytes)).collect(),
     };
-    let whole = sum(roots.iter().map(|(_, n)| report.dirs[*n as usize].bytes));
-    let mut rest = whole.saturating_sub(sum(folders.iter().map(|(_, b)| *b)));
+    let whole = sum(roots.iter().map(|r| report.dirs[r.node as usize].bytes));
+    let mut rest = whole.saturating_sub(sum(folders.iter().map(|f| f.2)));
     let mut bytes = whole;
-    let quarantined: Vec<(String, u64)> = held
-        .iter()
-        .map(|e| (key(&e.stored), e.bytes_on_disk))
-        .filter(|(p, _)| roots.iter().any(|(r, _)| within(p, r)))
-        .collect();
+    let quarantined: Vec<((usize, String), u64)> =
+        held.iter().filter_map(|e| place(&key(&e.stored), roots).map(|at| (at, e.bytes_on_disk))).collect();
     bytes = bytes.saturating_sub(sum(quarantined.iter().map(|(_, b)| *b)));
-    for (path, size) in quarantined.iter().chain(leaving) {
-        match folders.iter_mut().find(|(folder, _)| within(path, folder)) {
-            Some((_, b)) => *b = b.saturating_sub(*size),
+    for ((root, path), size) in quarantined.iter().chain(leaving) {
+        match folders.iter_mut().find(|(of, folder, _)| of == root && within(path, folder)) {
+            Some((_, _, b)) => *b = b.saturating_sub(*size),
             None => rest = rest.saturating_sub(*size),
         }
     }
-    let mut parts: Vec<u64> = folders.into_iter().map(|(_, b)| b).filter(|&b| b > 0).collect();
+    let mut parts: Vec<u64> = folders.into_iter().map(|(_, _, b)| b).filter(|&b| b > 0).collect();
     parts.sort_unstable_by(|a, b| b.cmp(a));
     // A part under a thirtieth of the ring is not told apart.
     let small = bytes / 30;
@@ -139,7 +161,7 @@ mod tests {
             large_files: vec![],
         };
         let children = Arc::new(report.children_index());
-        Loaded { report: Arc::new(report), children }
+        Loaded { report: Arc::new(report), children, real: Default::default() }
     }
 
     fn plan(path: &str, bytes: u64) -> Plan {
@@ -198,6 +220,50 @@ mod tests {
         items.extend(plan(r"D:\elsewhere", 1).items);
         assert_eq!(Snapshot::of(&Plan::new(items, 0), None, Some(&l), &[]).scanned, None);
         assert_eq!(Snapshot::of(&plan(r"C:\Users\demo\code", 1), None, None, &[]).scanned, None);
+    }
+
+    #[test]
+    fn a_path_lies_in_a_root_by_its_given_name_and_by_its_real_one() {
+        let mut l = loaded();
+        l.real = Arc::new(vec![Some(r"D:\people\demonstration".into())]);
+        // The plan by the real name, the quarantine one entry by each.
+        let p = plan(r"d:\People\demonstration\AppData\Local\pip", 100);
+        let held = [held(r"C:\Users\demo\code\q\1", 20), held(r"D:\people\demonstration\code\q\2", 30)];
+        let s = Snapshot::of(&p, None, Some(&l), &held);
+        assert_eq!(s.scanned, Some(Scanned { parts: vec![500, 250, 100], bytes: 950 }));
+        // By the given name as before.
+        let s = Snapshot::of(&plan(r"C:\Users\demo\code", 100), None, Some(&l), &[]);
+        assert_eq!(s.scanned, Some(Scanned { parts: vec![600, 200, 100], bytes: 1000 }));
+        assert_eq!(Snapshot::of(&plan(r"D:\people\other", 1), None, Some(&l), &[]).scanned, None);
+    }
+
+    #[test]
+    fn two_roots_that_are_one_folder_are_counted_once() {
+        let mut l = loaded();
+        let mut report = (*l.report).clone();
+        report.roots.push(RootReport { path: r"C:\Users\DEMO~1".into(), ..report.roots[0].clone() });
+        l.report = Arc::new(report);
+        l.real = Arc::new(vec![Some(r"C:\Users\demo".into()), Some(r"C:\Users\demo".into())]);
+        let s = Snapshot::of(&plan(r"C:\Users\DEMO~1\code", 100), None, Some(&l), &[]);
+        assert_eq!(s.scanned, Some(Scanned { parts: vec![600, 200, 100], bytes: 1000 }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scan_through_a_link_holds_what_is_named_by_the_real_path() {
+        let f = crate::testing::Fixture::new("snapshot-link");
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        // And one outside the plan, so that the ring has a part of its own.
+        f.cache("CachedExtensions");
+        // The scan is asked through a link to the folder above the user's.
+        std::os::unix::fs::symlink(&f.base, f.base.join("alias")).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let asked = f.base.join("alias").join("u");
+        f.core.call_tool("scan", &serde_json::json!({ "roots": [asked.to_string_lossy()] }), &cancel).unwrap();
+        let loaded = f.core.shared.lock().unwrap().space.loaded.clone().expect("the scan is loaded");
+        let scanned = Snapshot::of(&plan, None, Some(&loaded), &[]).scanned;
+        assert!(scanned.is_some_and(|s| !s.parts.is_empty()), "the ring is lost: {:?}", loaded.report.roots[0].path);
     }
 
     #[test]

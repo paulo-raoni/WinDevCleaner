@@ -77,7 +77,7 @@ fn a_folder_name_from_outside_is_shown_and_never_obeyed() {
         large_files: vec![],
     };
     let children = Arc::new(report.children_index());
-    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children });
+    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
     f.core.set_view(View::Space);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();

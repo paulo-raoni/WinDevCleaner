@@ -19,7 +19,7 @@ use super::plan::{page, sentence, title, Beside};
 use crate::core::act::sum;
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
-use crate::core::{AppCore, Loaded, Snapshot, View};
+use crate::core::{AppCore, Snapshot, View};
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -270,7 +270,7 @@ impl Screen {
                 .loaded
                 .as_ref()
                 .filter(|l| l.report.started_unix_ms / 1000 <= first_move)
-                .map(|l| Loaded { report: l.report.clone(), children: l.children.clone() });
+                .cloned();
             let items = moved
                 .iter()
                 .map(|e| PlanItem {
