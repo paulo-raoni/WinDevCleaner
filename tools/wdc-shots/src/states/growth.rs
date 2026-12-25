@@ -74,7 +74,7 @@ fn changes(app: &Arc<AppCore>, _: Lang) -> Keep {
     };
     let files = vec![
         file(r"demo-projects\demo-build\demo.bin", Change::New, gib),
-        file(r"Saved Games\demo.sav", Change::Shrunk, -(12 * mib)),
+        file(r"Saved Games\demo.sav", Change::Grown, 12 * mib),
     ];
     show(app, 4 * gib, dirs, files, 7);
     None
