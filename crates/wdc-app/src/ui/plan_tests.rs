@@ -435,3 +435,29 @@ fn the_ring_of_the_approved_request_stays_still_while_its_act_runs() {
         }
     }
 }
+
+#[test]
+fn a_scan_whose_figures_cannot_be_told_leaves_the_plans_ring_alone_and_none_without_a_plan() {
+    for planned in [true, false] {
+        let f = if planned { drafted("plan-nested-scan", 2, 0, Lang::En) } else { Fixture::new("plan-none-nested-scan") };
+        scan_of_demo(&f);
+        // A folder inside the scanned one, asked before it: its large files are not in the outer's.
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            let loaded = s.space.loaded.as_mut().expect("a scan");
+            let mut report = (*loaded.report).clone();
+            let inner = RootReport { path: r"C:\Users\demo\AppData".into(), node: Some(1), ..report.roots[0].clone() };
+            report.roots.insert(0, inner);
+            loaded.report = Arc::new(report);
+        }
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let ring = window.widgets.iter().find(|w| w.role == Role::Image);
+        assert_eq!(ring.is_some(), planned, "{:#?}", window.widgets);
+        if let Some(ring) = ring {
+            assert!(ring.text.ends_with(Lang::En.t(Msg::AppRingPlanOnly)), "{ring:?}");
+        }
+        assert!(!window.widgets.iter().any(|w| w.text.contains("in the last scan")), "{:#?}", window.widgets);
+    }
+}

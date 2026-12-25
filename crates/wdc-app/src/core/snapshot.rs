@@ -11,7 +11,7 @@ use super::Loaded;
 /// The most parts of the ring that are named apart from "other".
 const PARTS: usize = 5;
 
-/// The last scan, when it holds every item of the plan.
+/// The last scan, when it holds every item of the plan and its figures can be told (see `roots`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scanned {
     /// Bytes of each top folder without the plan's and the quarantine's, the largest first, the
@@ -51,7 +51,7 @@ impl Snapshot {
 
     /// The last scan's parts with no plan taken out of them.
     pub fn of_scan(loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
-        parts(&[], &roots(loaded), loaded, held)
+        parts(&[], &roots(loaded)?, loaded, held)
     }
 }
 
@@ -69,35 +69,73 @@ impl Root {
     }
 }
 
+/// A scanned folder as it was asked: every name it goes by, the one that says where it is (the
+/// real one, else the asked one) and its node.
+struct Folder {
+    names: Vec<String>,
+    real: String,
+    node: u32,
+}
+
+/// The folders the scan did not enter, each by the name it was listed under, which goes through
+/// its root as that was asked, and by its real one.
+fn not_entered(loaded: &Loaded) -> Vec<String> {
+    let mut out = Vec::new();
+    for listed in loaded.report.excluded.iter().map(|e| key(e)) {
+        for (n, r) in loaded.report.roots.iter().enumerate() {
+            let Some(real) = loaded.real.get(n).and_then(Option::as_deref) else { continue };
+            if let Some(rest) = below(&listed, &key(&r.path)) {
+                out.push(format!("{}{rest}", key(real)));
+            }
+        }
+        out.push(listed);
+    }
+    out
+}
+
 /// The scanned roots, each by the name it was asked by and by its real one. A folder asked by
-/// two names is one root. A root inside another is in that one's figures already: the outer one
-/// stays, and the inner one's names lead into it.
-fn roots(loaded: &Loaded) -> Vec<Root> {
-    let mut roots: Vec<Root> = Vec::new();
+/// two names is one root, with the first one's node. A root inside another is in that one's
+/// figures, and its names lead into it, only where the outer one was scanned first and entered
+/// the folder where the inner one really is. In any other nesting, by any name of either, no
+/// root's node says what the two hold together: none, and no ring is drawn from the scan.
+fn roots(loaded: &Loaded) -> Option<Vec<Root>> {
+    let mut folders: Vec<Folder> = Vec::new();
     for (n, r) in loaded.report.roots.iter().enumerate() {
         let Some(node) = r.node else { continue };
         let real = loaded.real.get(n).and_then(Option::as_deref);
-        let names: Vec<(String, String)> = std::iter::once(r.path.as_str()).chain(real).map(|n| (key(n), String::new())).collect();
-        match roots.iter_mut().find(|known| names.iter().any(|n| known.names.contains(n))) {
+        let names: Vec<String> = std::iter::once(r.path.as_str()).chain(real).map(key).collect();
+        match folders.iter_mut().find(|known| names.iter().any(|n| known.names.contains(n))) {
             Some(known) => known.names.extend(names),
-            None => roots.push(Root { names, node }),
+            None => folders.push(Folder { real: key(real.unwrap_or(&r.path)), names, node }),
         }
     }
-    while let Some((inner, outer, at)) = nested(&roots) {
-        let names = std::mem::take(&mut roots[inner].names);
-        roots[outer].names.extend(names.into_iter().map(|(name, then)| (name, format!("{at}{then}"))));
-        roots.remove(inner);
+    let skipped = not_entered(loaded);
+    let nested = |inner: &Folder, outer: &Folder| inner.names.iter().any(|n| outer.names.iter().any(|o| within(n, o)));
+    // Each folder that lies in others: the outermost of them.
+    let mut tops: Vec<Option<usize>> = Vec::new();
+    for (i, inner) in folders.iter().enumerate() {
+        let mut top: Option<usize> = None;
+        for (o, outer) in folders.iter().enumerate().filter(|&(o, outer)| o != i && nested(inner, outer)) {
+            let inside = |e: &String| below(e, &outer.real).is_some_and(|rest| !rest.is_empty()) && within(&inner.real, e);
+            if o > i || !within(&inner.real, &outer.real) || skipped.iter().any(inside) {
+                return None;
+            }
+            if top.is_none_or(|t| outer.real.len() < folders[t].real.len()) {
+                top = Some(o);
+            }
+        }
+        tops.push(top);
     }
-    roots
-}
-
-/// A root that lies inside another by one of its own names: both, and where in the outer it is.
-fn nested(roots: &[Root]) -> Option<(usize, usize, String)> {
-    roots.iter().enumerate().find_map(|(i, inner)| {
-        inner.names.iter().filter(|(_, at)| at.is_empty()).find_map(|(name, _)| {
-            roots.iter().enumerate().filter(|&(o, _)| o != i).find_map(|(o, outer)| outer.holds(name).map(|at| (i, o, at)))
-        })
-    })
+    let mut roots = Vec::new();
+    for (i, folder) in folders.iter().enumerate().filter(|&(i, _)| tops[i].is_none()) {
+        let mut names: Vec<(String, String)> = folder.names.iter().map(|n| (n.clone(), String::new())).collect();
+        for (inner, _) in folders.iter().zip(&tops).filter(|(_, top)| **top == Some(i)) {
+            let at = below(&inner.real, &folder.real)?;
+            names.extend(inner.names.iter().map(|n| (n.clone(), at.to_string())));
+        }
+        roots.push(Root { names, node: folder.node });
+    }
+    Some(roots)
 }
 
 /// The root that holds `path`, by any of its names, and what of the path is below it.
@@ -106,7 +144,7 @@ fn place(path: &str, roots: &[Root]) -> Option<(usize, String)> {
 }
 
 fn scanned(plan: &Plan, loaded: &Loaded, held: &[Entry]) -> Option<Scanned> {
-    let roots = roots(loaded);
+    let roots = roots(loaded)?;
     let places: Option<Vec<_>> = plan.items.iter().map(|i| place(&key(&i.path), &roots)).collect();
     let places = places.filter(|p| !p.is_empty())?;
     // What `apply` cannot act on stays where it is.
@@ -159,6 +197,7 @@ fn parts(leaving: &[((usize, String), u64)], roots: &[Root], loaded: &Loaded, he
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use wdc_core::plan::PlanItem;
@@ -166,6 +205,8 @@ mod tests {
     use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
 
     use super::*;
+    use crate::core::ScanBy;
+    use crate::testing::Fixture;
 
     fn loaded() -> Loaded {
         let dir = |name: &str, parent, bytes| DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 };
@@ -300,19 +341,142 @@ mod tests {
         for (asked, real) in [(r"C:\Users\demo\code", None), (r"E:\alias", Some(r"C:\Users\demo\code"))] {
             for inner_first in [false, true] {
                 let l = and_root(loaded(), asked, real, inner_first);
-                // What is named through the inner root leaves the folder of the outer that holds it.
+                // What is named through the inner root leaves the folder of the outer that holds
+                // it. An inner root scanned first has files the outer's figures lack: no ring.
+                let kept = (!inner_first).then(|| Scanned { parts: vec![600, 200, 100], bytes: 1000 });
                 for path in [format!(r"{asked}\q"), r"C:\Users\demo\code\q".to_string()] {
                     let s = Snapshot::of(&plan(&path, 100), None, Some(&l), &[]);
-                    assert_eq!(s.scanned, Some(Scanned { parts: vec![600, 200, 100], bytes: 1000 }), "{inner_first} {path}");
+                    assert_eq!(s.scanned, kept, "{inner_first} {path}");
                 }
+                assert_eq!(Snapshot::of_scan(&l, &[]).is_none(), inner_first);
             }
         }
+    }
+
+    const MB: usize = 1 << 20;
+
+    fn file(folder: &Path, name: &str, len: usize) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join(name), vec![7u8; len]).unwrap();
+    }
+
+    /// A real scan by the app of `roots`, in that order, without entering `excluded`.
+    fn scan_of(f: &Fixture, roots: &[&Path], excluded: &[&Path]) -> Loaded {
+        let roots: Vec<_> = roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
+        let mut args = wdc_core::tools::parse_scan_args(&serde_json::json!({ "roots": roots })).unwrap();
+        args.options.excluded = excluded.iter().map(|e| e.to_path_buf()).collect();
+        f.core.scan(ScanBy::Human, &args, None);
+        f.core.shared.lock().unwrap().space.loaded.clone().expect("the scan is loaded")
+    }
+
+    /// The bytes of the scan's ring, alone and around a plan of an item in `item`.
+    fn ring(l: &Loaded, item: &Path) -> Option<u64> {
+        let alone = Snapshot::of_scan(l, &[]);
+        let around = Snapshot::of(&plan(&item.join("q").to_string_lossy(), 1), None, Some(l), &[]).scanned;
+        assert_eq!(alone.is_some(), around.is_some(), "{alone:?} {around:?}");
+        assert_eq!(alone.as_ref().map(|s| s.bytes), around.as_ref().map(|s| s.bytes));
+        alone.map(|s| s.bytes)
+    }
+
+    /// A folder with a large file in a folder inside it and a small one beside that, and another
+    /// folder apart. Returns the three and what each of the two apart holds, scanned alone.
+    fn two_folders(f: &Fixture) -> ([PathBuf; 3], u64, u64) {
+        let outer = f.base.join("u").join("outer");
+        let inner = outer.join("inner");
+        let other = f.base.join("u").join("other");
+        file(&inner, "large.bin", 3 * MB);
+        file(&outer, "beside.bin", 100_000);
+        file(&other, "apart.bin", 200_000);
+        let alone = |folder: &PathBuf| ring(&scan_of(f, &[folder], &[]), folder).expect("a ring");
+        let (all, apart) = (alone(&outer), alone(&other));
+        assert!(all >= 3 * MB as u64 + 100_000 && apart >= 200_000, "{all} {apart}");
+        ([outer, inner, other], all, apart)
+    }
+
+    #[test]
+    fn a_nested_root_keeps_the_ring_only_when_the_outer_one_was_scanned_first() {
+        let f = Fixture::new("snapshot-nested");
+        let ([outer, inner, _], all, _) = two_folders(&f);
+        assert_eq!(ring(&scan_of(&f, &[&outer, &inner], &[]), &inner), Some(all));
+        let l = scan_of(&f, &[&inner, &outer], &[]);
+        // The engine counted the large file under the inner root: the outer node lacks it.
+        let node = l.report.roots[1].bytes_on_disk;
+        assert!(node < all, "{node} {all}");
+        assert_eq!(ring(&l, &inner), None, "the outer node has {node} of {all}");
+    }
+
+    #[test]
+    fn three_roots_with_one_pair_nested_and_a_folder_asked_twice_and_two_apart() {
+        let f = Fixture::new("snapshot-three");
+        let ([outer, inner, other], all, apart) = two_folders(&f);
+        assert_eq!(ring(&scan_of(&f, &[&outer, &other, &inner], &[]), &inner), Some(all + apart));
+        assert_eq!(ring(&scan_of(&f, &[&inner, &other, &outer], &[]), &inner), None);
+        assert_eq!(ring(&scan_of(&f, &[&outer, &outer], &[]), &inner), Some(all));
+        assert_eq!(ring(&scan_of(&f, &[&outer, &other], &[]), &inner), Some(all + apart));
+        assert_eq!(ring(&scan_of(&f, &[&other, &outer], &[]), &inner), Some(all + apart));
+    }
+
+    #[test]
+    fn a_root_inside_a_folder_that_was_not_entered_gives_no_ring() {
+        let f = Fixture::new("snapshot-excluded");
+        let ([outer, inner, _], ..) = two_folders(&f);
+        let deeper = inner.join("deeper");
+        file(&deeper, "more.bin", 5000);
+        // The root is the folder left out, or lies in it.
+        for root in [&inner, &deeper] {
+            let l = scan_of(&f, &[&outer, root], &[&inner]);
+            assert_eq!(l.report.excluded.len(), 1, "{:?}", l.report.excluded);
+            assert_eq!(ring(&l, root), None);
+        }
+        // A folder left out beside the inner root takes nothing from it.
+        let beside = outer.join("skipped");
+        file(&beside, "x.bin", 5000);
+        assert!(ring(&scan_of(&f, &[&outer, &inner], &[&beside]), &inner).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_not_entered_is_known_by_its_real_name_too() {
+        let f = Fixture::new("snapshot-excluded-link");
+        let ([_, inner, _], ..) = two_folders(&f);
+        std::os::unix::fs::symlink(f.base.join("u"), f.base.join("alias")).unwrap();
+        // The outer root is asked through a link, so the folder left out is listed through it.
+        let outer = f.base.join("alias").join("outer");
+        let l = scan_of(&f, &[&outer, &inner], &[&outer.join("inner")]);
+        assert_eq!(l.report.excluded.len(), 1, "{:?}", l.report.excluded);
+        assert_eq!(ring(&l, &inner), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_out_of_the_outer_root_gives_no_ring() {
+        let f = Fixture::new("snapshot-link-out");
+        let ([outer, inner, other], ..) = two_folders(&f);
+        file(&other.join("sub"), "far.bin", 2 * MB);
+        std::os::unix::fs::symlink(&other, outer.join("link")).unwrap();
+        // The walker did not follow the link: the outer figures lack what is below it.
+        let below_link = outer.join("link").join("sub");
+        assert_eq!(ring(&scan_of(&f, &[&outer, &below_link], &[]), &inner), None);
+        assert_eq!(ring(&scan_of(&f, &[&below_link, &outer], &[]), &inner), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_inner_root_asked_through_a_link_from_elsewhere_keeps_the_ring() {
+        let f = Fixture::new("snapshot-link-in");
+        let ([outer, inner, _], all, _) = two_folders(&f);
+        std::os::unix::fs::symlink(&outer, f.base.join("short")).unwrap();
+        let asked = f.base.join("short").join("inner");
+        let l = scan_of(&f, &[&outer, &asked], &[]);
+        assert_eq!(ring(&l, &asked), Some(all));
+        assert_eq!(ring(&l, &inner), Some(all));
+        assert_eq!(ring(&scan_of(&f, &[&asked, &outer], &[]), &inner), None);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_scan_through_a_link_holds_what_is_named_by_the_real_path() {
-        let f = crate::testing::Fixture::new("snapshot-link");
+        let f = Fixture::new("snapshot-link");
         let cache = f.cache("CachedData");
         let plan = f.plan(&[&cache]);
         // And one outside the plan, so that the ring has a part of its own.
