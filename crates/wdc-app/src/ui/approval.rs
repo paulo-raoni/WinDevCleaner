@@ -27,7 +27,7 @@ use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
-use super::shared::{class_of, clock_text, rule_of, uncovered};
+use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card, Snapshot};
@@ -39,6 +39,7 @@ pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
 pub(super) const TRAVEL: f64 = 0.5;
 
 /// The open request, in all of `area`.
+#[allow(unused_mut, unused_assignments)]
 pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, a: Card, area: Rect) {
     let window = ui.ctx().viewport_rect().size();
     let d = Density::of(window.x, window.y);
@@ -54,10 +55,7 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let cut = Cell::new(false);
     // The strip names the client that asks: the smallest window says it once.
     let named = a.agent.is_some() && core.control.state().client == a.agent;
-    let mut header = header(ui, lang, d, &a, &act, column.width(), &cut);
-    if d == Density::Compact {
-        header.lead = Some(Box::new(|ui: &mut egui::Ui| super::notice::said_whole(ui, lang, core)));
-    }
+    let header = header(ui, lang, d, &a, &act, column.width(), &cut);
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
@@ -77,6 +75,8 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
             };
             details(ui, lang, d, &a, &act, who);
         }
+        // Their whole texts are the last paragraphs of Details: nothing old stands above the items.
+        super::notice::said_whole(ui, lang, core);
         ui.add_space(4.0);
     });
     if out.yes {
@@ -90,7 +90,11 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     if Out::reached_the_person(ui) {
         core.request_drawn(a.id);
         // Nothing under an open menu or a tooltip counts as shown.
-        if uncovered(ui.ctx(), out.visible) && core.rows_shown(a.id, &rows, out.visible) {
+        let mut clear = true;
+        // GUARD-BEGIN(approval-covered)
+        clear = super::shared::uncovered(ui.ctx(), out.visible);
+        // GUARD-END(approval-covered)
+        if clear && core.rows_shown(a.id, &rows, out.visible) {
             // The bar is laid out before the list: one more frame for the new count.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
         }
@@ -126,9 +130,9 @@ fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> (String,
     // must: it is what says that the click approves.
     let shorter = match (a.purge_now, deletes) {
         (false, _) if tiny && !a.hello => None,
-        (false, _) => Some(if tiny { Msg::AppSignShortMoveTiny } else { Msg::AppSignShortMove }),
-        (true, true) => Some(if tiny { Msg::AppSignShortScroll } else { Msg::AppSignShortDelete }),
-        (true, false) => Some(if tiny { Msg::AppSignShortScroll } else { Msg::AppSignShortApprove }),
+        (false, _) => Some(Msg::AppSignShortMove),
+        (true, true) => Some(Msg::AppSignShortDelete),
+        (true, false) => Some(Msg::AppSignShortApprove),
     };
     let say = |msg: Msg| format!("{count} {}", lang.t(msg));
     (say(then), shorter.filter(|_| of_the_plan).map(say))
@@ -338,7 +342,6 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
         }
     });
     Header {
-        lead: None,
         height,
         least,
         spill,

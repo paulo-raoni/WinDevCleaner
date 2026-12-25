@@ -195,17 +195,12 @@ impl Out {
 /// list less than `least`, its `spill` goes first in the list and the rest stays; without one,
 /// all of it scrolls with the list.
 pub(super) struct Header<'a> {
-    /// Drawn first in the list, before anything of the header that scrolls.
-    pub lead: Option<Lead<'a>>,
     pub height: f32,
     pub least: f32,
     /// Draws it; without what may spill where the flag is false.
     pub draw: Draw<'a>,
     pub spill: Option<Spill<'a>>,
 }
-
-/// Draws what comes first in the list.
-pub(super) type Lead<'a> = Box<dyn FnOnce(&mut egui::Ui) + 'a>;
 
 /// Draws a header: the flag says whether with what may spill.
 pub(super) type Draw<'a> = Box<dyn FnOnce(&mut egui::Ui, bool) + 'a>;
@@ -392,7 +387,8 @@ pub(super) fn screen(
         let sign_room = area.width() - 2.0 * pad.x - ICON_ROOM;
         let one_line = |s: &String| sign_galley(ui, density, s, p.text, f32::INFINITY).size().x <= sign_room;
         let words = match (&bar.sign, &bar.sign_short) {
-            (Some(whole), Some(short)) if !one_line(whole) => Some(short),
+            // Where neither fits on one line, the whole one takes two.
+            (Some(whole), Some(short)) if !one_line(whole) && one_line(short) => Some(short),
             (sign, _) => sign.as_ref(),
         };
         let rows = stand_in_rows(&bar.stand_in);
@@ -428,9 +424,8 @@ pub(super) fn screen(
         let list_bottom = if under { sign.top() } else { notes.top() - over_notes };
         let mut list_rect = Rect::from_min_max(area.min, pos2(area.right(), list_bottom));
 
-        let (mut lead, mut spilled, mut scrolled) = (None, None, None);
+        let (mut spilled, mut scrolled) = (None, None);
         if let Some(h) = header {
-            lead = h.lead;
             let fits = list_rect.height() - h.height >= h.least;
             if fits || h.spill.is_some() {
                 let kept = h.height - h.spill.as_ref().filter(|_| !fits).map_or(0.0, |s| s.height);
@@ -468,9 +463,6 @@ pub(super) fn screen(
                     scroll.visible = Some(visible);
                 }
                 let content = |ui: &mut egui::Ui| {
-                    if let Some(draw) = lead {
-                        draw(ui);
-                    }
                     if let Some(draw) = scrolled {
                         draw(ui, true);
                     }
@@ -479,12 +471,17 @@ pub(super) fn screen(
                     }
                     list(ui);
                 };
-                out.visible = if small_window {
+                let whole = if small_window {
                     draw_whole_lines(ui, visible, content)
                 } else {
                     content(ui);
                     visible
                 };
+                // What counts as shown is what was drawn: without these lines, the loose one.
+                out.visible = visible;
+                // GUARD-BEGIN(approval-drawn)
+                out.visible = whole;
+                // GUARD-END(approval-drawn)
             });
             scroll.offset = shown.state.unclamped_offset().y;
             scroll.content = shown.content_size.y;

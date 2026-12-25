@@ -199,7 +199,7 @@ impl Said {
     }
 }
 
-/// Where the panel above a decision says one cut line, every text of it whole, at the start of the
+/// Where the panel above a decision says one cut line, every text of it whole, at the end of the
 /// list.
 pub(super) fn said_whole(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     if density(ui.ctx()) != Density::Compact {
@@ -219,10 +219,10 @@ pub(super) fn said_whole(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         texts.push(said.changed_text(lang));
     }
     texts.extend(said.scan.as_ref().map(|sp| super::space::scan_figures(lang, sp)));
+    ui.add_space(4.0);
     for text in texts {
         ui.add(egui::Label::new(super::kit::Text::Small.rich(d, text).color(p.text_2)).wrap());
     }
-    ui.add_space(4.0);
 }
 
 /// The notices inside the list being decided on, where there is no room above it.

@@ -8,6 +8,8 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::Plan;
 use wdc_core::presence::PresenceError;
 
+use wdc_testkit::guard_assert;
+
 use crate::testing::{Agent, Fixture, Window};
 
 const SIZES: [(f32, f32); 3] = [(640.0, 400.0), (480.0, 300.0), (320.0, 200.0)];
@@ -144,7 +146,7 @@ fn a_small_window_says_each_thing_once_and_whole_in_every_state() {
                     }[usize::from(tiny)];
                     // With an item that stays, the sign says it counts the plan's items, and may
                     // end shorter to stay on one line.
-                    let shorter = [Msg::AppSignShortMove, Msg::AppSignShortMoveTiny][usize::from(tiny)];
+                    let shorter = Msg::AppSignShortMove;
                     let sign = window.painted.iter().find(|p| p.text.ends_with(lang.t(then)) || (state == "unknown" && p.text.ends_with(lang.t(shorter))));
                     let sign = sign.unwrap_or_else(|| panic!("{said}: no sign: {:#?}", window.painted));
                     assert!(sign.ink.height() < 20.0 && !sign.elided && screen.contains_rect(sign.ink), "{said}: {sign:?}");
@@ -438,6 +440,8 @@ fn what_counts_as_seen_is_what_was_drawn() {
     use Step::{PageDown, PageUp, Resize, Wheel};
     const RULES: [&str; 5] = ["vscode-caches", "pip-cache", "uv-cache", "playwright-browsers", "demo-unknown-rule"];
     let steps = [Wheel(2.0), Wheel(2.0), Wheel(5.0), PageDown, Resize(-13.0), PageDown, Wheel(1.0), PageUp, PageDown, Resize(13.0), Wheel(9.0)];
+    // What was counted as seen and never drawn, over all the sizes.
+    let mut undrawn = Vec::new();
     for (width, height) in [(366.0, 229.0), (480.0, 300.0), (320.0, 200.0)] {
         let f = Fixture::new(&format!("small-drawn-{width}"));
         f.hello(true);
@@ -488,12 +492,11 @@ fn what_counts_as_seen_is_what_was_drawn() {
                 }
                 None => texts.push(Lang::En.fmt(Msg::AppRuleUnknown, &[("rule", &item.rule_id)])),
             }
-            for text in texts {
-                assert_eq!(drawn.missing(&text), None, "{width}: of {text:?}");
-            }
+            undrawn.extend(texts.iter().filter_map(|text| drawn.missing(text).map(|at| (width, text.clone(), at))));
         }
         end(f, agent);
     }
+    guard_assert!("approval-drawn", undrawn.is_empty(), "seen but never drawn: {undrawn:?}");
 }
 
 /// Whether the text is whole on screen: inside its clip and the window, and not shortened.
@@ -632,7 +635,7 @@ fn a_row_of_a_request_under_a_tooltip_does_not_count() {
     window.draw();
     (0..20).for_each(|_| window.key(Key::PageDown));
     let unseen = || f.card().expect("a request").seen.unseen();
-    assert_eq!(unseen(), 4, "what a tooltip covers was not seen");
+    guard_assert!("approval-covered", unseen() == 4, "what a tooltip covers counted: {} unseen", unseen());
     window.cover = None;
     window.key(Key::Home);
     (0..20).for_each(|_| window.key(Key::PageDown));

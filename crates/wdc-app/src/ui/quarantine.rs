@@ -163,10 +163,9 @@ impl Screen {
         let header = notice::in_the_list(ui.ctx()).then(|| {
             let draw = Box::new(|ui: &mut egui::Ui, _| notice::listed(ui, lang, core));
             // As high as no window is: it always scrolls.
-            decide::Header { lead: None, height: f32::INFINITY, least: 80.0, draw, spill: None }
+            decide::Header { height: f32::INFINITY, least: 80.0, draw, spill: None }
         });
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
-            notice::said_whole(ui, lang, core);
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
             let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
             ui.heading(RichText::new(title).color(orange(ui)));
@@ -178,6 +177,7 @@ impl Screen {
                 let what = ui.label(format!("{size}  ·  {rule}"));
                 rows.extend([(i, 0, path.rect), (i, 1, what.rect)]);
             }
+            notice::said_whole(ui, lang, core);
         });
         if out.yes {
             core.confirm_delete(c.id);
