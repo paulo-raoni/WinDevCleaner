@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, Key};
+use wdc_testkit::guard_assert;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine;
 
@@ -208,6 +209,43 @@ fn up_and_down_scroll_the_request_and_leave_the_focus_on_the_answer() {
     arrows_scroll_and_keep_the_focus(&mut window, [APPROVE, REJECT], "name-00");
     f.core.disconnect_agent();
     assert!(agent.result().is_err());
+}
+
+#[test]
+fn the_second_click_of_a_double_click_does_not_approve_the_next_request() {
+    let f = Fixture::new("screen-double-approve");
+    let plan = f.long_plan(1);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    f.settle();
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    // Windows' double-click time may be longer than the half second.
+    f.core.context().options_mut(|o| o.input_options.max_double_click_delay = 5.0);
+    let at = window.widget(APPROVE).rect.center();
+    window.click_at(at);
+    assert_eq!(agent.result().expect("answered")["status"], "approved");
+    // The agent asks again at once: the next card comes under the pointer, and it is on screen
+    // for the half second before the second click.
+    agent.apply(&plan, false);
+    let second = f.open_id();
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    let waits = || f.card().is_some_and(|c| c.id == second && !c.busy);
+    guard_assert!("answer-second", waits(), "the second click approved the next request");
+    // A click of its own, later, approves.
+    window.wait(6.0);
+    window.click_at(at);
+    assert_eq!(agent.result().expect("answered")["status"], "approved");
+    // And the keyboard approves also right after a press of the pointer changed the screen.
+    agent.apply(&plan, false);
+    f.open_id();
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.tab_to(at);
+    window.key(Key::Enter);
+    assert_eq!(agent.result().expect("answered")["status"], "approved");
 }
 
 #[test]

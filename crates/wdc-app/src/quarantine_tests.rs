@@ -645,6 +645,36 @@ fn a_double_click_on_a_delete_button_deletes_nothing() {
 }
 
 #[test]
+fn the_second_click_of_a_double_click_does_not_answer_a_confirmation_that_came_under_it() {
+    let f = Fixture::new("quarantine-double-confirm");
+    listed_only(&f, 1, true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    // Where the answer of a confirmation is.
+    let first = ask_to_delete(&f, false);
+    window.draw();
+    let at = window.widget("Delete for good").rect.center();
+    f.core.cancel_delete(first.id);
+    window.draw();
+    // Windows' double-click time may be longer than the half second.
+    f.core.context().options_mut(|o| o.input_options.max_double_click_delay = 5.0);
+    // A click there on the list, after which a confirmation comes under the pointer and is on
+    // screen for the half second.
+    window.wait(6.0);
+    window.click_at(at);
+    let c = ask_to_delete(&f, false);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(at);
+    let waits = confirm(&f).is_some_and(|open| open.id == c.id) && !busy(&f);
+    guard_assert!("answer-second", waits, "the second click deleted");
+    window.wait(6.0);
+    window.click_at(at);
+    assert!(matches!(done(&f), Change::Deleted { deleted: 1, .. }));
+}
+
+#[test]
 fn the_buttons_wait_for_windows_hello_and_the_screen_says_when_a_click_approves() {
     let f = Fixture::new("quarantine-hello");
     listed_only(&f, 1, true);

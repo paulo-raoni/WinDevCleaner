@@ -384,7 +384,11 @@ pub(super) fn screen(
                     scroll.early |= early;
                     stale = scroll.early || repeated;
                     // GUARD-END(answer-press)
-                    out.yes = yes.clicked() && !stale;
+                    let mut second = false;
+                    // GUARD-BEGIN(answer-second)
+                    second = second_click(ui, &yes);
+                    // GUARD-END(answer-second)
+                    out.yes = yes.clicked() && !stale && !second;
                     if !ui.input(|i| i.pointer.any_down()) {
                         scroll.early = false;
                     }

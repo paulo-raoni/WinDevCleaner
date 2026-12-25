@@ -42,8 +42,8 @@ pub(super) fn clock_text(secs: u64) -> String {
 /// What tells a second click from a first one, kept between frames.
 #[derive(Clone, Copy, Default)]
 struct Clicks {
-    /// The open request on screen, by its id.
-    screen: Option<u64>,
+    /// The decision on screen: whether it is a confirmation, and its id.
+    screen: Option<(bool, u64)>,
     /// When and where the latest click of the pointer ended.
     last: Option<(f64, egui::Pos2)>,
     /// The click after which `screen` became what it is.
@@ -59,9 +59,9 @@ fn clicks() -> egui::Id {
     egui::Id::unique("second-click")
 }
 
-/// Looks at this frame's presses, before anything is drawn. `screen` is the open request on
-/// screen, if one is.
-pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<u64>) {
+/// Looks at this frame's presses, before anything is drawn. `screen` is the decision on screen,
+/// if one is.
+pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<(bool, u64)>) {
     let (delay, near) = ctx.options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
     let (now, events) = ctx.input(|i| (i.time, i.events.clone()));
     let mut c: Clicks = ctx.data(|d| d.get_temp(clicks())).unwrap_or_default();

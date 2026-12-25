@@ -111,6 +111,8 @@ CASES=(
   "act-actable|wdc-app|lib|review_tests::the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees"
   "answer-press|wdc-app|lib|review_tests::a_press_that_began_before_a_click_counts_does_not_count_when_released_after"
   "answer-press|wdc-app|lib|quarantine_tests::a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_after"
+  "answer-second|wdc-app|lib|screen_tests::the_second_click_of_a_double_click_does_not_approve_the_next_request"
+  "answer-second|wdc-app|lib|quarantine_tests::the_second_click_of_a_double_click_does_not_answer_a_confirmation_that_came_under_it"
   "purge-listed|wdc-app|lib|quarantine_tests::only_the_listed_items_are_deleted"
   "purge-unchanged|wdc-app|lib|quarantine_tests::an_entry_that_changes_while_windows_hello_asks_is_not_deleted"
   "restore-once|wdc-app|lib|quarantine_tests::an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button"

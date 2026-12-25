@@ -120,13 +120,16 @@ impl WdcApp {
         zoom::handle(ui.ctx());
 
         // An open request has the window to itself: the strip, the notices and the request.
-        let (view, request, confirming, entered) = {
+        let (view, request, confirm, entered) = {
             let s = core.shared.lock().unwrap();
             let request = s.approval.approval.as_ref().map(|a| a.id).filter(|_| s.view == View::Plan);
-            (s.view, request, s.view == View::Quarantine && s.quarantine.confirm.is_some(), s.entered)
+            let confirm = s.quarantine.confirm.as_ref().map(|c| c.id).filter(|_| s.view == View::Quarantine);
+            (s.view, request, confirm, s.entered)
         };
         let on_request = request.is_some();
-        shared::watch_clicks(ui.ctx(), request);
+        let confirming = confirm.is_some();
+        // The decision on screen, of either kind: their ids are counted apart.
+        shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
 
         frame::strip(ui, lang, &core, on_request);
         notice::show(ui, lang, &core);
