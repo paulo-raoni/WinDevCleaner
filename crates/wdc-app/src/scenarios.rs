@@ -623,3 +623,61 @@ fn a_rejection_while_windows_hello_asks_says_its_window_can_be_closed() {
     let message = reject_after(Some(true));
     assert!(ordinary(message.clone()), "{message:?}");
 }
+
+#[test]
+fn a_request_that_ends_in_any_way_while_windows_hello_asks_says_its_window_can_be_closed() {
+    for end in ["expired", "withdrawn", "own"] {
+        for asked in [true, false] {
+            let f = Fixture::new(&format!("app-ends-at-hello-{end}-{asked}"));
+            let plan = f.long_plan(1);
+            f.hello(true);
+            let mut agent = Agent::connect(&f);
+            if end == "own" {
+                f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan, not_included: vec![] })));
+                f.core.start_human_apply(false);
+            } else {
+                agent.apply(&plan, false);
+            }
+            let id = f.settle();
+            if asked {
+                f.core.approve(id);
+                until("the question", || !f.core.fake.messages().is_empty());
+            }
+            if end == "withdrawn" {
+                f.core.disconnect_agent();
+            } else {
+                f.core.fake.advance(Duration::from_secs(300));
+            }
+            until("the message", || !f.messages().is_empty());
+            let (en, pt) = {
+                let s = f.core.shared.lock().unwrap();
+                let m = &s.notice.messages()[0];
+                (m.text(Lang::En), m.text(Lang::PtBr))
+            };
+            let said = (en.ends_with(Lang::En.t(Msg::NoticeHelloStillOpen)), pt.ends_with(Lang::PtBr.t(Msg::NoticeHelloStillOpen)));
+            assert_eq!(said, (asked, asked), "{end} {asked}: {en} / {pt}");
+            let ending = if end == "withdrawn" { "Withdrawn" } else { "No answer in time" };
+            assert!(en.contains(ending), "{end}: {en}");
+            if asked {
+                f.core.fake.answer(0, false);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_request_that_ends_after_windows_hello_answered_says_nothing_of_its_window() {
+    let f = Fixture::new("app-ends-after-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+    f.core.fake.advance(Duration::from_secs(300));
+    assert_eq!(status(&mut agent), TIMED_OUT);
+    assert!(f.messages()[0].ends_with("nothing was changed."), "{:?}", f.messages());
+}

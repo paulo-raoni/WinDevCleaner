@@ -768,8 +768,10 @@ runs it.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
   item, less the quarantine, or else the plan alone. Deleting is red and hatched, so colour is never
   the only sign.
-- **A rejection while Windows Hello asks also says** that its window can be closed and that its
-  answer is not used: the app cannot close it.
+- **A request that ends while Windows Hello asks also says,** in its lasting message, that a
+  Windows Hello window still open can be closed and that its answer is not used: the app cannot
+  close it. While Windows Hello asks, Reject is off on the screen: the request ends when its time
+  runs out or the agent is disconnected.
 - **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
   under the head); its redesign is slice 13's.
 

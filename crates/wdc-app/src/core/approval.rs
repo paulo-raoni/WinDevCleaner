@@ -30,8 +30,6 @@ pub enum Decision {
 pub(super) struct Answer {
     decision: Decision,
     explained: bool,
-    /// Windows Hello had been asked and had not answered.
-    hello_open: bool,
 }
 
 /// How a request stopped waiting.
@@ -131,8 +129,9 @@ struct Open {
     drawn: Option<Instant>,
     /// Whether the whole list had been on screen at the latest click on Approve.
     explained: bool,
-    /// Windows Hello was asked about this request and has not answered.
-    hello_open: bool,
+    /// Windows Hello was asked about this request and has not answered. Shared with the
+    /// waiter, which reads it however the request ends.
+    hello_open: Arc<AtomicBool>,
 }
 
 /// A request that has opened and waits for its answer.
@@ -140,6 +139,7 @@ pub(super) struct Waiting {
     pub(super) id: u64,
     answers: mpsc::Receiver<Answer>,
     deadline: Instant,
+    hello_open: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -157,15 +157,6 @@ const TICK: Duration = Duration::from_millis(250);
 
 fn whole_secs(left: Duration) -> u64 {
     left.as_millis().div_ceil(1000) as u64
-}
-
-/// Why a request the person rejected ended, with or without a Windows Hello window left open.
-fn rejected(hello_open: bool) -> Why {
-    if hello_open {
-        Why::RejectedAtHello
-    } else {
-        Why::Rejected
-    }
 }
 
 /// Whether an answer given at `now` is in time.
@@ -216,6 +207,7 @@ impl AppCore {
         card.snapshot = Arc::new(Snapshot::of(&card.plan, draft.as_deref(), loaded.as_ref(), &held));
         let who = Who::from(card.agent.as_deref());
         let (answer, answers) = mpsc::channel();
+        let hello_open = Arc::new(AtomicBool::new(false));
         let deadline = self.clock() + timeout;
         {
             let mut s = self.shared.lock().unwrap();
@@ -227,11 +219,11 @@ impl AppCore {
             // Before the card is there: opening it is not stopped by the request itself.
             s.follow(View::Plan, who);
             s.approval.approval = Some(card);
-            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false, hello_open: false });
+            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false, hello_open: hello_open.clone() });
         }
         self.ask_attention();
         self.ctx.request_repaint();
-        Some(Waiting { id, answers, deadline })
+        Some(Waiting { id, answers, deadline, hello_open })
     }
 
     /// Waits for the person, the time-out, or the agent leaving.
@@ -405,8 +397,8 @@ impl AppCore {
         let open = {
             let mut s = self.shared.lock().unwrap();
             let open = Self::open_approval(&mut s, id).map(|a| a.hello = true).is_some();
-            if let Some(o) = s.approval.open.as_mut().filter(|_| open) {
-                o.hello_open = true;
+            if let Some(o) = s.approval.open.as_ref().filter(|_| open) {
+                o.hello_open.store(true, Ordering::SeqCst);
             }
             open
         };
@@ -416,6 +408,11 @@ impl AppCore {
 
     /// The proof, or why there is none, for the request `id`.
     fn hello_answered(&self, id: u64, answer: Result<Proof, PresenceError>) {
+        // No window is left open on a request that is still waiting. One that ended before
+        // this answer keeps what it was told.
+        if let Some(o) = self.shared.lock().unwrap().approval.open.as_ref().filter(|o| o.id == id) {
+            o.hello_open.store(false, Ordering::SeqCst);
+        }
         match answer {
             Ok(p) => self.accept(id, Decision::Approve(p)),
             Err(e) => {
@@ -423,9 +420,6 @@ impl AppCore {
                 if let Some(a) = Self::open_approval(&mut s, id) {
                     a.busy = false;
                     a.error = Some(e);
-                    if let Some(o) = s.approval.open.as_mut() {
-                        o.hello_open = false;
-                    }
                 }
                 drop(s);
                 self.ctx.request_repaint();
@@ -454,7 +448,7 @@ impl AppCore {
             }
             let Some(open) = s.approval.open.take() else { return };
             s.approval.approval = None;
-            let _ = open.answer.send(Answer { decision, explained: open.explained, hello_open: open.hello_open });
+            let _ = open.answer.send(Answer { decision, explained: open.explained });
         }
         self.ask_attention();
         self.ctx.request_repaint();
@@ -517,13 +511,17 @@ impl AppCore {
             note(Why::Busy);
             return;
         };
-        match self.wait_request(w, None) {
+        let hello_open = w.hello_open.clone();
+        let ended = self.wait_request(w, None);
+        // However it ended, a Windows Hello window still open is spoken of.
+        let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 if let Applied::Refused(r) = self.run_apply(&plan, purge_now, explained, &proof, None) {
                     note(Why::Failed(r));
                 }
             }
-            Ended::Answered(Answer { decision: Decision::Reject, hello_open, .. }) => note(rejected(hello_open)),
+            Ended::Answered(Answer { decision: Decision::Reject, .. }) => note(Why::Rejected),
             Ended::Expired => note(Why::Expired),
             Ended::Withdrawn => note(Why::Withdrawn),
         }
@@ -555,7 +553,10 @@ impl AppCore {
             return Err("another approval is already waiting for the person".into());
         };
         // The agent waits here while the person decides on the card.
-        match self.wait_request(w, Some(cancel)) {
+        let hello_open = w.hello_open.clone();
+        let ended = self.wait_request(w, Some(cancel));
+        let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 match self.run_apply(&plan, purge_now, explained, &proof, Some(cancel)) {
                     Applied::Done(report) => Ok(serde_json::json!({
@@ -579,8 +580,8 @@ impl AppCore {
                     }
                 }
             }
-            Ended::Answered(Answer { decision: Decision::Reject, hello_open, .. }) => {
-                note(rejected(hello_open));
+            Ended::Answered(Answer { decision: Decision::Reject, .. }) => {
+                note(Why::Rejected);
                 Ok(serde_json::json!({ "status": "rejected", "changed": false }))
             }
             Ended::Expired => {

@@ -87,8 +87,8 @@ pub enum Why {
     /// The agent was disconnected.
     Withdrawn,
     Rejected,
-    /// Rejected while Windows Hello was asking: its window may still be open.
-    RejectedAtHello,
+    /// It ended so while Windows Hello was asking: its window may still be open.
+    HelloOpen(Box<Why>),
     /// The plan as a whole was refused; no card opened.
     Refused(PlanRefusal),
     /// Another request was already waiting.
@@ -102,6 +102,15 @@ pub enum Why {
 }
 
 impl Why {
+    /// Why a request ended, told whether a Windows Hello window was then still open.
+    pub(super) fn with_hello_window(self, open: bool) -> Why {
+        if open {
+            Why::HelloOpen(Box::new(self))
+        } else {
+            self
+        }
+    }
+
     /// The request never reached the person as a card.
     fn refused(&self) -> bool {
         matches!(self, Why::Refused(_) | Why::Busy | Why::NotFound)
@@ -112,7 +121,7 @@ impl Why {
             Why::Expired => lang.t(Msg::NoticeExpired).into(),
             Why::Withdrawn => lang.t(Msg::NoticeWithdrawn).into(),
             Why::Rejected => lang.t(Msg::NoticeRejected).into(),
-            Why::RejectedAtHello => format!("{} {}", lang.t(Msg::NoticeRejected), lang.t(Msg::NoticeHelloStillOpen)),
+            Why::HelloOpen(why) => format!("{} {}", why.text(lang), lang.t(Msg::NoticeHelloStillOpen)),
             Why::Refused(r) => lang.fmt(Msg::NoticeRefused, &[("why", &r.text(lang))]),
             Why::Busy => lang.t(Msg::NoticeBusy).into(),
             Why::NotFound => lang.t(Msg::NoticeNotFound).into(),

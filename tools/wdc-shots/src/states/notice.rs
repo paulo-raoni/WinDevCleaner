@@ -60,7 +60,7 @@ fn rejected(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 fn rejected_at_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
-    messages(app, [(Who::You, Why::RejectedAtHello)])
+    messages(app, [(Who::You, Why::HelloOpen(Box::new(Why::Rejected)))])
 }
 
 fn refused(app: &Arc<AppCore>, _: Lang) -> Keep {
