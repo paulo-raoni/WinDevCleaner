@@ -797,6 +797,9 @@ Known limits:
 - An agent whose process dies without being disconnected is noticed only when its request ends.
 - A click made at the moment a request opens can land on Reject, which has no delay by decision of
   slice 10. Nothing is changed on disk, and a message stays.
+- While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
+  the strip in a very small window, a deletion stays off until the pointer moves and the list is
+  paged again. It fails on the safe side.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
