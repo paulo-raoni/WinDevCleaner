@@ -1,0 +1,35 @@
+name: shots-check
+
+# The image tool (tools/wdc-shots) has its own workspace, so the Windows workflow does not build
+# it: this checks that it still compiles against the app. A workflow of its own, so that no other
+# job waits for it.
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shots-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: the image tool compiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check the tool
+        working-directory: tools/wdc-shots
+        run: cargo check --locked
