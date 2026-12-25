@@ -31,6 +31,28 @@ pub struct Ring {
 const LEAST: f32 = 0.05;
 const GAP: f32 = 0.018;
 
+/// The most slices drawn apart; the smallest of more are joined.
+const MOST_SLICES: usize = 24;
+
+/// The slices as drawn: at most [`MOST_SLICES`], the smallest joined into one part for each way
+/// of leaving, and those that are deleted together at the start, to be hatched once.
+fn drawn_slices(slices: &[Slice]) -> Vec<Slice> {
+    let mut out = slices.to_vec();
+    if out.len() > MOST_SLICES {
+        out.sort_by_key(|s| std::cmp::Reverse(s.bytes));
+        let ways = [true, false].into_iter().filter(|&d| slices.iter().any(|s| s.delete == d)).count();
+        let rest = out.split_off(MOST_SLICES - ways);
+        for delete in [true, false] {
+            let mut same = rest.iter().filter(|s| s.delete == delete).peekable();
+            if same.peek().is_some() {
+                out.push(Slice { bytes: same.fold(0, |sum, s| sum.saturating_add(s.bytes)), delete });
+            }
+        }
+    }
+    out.sort_by_key(|s| !s.delete);
+    out
+}
+
 /// The angles of each value, clockwise from the top, together a whole turn.
 fn angles(values: &[u64]) -> Vec<(f32, f32)> {
     let total: f64 = values.iter().map(|&v| v as f64).sum();
@@ -186,10 +208,11 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
     let (held_outer, held_inner) = (plate * HELD_OUTER, plate * HELD_INNER);
     stage(painter, &p, c, plate, side);
 
-    let slice_total: u64 = data.slices.iter().map(|s| s.bytes).sum();
+    let slices = drawn_slices(&data.slices);
+    let slice_total = slices.iter().fold(0u64, |sum, s| sum.saturating_add(s.bytes));
     let whole_ring = data.parts.is_empty();
     let (values, top) = if whole_ring {
-        (data.slices.iter().map(|s| s.bytes).collect(), data.slices.len())
+        (slices.iter().map(|s| s.bytes).collect(), slices.len())
     } else {
         let mut values = vec![slice_total];
         values.extend(&data.parts);
@@ -210,15 +233,15 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
 
     // The slice.
     let slice_spans: Vec<((f32, f32), bool)> = if whole_ring {
-        spans.iter().zip(&data.slices).map(|(s, x)| (*s, x.delete)).collect()
+        spans.iter().zip(&slices).map(|(s, x)| (*s, x.delete)).collect()
     } else {
         // Deleted and moved parts of the one slice, in proportion.
         let whole = spans[0];
         let mut from = whole.0;
         let mut out = Vec::new();
         for delete in [true, false] {
-            let bytes: u64 = data.slices.iter().filter(|s| s.delete == delete).map(|s| s.bytes).sum();
-            if data.slices.iter().any(|s| s.delete == delete) {
+            let bytes = slices.iter().filter(|s| s.delete == delete).fold(0u64, |sum, s| sum.saturating_add(s.bytes));
+            if slices.iter().any(|s| s.delete == delete) {
                 let width = (whole.1 - whole.0) * if slice_total > 0 { bytes as f32 / slice_total as f32 } else { 1.0 };
                 out.push(((from, from + width), delete));
                 from += width;
@@ -231,6 +254,8 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
         1 if whole_ring => 0.0,
         n => GAP.min(TAU / n.max(1) as f32 * 0.3),
     };
+    // The deleted ones stand together: from the first of them to the last, and its shift.
+    let mut deleted: Option<((f32, f32), egui::Vec2)> = None;
     for &((from, to), delete) in &slice_spans {
         let span = (from + gap / 2.0, to - gap / 2.0);
         if span.1 <= span.0 {
@@ -250,8 +275,13 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, travel: f32) -> egui::Response 
         }
         sector(painter, c + shift, inner, outer, span, ink);
         if delete {
-            hatch(painter, c + shift, inner, outer, span, p.bg);
+            let from = deleted.map_or(span.0, |((from, _), _)| from);
+            deleted = Some(((from, span.1), shift));
         }
+    }
+    // Hatched once; the gaps between them are the colour of the lines already.
+    if let Some((span, shift)) = deleted {
+        hatch(painter, c + shift, inner, outer, span, p.bg);
     }
 
     let room = plate * CORE * 1.7;
@@ -316,6 +346,32 @@ mod tests {
         assert_eq!(filled(&shapes, system.window_text) + filled(&shapes, system.hotlight), 0);
         assert_eq!(filled(&shapes, system.highlight), 1);
         assert_eq!(shapes.iter().filter(|s| matches!(s, egui::Shape::Path(p) if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == system.window_text))).count(), 2);
+    }
+
+    #[test]
+    fn many_items_are_at_most_24_parts_and_hatched_once() {
+        let ring_of = |items: u64, delete: fn(u64) -> bool| {
+            let ctx = egui::Context::default();
+            crate::ui::kit::install(&ctx);
+            let slices = (0..items).map(|n| Slice { bytes: n + 1, delete: delete(n) }).collect();
+            let data = Ring { parts: vec![], slices, centre: "1".into(), under: "u".into(), name: "n".into() };
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ring(ui, 300.0, &data, 1.0);
+            });
+            let shapes: Vec<_> = out.shapes.iter().map(|s| s.shape.clone()).collect();
+            out.drop_without_applying_deltas();
+            shapes
+        };
+        let p = Palette::dark();
+        let parts = |shapes: &[egui::Shape]| filled(shapes, p.red_fill) + filled(shapes, p.amber_fill);
+        let lines = |shapes: &[egui::Shape]| shapes.iter().filter(|s| matches!(s, egui::Shape::LineSegment { .. })).count();
+        let one = lines(&ring_of(1, |_| true));
+        for delete in [(|_| true) as fn(u64) -> bool, |_| false, |n| n % 2 == 0] {
+            let shapes = ring_of(2000, delete);
+            assert!(parts(&shapes) <= 24, "{}", parts(&shapes));
+            assert!(lines(&shapes) <= one * 3 / 2, "{} against {one}", lines(&shapes));
+        }
+        assert_eq!(parts(&ring_of(24, |_| true)), 24);
     }
 
     #[test]

@@ -304,6 +304,51 @@ mod tests {
     }
 
     #[test]
+    fn every_pair_of_high_contrast_reads_in_each_of_windows_schemes() {
+        for (name, c) in schemes() {
+            let p = Palette::high_contrast(&c);
+            let settings = crate::platform::Settings { animations: false, contrast: Some(c), software: false };
+            let v = super::super::style(egui::Theme::Dark, settings).visuals;
+            let mut pairs = vec![("selected text", v.selection.stroke.color, v.selection.bg_fill)];
+            for bg in [p.bg, p.card, p.raised] {
+                pairs.extend([p.text, p.text_2, p.text_3, p.blue, p.teal, p.amber, p.red].map(|fg| ("text", fg, bg)));
+            }
+            for (tint, own) in [(p.amber_card, p.amber), (p.teal_card, p.teal), (p.red_card, p.red)] {
+                pairs.extend([p.text, p.text_2, p.text_3, own].map(|fg| ("card", fg, tint.fill)));
+            }
+            pairs.extend([
+                ("primary", p.on_primary, p.primary),
+                ("danger", p.on_danger, p.danger),
+                ("neutral", p.on_neutral, p.neutral),
+                ("amber", p.on_amber, p.amber_fill),
+                ("current", p.on_current, p.current.fill),
+            ]);
+            for (what, fg, bg) in pairs {
+                let c = contrast(fg, bg);
+                assert!(c >= 4.5, "{name}: {what} {fg:?} on {bg:?} is {c:.2}:1");
+            }
+        }
+    }
+
+    /// The default colours of Windows 11's four contrast themes.
+    fn schemes() -> [(&'static str, SystemColors); 4] {
+        let of = |window, text, highlight, highlight_text, hotlight, gray| SystemColors {
+            window: hex(window),
+            window_text: hex(text),
+            highlight: hex(highlight),
+            highlight_text: hex(highlight_text),
+            hotlight: hex(hotlight),
+            gray_text: hex(gray),
+        };
+        [
+            ("Aquatic", of(0x202020, 0xffffff, 0x8ee3f0, 0x263b50, 0x75e9fc, 0xa6a6a6)),
+            ("Desert", of(0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75, 0x676767)),
+            ("Dusk", of(0x2d3236, 0xffffff, 0xa1bfde, 0x212d3b, 0x70ebde, 0xa6a6a6)),
+            ("Night sky", of(0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff, 0xa6a6a6)),
+        ]
+    }
+
+    #[test]
     fn focus_outlines_segments_and_scroll_bars_stand_out() {
         for (name, p) in all() {
             let mut pairs = Vec::new();

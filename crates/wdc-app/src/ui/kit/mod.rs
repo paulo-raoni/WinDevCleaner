@@ -70,7 +70,8 @@ pub fn style(theme: egui::Theme, settings: Settings) -> egui::Style {
     s.visuals.menu_corner_radius = egui::CornerRadius::same(10);
     s.spacing.scroll = scroll_style();
     // The keyboard's focus is drawn with the stroke of a hovered or active widget.
-    s.visuals.selection.stroke = Stroke::new(1.0, p.text);
+    // egui also writes selected text in it: in high contrast it stands on the highlight.
+    s.visuals.selection.stroke = Stroke::new(1.0, if p.high_contrast { p.on_primary } else { p.text });
     if !settings.motion() {
         s.animation_time = 0.0;
         s.scroll_animation = egui::style::ScrollAnimation::none();
