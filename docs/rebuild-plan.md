@@ -675,8 +675,11 @@ unreadable, too much text, so it shows less first and keeps every fact on the sa
 - **The rest** of the four answers stands under "Details" at the end of the list, in the cards' own
   sentences, then what Windows Hello will show (which holds the plan's hash), or else the hash.
 - **What Windows Hello will show** is not above the answers. Where it is not set up, one line there
-  still says that the click itself approves; below 480x300 it is in the list until everything was
-  seen, and then where the sign was.
+  still says that the click itself approves. Below 480x300 there is no room for a line of its own:
+  a move with items unseen says it in the sign ("This click approves.", the 7 days then being under
+  Details), once everything was seen the line stands where the sign was, and an error or "could not
+  start" there takes one line and leaves the click its own. Whenever Approve is on without Windows
+  Hello, a text outside the list says that the click approves.
 
 Also:
 
@@ -829,8 +832,9 @@ Known limits:
 - When a scanned folder's real path cannot be found, only the name it was asked by is known, and a
   plan that names it otherwise gets the ring of the plan alone.
 - While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
-  the strip in a very small window, a deletion stays off until the pointer moves and the list is
-  paged again. It fails on the safe side.
+  the strip in a very small window, the confirmation of a deletion from the quarantine stays off
+  until the pointer moves and the list is paged again (a request's list starts below its title, out
+  of those tooltips' reach). It fails on the safe side.
 
 **What a small window shows** (below 900x600; a larger one did not change).
 
@@ -839,14 +843,28 @@ Known limits:
   error of the link, or another last call. The name's accessible name says the last call whole.
 - **Nothing but those buttons has a tooltip** on the request: what a tooltip covers does not count
   as seen.
+- **One text column:** the key line, the rows and the line of who asks have their icons on one
+  centre and their words on one left edge. Below 480x300 that line is not drawn where the strip
+  already names the client that asks; its sentence is then the first of Details, as it is from
+  480x300 where it did not fit whole.
+- **A notice above a request** is, from 480x300, one line cut with an ellipsis, with how many more
+  there are and its "Dismiss" whole; every text of it is whole at the start of the list. Below
+  480x300 the notices are at the start of the list. The confirmation of a deletion from the
+  quarantine does the same.
 - **The sign is one line** with the count and what follows from it; its accessible name is the whole
-  sentence of a large window. It never says "to the end": a jump there skips items.
+  sentence of a large window. It never says "to the end": a jump there skips items. Where the plan
+  holds more items than the title counts, the count is "of the plan", and what follows it is said
+  shorter where the whole would not fit. Below 480x300 and without Windows Hello it is not
+  shortened and may take two lines.
 - **The answers have one line of text.** Where the whole text does not fit, both say the act
   alone, and the whole text is the accessible name.
 - **Details is not an item:** it never counts as seen.
-- **No line is half drawn** at an edge of the list, and only what is drawn can count as seen.
-- **The drafted plan's cards** say one line each; the result leaves out the rows that the title and
-  the sentence say already.
+- **No line is half drawn** at an edge of the list, nor a button of a notice in it, no line fades,
+  no rule is left with nothing under it, and only what is drawn can count as seen.
+- **The drafted plan's cards** say one line each, and below 480x300 "Draft another plan" comes
+  after them. The result leaves out the rows that the title and the sentence say already, and "Held
+  in quarantine" where it is 0 and nothing was moved; below 480x300 its buttons come before the
+  table where nothing was skipped, refused or deleted in part.
 
 Known limits of it:
 
