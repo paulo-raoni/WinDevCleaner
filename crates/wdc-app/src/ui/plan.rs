@@ -156,8 +156,9 @@ impl Screen {
             Some(Err(e)) => page(ui, core, &mut self.list, 3, None, |ui, d| {
                 let p = Palette::of(ui);
                 title(ui, d, lang.t(Msg::AppPlanFailed));
-                ui.add(egui::Label::new(Text::Body.rich(d, shown_path(&e)).color(p.red)).wrap());
                 sentence(ui, d, lang.t(Msg::AppPlanFailedDo));
+                // The engine's own words, which may be in another language, are the detail.
+                ui.add(egui::Label::new(Text::Small.rich(d, shown_path(&e)).color(p.text_3)).wrap());
                 draft_button(ui, lang, core, d, true);
             }),
             Some(Ok(draft)) => self.drafted(ui, lang, core, draft),

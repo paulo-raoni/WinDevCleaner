@@ -244,9 +244,6 @@ messages! {
     AppCardItemOne =>
         "1 item",
         "1 item";
-    AppFreeSpace =>
-        "Free space on {volume}: {before} before, {after} after.",
-        "Espaço livre em {volume}: {before} antes, {after} depois.";
     AppActMoveOne =>
         "Move 1 item ({size}) of WinDevCleaner plan {hash} to quarantine",
         "Mover 1 item ({size}) do plano {hash} do WinDevCleaner para a quarentena";

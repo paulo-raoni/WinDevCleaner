@@ -78,7 +78,7 @@ messages! {
         "Os dois atos valem para o plano inteiro";
     AppPlanRingUnder =>
         "can move",
-        "podem mudar";
+        "podem sair do lugar";
     AppPlanRingCaption =>
         "The slice set apart is what this plan can move. Nothing has moved yet.",
         "A fatia destacada é o que este plano pode mover. Nada saiu do lugar ainda.";

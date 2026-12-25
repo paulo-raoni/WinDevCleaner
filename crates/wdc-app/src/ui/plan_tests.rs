@@ -176,6 +176,9 @@ fn without_a_plan_the_screen_says_what_a_plan_is_or_why_there_is_none() {
         for text in [lang.t(Msg::AppPlanFailed), "demonstration: the disk is full", lang.t(Msg::AppPlanFailedDo)] {
             assert!(window.find(text).is_some(), "{text}: {:#?}", window.widgets);
         }
+        // The window's own sentence comes first; the engine's text is the detail under it.
+        let (sentence, detail) = (window.widget(lang.t(Msg::AppPlanFailedDo)).rect, window.widget("demonstration: the disk is full").rect);
+        assert!(sentence.bottom() <= detail.top(), "{sentence:?} {detail:?}");
         assert!(!window.widget(lang.t(Msg::AppDraftPlan)).disabled);
     }
 }
@@ -286,4 +289,13 @@ fn what_stays_and_what_moves_are_counted_in_one_and_in_two() {
         let (moves, ..) = says(Lang::En, &Plan::new(items, 0));
         assert!(moves.ends_with(said), "{moves}");
     }
+}
+
+#[test]
+fn the_ring_of_a_plan_and_the_users_rule_are_said_in_plain_portuguese() {
+    assert_eq!(Lang::PtBr.t(Msg::AppPlanRingUnder), "podem sair do lugar");
+    assert_eq!(
+        Lang::PtBr.fmt(Msg::AppExplainLocalRule, &[("file", "demo.toml")]),
+        "Esta regra vem do seu arquivo demo.toml, por isso ela só informa: nada é movido nem apagado."
+    );
 }
