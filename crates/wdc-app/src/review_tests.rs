@@ -37,7 +37,7 @@ fn change_items(f: &Fixture, change: impl FnOnce(&mut Vec<PlanItem>)) {
     let card = s.approval.approval.as_mut().unwrap();
     let mut items = card.plan.items.clone();
     change(&mut items);
-    card.plan = Arc::new(Plan::new(items, 0));
+    card.ask(Arc::new(Plan::new(items, 0)), card.purge_now);
 }
 
 fn request(name: &str, items: usize, purge_now: bool) -> (Fixture, Agent) {

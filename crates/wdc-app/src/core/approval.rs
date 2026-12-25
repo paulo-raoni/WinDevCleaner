@@ -54,6 +54,9 @@ pub struct Approval {
     pub id: u64,
     pub plan: Arc<Plan>,
     pub purge_now: bool,
+    /// What approving does, made from `plan` and `purge_now`: [`Approval::ask`] changes the three
+    /// together.
+    pub act: Act,
     /// The agent that asked, or None when the person started it.
     pub agent: Option<String>,
     /// Windows Hello is set up: the card approves with it, else with the click itself. It turns
@@ -82,6 +85,7 @@ pub(crate) struct Card {
     pub id: u64,
     pub plan: Arc<Plan>,
     pub purge_now: bool,
+    pub act: Act,
     pub agent: Option<String>,
     pub hello: bool,
     pub busy: bool,
@@ -99,7 +103,16 @@ impl Approval {
         // Path, then size and rule; a known rule adds its evidence and its cost.
         let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
         let snapshot = Arc::default();
-        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen, snapshot, half_second: false }
+        let act = Act::for_plan(&plan, purge_now);
+        Approval { id, plan, purge_now, act, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen, snapshot, half_second: false }
+    }
+
+    /// Changes what is asked, where a card is made up (the image tool and the tests): the act is
+    /// made again with it.
+    pub fn ask(&mut self, plan: Arc<Plan>, purge_now: bool) {
+        self.act = Act::for_plan(&plan, purge_now);
+        self.plan = plan;
+        self.purge_now = purge_now;
     }
 
     pub(crate) fn card(&self) -> Card {
@@ -107,6 +120,7 @@ impl Approval {
             id: self.id,
             plan: self.plan.clone(),
             purge_now: self.purge_now,
+            act: self.act.clone(),
             agent: self.agent.clone(),
             hello: self.hello,
             busy: self.busy,
@@ -137,6 +151,8 @@ struct Open {
 /// A request that has opened and waits for its answer.
 pub(super) struct Waiting {
     pub(super) id: u64,
+    /// The card's act, for the messages about the request once it is over.
+    act: Act,
     answers: mpsc::Receiver<Answer>,
     deadline: Instant,
     hello_open: Arc<AtomicBool>,
@@ -233,6 +249,7 @@ impl AppCore {
         let held = quarantine::list(&self.data_dir);
         card.snapshot = Arc::new(Snapshot::of(&card.plan, draft.as_deref(), loaded.as_ref(), &held));
         let who = Who::from(card.agent.as_deref());
+        let act = card.act.clone();
         let (answer, answers) = mpsc::channel();
         let hello_open = Arc::new(AtomicBool::new(false));
         let deadline = self.clock() + timeout;
@@ -250,7 +267,7 @@ impl AppCore {
         }
         self.ask_attention();
         self.ctx.request_repaint();
-        Some(Waiting { id, answers, deadline, hello_open })
+        Some(Waiting { id, act, answers, deadline, hello_open })
     }
 
     /// Waits for the person, the time-out, or the agent leaving.
@@ -386,11 +403,11 @@ impl AppCore {
     pub(crate) fn approve(self: &Arc<Self>, id: u64) {
         let now = self.clock();
         let lang = self.lang();
-        let (click_said, plan, purge_now) = {
+        let (click_said, act) = {
             let mut s = self.shared.lock().unwrap();
             let Some(a) = Self::open_approval(&mut s, id) else { return };
             let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
-            let plan = a.plan.clone();
+            let act = a.act.clone();
             let Some(open) = s.approval.open.as_mut() else { return };
             let settled = open.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
             let mut may_delete = true;
@@ -406,10 +423,10 @@ impl AppCore {
                 a.not_started = None;
                 a.busy = true;
             }
-            (!hello, plan, purge_now)
+            (!hello, act)
         };
         self.ctx.request_repaint();
-        let message = Act::for_plan(&plan, purge_now).text(lang);
+        let message = act.text(lang);
         let hwnd = self.foreground_window();
         let me = self.clone();
         // On its own thread: asking the system is not for the thread that draws.
@@ -484,8 +501,7 @@ impl AppCore {
             let Some(open) = s.approval.open.take() else { return };
             let card = s.approval.approval.take();
             if let (Decision::Approve(_), Some(card)) = (&decision, card) {
-                let act = Act::for_plan(&card.plan, card.purge_now);
-                let Approval { plan, purge_now, snapshot, .. } = card;
+                let Approval { plan, purge_now, act, snapshot, .. } = card;
                 s.approval.running.push(Running { id: open.id, act, since: now, plan, purge_now, snapshot });
                 // What an earlier approval did is not to be read as what this one does.
                 s.approval.last_apply = None;
@@ -549,17 +565,16 @@ impl AppCore {
     }
 
     fn human_apply(&self, plan: Arc<Plan>, purge_now: bool) {
-        let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(Who::You, Asked::Act(act.clone()), why);
+        let note = |act: Act, why| self.leave_message(Who::You, Asked::Act(act), why);
         let Some(w) = self.open_request(plan.clone(), purge_now, None) else {
-            note(Why::Busy);
+            note(Act::for_plan(&plan, purge_now), Why::Busy);
             return;
         };
-        let (id, hello_open) = (w.id, w.hello_open.clone());
+        let (id, act, hello_open) = (w.id, w.act.clone(), w.hello_open.clone());
         let _over = Over(self, id);
         let ended = self.wait_request(w, None);
         // However it ended, a Windows Hello window still open is spoken of.
-        let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        let note = |why: Why| note(act.clone(), why.with_hello_window(hello_open.load(Ordering::SeqCst)));
         match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 if let Applied::Refused(r) = self.run_apply(id, &plan, purge_now, explained, &proof, None) {
@@ -584,24 +599,23 @@ impl AppCore {
                 return Err(e);
             }
         };
-        let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(who.clone(), Asked::Act(act.clone()), why);
+        let note = |act: Act, why| self.leave_message(who.clone(), Asked::Act(act), why);
         if let Some(r) = plan.refusal(now_secs()) {
             let result = serde_json::json!({ "status": "refused", "reason": &r, "changed": false });
-            note(Why::Refused(r));
+            note(Act::for_plan(&plan, purge_now), Why::Refused(r));
             return Ok(result);
         }
         let plan = Arc::new(plan);
         let timed_out = || Ok(serde_json::json!({ "status": "timed-out", "changed": false }));
         let Some(w) = self.open_request(plan.clone(), purge_now, Some(client)) else {
-            note(Why::Busy);
+            note(Act::for_plan(&plan, purge_now), Why::Busy);
             return Err("another approval is already waiting for the person".into());
         };
         // The agent waits here while the person decides on the card.
-        let (id, hello_open) = (w.id, w.hello_open.clone());
+        let (id, act, hello_open) = (w.id, w.act.clone(), w.hello_open.clone());
         let _over = Over(self, id);
         let ended = self.wait_request(w, Some(cancel));
-        let note = |why: Why| note(why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        let note = |why: Why| note(act.clone(), why.with_hello_window(hello_open.load(Ordering::SeqCst)));
         match ended {
             Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
                 match self.run_apply(id, &plan, purge_now, explained, &proof, Some(cancel)) {

@@ -94,7 +94,7 @@ fn all_seen(a: &mut Approval) {
 
 fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, known_plan(), |a| {
-        a.purge_now = true;
+        a.ask(a.plan.clone(), true);
         all_seen(a);
     })
 }
@@ -103,7 +103,7 @@ fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
 /// touched. With the built-in rules no request deletes some items and only moves the others.
 fn delete_one_not_touched(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, demo::plan(), |a| {
-        a.purge_now = true;
+        a.ask(a.plan.clone(), true);
         all_seen(a);
     })
 }
@@ -238,7 +238,7 @@ fn person_click(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 fn purge_now(app: &Arc<AppCore>, _: Lang) -> Keep {
-    asked_by_agent(app, |a| a.purge_now = true)
+    asked_by_agent(app, |a| a.ask(a.plan.clone(), true))
 }
 
 fn hello_asking(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -272,8 +272,7 @@ fn unseen_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
 /// The same deletion once every row has been on screen.
 fn seen_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
     asked_by_agent(app, |a| {
-        a.plan = Arc::new(demo::long_plan(48));
-        a.purge_now = true;
+        a.ask(Arc::new(demo::long_plan(48)), true);
         a.seen = Approval::new(1, a.plan.clone(), true, None, true).seen;
         let shown = Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0));
         for item in 0..a.seen.len() {

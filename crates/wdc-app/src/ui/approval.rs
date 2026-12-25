@@ -37,7 +37,7 @@ pub(super) const TRAVEL: f64 = 0.5;
 pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, a: Card, area: Rect) {
     let window = ui.ctx().viewport_rect().size();
     let d = Density::of(window.x, window.y);
-    let act = Act::for_plan(&a.plan, a.purge_now);
+    let act = a.act.clone();
     let mut column = area;
     if area.width() >= RING_FROM.x && area.height() >= RING_FROM.y && actable(&a.plan).next().is_some() {
         let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));

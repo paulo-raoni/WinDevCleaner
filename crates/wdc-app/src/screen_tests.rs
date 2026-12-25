@@ -283,6 +283,20 @@ fn a_request_says_that_it_waits_for_the_person_until_it_is_approved_and_runs() {
 }
 
 #[test]
+fn the_act_of_a_request_is_not_made_again_for_each_frame() {
+    let (f, agent) = open_request("screen-act-once", 3, true, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let made = || crate::core::act::MADE.with(|made| made.get());
+    let before = made();
+    for _ in 0..5 {
+        window.frame(Vec::new());
+    }
+    assert_eq!(made(), before, "acts made while the card was drawn");
+    end(f, agent);
+}
+
+#[test]
 fn a_click_meant_for_one_request_never_answers_the_next() {
     let f = Fixture::new("screen-double");
     let plan = f.long_plan(1);
@@ -779,7 +793,7 @@ fn a_deletion_of_some_or_none_of_the_items_says_so_and_nothing_unknown_is_called
         for i in items.iter_mut().rev().take(unknown) {
             i.rule_id = "demo-unknown-rule".into();
         }
-        card.plan = Arc::new(wdc_core::plan::Plan::new(items, 0));
+        card.ask(Arc::new(wdc_core::plan::Plan::new(items, 0)), card.purge_now);
     };
     replace(1);
     let mut window = Window::new(&f, 1120.0, 720.0);

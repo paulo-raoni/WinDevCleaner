@@ -58,10 +58,18 @@ pub(crate) fn on_disk(plan: &Plan) -> u64 {
     sum(plan.items.iter().map(|i| i.bytes_on_disk))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many acts of plans this thread has made.
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Act {
     /// The act of applying `plan`, of the items `apply` can act on. With `purge_now`, how many
     /// items would be deleted now is what the engine's own early-purge rule says of each.
     pub fn for_plan(plan: &Plan, purge_now: bool) -> Act {
+        #[cfg(test)]
+        MADE.with(|made| made.set(made.get() + 1));
         let items = actable(plan).count();
         let bytes = sum(actable(plan).map(|i| i.bytes_on_disk));
         let hash = plan.short_hash().to_string();
