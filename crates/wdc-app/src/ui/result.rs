@@ -64,7 +64,9 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
     }
     for (i, error) in &o.partly {
         let why = lang.fmt(Msg::AppDeletedInPart, &[("path", &i.original), ("why", error)]);
-        out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why, Ink::Red)));
+        // The path is on the row already.
+        let why = why.strip_prefix(&i.original).map_or(why.as_str(), |rest| rest.trim_start_matches([':', ' ']));
+        out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why.into(), Ink::Red)));
     }
     let attention = out.len();
     let gone = |id: &str| o.refused.iter().any(|(i, _)| i.id == id) || o.partly.iter().any(|(i, _)| i.id == id);
@@ -481,3 +483,7 @@ fn section(ui: &mut egui::Ui, d: Density, lang: Lang, msg: Msg, ink: egui::Color
     ui.add_space(d.pick(12.0, 8.0, 4.0));
     ui.add(egui::Label::new(Text::Heading.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
 }
+
+#[cfg(test)]
+#[path = "result_tests.rs"]
+mod tests;
