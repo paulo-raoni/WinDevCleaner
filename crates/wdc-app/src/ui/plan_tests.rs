@@ -307,7 +307,7 @@ fn the_ring_of_a_plan_and_the_users_rule_are_said_in_plain_portuguese() {
 fn ringed(window: &Window, at: egui::Rect, focus: Color32) -> bool {
     window.shapes.iter().any(|s| {
         matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus
-            && (r.rect.min - at.expand(2.0).min).length() < 1.0 && (r.rect.max - at.expand(2.0).max).length() < 1.0)
+            && (r.rect.min - at.expand(4.0).min).length() < 1.0 && (r.rect.max - at.expand(4.0).max).length() < 1.0)
     })
 }
 
