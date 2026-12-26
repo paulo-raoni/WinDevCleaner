@@ -293,6 +293,10 @@ fn the_ring_says_and_shows_what_is_after_a_move_a_deletion_and_a_partial_one() {
         (b.counts.map(|(from, to, _)| (from, to)), b.secs)
     };
     assert_eq!(moves("moved", report(2, 0)), (None, motion::MOVE));
+    // A move frees nothing: not counted also where there is more room afterwards.
+    let mut roomier = report(2, 0);
+    roomier.volumes[0].free_after = Some(101 * MIB);
+    assert_eq!(moves("moved-roomier", roomier), (None, motion::MOVE));
     assert_eq!(moves("deleted", purged(report(2, 0), vec![None, None])), (Some((100 * MIB, 102 * MIB)), motion::DELETE));
     let mut unmeasured = purged(report(2, 0), vec![None, None]);
     unmeasured.purge.as_mut().unwrap().volumes[0].free_after = None;
@@ -523,4 +527,58 @@ fn the_centre_counts_up_after_a_deletion_only_where_motion_is_allowed() {
         // The name says the final figure from the first frame, and nothing moves after.
         assert_eq!(window.frame(Vec::new()), Duration::MAX, "{animations}");
     }
+}
+
+/// Moves one new cache of this fixture into its quarantine.
+fn quarantined(f: &Fixture, name: &str) -> ApplyReport {
+    f.hello(true);
+    let cache = f.cache(name);
+    let plan = f.plan(&[&cache]);
+    let context = f.core.fake.context.lock().unwrap();
+    let opts = wdc_core::apply::ApplyOptions { purge_now: false, explained: true };
+    let proof = Proof::new(Method::AppApproval);
+    let rules = wdc_core::rules::RuleSet::built_in();
+    let now = wdc_core::time::now_unix_ms() / 1000;
+    let report = wdc_core::apply::apply(&plan, &rules, &context, &f.data, &opts, &proof, now).expect("applies");
+    assert_eq!(report.moved, 1);
+    report
+}
+
+fn held_of(screen: &mut super::Screen, f: &Fixture, r: &Arc<ApplyReport>) -> u64 {
+    screen.beside(Lang::En, &f.core, r, &Outcome::of(r)).expect("a ring").ring.held
+}
+
+fn moved_bytes(r: &ApplyReport) -> u64 {
+    r.items.iter().filter_map(|i| i.moved.as_ref()).map(|e| e.bytes_on_disk).sum()
+}
+
+#[test]
+fn what_this_apply_moved_is_not_counted_again_in_what_is_held() {
+    let f = Fixture::new("result-held-own");
+    let earlier = moved_bytes(&quarantined(&f, "CachedData"));
+    let r = Arc::new(quarantined(&f, "GPUCache"));
+    assert!(earlier > 0);
+    assert_eq!(held_of(&mut super::Screen::default(), &f, &r), earlier);
+}
+
+#[test]
+fn what_the_result_says_is_held_follows_a_change_of_the_quarantine() {
+    let f = Fixture::new("result-held-change");
+    let r = Arc::new(quarantined(&f, "CachedData"));
+    f.core.refresh_quarantine();
+    let mut screen = super::Screen::default();
+    assert_eq!(held_of(&mut screen, &f, &r), 0);
+    let later = moved_bytes(&quarantined(&f, "GPUCache"));
+    f.core.refresh_quarantine();
+    assert_eq!(held_of(&mut screen, &f, &r), later);
+}
+
+#[test]
+fn the_results_list_is_made_once_and_not_on_every_frame() {
+    let (_f, mut window) = drawn("result-built-once", report(3, 1));
+    let built = super::BUILDS.with(|b| b.get());
+    assert!(built > 0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert_eq!(super::BUILDS.with(|b| b.get()), built);
 }

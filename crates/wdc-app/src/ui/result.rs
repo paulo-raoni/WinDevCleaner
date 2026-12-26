@@ -1,6 +1,7 @@
 //! The result of an apply, on the plan screen: what was moved and freed, and each item that was
 //! skipped, refused by the deletion or deleted only in part, with why.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use eframe::egui::{self, vec2, Stroke};
@@ -28,6 +29,8 @@ pub(super) struct Screen {
     around: Option<Around>,
     /// The rows of the latest result.
     rows: List,
+    /// How many of `rows` are in each group, in the order of the page.
+    counts: [usize; 5],
 }
 
 struct Around {
@@ -37,6 +40,12 @@ struct Around {
     scanned: Option<Scanned>,
     /// What the quarantine holds that this apply did not move.
     held: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has made the entries of a result.
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The items of the result, each in one group: what needs attention (what stayed, what the
@@ -50,8 +59,12 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
         says,
         left: true,
     };
+    #[cfg(test)]
+    BUILDS.with(|b| b.set(b.get() + 1));
     let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).collect();
-    let rule_of_id = |id: &str| moved.iter().find(|e| e.id == id).map_or("", |e| e.rule_id.as_str());
+    let rules: HashMap<&str, &str> = moved.iter().map(|e| (e.id.as_str(), e.rule_id.as_str())).collect();
+    let rule_of_id = |id: &str| rules.get(id).copied().unwrap_or("");
+    let deleted_ids: HashSet<&str> = o.deleted.iter().copied().collect();
     let mut out = Vec::new();
     for i in &r.items {
         if let Some(why) = &i.skipped {
@@ -69,12 +82,12 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
         out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why.into(), Ink::Red)));
     }
     let attention = out.len();
-    let gone = |id: &str| o.refused.iter().any(|(i, _)| i.id == id) || o.partly.iter().any(|(i, _)| i.id == id);
-    for e in moved.iter().filter(|e| !o.deleted.contains(&e.id.as_str()) && !gone(&e.id)) {
+    let held_back: HashSet<&str> = o.refused.iter().map(|(i, _)| i.id.as_str()).chain(o.partly.iter().map(|(i, _)| i.id.as_str())).collect();
+    for e in moved.iter().filter(|e| !deleted_ids.contains(e.id.as_str()) && !held_back.contains(e.id.as_str())) {
         out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
     }
     let kept = out.len() - attention;
-    for e in moved.iter().filter(|e| o.deleted.contains(&e.id.as_str())) {
+    for e in moved.iter().filter(|e| deleted_ids.contains(e.id.as_str())) {
         out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
     }
     let deleted = out.len() - attention - kept;
@@ -274,8 +287,14 @@ impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, newer: bool) {
         let o = Outcome::of(&r);
         let beside = self.beside(lang, core, &r, &o);
-        let (items, [skipped, refused, partly, moved, deleted]) = entries(lang, &r, &o);
-        self.rows.prepare(lang, 0, &r, || items);
+        let counts = &mut self.counts;
+        // Once for a result and a language, not on every frame.
+        self.rows.prepare(lang, 0, &r, || {
+            let (items, of_each) = entries(lang, &r, &o);
+            *counts = of_each;
+            items
+        });
+        let [skipped, refused, partly, moved, deleted] = self.counts;
         let motion = core.platform.read().motion();
         let list = &mut self.rows;
         page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
