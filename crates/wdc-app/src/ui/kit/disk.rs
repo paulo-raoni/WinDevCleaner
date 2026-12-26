@@ -450,7 +450,7 @@ fn quarantine_alone(painter: &egui::Painter, p: &Palette, c: Pos2, plate: f32, d
             lit_arc(painter, p, c, plate, (0.0, TAU));
         }
     };
-    if leaving == 0 || t >= 1.0 {
+    if leaving == 0 {
         return whole(staying);
     }
     if t <= 0.0 {
@@ -1996,6 +1996,11 @@ mod choose_tests {
             let (a, b) = (held(&plain), held(&bright));
             assert_eq!((a.len(), b.len()), (1, 1), "{contrast}");
             assert!(b[0].1 > a[0].1 + 1.0 && b[0].0 < a[0].0 - 1.0, "thicker: {a:?} {b:?}");
+            // What is restored leaves from the lit arc, as thick as it.
+            let back = Ring { slices: vec![Slice { bytes: 10, delete: false }], scene: Scene::Restored, held: 25, lit: true, ..ring_of(&[75, 25]) };
+            let start = held(&shown(contrast, &back, 0.0));
+            assert_eq!(start.len(), 2, "{contrast}");
+            assert!(start.iter().all(|x| (x.0 - b[0].0).abs() < 0.1 && (x.1 - b[0].1).abs() < 0.1), "{start:?} {b:?}");
         }
     }
 
