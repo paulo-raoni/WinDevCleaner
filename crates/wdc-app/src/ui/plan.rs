@@ -14,7 +14,7 @@ use super::approval::{self, RING, RING_FROM, TRAVEL};
 use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
-use super::kit::widgets::{cap_middle, focus_ring, middle, Button, Kind};
+use super::kit::widgets::{cap_middle, Button, Kind};
 use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list;
 use super::result;
@@ -470,7 +470,7 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
             edge: 2.0,
             title: Msg::AppPlanDelete,
             says: deletes,
-            kind: Kind::Danger,
+            kind: Kind::Outlined,
             button: Msg::AppApplyDeleteShort,
             name: Msg::AppApplyPurgeNow,
             enabled: can_delete,
@@ -531,44 +531,11 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
             button.size = Some(size);
             let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
-            let response = if w.purge { child.add_enabled(w.enabled, Outlined(button)) } else { child.add_enabled(w.enabled, button) };
+            let response = child.add_enabled(w.enabled, button);
             if response.clicked() {
                 core.start_human_apply(w.purge);
             }
         }
-    }
-}
-
-/// The kit's button, outlined in the danger colour with danger text and nothing filled: it sits
-/// on the red card, whose fill is what its text is read against. Its size is the kit's.
-struct Outlined<'a>(Button<'a>);
-
-impl egui::Widget for Outlined<'_> {
-    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        const ICON: f32 = 16.0;
-        const GAP: f32 = 8.0;
-        let b = self.0;
-        let p = Palette::of(ui);
-        let size = b.size.unwrap_or_else(|| b.measure(ui, ui.available_width()));
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ui.is_enabled(), b.name.unwrap_or(b.text)));
-        if !ui.is_rect_visible(rect) {
-            return response;
-        }
-        // Hovered or pressed, the outline is heavier and the focus colour.
-        let hovered = response.hovered() && ui.is_enabled();
-        let edge = if hovered { Stroke::new(2.0, p.focus) } else { Stroke::new(1.5, p.red) };
-        let painter = ui.painter();
-        painter.rect(rect, 8.0, Color32::TRANSPARENT, edge, StrokeKind::Inside);
-        let font = Text::Strong.font(b.density);
-        // As much room as `measure` left beside the icon.
-        let text = painter.layout(b.text.to_string(), font.clone(), p.red, (rect.width() - ICON - 2.0 * GAP).max(1.0));
-        let left = rect.center().x - (ICON + GAP + text.size().x) / 2.0;
-        let top = rect.center().y - text.size().y / 2.0;
-        b.icon.paint(painter, pos2(left + ICON / 2.0, top + middle(painter, font, text.size().y)), ICON, p.red);
-        painter.galley(pos2(left + ICON + GAP, top), text, p.red);
-        focus_ring(ui, &response);
-        response
     }
 }
 

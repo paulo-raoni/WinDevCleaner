@@ -141,6 +141,11 @@ mod tests {
     }
 
     #[test]
+    fn a_count_and_a_size_in_portuguese_as_a_screen_writes_them() {
+        assert_eq!((count(Lang::PtBr, 1234), bytes(Lang::PtBr, 4_070_000_000)), pair("1.234", "3,79 GB"));
+    }
+
+    #[test]
     fn formats_seconds() {
         assert_eq!((seconds(Lang::En, 12_345), seconds(Lang::PtBr, 12_345)), pair("12.3", "12,3"));
         assert_eq!((seconds(Lang::En, 1_234_500), seconds(Lang::PtBr, 1_234_500)), pair("1,234.5", "1.234,5"));

@@ -15,6 +15,7 @@ mod explain;
 mod frame;
 mod growth;
 mod kit;
+mod kit_parts;
 mod notice;
 mod plan;
 mod programs;
@@ -105,6 +106,7 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("programs", programs::states()),
         ("agent", agent::states()),
         ("kit", kit::states()),
+        ("kit-parts", kit_parts::states()),
     ]
     .into_iter()
     .flat_map(|(screen, states)| states.into_iter().map(move |s| (screen, s)))

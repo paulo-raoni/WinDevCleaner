@@ -16,6 +16,11 @@ pub enum Kind {
     Quiet,
     /// The amber one of a waiting request, sized as a quiet one.
     Solid,
+    /// Asks before deleting, where a filled [`Kind::Danger`] deletes: danger text and outline,
+    /// nothing filled.
+    Outlined,
+    /// The action beside a primary one: as large as an answer and lighter than `Neutral`.
+    Secondary,
 }
 
 /// A button: a fill, an icon and a text that wraps inside it. Its name for assistive technology
@@ -90,15 +95,27 @@ impl Widget for Button<'_> {
             Kind::Neutral => (p.neutral, p.on_neutral, p.neutral),
             Kind::Quiet => (p.raised, p.text, p.border),
             Kind::Solid => (p.amber_fill, p.on_amber, p.amber_fill),
+            Kind::Outlined => (Color32::TRANSPARENT, p.red, p.red),
+            Kind::Secondary => (p.card, p.text, p.outline),
         };
-        let fill = if !p.high_contrast && ui.is_enabled() && response.is_pointer_button_down_on() {
-            fill.lerp_to_gamma(Color32::BLACK, 0.2)
-        } else {
-            fill
+        let pressed = ui.is_enabled() && response.is_pointer_button_down_on();
+        let outlined = matches!(self.kind, Kind::Outlined | Kind::Secondary);
+        let (fill, ink) = match self.kind {
+            // In high contrast only Windows' colours, and these two have no fill to darken.
+            Kind::Outlined | Kind::Secondary if pressed && p.high_contrast => (p.primary, p.on_primary),
+            Kind::Outlined if pressed => (p.red.gamma_multiply(0.18), ink),
+            _ if pressed && !p.high_contrast => (fill.lerp_to_gamma(Color32::BLACK, if outlined { 0.1 } else { 0.2 }), ink),
+            _ => (fill, ink),
         };
-        let edge = if response.hovered() && ui.is_enabled() { p.focus } else { edge };
+        let hovered = response.hovered() && ui.is_enabled();
+        let edge = match (outlined, hovered) {
+            (true, true) => Stroke::new(2.0, p.focus),
+            (true, false) => Stroke::new(if self.kind == Kind::Outlined { 1.5 } else { 1.0 }, edge),
+            (false, true) => Stroke::new(1.0, p.focus),
+            (false, false) => Stroke::new(1.0, edge),
+        };
         let painter = ui.painter();
-        painter.rect(rect, 8.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+        painter.rect(rect, 8.0, fill, edge, StrokeKind::Inside);
         let pad = self.pad();
         let room = self.icon_room();
         let text = painter.layout(self.text.to_string(), self.font(), ink, (rect.width() - 2.0 * pad.x - room).max(1.0) + 0.5);
@@ -257,6 +274,35 @@ pub fn middle(painter: &egui::Painter, font: egui::FontId, height: f32) -> f32 {
     line.mesh_bounds.center().y + (height - line.size().y).max(0.0) / 2.0
 }
 
+/// The small triangle that says which way something went, centred on `centre`.
+pub fn trend(painter: &egui::Painter, centre: egui::Pos2, up: bool, colour: Color32) {
+    let tip = if up { -4.0 } else { 4.0 };
+    let points = vec![centre + vec2(0.0, tip), centre + vec2(5.0, -tip), centre + vec2(-5.0, -tip)];
+    painter.add(egui::Shape::convex_polygon(points, colour, Stroke::NONE));
+}
+
+/// The least a share shows, so that something is not nothing.
+const SHARE_LEAST: f32 = 4.0;
+
+/// A share of a whole: the track `rect` and on it the share from its left, filled, or `outlined`
+/// for what is not certain. A share that is not a number draws the track alone. In high contrast
+/// the track has a border.
+pub fn share_bar(painter: &egui::Painter, p: &Palette, rect: egui::Rect, share: f32, colour: Color32, outlined: bool) {
+    let radius = rect.height() / 2.0;
+    let edge = if p.high_contrast { Stroke::new(1.0, p.border) } else { Stroke::NONE };
+    painter.rect(rect, radius, p.track, edge, StrokeKind::Inside);
+    if share.is_nan() {
+        return;
+    }
+    let width = (rect.width() * share.clamp(0.0, 1.0)).max(SHARE_LEAST).min(rect.width());
+    let filled = egui::Rect::from_min_size(rect.min, vec2(width, rect.height()));
+    if outlined {
+        painter.rect_stroke(filled, radius, Stroke::new(1.5, colour), StrokeKind::Inside);
+    } else {
+        painter.rect_filled(filled, radius, colour);
+    }
+}
+
 /// The ring around the widget the keyboard is on.
 pub fn focus_ring(ui: &Ui, response: &Response) {
     if response.has_focus() {
@@ -270,7 +316,9 @@ mod tests {
     use eframe::egui::{pos2, vec2, Rect, Shape};
 
     use super::*;
+    use crate::platform::{Settings, SystemColors};
     use crate::ui::kit::fonts;
+    use crate::ui::kit::palette::tests::contrast;
 
     /// Whether drawing `widget`, with the focus, paints a ring in the focus colour.
     fn ringed(widget: impl Fn(&mut Ui) -> Response) -> bool {
@@ -329,9 +377,135 @@ mod tests {
         }
     }
 
+    fn themes() -> [(&'static str, egui::Theme, Option<SystemColors>); 3] {
+        let colours = SystemColors {
+            window: Color32::BLACK,
+            window_text: Color32::WHITE,
+            highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+            highlight_text: Color32::BLACK,
+            hotlight: Color32::YELLOW,
+            gray_text: Color32::GREEN,
+        };
+        [("dark", egui::Theme::Dark, None), ("light", egui::Theme::Light, None), ("high contrast", egui::Theme::Dark, Some(colours))]
+    }
+
+    /// A button of `kind` at rest, hovered or pressed: its box, its text's colour, its size and
+    /// the palette.
+    fn button(kind: Kind, theme: egui::Theme, contrast: Option<SystemColors>, pointer: (bool, bool)) -> (egui::epaint::RectShape, Color32, egui::Vec2, Palette) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        ctx.set_theme(theme);
+        let mut at = Rect::NOTHING;
+        let mut palette = Palette::dark();
+        let mut out = None;
+        for frame in 0..4 {
+            let mut events = Vec::new();
+            if pointer.0 && frame >= 1 {
+                events.push(egui::Event::PointerMoved(at.center()));
+            }
+            if pointer.1 && frame == 2 {
+                let pos = at.center();
+                events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))), events, ..Default::default() };
+            let drawn = ctx.run_ui(input, |ui| {
+                crate::ui::kit::apply(ui, Settings { animations: false, contrast, software: false });
+                palette = Palette::of(ui);
+                at = ui.add(Button::new(kind, Icon::Trash, "Demo", Density::Regular)).rect;
+            });
+            let boxed = drawn.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.rect == at => Some(r.clone()),
+                _ => None,
+            });
+            let ink = drawn.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.job.text == "Demo" => t.galley.job.sections.first().map(|s| s.format.color),
+                _ => None,
+            });
+            out = boxed.zip(ink).map(|(b, ink)| (b, ink, at.size()));
+            drawn.drop_without_applying_deltas();
+        }
+        let (boxed, ink, size) = out.expect("a box and a text");
+        (boxed, ink, size, palette)
+    }
+
+    #[test]
+    fn the_outlined_and_the_secondary_button_read_and_show_their_states() {
+        for (name, theme, system) in themes() {
+            let (_, _, answer, _) = button(Kind::Neutral, theme, system, (false, false));
+            for kind in [Kind::Outlined, Kind::Secondary] {
+                let said = format!("{name} {kind:?}");
+                let (rest, ink, size, p) = button(kind, theme, system, (false, false));
+                assert_eq!(size, answer, "{said}");
+                if kind == Kind::Outlined {
+                    assert_eq!((rest.fill, rest.stroke, ink), (Color32::TRANSPARENT, Stroke::new(1.5, p.red), p.red), "{said}");
+                    for ground in [p.bg, p.card, p.red_card.fill] {
+                        assert!(contrast(ink, ground) >= 4.5, "{said}: {ink:?} on {ground:?}");
+                    }
+                } else {
+                    assert_eq!((rest.fill, rest.stroke, ink), (p.card, Stroke::new(1.0, p.outline), p.text), "{said}");
+                    assert!(contrast(p.outline, p.bg) >= 3.0, "{said}");
+                    for ground in [rest.fill, p.bg, p.card, p.red_card.fill] {
+                        assert!(contrast(ink, ground) >= 4.5, "{said}: {ink:?} on {ground:?}");
+                    }
+                }
+                let (hovered, ..) = button(kind, theme, system, (true, false));
+                assert_eq!(hovered.stroke, Stroke::new(2.0, p.focus), "{said}");
+                let (pressed, on, ..) = button(kind, theme, system, (true, true));
+                assert_ne!(pressed.fill, rest.fill, "{said}");
+                let under = if pressed.fill.is_opaque() { pressed.fill } else { p.bg.blend(pressed.fill) };
+                assert!(contrast(on, under) >= 4.5 || system.is_none() && kind == Kind::Outlined, "{said}: {on:?} on {under:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_trend_points_the_way_it_went() {
+        for (up, tip) in [(true, -4.0), (false, 4.0)] {
+            let shapes = painted(|painter, _| trend(painter, pos2(50.0, 50.0), up, Color32::RED), None);
+            let [Shape::Path(path)] = &shapes[..] else { panic!("{shapes:?}") };
+            assert_eq!(path.points, [pos2(50.0, 50.0 + tip), pos2(55.0, 50.0 - tip), pos2(45.0, 50.0 - tip)]);
+            assert!(path.closed && path.fill == Color32::RED);
+        }
+    }
+
+    /// What `draw` paints in the palette of a theme.
+    fn painted(draw: impl Fn(&egui::Painter, &Palette), contrast: Option<SystemColors>) -> Vec<Shape> {
+        let ctx = egui::Context::default();
+        let p = contrast.map_or_else(Palette::dark, |c| Palette::high_contrast(&c));
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui.painter(), &p));
+        let shapes = out.shapes.iter().map(|s| s.shape.clone()).filter(|s| *s != Shape::Noop).collect();
+        out.drop_without_applying_deltas();
+        shapes
+    }
+
+    #[test]
+    fn a_share_bar_is_a_track_and_the_share_on_it() {
+        let track = Rect::from_min_size(pos2(10.0, 10.0), vec2(200.0, 12.0));
+        for (name, _, system) in themes() {
+            for (share, width) in [(0.5, Some(100.0)), (0.001, Some(4.0)), (-1.0, Some(4.0)), (7.0, Some(200.0)), (f32::NAN, None)] {
+                for outlined in [false, true] {
+                    let shapes = painted(|painter, p| share_bar(painter, p, track, share, Color32::RED, outlined), system);
+                    let rects: Vec<_> = shapes.iter().filter_map(|s| match s { Shape::Rect(r) => Some(r.clone()), _ => None }).collect();
+                    let said = format!("{name} {share} {outlined}: {rects:?}");
+                    assert_eq!(rects[0].rect, track, "{said}");
+                    assert_eq!(rects[0].corner_radius, egui::CornerRadius::same(6), "{said}");
+                    assert_eq!(rects[0].stroke.width, if system.is_some() { 1.0 } else { 0.0 }, "{said}");
+                    let Some(width) = width else {
+                        assert_eq!(rects.len(), 1, "{said}");
+                        continue;
+                    };
+                    let part = &rects[1];
+                    assert_eq!(part.rect, Rect::from_min_size(track.min, vec2(width, 12.0)), "{said}");
+                    let (fill, stroke) = if outlined { (Color32::TRANSPARENT, Stroke::new(1.5, Color32::RED)) } else { (Color32::RED, Stroke::NONE) };
+                    assert_eq!((part.fill, part.stroke), (fill, stroke), "{said}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_kit_widget_paints_a_focus_ring() {
-        for kind in [Kind::Primary, Kind::Danger, Kind::Neutral, Kind::Quiet, Kind::Solid] {
+        for kind in [Kind::Primary, Kind::Danger, Kind::Neutral, Kind::Quiet, Kind::Solid, Kind::Outlined, Kind::Secondary] {
             assert!(ringed(|ui| ui.add(Button::new(kind, Icon::Check, "Demo", Density::Regular))), "{kind:?}");
         }
         // Only the destination in use can have the focus.
