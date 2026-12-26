@@ -444,7 +444,7 @@ impl Screen {
 }
 
 /// The last part of a folder's path.
-fn short(path: &str) -> &str {
+pub(super) fn short(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['\\', '/']);
     trimmed.rsplit(['\\', '/']).next().filter(|s| !s.is_empty()).unwrap_or(path)
 }
@@ -641,7 +641,7 @@ pub(super) fn scan_figures(lang: Lang, sp: &ScanProgress) -> String {
 // Drawing.
 
 /// Words in at most `rows` lines of the room's width, whole in their accessible name.
-fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, centred: bool) -> egui::Response {
+pub(super) fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, centred: bool) -> egui::Response {
     let width = ui.available_width();
     let mut job = LayoutJob::simple(text.to_string(), font, colour, width);
     job.wrap.max_rows = rows;
@@ -658,7 +658,7 @@ fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, ce
 }
 
 /// One line of `text` at most `width` wide.
-fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
+pub(super) fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_string(), font, colour);
     job.wrap = egui::text::TextWrapping { max_width: width.max(1.0), max_rows: 1, break_anywhere: true, ..Default::default() };
     ui.painter().layout_job(job)

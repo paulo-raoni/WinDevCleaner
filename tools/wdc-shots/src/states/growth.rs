@@ -10,7 +10,18 @@ use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
 pub fn states() -> Vec<State> {
-    vec![State::new("none", none), State::new("changes", changes), State::new("nothing-above-minimum", nothing), State::new("changes-small", changes).size(640.0, 400.0)]
+    vec![
+        State::new("none", none),
+        State::new("none-small", none).size(640.0, 400.0),
+        State::new("changes", changes),
+        State::new("changes-small", changes).size(640.0, 400.0),
+        State::new("changes-150", changes).scaled(1.5),
+        State::new("changes-200", changes).scaled(2.0),
+        State::new("nothing-above-minimum", nothing),
+        State::new("all-shrank", all_shrank),
+        State::new("detail-open", detail_open),
+        State::new("many", many),
+    ]
 }
 
 fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -42,13 +53,13 @@ fn show(app: &AppCore, delta_bytes: i64, dirs: Vec<DirChange>, files: Vec<FileCh
     s.view = View::Growth;
 }
 
-fn dir(path: &str, change: Change, delta_bytes: i64) -> DirChange {
+fn dir(path: &str, change: Change, old: u64, new: u64) -> DirChange {
     DirChange {
         path: format!(r"{}\{path}", demo::HOME),
         change,
-        old_bytes: 0,
-        new_bytes: 0,
-        delta_bytes,
+        old_bytes: old,
+        new_bytes: new,
+        delta_bytes: new as i64 - old as i64,
         old_files: 0,
         new_files: 0,
         rule: None,
@@ -56,31 +67,61 @@ fn dir(path: &str, change: Change, delta_bytes: i64) -> DirChange {
     }
 }
 
+fn file(path: &str, change: Change, old: u64, new: u64) -> FileChange {
+    FileChange { path: format!(r"{}\{path}", demo::HOME), change, old_bytes: old, new_bytes: new, delta_bytes: new as i64 - old as i64 }
+}
+
+fn some_dirs() -> Vec<DirChange> {
+    vec![
+        dir(r"demo-projects\demo-build", Change::New, 0, 3 * GIB),
+        dir(r"AppData\Local\pip\Cache", Change::Grown, GIB, 3 * GIB + 120 * MIB),
+        dir(r".cargo\registry", Change::Shrunk, 2 * GIB, 2 * GIB - 640 * MIB),
+        dir(r"demo-projects\demo-old", Change::Removed, 300 * MIB, 0),
+    ]
+}
+
 fn changes(app: &Arc<AppCore>, _: Lang) -> Keep {
-    let gib = GIB as i64;
-    let mib = MIB as i64;
-    let dirs = vec![
-        dir(r"demo-projects\demo-build", Change::New, 3 * gib),
-        dir(r"AppData\Local\pip\Cache", Change::Grown, 2 * gib + 120 * mib),
-        dir(r".cargo\registry", Change::Shrunk, -(640 * mib)),
-        dir(r"demo-projects\demo-old", Change::Removed, -(300 * mib)),
-    ];
-    let file = |path: &str, change, delta_bytes| FileChange {
-        path: format!(r"{}\{path}", demo::HOME),
-        change,
-        old_bytes: 0,
-        new_bytes: 0,
-        delta_bytes,
-    };
     let files = vec![
-        file(r"demo-projects\demo-build\demo.bin", Change::New, gib),
-        file(r"Saved Games\demo.sav", Change::Grown, 12 * mib),
+        file(r"demo-projects\demo-build\demo.bin", Change::New, 0, GIB),
+        file(r"Saved Games\demo.sav", Change::Grown, 20 * MIB, 32 * MIB),
     ];
-    show(app, 4 * gib, dirs, files, 7);
+    show(app, 4 * GIB as i64, some_dirs(), files, 7);
     None
 }
 
 fn nothing(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, -4096, vec![], vec![], 0);
+    None
+}
+
+fn all_shrank(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let dirs = vec![
+        dir(r".cargo\registry", Change::Shrunk, 3 * GIB, GIB),
+        dir(r"demo-projects\demo-old", Change::Removed, 900 * MIB, 0),
+        dir(r"AppData\Local\Temp", Change::Shrunk, 700 * MIB, 400 * MIB),
+    ];
+    show(app, -(3 * GIB as i64), dirs, vec![], 0);
+    None
+}
+
+fn detail_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    changes(app, lang);
+    app.shared.lock().unwrap().growth.show = Some(format!(r"{}\AppData\Local\pip\Cache", demo::HOME));
+    None
+}
+
+fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let dirs = (0..30u64)
+        .map(|i| {
+            let size = (3000 - 90 * i) * MIB;
+            let path = format!(r"demo-projects\demo-folder-{:02}", i + 1);
+            match i % 3 {
+                0 => dir(&path, Change::Grown, 100 * MIB, 100 * MIB + size),
+                1 => dir(&path, Change::New, 0, size),
+                _ => dir(&path, Change::Shrunk, size + 100 * MIB, 100 * MIB),
+            }
+        })
+        .collect();
+    show(app, 20 * GIB as i64, dirs, vec![], 3);
     None
 }
