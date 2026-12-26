@@ -52,6 +52,13 @@ icons! {
     Help = '\u{e082}',
     Grid = '\u{e0ff}',
     Programs = '\u{e426}',
+    ChevronRight = '\u{e06f}',
+    ChevronDown = '\u{e06d}',
+    Code = '\u{e093}',
+    Globe = '\u{e0e8}',
+    Puzzle = '\u{e29c}',
+    Cpu = '\u{e0a9}',
+    History = '\u{e1f5}',
 }
 
 impl Icon {
