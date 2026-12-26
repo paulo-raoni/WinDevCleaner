@@ -81,10 +81,11 @@ pub(in crate::ui) fn column(
         });
     }
     let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]);
-    if let Some(offset) = offset {
+    let drawn = egui::Id::unique(("column-drawn", id));
+    if let Some(offset) = wheel_beside(ui, drawn, offset).or(offset) {
         area = area.vertical_scroll_offset(offset);
     }
-    ui.scope(|ui| {
+    let shown = ui.scope(|ui| {
         ui.set_max_width(width + kit::gutter());
         kit::scroll(ui, area, |ui| {
             ui.vertical(|ui| {
@@ -95,16 +96,40 @@ pub(in crate::ui) fn column(
                 list(ui);
             });
         })
-        .state
-        .clamped_offset()
-        .y
-    })
-    .inner
+    });
+    let out = shown.inner;
+    let max = (out.content_size.y - out.inner_rect.height()).max(0.0);
+    ui.data_mut(|d| d.insert_temp(drawn, Column { area: out.id, rect: shown.response.rect, max }));
+    out.state.clamped_offset().y
+}
+
+/// The column's list, as last drawn.
+#[derive(Clone, Copy)]
+struct Column {
+    area: egui::Id,
+    /// With its scroll bar.
+    rect: Rect,
+    /// The farthest it scrolls.
+    max: f32,
+}
+
+/// The wheel on the page beside the list moves the list as it does over it: where the list goes,
+/// from `offset` or from where it stands. The page is what `ui` is clipped to, without the strip
+/// and the navigation.
+fn wheel_beside(ui: &Ui, drawn: egui::Id, offset: Option<f32>) -> Option<f32> {
+    let delta = ui.input(|i| i.smooth_scroll_delta().y);
+    let column = ui.data(|d| d.get_temp::<Column>(drawn))?;
+    let beside = ui.is_enabled() && ui.rect_contains_pointer(ui.clip_rect()) && !ui.rect_contains_pointer(column.rect);
+    if delta == 0.0 || !beside {
+        return None;
+    }
+    let from = offset.or_else(|| egui::scroll_area::State::load(ui.ctx(), column.area).map(|s| s.clamped_offset().y))?;
+    ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+    Some((from - delta).clamp(0.0, column.max))
 }
 
 /// `job` breaking a word anywhere when one is wider than the room there is.
-fn broken(ui: &Ui, mut job: LayoutJob) -> LayoutJob {
-    let room = ui.available_width();
+fn broken(ui: &Ui, mut job: LayoutJob, room: f32) -> LayoutJob {
     let font = job.sections.first().map(|s| s.format.font_id.clone()).unwrap_or_default();
     let too_long = job
         .text
@@ -116,7 +141,7 @@ fn broken(ui: &Ui, mut job: LayoutJob) -> LayoutJob {
 
 /// A wrapped text, what is between backticks in monospace.
 pub(in crate::ui) fn para(ui: &mut Ui, density: Density, text: &str, colour: Color32) -> Response {
-    let job = broken(ui, kit::text::code(text, Text::Body.font(density), colour));
+    let job = broken(ui, kit::text::code(text, Text::Body.font(density), colour), ui.available_width());
     ui.add(egui::Label::new(job).wrap())
 }
 
@@ -140,7 +165,7 @@ pub(in crate::ui) fn finding(
         ui.vertical(|ui| {
             ui.set_width(words);
             ui.spacing_mut().item_spacing.y = 2.0;
-            let job = broken(ui, kit::text::code(title, FINDING.font(density), p.text));
+            let job = broken(ui, kit::text::code(title, FINDING.font(density), p.text), ui.available_width());
             ui.add(egui::Label::new(job).wrap());
             if let Some(lead) = lead {
                 para(ui, density, lead, p.text_2);
@@ -158,8 +183,29 @@ pub(in crate::ui) fn finding(
             response = Some(ui.add_enabled(enabled, button));
         }
     });
-    ui.add_space(density.pick(14.0, 8.0, 4.0));
+    ui.add_space(under_finding(density));
     response
+}
+
+fn under_finding(density: Density) -> f32 {
+    density.pick(14.0, 8.0, 4.0)
+}
+
+/// All the height a finding without a button takes in a column `width` wide, before it is drawn.
+pub(in crate::ui) fn finding_height(ui: &Ui, density: Density, width: f32, title: &str, lead: Option<&str>, error: Option<&str>) -> f32 {
+    let tall = |text: &str, style: Text, room: f32| {
+        let mut job = broken(ui, kit::text::code(text, style.font(density), Color32::PLACEHOLDER), room);
+        job.wrap.max_width = room;
+        ui.fonts_mut(|f| f.layout_job(job).size().y)
+    };
+    let mut height = tall(title, FINDING, width);
+    if let Some(lead) = lead {
+        height += 2.0 + tall(lead, Text::Body, width);
+    }
+    if let Some(error) = error {
+        height += 2.0 + tall(error, Text::Body, width - 16.0 - GAP).max(18.0);
+    }
+    height + under_finding(density)
 }
 
 /// The figure of a row or of a group.
@@ -453,6 +499,6 @@ pub(in crate::ui) fn value(ui: &mut Ui, density: Density, label: &str, text: &st
 /// A monospace text that can be selected and copied.
 pub(in crate::ui) fn mono(ui: &mut Ui, density: Density, text: &str) {
     let p = Palette::of(ui);
-    let job = broken(ui, LayoutJob::simple(text.to_owned(), Text::Mono.font(density), p.text, ui.available_width()));
+    let job = broken(ui, LayoutJob::simple(text.to_owned(), Text::Mono.font(density), p.text, ui.available_width()), ui.available_width());
     ui.add(egui::Label::new(job).selectable(true).wrap());
 }

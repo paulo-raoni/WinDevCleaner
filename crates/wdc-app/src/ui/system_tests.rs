@@ -606,6 +606,18 @@ fn a_kind_measured_as_nothing_has_nothing_to_do_and_no_steps() {
 }
 
 #[test]
+fn a_kind_measured_as_nothing_with_an_unmeasured_part_does_not_say_nothing_to_do() {
+    let f = Fixture::new("system-nothing-part");
+    let items = vec![
+        item(Kind::ErrorReports, Some(r"C:\demo\a"), Some(0), ItemStatus::Measured),
+        item(Kind::ErrorReports, Some(r"C:\demo\b"), None, ItemStatus::NeedsAdmin),
+    ];
+    let window = shown_items(&f, Lang::En, items, Some(Kind::ErrorReports));
+    assert!(window.shows(Lang::En.t(Msg::AppHowReports1)), "{:#?}", window.widgets);
+    assert!(!window.shows(Lang::En.t(Msg::AppNothingToDo)), "{:#?}", window.widgets);
+}
+
+#[test]
 fn each_path_of_a_merged_row_says_its_own_size() {
     let f = Fixture::new("system-merged");
     let items = vec![
@@ -671,6 +683,77 @@ fn what_a_row_opens_to_comes_into_view_and_the_row_stays_on_it() {
             assert!(row.rect.top() < before.rect.top(), "{width}: nothing had to move: {before:?}");
         } else {
             assert!(end > view.bottom() && (row.rect.top() - view.top()).abs() < 8.0, "{width}: {row:?} {view:?} {end}");
+        }
+        // Once: what the person scrolls away stays away.
+        wheel(&mut window, row.rect.center(), 2000.0);
+        let away = row_named(&window, Lang::En.t(name)).rect.top();
+        assert!(away > row.rect.top() + 8.0, "{width}: the wheel does not move the list: {away} {row:?}");
+        window.draw();
+        window.draw();
+        let stays = row_named(&window, Lang::En.t(name)).rect.top();
+        assert!((stays - away).abs() < 0.5, "{width}: {away} {stays}");
+    }
+}
+
+/// Turns the wheel with the pointer at `at` and lets the list come to rest.
+fn wheel(window: &mut Window, at: egui::Pos2, delta: f32) {
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, delta),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Default::default(),
+    };
+    window.frame(vec![egui::Event::PointerMoved(at), turn]);
+    for _ in 0..30 {
+        window.frame(Vec::new());
+    }
+}
+
+#[test]
+fn the_wheel_beside_the_column_moves_the_list_as_over_it_and_never_from_the_navigation() {
+    for (width, height, beside) in [(1120.0, 720.0, 1060.0), (1920.0, 1080.0, 1700.0)] {
+        let f = Fixture::new(&format!("rows-wheel-{width}"));
+        fill(&f);
+        // More than a screen on each.
+        let paths = (0..40).map(|n| item(Kind::ErrorReports, Some(&format!(r"C:\demo\{n}")), Some(1), ItemStatus::Measured));
+        let mut report = demo_report();
+        report.programs = vec![report.programs[0].clone(); 40];
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.system.items = Some(Arc::new(demo_items().into_iter().chain(paths).collect()));
+            s.system.open = Some(Kind::ErrorReports);
+            s.programs.report = Some(Arc::new(report));
+        }
+        for n in 0..40 {
+            f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: format!(r"C:\demo\{n}") }, Status::Done);
+        }
+        let mut window = Window::new(&f, width, height);
+        for view in [View::System, View::Programs, View::Agent] {
+            f.core.set_view(view);
+            window.draw();
+            // The first row of the list, wherever it went.
+            let top = |window: &Window| rows_of(window)[0].rect.top();
+            let row = rows_of(&window)[0].rect.center();
+            let navigation = window.widgets.iter().find(|w| w.role == Role::Tab).expect("the navigation").rect.center();
+            // How far a turn at `at` moves the list, from its top.
+            let mut moved = |at: egui::Pos2| {
+                wheel(&mut window, row, 100_000.0);
+                let before = top(&window);
+                wheel(&mut window, at, -100.0);
+                let once = before - top(&window);
+                window.draw();
+                assert!((before - top(&window) - once).abs() < 0.5, "{width} {view:?}: still moving");
+                once
+            };
+            let over = moved(row);
+            assert!(over > 50.0, "{width} {view:?}: over a row {over}");
+            let right = moved(egui::pos2(beside, row.y));
+            assert!((right - over).abs() < 0.5, "{width} {view:?}: beside {right}, over a row {over}");
+            for (said, at) in [("the navigation", navigation), ("the strip", egui::pos2(beside, 8.0))] {
+                let other = moved(at);
+                assert!(other == 0.0, "{width} {view:?}: from {said} {other}");
+            }
         }
     }
 }

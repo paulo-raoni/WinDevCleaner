@@ -23,6 +23,8 @@ pub(super) struct Screen {
     newest: u64,
     /// The height of the head of the "Now" or "Last call" group, when it was last drawn.
     group: Option<f32>,
+    /// The height of the finding, where it scrolls with the list, when it was last drawn.
+    finding: Option<f32>,
 }
 
 /// The last two parts of a path: what tells one from another in a line.
@@ -203,8 +205,11 @@ impl Screen {
         let width = rows::column_width(ui);
         let height = group.as_ref().map(|(_, title, word)| rows::group_height(ui, density, width, title, Some(word)));
 
-        // A list scrolled down stays still when entries arrive above what is on screen, and when
-        // the current call's group appears or goes.
+        let finding = (density != Density::Regular)
+            .then(|| rows::finding_height(ui, density, width, &title, lead.as_deref(), error.as_deref()));
+
+        // A list scrolled down stays still when entries arrive above what is on screen, when the
+        // current call's group appears or goes, and when a finding that scrolls with it changes.
         let newest = current.iter().chain(entries.first()).map(|e| e.id).max().unwrap_or(0);
         let added = entries.iter().chain(current.iter()).filter(|e| e.id > self.newest).count();
         let appeared = match (self.group, height) {
@@ -212,10 +217,12 @@ impl Screen {
             (Some(old), None) => -old,
             _ => 0.0,
         };
-        let moved = added as f32 * rows::height(density) + appeared;
+        let grown = self.finding.zip(finding).map_or(0.0, |(old, new)| new - old);
+        let moved = added as f32 * rows::height(density) + appeared + grown;
         let offset = (self.newest > 0 && moved != 0.0 && self.offset > 0.0).then_some((self.offset + moved).max(0.0));
         self.newest = newest;
         self.group = height;
+        self.finding = finding;
 
         let mut toggled = None;
         let head = |ui: &mut Ui| {
@@ -494,7 +501,10 @@ mod tests {
 
     /// Turns the wheel over the list and lets it come to rest.
     fn scroll_down(window: &mut Window) {
-        let at = eframe::egui::pos2(400.0, 500.0);
+        scroll(window, eframe::egui::pos2(400.0, 500.0));
+    }
+
+    fn scroll(window: &mut Window, at: eframe::egui::Pos2) {
         let scroll = eframe::egui::Event::MouseWheel {
             unit: eframe::egui::MouseWheelUnit::Point,
             delta: eframe::egui::vec2(0.0, -300.0),
@@ -599,33 +609,35 @@ mod tests {
 
     #[test]
     fn what_is_on_screen_stays_still_when_an_entry_arrives() {
-        let f = Fixture::new("agent-still");
-        let call = |n: usize| {
-            let target = format!(r"C:\demo\folder-{n:02}");
-            f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target }, Status::Done);
-        };
-        (0..30).for_each(call);
-        let mut window = open(&f, 1120.0, 720.0);
-        let wheel = |window: &mut Window| {
-            let at = eframe::egui::pos2(400.0, 500.0);
-            let scroll = eframe::egui::Event::MouseWheel {
-                unit: eframe::egui::MouseWheelUnit::Point,
-                delta: eframe::egui::vec2(0.0, -300.0),
-                phase: eframe::egui::TouchPhase::Move,
-                source: eframe::egui::MouseWheelSource::Wheel,
-                modifiers: Default::default(),
-            };
-            window.frame(vec![eframe::egui::Event::PointerMoved(at), scroll]);
-            for _ in 0..30 {
-                window.frame(Vec::new());
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)] {
+            let f = Fixture::new(&format!("agent-still-{width}"));
+            (0..30).for_each(|n| folder(&f, AGENT, n));
+            let mut window = open(&f, width, height);
+            scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+            let row = rows(&window).into_iter().find(|w| w.rect.top() > height / 3.0).expect("a row on screen");
+            let top = |window: &Window| rows(window).iter().find(|w| w.text == row.text).expect("the row").rect.top();
+            folder(&f, AGENT, 30);
+            window.draw();
+            window.draw();
+            assert!((top(&window) - row.rect.top()).abs() < 1.0, "{width}: {} {}", row.rect.top(), top(&window));
+        }
+    }
+
+    #[test]
+    fn what_is_on_screen_stays_still_when_a_link_error_appears_in_a_finding_that_scrolls() {
+        for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+            let f = Fixture::new(&format!("agent-still-error-{width}"));
+            (0..30).for_each(|n| folder(&f, AGENT, n));
+            let mut window = open(&f, width, height);
+            scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+            let row = rows(&window).into_iter().find(|w| w.rect.top() > height / 3.0).expect("a row on screen");
+            let top = |window: &Window| rows(window).iter().find(|w| w.text == row.text).expect("the row").rect.top();
+            for error in [Some("demonstration error".to_string()), None] {
+                f.core.shared.lock().unwrap().link_error = error.clone();
+                window.draw();
+                window.draw();
+                assert!((top(&window) - row.rect.top()).abs() < 1.0, "{width} {error:?}: {} {}", row.rect.top(), top(&window));
             }
-        };
-        wheel(&mut window);
-        let top = |window: &Window| window.widgets.iter().find(|w| w.text.starts_with(r"Look at C:\demo\folder-15")).expect("the row").rect.top();
-        let before = top(&window);
-        call(30);
-        window.draw();
-        window.draw();
-        assert!((top(&window) - before).abs() < 1.0, "{before} {}", top(&window));
+        }
     }
 }
