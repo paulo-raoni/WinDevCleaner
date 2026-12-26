@@ -28,6 +28,15 @@ messages! {
     AppGrowthMost =>
         "{name} grew the most.",
         "{name} foi o que mais cresceu.";
+    AppGrowthIn =>
+        "in {name}",
+        "em {name}";
+    AppGrowthNested =>
+        "Part of this is in folders also listed here.",
+        "Parte disso está em pastas que também aparecem aqui.";
+    AppGrowthFewer =>
+        "Show fewer",
+        "Mostrar menos";
     AppGrowthNothing =>
         "No folder changed by {min} or more.",
         "Nenhuma pasta mudou {min} ou mais.";

@@ -37,6 +37,9 @@ const BAR_FROM: f32 = 460.0;
 /// Under this room for a name, its tag goes below it.
 const NAME_LEAST: f32 = 90.0;
 
+/// The least of a row's parent folder that reads.
+const PLACE_LEAST: f32 = 60.0;
+
 /// The width of a row's mark.
 const MARK: f32 = 14.0;
 
@@ -84,6 +87,8 @@ struct Row {
     id: egui::Id,
     name: String,
     tag: Option<&'static str>,
+    /// The folder it is in, as the row says it.
+    place: Option<String>,
     /// Empty on a line that only opens more.
     size: String,
     /// The mark points up; none for a line that only opens more.
@@ -232,7 +237,11 @@ impl Screen {
             let all = if group == Group::Grew { self.more_grew } else { self.more_shrank };
             for (i, item) in items.iter().enumerate() {
                 if i == SHOWN {
-                    let name = lang.fmt(Msg::AppGrowthHidden, &[("n", &fmt::count((items.len() - SHOWN) as u64))]);
+                    let name = if all {
+                        lang.t(Msg::AppGrowthFewer).to_string()
+                    } else {
+                        lang.fmt(Msg::AppGrowthHidden, &[("n", &fmt::count((items.len() - SHOWN) as u64))])
+                    };
                     let id = egui::Id::unique(("growth-more", group as u8));
                     self.row(ui, d, pad, column, opener(id, name, all, Act::More(group)));
                     if !all {
@@ -296,12 +305,18 @@ impl Screen {
             Change::Removed => (Some(lang.t(Msg::AppGrowthRemoved)), Msg::AppGrowthRemoved),
         };
         let size = size_of(item);
+        let place = item.path.as_deref().and_then(|path| place(lang, path));
+        let called = match &place {
+            Some(place) => format!("{name}, {place}"),
+            None => name.clone(),
+        };
         let open = self.open == Some((group, i));
         let row = Row {
             id: egui::Id::unique(("growth-row", group as u8, i)),
-            label: format!("{name}, {}, {size}", lang.t(what)),
+            label: format!("{called}, {}, {size}", lang.t(what)),
             name,
             tag,
+            place,
             size,
             up: Some(group != Group::Shrank),
             bar: (!new_file).then(|| ((item.delta.unsigned_abs() as f64 / scale.max(1) as f64) as f32, item.change == Change::Removed)),
@@ -326,6 +341,9 @@ impl Screen {
                         let figures = [("old", fmt::bytes(item.old)), ("new", fmt::bytes(item.new))];
                         let text = lang.fmt(Msg::AppGrowthBeforeNow, &[(figures[0].0, &figures[0].1), (figures[1].0, &figures[1].1)]);
                         words(ui, Text::Body.font(d), p.text_2, &text, 2, false);
+                    }
+                    if item.holds {
+                        words(ui, Text::Small.font(d), p.text_2, lang.t(Msg::AppGrowthNested), 3, false);
                     }
                     // A file is not a folder, and what was removed is not there to be explained.
                     if let Some(path) = item.path.as_ref().filter(|_| !file && item.change != Change::Removed) {
@@ -366,16 +384,36 @@ impl Screen {
         };
         let indent = if row.indent { MARK } else { 0.0 };
         let room = (name_end - name_from - indent).max(1.0);
-        let tag = row.tag.map(|t| line(ui, t, small, p.text_2, room));
-        let beside = tag.as_ref().map_or(0.0, |t| t.size().x + 6.0);
-        let below = tag.is_some() && room - beside < NAME_LEAST;
-        let name = line(ui, &row.name, strong.clone(), p.text, if below { room } else { room - beside });
+        // The parent goes where the tag does, after it, and never takes from the name.
+        let lead = row.tag.map_or(0.0, |t| line(ui, &format!("{t} \u{b7} "), small.clone(), p.text_2, f32::INFINITY).size().x);
+        let placed = row.place.as_deref().filter(|_| room >= lead + PLACE_LEAST).map(|place| match row.tag {
+            Some(tag) => format!("{tag} \u{b7} {place}"),
+            None => place.to_string(),
+        });
+        let (name, tag, below) = match placed {
+            Some(text) => {
+                let name = line(ui, &row.name, strong.clone(), p.text, room);
+                let left = room - name.size().x - 6.0;
+                let full = line(ui, &text, small.clone(), p.text_2, f32::INFINITY).size().x;
+                let below = left < full.min(lead + PLACE_LEAST);
+                let tag = line(ui, &text, small, p.text_2, if below { room } else { left });
+                (name, Some(tag), below)
+            }
+            None => {
+                let tag = row.tag.map(|t| line(ui, t, small, p.text_2, room));
+                let beside = tag.as_ref().map_or(0.0, |t| t.size().x + 6.0);
+                let below = tag.is_some() && room - beside < NAME_LEAST;
+                let name = line(ui, &row.name, strong.clone(), p.text, if below { room } else { room - beside });
+                (name, tag, below)
+            }
+        };
         let stacked = if below { name.size().y + tag.as_ref().map_or(0.0, |t| t.size().y) + 6.0 } else { 0.0 };
         let height = d.pick(48.0_f32, 30.0, 28.0).max(stacked);
 
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let response = ui.interact(rect, row.id, Sense::click());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.label));
+        ui.ctx().accesskit_node_builder(row.id, |n| n.set_expanded(row.open));
         let painter = ui.painter();
         if response.hovered() {
             painter.add(epaint::RectShape::filled(rect, 6.0, p.card));
@@ -447,9 +485,22 @@ impl Screen {
     }
 }
 
+/// The folder a path is in, as a row says it: its parent's last part, or the drive. None for a
+/// path of one part.
+fn place(lang: Lang, path: &str) -> Option<String> {
+    let (above, _) = path.trim_end_matches(['\\', '/']).rsplit_once(['\\', '/'])?;
+    let above = above.trim_end_matches(['\\', '/']);
+    let parent = match above.rsplit_once(['\\', '/']) {
+        Some((_, last)) => last.to_string(),
+        None if above.ends_with(':') => format!("{above}\\"),
+        None => above.to_string(),
+    };
+    (!parent.is_empty()).then(|| lang.fmt(Msg::AppGrowthIn, &[("name", &shown_path(&parent))]))
+}
+
 /// A line that only opens more lines.
 fn opener(id: egui::Id, name: String, open: bool, act: Act) -> Row {
-    Row { id, label: name.clone(), name, tag: None, size: String::new(), up: None, bar: None, open, indent: false, act }
+    Row { id, label: name.clone(), name, tag: None, place: None, size: String::new(), up: None, bar: None, open, indent: false, act }
 }
 
 /// The triangle that says which way a row went.
@@ -483,7 +534,13 @@ fn lead(lang: Lang, diff: &Diff, listed: &Listed) -> String {
     }
     let since = lang.fmt(Msg::AppGrowthSince, &[("from", &when(&diff.from.created))]);
     match listed.grew.iter().find_map(|i| i.path.as_deref()) {
-        Some(path) => format!("{since} {}", lang.fmt(Msg::AppGrowthMost, &[("name", &shown_path(short(path)))])),
+        Some(path) => {
+            let mut name = shown_path(short(path));
+            if let Some(place) = place(lang, path) {
+                name = format!("{name}, {place},");
+            }
+            format!("{since} {}", lang.fmt(Msg::AppGrowthMost, &[("name", &name)]))
+        }
         None => since,
     }
 }

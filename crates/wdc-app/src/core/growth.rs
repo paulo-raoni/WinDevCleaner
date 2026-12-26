@@ -30,8 +30,11 @@ pub struct Item {
     pub file: bool,
     pub change: Change,
     pub delta: i64,
+    /// `old` and `new` are both 0 when the two sizes would not give the change on the row.
     pub old: u64,
     pub new: u64,
+    /// Another folder listed in the same group is inside this one.
+    pub holds: bool,
 }
 
 /// A comparison as the screen lists it: each group the largest first.
@@ -50,36 +53,79 @@ pub fn not_enough(error: &str) -> bool {
     error == DiffError::NotEnoughSnapshots.to_string()
 }
 
+/// A path as two of them are compared.
+fn key(path: &str) -> String {
+    canon(path).to_lowercase()
+}
+
+/// Whether the folder of one key is above the other's, by whole path parts.
+fn holds(outer: &str, inner: &str) -> bool {
+    inner.starts_with(&format!(r"{outer}\"))
+}
+
 /// A quarantine folder, or anything under one.
 fn in_quarantine(path: &str, data_dir: &Path) -> bool {
     // A name under the path stands for the quarantine's own folder, which is not "inside" it.
-    is_inside_quarantine(path, data_dir) || is_inside_quarantine(&format!(r"{}\x", canon(path)), data_dir)
+    is_inside_quarantine(&format!(r"{}\x", canon(path)), data_dir)
 }
 
 /// What the screen lists of a comparison. The tool's own quarantine is not growth: its changes
-/// are joined in one item, and its files are left out. It asks the disk for the real path of the
-/// quarantine, so it is made once per comparison and not for every frame.
+/// are joined in one item, taken out of the folders that hold it, and its files are left out. It
+/// asks the disk for the real path of the quarantine, so it is made once per comparison and not
+/// for every frame.
 pub fn listed(diff: &Diff, data_dir: &Path) -> Listed {
     let mut out = Listed::default();
+    let mut folders = Vec::new();
     let mut quarantined = Vec::new();
     for c in &diff.dirs {
-        let item = Item { path: Some(c.path.clone()), file: false, change: c.change, delta: c.delta_bytes, old: c.old_bytes, new: c.new_bytes };
+        let item = Item {
+            path: Some(c.path.clone()),
+            file: false,
+            change: c.change,
+            delta: c.delta_bytes,
+            old: c.old_bytes,
+            new: c.new_bytes,
+            holds: false,
+        };
         if in_quarantine(&c.path, data_dir) {
-            quarantined.push(item);
-        } else if matches!(c.change, Change::New | Change::Grown) {
+            quarantined.push((key(&c.path), item));
+        } else {
+            folders.push((key(&c.path), item));
+        }
+    }
+    // A folder listed with one that holds it is counted by that one.
+    let tops: Vec<&(String, Item)> = quarantined.iter().filter(|(k, _)| !quarantined.iter().any(|(p, _)| holds(p, k))).collect();
+    for (folder, mut item) in folders {
+        let held = tops.iter().filter(|(top, _)| holds(&folder, top)).fold(0i64, |sum, (_, i)| sum.saturating_add(i.delta));
+        if held != 0 {
+            item.delta = item.delta.saturating_sub(held);
+            if item.delta.unsigned_abs() < diff.min_bytes.max(1) {
+                continue;
+            }
+            // New and removed stay so while the sign holds.
+            item.change = match (item.change, item.delta > 0) {
+                (Change::New | Change::Grown, false) => Change::Shrunk,
+                (Change::Removed | Change::Shrunk, true) => Change::Grown,
+                (kept, _) => kept,
+            };
+            (item.old, item.new) = (0, 0);
+        }
+        if matches!(item.change, Change::New | Change::Grown) {
             out.grew.push(item);
         } else {
             out.shrank.push(item);
         }
     }
-    // A folder listed with one that holds it is counted by that one.
-    let keys: Vec<String> = quarantined.iter().map(|i| canon(i.path.as_deref().unwrap_or_default()).to_lowercase()).collect();
-    let tops = quarantined.iter().zip(&keys).filter(|(_, k)| !keys.iter().any(|p| k.starts_with(&format!(r"{p}\"))));
-    let mut all = Item { path: None, file: false, change: Change::Grown, delta: 0, old: 0, new: 0 };
-    for (item, _) in tops {
+    let mut all = Item { path: None, file: false, change: Change::Grown, delta: 0, old: 0, new: 0, holds: false };
+    // Its two sizes are told only when each joined folder is a quarantine folder itself: what is
+    // listed from inside one says nothing of what the quarantine held.
+    let whole = tops.iter().all(|(_, i)| i.path.as_deref().is_some_and(|p| !is_inside_quarantine(p, data_dir)));
+    for (_, item) in tops {
         all.delta = all.delta.saturating_add(item.delta);
-        all.old = all.old.saturating_add(item.old);
-        all.new = all.new.saturating_add(item.new);
+        if whole {
+            all.old = all.old.saturating_add(item.old);
+            all.new = all.new.saturating_add(item.new);
+        }
     }
     if all.delta > 0 {
         out.grew.push(all);
@@ -89,12 +135,24 @@ pub fn listed(diff: &Diff, data_dir: &Path) -> Listed {
     }
     for group in [&mut out.grew, &mut out.shrank] {
         group.sort_by_key(|i| std::cmp::Reverse(i.delta.unsigned_abs()));
+        let keys: Vec<Option<String>> = group.iter().map(|i| i.path.as_deref().map(key)).collect();
+        for (item, outer) in group.iter_mut().zip(&keys) {
+            item.holds = outer.as_ref().is_some_and(|outer| keys.iter().flatten().any(|inner| holds(outer, inner)));
+        }
     }
     out.files = diff
         .files
         .iter()
         .filter(|f| !in_quarantine(&f.path, data_dir))
-        .map(|f| Item { path: Some(f.path.clone()), file: true, change: f.change, delta: f.delta_bytes, old: f.old_bytes, new: f.new_bytes })
+        .map(|f| Item {
+            path: Some(f.path.clone()),
+            file: true,
+            change: f.change,
+            delta: f.delta_bytes,
+            old: f.old_bytes,
+            new: f.new_bytes,
+            holds: false,
+        })
         .collect();
     let barred = out.files.iter().filter(|f| f.change != Change::New);
     out.scale = out.grew.iter().chain(&out.shrank).chain(barred).map(|i| i.delta.unsigned_abs()).max().unwrap_or(0);

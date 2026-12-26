@@ -73,8 +73,10 @@ fn file(path: &str, change: Change, old: u64, new: u64) -> FileChange {
 
 fn some_dirs() -> Vec<DirChange> {
     vec![
+        dir("demo-projects", Change::Grown, 2 * GIB, 5 * GIB + 512 * MIB),
         dir(r"demo-projects\demo-build", Change::New, 0, 3 * GIB),
         dir(r"AppData\Local\pip\Cache", Change::Grown, GIB, 3 * GIB + 120 * MIB),
+        dir(r"AppData\Local\Yarn\Cache", Change::Grown, 200 * MIB, 1100 * MIB),
         dir(r".cargo\registry", Change::Shrunk, 2 * GIB, 2 * GIB - 640 * MIB),
         dir(r"demo-projects\demo-old", Change::Removed, 300 * MIB, 0),
     ]
@@ -85,7 +87,7 @@ fn changes(app: &Arc<AppCore>, _: Lang) -> Keep {
         file(r"demo-projects\demo-build\demo.bin", Change::New, 0, GIB),
         file(r"Saved Games\demo.sav", Change::Grown, 20 * MIB, 32 * MIB),
     ];
-    show(app, 4 * GIB as i64, some_dirs(), files, 7);
+    show(app, 6 * GIB as i64, some_dirs(), files, 7);
     None
 }
 
@@ -106,7 +108,8 @@ fn all_shrank(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn detail_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
     changes(app, lang);
-    app.shared.lock().unwrap().growth.show = Some(format!(r"{}\AppData\Local\pip\Cache", demo::HOME));
+    // The folder that holds another listed one: its detail says so.
+    app.shared.lock().unwrap().growth.show = Some(format!(r"{}\demo-projects", demo::HOME));
     None
 }
 
@@ -114,7 +117,13 @@ fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
     let dirs = (0..30u64)
         .map(|i| {
             let size = (3000 - 90 * i) * MIB;
-            let path = format!(r"demo-projects\demo-folder-{:02}", i + 1);
+            // A folder that holds another, and two of one name.
+            let path = match i {
+                0 => r"demo-projects\web".into(),
+                3 => r"demo-projects\web\node_modules".into(),
+                6 => r"demo-projects\api\node_modules".into(),
+                _ => format!(r"demo-projects\demo-folder-{:02}", i + 1),
+            };
             match i % 3 {
                 0 => dir(&path, Change::Grown, 100 * MIB, 100 * MIB + size),
                 1 => dir(&path, Change::New, 0, size),

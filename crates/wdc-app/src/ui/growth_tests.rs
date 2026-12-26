@@ -9,6 +9,7 @@ use serde_json::json;
 use wdc_core::diff::{Change, Diff, DiffError, DiffOptions, DirChange, FileChange, Side};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
+use wdc_core::snapshot::{Snapshot, SnapshotDir};
 
 use crate::core::growth::{listed, Listed};
 use crate::core::View;
@@ -83,9 +84,13 @@ fn shown(name: &str, d: Diff, width: f32, height: f32) -> (Fixture, Window) {
     (f, window)
 }
 
-/// A row's accessible name.
+/// The accessible name of a row of a folder in the demonstration home.
 fn row(name: &str, what: Msg, size: &str) -> String {
-    format!("{name}, {}, {size}", Lang::En.t(what))
+    row_in(name, "demo", what, size)
+}
+
+fn row_in(name: &str, parent: &str, what: Msg, size: &str) -> String {
+    format!("{name}, {}, {}, {size}", Lang::En.fmt(Msg::AppGrowthIn, &[("name", parent)]), Lang::En.t(what))
 }
 
 fn plus(mib: i64) -> String {
@@ -102,7 +107,7 @@ fn painted(window: &Window, text: &str) -> Rect {
 
 /// The rows' names, top to bottom.
 fn rows(window: &Window) -> Vec<String> {
-    let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Button && w.text.matches(", ").count() == 2).collect();
+    let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Button && matches!(w.text.matches(", ").count(), 2 | 3)).collect();
     rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
     rows.iter().map(|w| w.text.split(',').next().unwrap().to_string()).collect()
 }
@@ -163,7 +168,7 @@ fn the_changes_are_in_columns_and_the_date_is_told() {
             assert!((sizes[i] - sizes[0]).abs() <= 1.0, "{sizes:?}");
         }
         assert!(window.shows("2030-01-01 03:04 UTC"));
-        assert!(window.shows("fresh grew the most."));
+        assert!(window.shows("fresh, in demo, grew the most."));
     }
 }
 
@@ -293,7 +298,8 @@ fn each_group_is_the_largest_first_and_shows_six_until_asked_for_the_rest() {
     window.draw();
     let all: Vec<_> = (1..=9).map(|i| format!("up-{i}")).chain(["down-large".into(), "down-small".into()]).collect();
     assert_eq!(rows(&window), all);
-    window.click("3 more");
+    assert!(window.find("3 more").is_none());
+    window.click(Lang::En.t(Msg::AppGrowthFewer));
     window.draw();
     assert_eq!(rows(&window), first);
     // A group with nothing is not headed.
@@ -308,9 +314,9 @@ fn the_large_files_are_closed_at_first_and_a_new_one_says_its_size_alone() {
     assert!(!window.shows("new.bin"));
     window.click(Lang::En.t(Msg::AppGrowthFiles));
     window.draw();
-    let new = row("new.bin", Msg::AppGrowthNewFile, &fmt::bytes(700 * MIB as u64));
+    let new = row_in("new.bin", "a", Msg::AppGrowthNewFile, &fmt::bytes(700 * MIB as u64));
     assert!(window.find(&new).is_some(), "{:#?}", window.widgets);
-    assert!(window.find(&row("more.bin", Msg::AppGrowthGrown, &plus(200))).is_some());
+    assert!(window.find(&row_in("more.bin", "a", Msg::AppGrowthGrown, &plus(200))).is_some());
     // Four folders and the file that grew.
     assert_eq!(bars(&window).len(), 5);
     window.click(&new);
@@ -349,7 +355,8 @@ fn high_contrast_tells_the_four_apart_by_shape_and_word() {
     let window = window(&f, 1120.0, 720.0);
     assert_eq!(marks(&window), [true, true, false, false]);
     for tag in [Msg::AppGrowthNew, Msg::AppGrowthRemoved] {
-        assert!(window.painted.iter().any(|p| p.text == Lang::En.t(tag)), "{tag:?}");
+        let said = format!("{} \u{b7} {}", Lang::En.t(tag), Lang::En.fmt(Msg::AppGrowthIn, &[("name", "demo")]));
+        assert!(window.painted.iter().any(|p| p.text == said), "{tag:?}");
     }
     let filled: Vec<bool> = bars(&window).iter().map(|b| b.1 != Color32::TRANSPARENT).collect();
     assert_eq!(filled, [true, true, true, false]);
@@ -415,8 +422,8 @@ fn the_apps_own_quarantine_is_not_growth() {
 
     put(&f, d);
     let mut window = window(&f, 1120.0, 900.0);
-    let joined = row(Lang::En.t(Msg::AppGrowthQuarantine), Msg::AppGrowthGrown, &plus(1030));
-    assert!(window.shows("bigger grew the most."), "{:#?}", window.widgets);
+    let joined = format!("{}, {}, {}", Lang::En.t(Msg::AppGrowthQuarantine), Lang::En.t(Msg::AppGrowthGrown), plus(1030));
+    assert!(window.shows("bigger, in demo, grew the most."), "{:#?}", window.widgets);
     assert!(!window.painted.iter().any(|p| p.text == Lang::En.t(Msg::AppGrowthNew)));
     window.click(&joined);
     window.draw();
@@ -491,4 +498,352 @@ fn every_size_keeps_the_screen_within_reach() {
             }
         }
     }
+}
+
+/// A scan of `root` that found these folders, sizes in KiB.
+fn snapshot(root: &str, folders: &[(&str, u64)]) -> Snapshot {
+    let dirs = folders.iter().map(|(p, kib)| SnapshotDir { path: p.to_string(), bytes_on_disk: kib * 1024, files: 1 });
+    Snapshot {
+        format: 1,
+        tool_version: "demo".into(),
+        created: "2030-01-01T03:04:05Z".into(),
+        created_unix_ms: 0,
+        roots: vec![root.into()],
+        bytes_on_disk: folders[0].1 * 1024,
+        files: 1,
+        dirs: dirs.collect(),
+        top_files: vec![],
+    }
+}
+
+/// The sizes in KiB of the folders of a user's tool: what holds the data folder, that folder, the
+/// quarantine in it, two of its items, and another folder. 0 is a folder that is not there.
+type Held = [u64; 6];
+
+/// The comparison the engine makes of two such scans.
+fn compared(f: &Fixture, old: Held, new: Held) -> Diff {
+    let base = f.base.to_string_lossy().into_owned();
+    let data = f.data.to_string_lossy().into_owned();
+    let root = r"C:\demo-root".to_string();
+    let paths = [
+        base,
+        data.clone(),
+        format!(r"{data}\quarantine"),
+        format!(r"{data}\quarantine\one"),
+        format!(r"{data}\quarantine\two"),
+        format!(r"{root}\other"),
+    ];
+    let scan = |sizes: Held| {
+        let mut folders = vec![(root.as_str(), sizes[0] + sizes[5])];
+        folders.extend(paths.iter().map(String::as_str).zip(sizes).filter(|f| f.1 > 0));
+        snapshot(&root, &folders)
+    };
+    wdc_core::diff::diff("old", &scan(old), "new", &scan(new), DiffOptions::default())
+}
+
+const K: u64 = 1024;
+
+/// What a group lists: the last part of each path, or "quarantine", and its change in KiB.
+fn told(items: &[crate::core::growth::Item]) -> Vec<(String, i64)> {
+    items
+        .iter()
+        .map(|i| {
+            let name = i.path.as_deref().map_or("quarantine", |p| p.rsplit(['\\', '/']).next().unwrap());
+            (name.to_string(), i.delta / 1024)
+        })
+        .collect()
+}
+
+fn named(name: &str, kib: i64) -> (String, i64) {
+    (name.to_string(), kib)
+}
+
+#[test]
+fn an_item_moved_into_the_quarantine_does_not_say_it_held_nothing_before() {
+    let f = Fixture::new("growth-held");
+    let d = compared(&f, [200 * K, 100 * K, 100 * K, 100 * K, 0, K], [208 * K, 108 * K, 108 * K, 100 * K, 8 * K, K]);
+    let got = listed(&d, &f.data);
+    assert_eq!(told(&got.grew), [named("quarantine", 8 * 1024)]);
+    put(&f, d);
+    let mut window = window_of(&f);
+    window.click(&format!("{}, grew, {}", Lang::En.t(Msg::AppGrowthQuarantine), plus(8)));
+    window.draw();
+    assert!(!window.shows("before"), "{:#?}", window.widgets);
+}
+
+#[test]
+fn a_folder_that_holds_the_quarantine_is_listed_without_what_the_quarantine_took() {
+    // The data folder grew 10, of which 8 are the quarantine's; another folder grew 5.
+    let f = Fixture::new("growth-parent");
+    let d = compared(&f, [0, 100 * K, 100 * K, 100 * K, 0, K], [0, 110 * K, 108 * K, 100 * K, 8 * K, 6 * K]);
+    let got = listed(&d, &f.data);
+    assert_eq!(told(&got.grew), [named("quarantine", 8 * 1024), named("other", 5 * 1024), named("data", 2 * 1024)]);
+    assert_eq!((got.grew[2].old, got.grew[2].new), (0, 0));
+    assert_eq!(got.scale, (8 * MIB) as u64);
+    put(&f, d);
+    let window = window_of(&f);
+    assert!(window.shows("other, in demo-root, grew the most."), "{:#?}", window.widgets);
+
+    // It grew 8.5: what remains is under the smallest change listed.
+    let f = Fixture::new("growth-parent-under");
+    let d = compared(&f, [200 * K, 100 * K, 50 * K, 50 * K, 0, K], [200 * K + 8704, 107 * K, 58 * K, 50 * K, 8 * K, K]);
+    assert!(d.dirs.iter().any(|c| c.delta_bytes == 8704 * 1024), "the engine lists it: {:#?}", d.dirs);
+    let got = listed(&d, &f.data);
+    assert_eq!(told(&got.grew), [named("quarantine", 8 * 1024)]);
+    assert!(got.shrank.is_empty(), "{:#?}", got.shrank);
+
+    // It grew 4 while the quarantine in it took 8: the rest of it shrank.
+    let f = Fixture::new("growth-parent-turned");
+    let d = compared(&f, [200 * K, 100 * K, 50 * K, 50 * K, 0, K], [204 * K, 103 * K, 58 * K, 50 * K, 8 * K, K]);
+    let got = listed(&d, &f.data);
+    assert_eq!(told(&got.grew), [named("quarantine", 8 * 1024)]);
+    let base = f.base.to_string_lossy().into_owned();
+    let turned: Vec<_> = got.shrank.iter().map(|i| (i.path.as_deref() == Some(base.as_str()), i.change, i.delta)).collect();
+    assert_eq!(turned, [(true, Change::Shrunk, -4 * MIB)]);
+}
+
+#[test]
+fn a_quarantine_that_shrank_is_one_row_of_what_shrank() {
+    let f = Fixture::new("growth-purged");
+    let d = compared(&f, [208 * K, 108 * K, 108 * K, 100 * K, 8 * K, K], [200 * K, 100 * K, 100 * K, 100 * K, 0, K]);
+    let got = listed(&d, &f.data);
+    assert!(got.grew.is_empty(), "{:#?}", got.grew);
+    assert_eq!(told(&got.shrank), [named("quarantine", -8 * 1024)]);
+    assert_eq!((got.shrank[0].old, got.shrank[0].new), (0, 0));
+}
+
+#[test]
+fn a_new_or_removed_folder_keeps_its_kind_and_each_quarantine_folder_is_taken_out_once() {
+    let f = Fixture::new("growth-kinds");
+    let data = f.data.to_string_lossy().into_owned();
+    let at = |path: String, change, old, new| {
+        let mut d = dir("x", change, old, new);
+        d.path = path;
+        d
+    };
+    for (change, old, new, inside, kept) in [
+        (Change::New, 0, 1100, 1000, (Change::New, 100)),
+        (Change::Removed, 1100, 0, -1000, (Change::Removed, -100)),
+        (Change::Removed, 100, 0, -1000, (Change::Grown, 900)),
+        (Change::New, 0, 100, 1000, (Change::Shrunk, -900)),
+    ] {
+        let q = |tail: &str, delta: i64| {
+            let kind = if delta > 0 { Change::Grown } else { Change::Shrunk };
+            at(format!(r"{data}\quarantine{tail}"), kind, (-delta).max(0), delta.max(0))
+        };
+        // The second is inside the first, which counts it.
+        let dirs = vec![at(data.clone(), change, old, new), q("", inside), q(r"\one", inside / 2)];
+        let got = listed(&diff(0, dirs, vec![], 0), &f.data);
+        let folder: Vec<_> = got.grew.iter().chain(&got.shrank).filter(|i| i.path.is_some()).map(|i| (i.change, i.delta / MIB)).collect();
+        assert_eq!(folder, [kept], "{change:?} {old} {new} {inside}");
+    }
+}
+
+#[test]
+fn a_folder_that_holds_another_listed_one_says_so_and_a_name_alike_does_not() {
+    let at = |path: &str, change, old, new| {
+        let mut d = dir("x", change, old, new);
+        d.path = path.into();
+        d
+    };
+    let dirs = vec![
+        at(r"C:\dev", Change::Grown, 1, 90),
+        at(r"C:\dev2", Change::Grown, 1, 80),
+        at(r"C:\Work", Change::Grown, 1, 70),
+        at(r"c:\work\sub", Change::Grown, 1, 60),
+        at(r"C:\mixed", Change::Grown, 1, 50),
+        at(r"C:\mixed\gone", Change::Removed, 40, 0),
+    ];
+    let f = Fixture::new("growth-nested");
+    let holding = |d: &Diff| {
+        let got = listed(d, &f.data);
+        got.grew.iter().chain(&got.shrank).filter(|i| i.holds).map(|i| i.path.clone().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(holding(&diff(MIB, dirs.clone(), vec![], 0)), [r"C:\Work"]);
+    let mut drive = dirs.clone();
+    drive.push(at(r"C:\", Change::Grown, 1, 100));
+    assert_eq!(holding(&diff(MIB, drive, vec![], 0)), [r"C:\", r"C:\Work"]);
+    // The quarantine's row is not another folder of the drive.
+    let mut alone = vec![at(r"C:\", Change::Grown, 1, 100)];
+    alone.push(at(r"D:\.wdc-quarantine", Change::Grown, 1, 9));
+    assert_eq!(holding(&diff(MIB, alone, vec![], 0)), Vec::<String>::new());
+
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("growth-nested-shown-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        put(&f, diff(MIB, dirs.clone(), vec![], 0));
+        let mut window = window_of(&f);
+        for (path, nested) in [(r"C:\Work", true), (r"C:\dev", false)] {
+            f.core.shared.lock().unwrap().growth.show = Some(path.into());
+            window.draw();
+            window.draw();
+            assert!(window.find(path).is_some(), "{:#?}", window.widgets);
+            assert_eq!(window.find(lang.t(Msg::AppGrowthNested)).is_some(), nested, "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_row_says_the_folder_it_is_in() {
+    let at = |path: &str, change, old, new| {
+        let mut d = dir("x", change, old, new);
+        d.path = path.into();
+        d
+    };
+    let dirs = vec![
+        at(r"C:\demo\pip\Cache", Change::Grown, 1, 90),
+        at(r"C:\demo\yarn\Cache", Change::Grown, 1, 80),
+        at(r"C:\dev", Change::New, 0, 70),
+        at(r"C:\", Change::Grown, 1, 60),
+        at(&format!(r"C:\{}\leaf", hostile("above")), Change::Grown, 1, 50),
+    ];
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("growth-place-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        put(&f, diff(MIB, dirs.clone(), vec![], 0));
+        let window = window_of(&f);
+        let inside = |p: &str| lang.fmt(Msg::AppGrowthIn, &[("name", p)]);
+        let size = |mib| plus(mib);
+        for label in [
+            format!("Cache, {}, {}, {}", inside("pip"), lang.t(Msg::AppGrowthGrown), size(89)),
+            format!("Cache, {}, {}, {}", inside("yarn"), lang.t(Msg::AppGrowthGrown), size(79)),
+            format!("dev, {}, {}, {}", inside(r"C:\"), lang.t(Msg::AppGrowthNew), size(70)),
+            format!("C:, {}, {}", lang.t(Msg::AppGrowthGrown), size(59)),
+        ] {
+            assert!(window.find(&label).is_some(), "{label}: {:#?}", window.widgets);
+        }
+        painted(&window, &inside("pip"));
+        painted(&window, &format!("{} \u{b7} {}", lang.t(Msg::AppGrowthNew), inside(r"C:\")));
+        let most = lang.fmt(Msg::AppGrowthMost, &[("name", &format!("Cache, {},", inside("pip")))]);
+        assert!(window.shows(&most), "{:#?}", window.widgets);
+        shows_and_never_obeys(&window, &["above"]);
+    }
+}
+
+#[test]
+fn the_folder_a_row_is_in_never_cuts_its_name() {
+    let long = "demo-parent-with-a-name-that-goes-on-and-on-and-on-and-on";
+    let dirs = vec![dir(&format!(r"{long}\leaf"), Change::Grown, 1, 90), dir(r"above\demo-leaf-with-a-long-name", Change::Grown, 1, 80)];
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let (_f, window) = shown(&format!("growth-cut-{width}"), diff(MIB, dirs.clone(), vec![], 0), width, height);
+        let find = |text: &str| window.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("no {text}: {:#?}", window.painted));
+        let bar = bars(&window)[0].0.left();
+        for (name, parent) in [("leaf", long), ("demo-leaf-with-a-long-name", "above")] {
+            let (name, parent) = (find(name), find(&Lang::En.fmt(Msg::AppGrowthIn, &[("name", parent)])));
+            assert!(!name.elided, "{width}: {name:?}");
+            let beside = parent.ink.left() > name.ink.right();
+            assert!(beside || parent.ink.top() >= name.ink.bottom() - 1.0, "{width}: {name:?} {parent:?}");
+            assert!(name.ink.right() < bar && parent.ink.right() < bar, "{width}: {name:?} {parent:?} {bar}");
+        }
+    }
+}
+
+/// Each widget's name and whether a screen reader is told it is open.
+fn expanded(f: &Fixture, window: &mut Window) -> Vec<(String, Option<bool>)> {
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window.size)), ..Default::default() };
+    let app = &mut window.app;
+    let out = f.core.context().run_ui(input, |ui| app.draw(ui));
+    let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
+    let found = update.nodes.iter().filter_map(|(_, n)| Some((n.label()?.to_string(), n.is_expanded()))).collect();
+    out.drop_without_applying_deltas();
+    found
+}
+
+#[test]
+fn what_opens_is_told_open_or_closed() {
+    let dirs: Vec<_> = (1..=7).map(|i| dir(&format!("up-{i}"), Change::Grown, 100, 200 - i * 10)).collect();
+    let files = vec![file(r"a\more.bin", Change::Grown, 10, 210)];
+    let (f, mut window) = shown("growth-expanded", diff(MIB, dirs, files, 0), 1120.0, 900.0);
+    let first = row("up-1", Msg::AppGrowthGrown, &plus(90));
+    let opening = [first.clone(), "1 more".to_string(), Lang::En.t(Msg::AppGrowthFiles).to_string()];
+    let state = |found: &[(String, Option<bool>)], name: &str| found.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}: {found:?}")).1;
+    let found = expanded(&f, &mut window);
+    for name in &opening {
+        assert_eq!(state(&found, name), Some(false), "{name}");
+    }
+    for name in &opening {
+        window.click(name);
+        window.draw();
+    }
+    let found = expanded(&f, &mut window);
+    for name in [first.as_str(), Lang::En.t(Msg::AppGrowthFewer), Lang::En.t(Msg::AppGrowthFiles)] {
+        assert_eq!(state(&found, name), Some(true), "{name}");
+    }
+}
+
+/// Turns the wheel over the list until it stops.
+fn scroll_down(window: &mut Window) {
+    for _ in 0..10 {
+        window.frame(vec![
+            egui::Event::PointerMoved(pos2(window.size.x / 2.0, window.size.y / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -2000.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            },
+        ]);
+        window.draw();
+    }
+}
+
+#[test]
+fn a_new_comparison_starts_closed_and_at_the_top() {
+    let nine = |name: &str| {
+        let dirs = (1..=9).map(|i| dir(&format!("{name}-{i}"), Change::Grown, 100, 200 - i * 10)).collect();
+        diff(MIB, dirs, vec![], 0)
+    };
+    let (f, mut window) = shown("growth-second", nine("old"), 640.0, 400.0);
+    let top = window.widget(&row("old-1", Msg::AppGrowthGrown, &plus(90))).rect.top();
+    scroll_down(&mut window);
+    window.click("3 more");
+    window.draw();
+    scroll_down(&mut window);
+    window.click(&row("old-9", Msg::AppGrowthGrown, &plus(10)));
+    window.draw();
+    scroll_down(&mut window);
+    assert!(window.find(r"C:\Users\demo\old-9").is_some());
+    assert!(window.widget(&row("old-1", Msg::AppGrowthGrown, &plus(90))).rect.top() < top - 50.0, "scrolled");
+
+    put(&f, nine("new"));
+    window.draw();
+    let shown: Vec<_> = (1..=6).map(|i| format!("new-{i}")).collect();
+    assert_eq!(rows(&window), shown);
+    assert!(!window.shows(r"C:\Users\demo\"), "no detail is open: {:#?}", window.widgets);
+    let first = window.widget(&row("new-1", Msg::AppGrowthGrown, &plus(90))).rect.top();
+    assert!((first - top).abs() < 1.0, "{first} {top}");
+}
+
+#[test]
+fn a_new_large_file_does_not_change_the_scale_of_the_bars() {
+    let (_f, without) = shown("growth-scale-without", four(), 1120.0, 720.0);
+    let mut d = four();
+    d.files = vec![file("huge.bin", Change::New, 0, 100_000)];
+    let (_f, with) = shown("growth-scale-with", d, 1120.0, 720.0);
+    let widest = |window: &Window| bars(window)[0].0.width();
+    assert!((widest(&with) - widest(&without)).abs() < 1.0, "{} {}", widest(&with), widest(&without));
+}
+
+#[test]
+fn the_keyboard_brings_a_row_below_the_fold_and_its_detail_into_view() {
+    let mut dirs: Vec<_> = (1..=6).map(|i| dir(&format!("up-{i}"), Change::Grown, 100, 200 - i * 10)).collect();
+    dirs.extend((1..=6).map(|i| dir(&format!("down-{i}"), Change::Shrunk, 200 - i * 10, 100)));
+    let (_f, mut window) = shown("growth-fold", diff(MIB, dirs, vec![], 0), 640.0, 400.0);
+    let last = row("down-6", Msg::AppGrowthShrunk, &minus(40));
+    assert!(window.widget(&last).rect.top() > 400.0, "below the fold at first");
+    let id = egui::Id::unique(("growth-row", 1u8, 5usize));
+    for _ in 0..40 {
+        if window.focused() == Some(id) {
+            break;
+        }
+        window.key(egui::Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(id));
+    let at = window.widget(&last).rect;
+    assert!(at.top() >= 0.0 && at.bottom() <= 400.5, "{at:?}");
+    window.key(egui::Key::Enter);
+    window.draw();
+    let button = window.widget(Lang::En.t(Msg::AppSpaceWhat)).rect;
+    assert!(button.top() >= 0.0 && button.bottom() <= 400.5, "{button:?}");
 }
