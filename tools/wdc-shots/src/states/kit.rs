@@ -17,6 +17,8 @@ pub fn states() -> Vec<State> {
     vec![
         State::canvas("scenes", [1120.0, 1150.0], 0.1, scenes),
         State::canvas("scenes-contrast", [1120.0, 1150.0], 0.1, scenes_in_contrast),
+        State::canvas("parts", [1120.0, 720.0], END, chosen),
+        State::canvas("parts-contrast", [1120.0, 720.0], END, chosen_in_contrast),
         State::canvas("changing", [1120.0, 540.0], END, changing),
         State::canvas("rows", [1120.0, 660.0], END, rows),
     ]
@@ -60,15 +62,18 @@ fn scenes(ui: &mut Ui, lang: Lang) {
 }
 
 fn scenes_in_contrast(ui: &mut Ui, lang: Lang) {
-    let system = SystemColors {
+    scene_rows(ui, lang, Some(contrast_colours()));
+}
+
+fn contrast_colours() -> SystemColors {
+    SystemColors {
         window: Color32::BLACK,
         window_text: Color32::WHITE,
         highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
         highlight_text: Color32::BLACK,
         hotlight: Color32::from_rgb(0xff, 0xff, 0x00),
         gray_text: Color32::from_rgb(0x3f, 0xf2, 0x3f),
-    };
-    scene_rows(ui, lang, Some(system));
+    }
 }
 
 fn scene_rows(ui: &mut Ui, lang: Lang, contrast: Option<SystemColors>) {
@@ -200,5 +205,92 @@ fn rows(ui: &mut Ui, lang: Lang) {
                 }
             }
         });
+    }
+}
+
+/// Draws the ring `id` with its parts chosen: the part at `marked` as under the pointer, the one
+/// at `focus` with the keyboard's focus.
+fn choosable(ui: &mut Ui, id: &str, at: Rect, data: &Ring, t: f32, marked: Option<usize>, focus: Option<usize>) {
+    let names: Vec<String> = (0..data.parts.len()).map(|n| format!("demo part {n}")).collect();
+    let id = egui::Id::unique(id);
+    let mut current = focus.unwrap_or(0);
+    if let Some(place) = focus {
+        ui.memory_mut(|m| m.request_focus(disk::part_id(id, place)));
+    }
+    let choices = disk::Choices { names: &names, held_name: Some("demo quarantine"), marked };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+        disk::choose(ui, id, at.width(), data, t, choices, &mut current);
+    });
+}
+
+fn chosen(ui: &mut Ui, lang: Lang) {
+    chosen_rows(ui, lang, None);
+}
+
+fn chosen_in_contrast(ui: &mut Ui, lang: Lang) {
+    chosen_rows(ui, lang, Some(contrast_colours()));
+}
+
+/// The number that stands for what is not read yet in the lists of a scan.
+const UNREAD: u64 = u64::MAX;
+
+fn chosen_rows(ui: &mut Ui, lang: Lang, contrast: Option<SystemColors>) {
+    let p = page(ui, contrast);
+    let side = 200.0;
+    let at = |column: usize, row: usize| Rect::from_min_size(pos2(20.0 + column as f32 * 220.0, 56.0 + row as f32 * 224.0), vec2(side, side));
+    let caption = |ui: &mut Ui, column: usize, row: usize, words: &str| {
+        let cell = at(column, row);
+        text(ui, Rect::from_min_size(pos2(cell.left() + 30.0, cell.top() - 22.0), vec2(190.0, 20.0)), Text::Small, words, p.text_2);
+    };
+    let lit = |scene, slices: Vec<Slice>, parts: &[u64], held, centre: &str| Ring {
+        lit: true,
+        ..demo(scene, slices, parts, held, centre, said(lang, "in quarantine", "em quarentena"))
+    };
+    let piece = |delete| vec![Slice { bytes: 5, delete }];
+    let cells = [
+        (0, 0, said(lang, "Lit, no parts", "Acesa, sem partes"), lit(Scene::Asked, vec![], &[], 16, "16 GB"), 0.0),
+        (1, 0, said(lang, "Lit, nothing held", "Acesa, nada retido"), lit(Scene::Asked, vec![], &[], 0, "0 GB"), 0.0),
+        (2, 0, said(lang, "Lit, with parts", "Acesa, com partes"), lit(Scene::Asked, vec![], &PARTS, 16, "16 GB"), 0.0),
+        (3, 0, said(lang, "Not lit, to compare", "Apagada, para comparar"), demo(Scene::Asked, vec![], &PARTS, 16, "16 GB", ""), 0.0),
+        (0, 1, said(lang, "Purge, t = 0.25", "Excluir, t = 0,25"), lit(Scene::Purged, piece(true), &[], 11, "11 GB"), 0.25),
+        (1, 1, said(lang, "Purge, t = 0.6", "Excluir, t = 0,6"), lit(Scene::Purged, piece(true), &[], 11, "11 GB"), 0.6),
+        (2, 1, said(lang, "Restore, t = 0.25", "Restaurar, t = 0,25"), lit(Scene::Restored, piece(false), &[], 11, "11 GB"), 0.25),
+        (3, 1, said(lang, "Restore, t = 0.6", "Restaurar, t = 0,6"), lit(Scene::Restored, piece(false), &[], 11, "11 GB"), 0.6),
+        (4, 1, said(lang, "Purge with parts, t = 0.3", "Excluir com partes"), lit(Scene::Purged, piece(true), &PARTS, 11, "11 GB"), 0.3),
+    ];
+    for (column, row, words, data, t) in cells {
+        caption(ui, column, row, words);
+        choosable(ui, words, at(column, row), &data, t, None, None);
+    }
+    let held = demo(Scene::Asked, vec![], &PARTS, 9, "60 GB", said(lang, "in use", "em uso"));
+    caption(ui, 3, 2, said(lang, "Part hovered", "Parte sob o ponteiro"));
+    choosable(ui, "hovered", at(3, 2), &held, 0.0, Some(2), None);
+    caption(ui, 4, 2, said(lang, "Part focused", "Parte com o foco"));
+    choosable(ui, "focused", at(4, 2), &held, 0.0, None, Some(0));
+    caption(ui, 4, 0, said(lang, "A long line under", "Linha longa embaixo"));
+    let long = demo(Scene::Asked, vec![], &PARTS, 0, "60 GB", said(lang, "in a folder with a very long name", "em uma pasta de nome muito longo"));
+    choosable(ui, "long", at(4, 0), &long, 0.0, None, None);
+    // A scan: early on, further on, and as it ends and the rest of the track leaves.
+    let scan: [[&[(u64, u64)]; 2]; 3] = [
+        [&[(UNREAD, 60)], &[(1, 14), (UNREAD, 46)]],
+        [&[(1, 27), (3, 11), (UNREAD, 22)], &[(1, 27), (2, 14), (3, 11), (UNREAD, 8)]],
+        [&[(1, 27), (2, 14), (3, 11), (UNREAD, 8)], &[(1, 27), (2, 14), (3, 11), (4, 5), (0, 3)]],
+    ];
+    let words = [said(lang, "Scan, at first", "Análise, no começo"), said(lang, "Scan, further on", "Análise, adiante"), said(lang, "Scan, ending", "Análise, terminando")];
+    for (column, ([before, after], words)) in scan.into_iter().zip(words).enumerate() {
+        caption(ui, column, 2, words);
+        let now = ui.input(|i| i.time);
+        let list: Vec<(Key, u64)> = if now >= END - 0.0825 { after } else { before }
+            .iter()
+            .map(|&(key, bytes)| (match key {
+                0 => Key::Rest,
+                UNREAD => Key::Unread,
+                key => Key::Part(key),
+            }, bytes))
+            .collect();
+        let drawn = disk::parts(ui, egui::Id::unique(("unread", column)), &list, true, Pace::Scan);
+        let mut data = demo(Scene::Asked, vec![], &drawn.parts, 0, "demo", "");
+        (data.tones, data.keys, data.places) = (drawn.tones, drawn.keys, drawn.places);
+        choosable(ui, words, at(column, 2), &data, 0.0, None, None);
     }
 }
