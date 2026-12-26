@@ -1,5 +1,18 @@
 //! The look: colours, fonts, icons, widgets, motion and the disk ring. Screens use it; no screen
 //! writes a colour literal or a font size of its own.
+//!
+//! | To show | Call |
+//! |---|---|
+//! | the disk, its slice and the quarantine | [`disk::ring`] with a [`disk::Ring`] and its [`disk::Scene`] |
+//! | what happened to the slice | `ring` at `progress(.., motion::MOVE)` (`DELETE`, `PURGE`, `RESTORE`; `ASK` for a lift) |
+//! | parts that change (scan, drill-in) | [`disk::parts`], with [`disk::Pace::Scan`] while scanning |
+//! | a transition of its own | [`motion::progress`] |
+//! | a figure that counts | [`motion::count`] with a `progress` |
+//! | a bar that grows | its share times `progress(.., motion::GROW)` |
+//! | rows that come in | [`motion::enter`], one `id` for the list |
+//! | a row whose act is done | [`motion::leave`], until it returns true |
+//!
+//! `allowed` is `platform.read().motion()`: false shows the end at once.
 
 pub mod disk;
 pub mod fonts;

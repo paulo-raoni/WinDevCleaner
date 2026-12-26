@@ -276,7 +276,7 @@ fn the_ring_says_and_shows_what_is_after_a_move_a_deletion_and_a_partial_one() {
         ("some", purged(report(2, 0), vec![None, Some(PurgeRefusal::NotExplained)]), vec![true, false], Msg::AppResultRingSome),
     ] {
         let data = ring(&format!("result-ring-{name}"), r.clone()).expect("a ring");
-        assert!(data.done, "{name}: what is, not what was asked");
+        assert_eq!(data.scene, super::super::kit::disk::Scene::Done, "{name}: what is, not what was asked");
         assert_eq!(data.slices.iter().map(|s| s.delete).collect::<Vec<_>>(), deleted, "{name}");
         assert!(data.name.contains(Lang::En.t(said)), "{name}: {}", data.name);
         let (_f, window) = drawn(&format!("result-ring-drawn-{name}"), r);

@@ -213,7 +213,7 @@ impl Screen {
         let scanned = self.scanned.as_ref()?.1.clone().filter(|s| !s.parts.is_empty())?;
         let (centre, under) = (fmt::bytes(lang, scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
         let name = format!("{centre} {under}.");
-        let ring = Ring { parts: scanned.parts, slices: vec![], centre, under, name, done: false };
+        let ring = Ring { parts: scanned.parts, tones: vec![], slices: vec![], held: 0, centre, under, name, scene: super::kit::disk::Scene::Asked };
         Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true })
     }
 
@@ -251,7 +251,7 @@ impl Screen {
         let (centre, under) = (fmt::bytes(lang, bytes), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: false };
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held: 0, centre, under, name, scene: super::kit::disk::Scene::Asked };
         Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: false })
     }
 }
