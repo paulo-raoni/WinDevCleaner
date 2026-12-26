@@ -679,6 +679,25 @@ mod tests {
         }
     }
 
+    /// An edge of a small window's list cuts no tile. The row's own glyphs happen to move such an
+    /// edge above the tile as well, so what is looked at is that the row asks for it.
+    #[test]
+    fn a_compact_row_asks_that_its_tile_is_whole_or_absent() {
+        let ctx = egui::Context::default();
+        super::super::kit::install(&ctx);
+        let mut list = List::default();
+        list.prepare(Lang::En, 0, &Arc::new(()), || vec![entry(0)]);
+        let (mut top, mut kept) = (0.0, Vec::new());
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            top = ui.cursor().top();
+            list.draw(ui, 0..1, Draw { d: Density::Compact, paths: false, seen: None, enter: None, whole: true });
+            kept = super::super::decide::kept(ui);
+        });
+        out.drop_without_applying_deltas();
+        // Under the hairline and the row's padding.
+        assert_eq!(kept, [(top + 1.0 + 6.0, top + 1.0 + 6.0 + 28.0)]);
+    }
+
     #[test]
     fn a_held_enter_or_space_toggles_a_row_once() {
         for key in [egui::Key::Enter, egui::Key::Space] {

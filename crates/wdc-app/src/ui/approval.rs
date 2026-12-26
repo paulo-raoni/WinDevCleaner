@@ -1068,6 +1068,14 @@ mod tests {
     const OBSOLETE: (&str, Class) = ("vscode-obsolete-extension", Class::InstallLeftover);
 
     #[test]
+    fn the_requests_ring_draws_what_the_quarantine_held() {
+        let plan = Plan::new(items(&[CACHE]), 0);
+        let snapshot = Snapshot { left_out: vec![], scanned: None, held: 5 };
+        let (ring, ..) = ring_of(Lang::En, &plan, false, &snapshot, &Act::for_plan(&plan, false));
+        assert_eq!(ring.held, 5);
+    }
+
+    #[test]
     fn the_class_counted_and_spoken_of_is_the_rules_whatever_the_plan_says() {
         let listed = items(&[("vscode-caches", Class::NeverTouch), ("vscode-obsolete-extension", Class::AppManaged)]);
         assert_eq!(classes(Lang::En, &listed), "1 regenerable cache and 1 install leftover.");

@@ -311,6 +311,12 @@ pub(super) fn keep_whole(ui: &egui::Ui, rect: Rect) {
     ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(f32, f32)>>(kept_whole()).push((rect.top(), rect.bottom())));
 }
 
+/// What has been kept so in this frame: (top, bottom).
+#[cfg(test)]
+pub(super) fn kept(ui: &egui::Ui) -> Vec<(f32, f32)> {
+    ui.ctx().data(|d| d.get_temp(kept_whole())).unwrap_or_default()
+}
+
 /// Draws `content` and, so that no line of it is half drawn, returns the part of `visible` with
 /// whole lines only, after cutting what `content` drew to it.
 fn draw_whole_lines(ui: &mut egui::Ui, visible: Rect, content: impl FnOnce(&mut egui::Ui)) -> Rect {
