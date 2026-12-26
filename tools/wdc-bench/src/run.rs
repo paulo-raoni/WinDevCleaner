@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use wdc_testkit::{measure, Measurement};
 
+use crate::compare::{self, AppRun, Verdict};
 use crate::fixture::{self, Expected, Fixture};
 use crate::parallel;
 
@@ -30,11 +31,14 @@ struct Args {
     letter: char,
     out: PathBuf,
     build_seconds: Option<f64>,
+    /// An earlier version's app, to compare the CPU used during a scan with.
+    app_before: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut a = std::env::args().skip(1);
     let (mut wdc, mut app, mut vhd, mut letter, mut out, mut build) = (None, None, None, 'W', None, None);
+    let mut app_before = None;
     while let Some(k) = a.next() {
         let v = a.next().ok_or(format!("{k} needs a value"))?;
         match k.as_str() {
@@ -44,6 +48,7 @@ fn parse_args() -> Result<Args, String> {
             "--letter" => letter = v.chars().next().ok_or("bad letter")?,
             "--out" => out = Some(PathBuf::from(v)),
             "--build-seconds" => build = v.parse().ok(),
+            "--app-before" => app_before = Some(PathBuf::from(v)),
             _ => return Err(format!("unknown option {k}")),
         }
     }
@@ -54,6 +59,7 @@ fn parse_args() -> Result<Args, String> {
         letter,
         out: out.ok_or("--out is required")?,
         build_seconds: build,
+        app_before,
     })
 }
 
@@ -188,34 +194,144 @@ fn idle_cpu(h: windows_sys::Win32::Foundation::HANDLE, seconds: u64) -> f64 {
     (c1 - c0) / (seconds as f64 * 1000.0) * 100.0
 }
 
-fn app_budget(args: &Args, root: &Path) -> AppBudget {
-    use std::os::windows::io::AsRawHandle;
-    use wdc_core::link::{pipe, CallOutcome, Client};
-    let mut b = AppBudget::default();
-    let data = wdc_testkit::fresh_dir("bench-app-data");
-    let suffix = format!("-bench-{}", std::process::id());
-    let name = pipe::pipe_name_with_suffix(&suffix).unwrap();
-    let started = Instant::now();
-    let mut child = match Command::new(&args.app)
-        .env("WDC_DATA_DIR", &data)
-        .env("WDC_PIPE_SUFFIX", &suffix)
-        .env("WDC_LANG", "en")
-        .spawn()
-    {
-        Ok(c) => c,
+/// The app, started on its own fresh data folder and agent pipe. Stopped when dropped, so it
+/// is stopped on an error too.
+struct App {
+    child: std::process::Child,
+    pipe: String,
+    seconds_to_listen: f64,
+}
+
+impl App {
+    fn start(exe: &Path) -> Result<App, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        let n = STARTED.fetch_add(1, Ordering::SeqCst);
+        let data = wdc_testkit::fresh_dir(&format!("bench-app-data-{n}"));
+        let suffix = format!("-bench-{}-{n}", std::process::id());
+        let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).map_err(|e| e.to_string())?;
+        let started = Instant::now();
+        let child = Command::new(exe)
+            .env("WDC_DATA_DIR", &data)
+            .env("WDC_PIPE_SUFFIX", &suffix)
+            .env("WDC_LANG", "en")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let mut app = App { child, pipe, seconds_to_listen: 0.0 };
+        if !wdc_testkit::wait_for_pipe(&app.pipe, Duration::from_secs(60)) {
+            return Err(format!("no agent pipe; exit status {:?}", app.child.try_wait()));
+        }
+        app.seconds_to_listen = started.elapsed().as_secs_f64();
+        Ok(app)
+    }
+
+    fn handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        use std::os::windows::io::AsRawHandle;
+        self.child.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
+    }
+
+    /// Scans `root` through the agent link, as an agent would. Returns the size on disk the
+    /// answer reports and the wall ms of the call.
+    fn scan(&self, root: &Path) -> Result<(Option<u64>, f64), String> {
+        use wdc_core::link::{pipe, CallOutcome, Client};
+        match pipe::connect(&self.pipe) {
+            Ok(pipe::Connect::Connected(conn)) => {
+                let mut c = Client::handshake(conn, "wdc-bench")?;
+                let started = Instant::now();
+                let outcome = c.call("scan", json!({ "roots": [root.to_string_lossy()] }));
+                let wall_ms = started.elapsed().as_secs_f64() * 1000.0;
+                c.bye();
+                match outcome {
+                    CallOutcome::Ok(v) => Ok((v["totals"]["bytes_on_disk"].as_u64(), wall_ms)),
+                    CallOutcome::Failed(e) => Err(format!("scan failed: {e}")),
+                    CallOutcome::Gone(e) => Err(format!("scan failed: {e}")),
+                }
+            }
+            Ok(pipe::Connect::NotRunning) => Err("pipe vanished".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// One run of the CPU comparison: start, 5 s, scan, 1 s for the last frame, stop.
+fn cpu_run(exe: &Path, root: &Path) -> AppRun {
+    let mut run = AppRun::default();
+    let mut app = match App::start(exe) {
+        Ok(app) => app,
         Err(e) => {
-            b.error = Some(e.to_string());
+            run.error = Some(e);
+            return run;
+        }
+    };
+    std::thread::sleep(Duration::from_secs(5));
+    let before = wdc_testkit::cpu_ms(app.handle());
+    match app.scan(root) {
+        Ok((bytes, wall_ms)) => {
+            run.bytes_on_disk = bytes;
+            run.wall_ms = Some(wall_ms);
+        }
+        Err(e) => run.error = Some(e),
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let after = wdc_testkit::cpu_ms(app.handle());
+    if before > 0.0 && after >= before {
+        run.cpu_ms = Some(after - before);
+    }
+    if !matches!(app.child.try_wait(), Ok(None)) {
+        run.error.get_or_insert_with(|| "the app exited during the run".into());
+    }
+    run
+}
+
+#[derive(Serialize)]
+struct CpuComparison {
+    /// The runs of each version, in the order each version ran them.
+    now: Vec<AppRun>,
+    before: Vec<AppRun>,
+    verdict: Verdict,
+}
+
+/// `compare::RUNS` pairs of runs, alternating which version goes first, after one unmeasured
+/// run of each to warm the cache.
+fn cpu_comparison(args: &Args, before_exe: &Path, root: &Path, expected_bytes: u64) -> CpuComparison {
+    for exe in [before_exe, args.app.as_path()] {
+        if let Some(e) = cpu_run(exe, root).error {
+            eprintln!("warm-up run of {}: {e}", exe.display());
+        }
+    }
+    let (mut now, mut before) = (Vec::new(), Vec::new());
+    for pair in 0..compare::RUNS {
+        if pair % 2 == 0 {
+            now.push(cpu_run(&args.app, root));
+            before.push(cpu_run(before_exe, root));
+        } else {
+            before.push(cpu_run(before_exe, root));
+            now.push(cpu_run(&args.app, root));
+        }
+    }
+    let verdict = compare::judge(&now, &before, expected_bytes);
+    CpuComparison { now, before, verdict }
+}
+
+fn app_budget(args: &Args, root: &Path) -> AppBudget {
+    let mut b = AppBudget::default();
+    let app = match App::start(&args.app) {
+        Ok(app) => app,
+        Err(e) => {
+            b.error = Some(e);
             return b;
         }
     };
-    if !wdc_testkit::wait_for_pipe(&name, Duration::from_secs(60)) {
-        b.error = Some(format!("no agent pipe; exit status {:?}", child.try_wait()));
-        let _ = child.kill();
-        return b;
-    }
     b.started = true;
-    b.seconds_to_listen = started.elapsed().as_secs_f64();
-    let h = child.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    b.seconds_to_listen = app.seconds_to_listen;
+    let h = app.handle();
     std::thread::sleep(Duration::from_secs(5));
     b.idle_cpu_percent_of_one_core = idle_cpu(h, 10);
     let (ws, _, private, _) = wdc_testkit::memory(h);
@@ -224,18 +340,9 @@ fn app_budget(args: &Args, root: &Path) -> AppBudget {
     b.idle_private_bytes = private;
 
     // Load the 200k-file tree into the window through the agent link, as an agent would.
-    match pipe::connect(&name) {
-        Ok(pipe::Connect::Connected(conn)) => match Client::handshake(conn, "wdc-bench") {
-            Ok(mut c) => {
-                if let CallOutcome::Ok(v) = c.call("scan", json!({ "roots": [root.to_string_lossy()] })) {
-                    b.scan_bytes_on_disk = v["totals"]["bytes_on_disk"].as_u64();
-                }
-                c.bye();
-            }
-            Err(e) => b.error = Some(e),
-        },
-        Ok(pipe::Connect::NotRunning) => b.error = Some("pipe vanished".into()),
-        Err(e) => b.error = Some(e.to_string()),
+    match app.scan(root) {
+        Ok((bytes, _)) => b.scan_bytes_on_disk = bytes,
+        Err(e) => b.error = Some(e),
     }
     std::thread::sleep(Duration::from_secs(3));
     let (ws, _, private, _) = wdc_testkit::memory(h);
@@ -246,8 +353,6 @@ fn app_budget(args: &Args, root: &Path) -> AppBudget {
     let (_, peak_ws, _, peak_private) = wdc_testkit::memory(h);
     b.peak_working_set_bytes = peak_ws;
     b.peak_private_bytes = peak_private;
-    let _ = child.kill();
-    let _ = child.wait();
     b
 }
 
@@ -450,6 +555,7 @@ pub fn main() -> i32 {
     let app_size = std::fs::metadata(&args.app).map(|m| m.len()).unwrap_or(0);
 
     let app = app_budget(&args, &root);
+    let cpu = args.app_before.as_deref().map(|b| cpu_comparison(&args, b, &root, fixture.expected.bytes_on_disk));
 
     // Evaluate.
     let warm: Vec<&Run> = runs.iter().filter(|r| r.kind == "warm").collect();
@@ -534,6 +640,21 @@ pub fn main() -> i32 {
     } else {
         check(&mut checks, "app started", "yes".into(), app.error.clone().unwrap_or_default(), false);
     }
+    if let Some(c) = &cpu {
+        check(
+            &mut checks,
+            "app CPU during a scan, median of 5: this version against 1.0.0",
+            match &c.verdict.figures {
+                Some(f) => format!("<= {:.0} ms (1.0.0: median {:.0} + spread {:.0})", f.limit_ms, f.median_before_ms, f.spread_before_ms),
+                None => "<= 1.0.0's median + its spread".into(),
+            },
+            match &c.verdict.figures {
+                Some(f) => format!("{:.0} ms", f.median_now_ms),
+                None => format!("not compared: {}", c.verdict.problems.join("; ")),
+            },
+            c.verdict.pass,
+        );
+    }
     // The parallel walk is informational: only totals that differ between runs fail the bench
     // (a faster walk that counts differently proves nothing). A walk that could not run for
     // another reason (a failed cold cycle) is reported in its section and in the cold check above.
@@ -576,6 +697,7 @@ pub fn main() -> i32 {
         "app_exe_bytes": app_size,
         "build_seconds": args.build_seconds,
         "app": app,
+        "app_cpu_during_scan": cpu,
         "parallel_walk": parallel,
         "scan_jobs_cold": jobs_cold,
         "not_measured": [
@@ -625,6 +747,33 @@ pub fn main() -> i32 {
         app_size as f64 / MIB as f64,
         args.build_seconds.map(|s| format!("{s:.0} s")).unwrap_or_else(|| "not given".into())
     ));
+    if let Some(c) = &cpu {
+        md.push_str(&format!(
+            "\n## App CPU during a scan: this version against 1.0.0\n\n{}\n\n\
+             | Version | Run | CPU ms | Scan wall ms | Bytes on disk returned | Error |\n|---|---|---|---|---|---|\n",
+            compare::RULE
+        ));
+        let ms = |v: Option<f64>| v.map(|v| format!("{v:.0}")).unwrap_or_else(|| "-".into());
+        for (version, runs) in [("this version", &c.now), ("1.0.0", &c.before)] {
+            for (i, r) in runs.iter().enumerate() {
+                md.push_str(&format!(
+                    "| {version} | {} | {} | {} | {} | {} |\n",
+                    i + 1,
+                    ms(r.cpu_ms),
+                    ms(r.wall_ms),
+                    r.bytes_on_disk.map(|b| b.to_string()).unwrap_or_else(|| "-".into()),
+                    r.error.as_deref().unwrap_or("").replace('|', "\\|")
+                ));
+            }
+        }
+        match &c.verdict.figures {
+            Some(f) => md.push_str(&format!(
+                "\nMedian CPU: this version {:.0} ms, 1.0.0 {:.0} ms (spread {:.0} ms).\n",
+                f.median_now_ms, f.median_before_ms, f.spread_before_ms
+            )),
+            None => md.push_str("\nNo comparison: see the failed check.\n"),
+        }
+    }
     md.push_str("\n## Parallel walk (plan 6.3)\n\n");
     match &parallel.error {
         Some(e) if parallel.median_ms_1_worker == 0.0 => md.push_str(&format!("Not measured: {e}\n")),
