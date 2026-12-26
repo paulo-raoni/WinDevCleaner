@@ -89,8 +89,8 @@ messages! {
         "Either act covers the whole plan",
         "Os dois atos valem para o plano inteiro";
     AppPlanRingUnder =>
-        "can move",
-        "podem sair do lugar";
+        "can be freed",
+        "podem ser liberados";
     AppPlanRingCaption =>
         "The slice set apart is what this plan can move. Nothing has moved yet.",
         "A fatia destacada é o que este plano pode mover. Nada saiu do lugar ainda.";

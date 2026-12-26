@@ -15,7 +15,8 @@ use super::says;
 use crate::core::{Loaded, View};
 use crate::platform::{Settings, SystemColors};
 use crate::ui::kit::palette::tests::contrast;
-use crate::ui::kit::Palette;
+use crate::ui::kit::disk::radii;
+use crate::ui::kit::{Density, Palette};
 use crate::testing::{until, Agent, Fixture, Window};
 
 const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
@@ -296,7 +297,7 @@ fn what_stays_and_what_moves_are_counted_in_one_and_in_two() {
 
 #[test]
 fn the_ring_of_a_plan_and_the_users_rule_are_said_in_plain_portuguese() {
-    assert_eq!(Lang::PtBr.t(Msg::AppPlanRingUnder), "podem sair do lugar");
+    assert_eq!(Lang::PtBr.t(Msg::AppPlanRingUnder), "podem ser liberados");
     assert_eq!(
         Lang::PtBr.fmt(Msg::AppExplainLocalRule, &[("file", "demo.toml")]),
         "Esta regra vem do seu arquivo demo.toml, por isso ela só informa: nada é movido nem apagado."
@@ -332,10 +333,43 @@ fn both_acts_are_reached_and_pressed_with_the_keyboard_alone() {
                 assert_eq!(f.card().expect("open").purge_now, purge_now, "{said}");
                 window.draw();
                 assert!(window.find(lang.t(Msg::AppReject)).is_some(), "{said}: the confirmation is not on screen");
+                let told = f.messages().len();
                 f.core.reject(id);
                 until("the request to close", || f.card().is_none());
+                // Its message comes after and moves what is under it: not before the next look.
+                until("the rejection's message", || f.messages().len() > told);
                 window.draw();
             }
+        }
+    }
+}
+
+/// The words under the ring's figure fit in its core, at every size of the window that has a ring.
+#[test]
+fn the_words_under_the_plans_ring_fit_under_its_figure() {
+    for (width, height, density) in [(1120.0, 720.0, Density::Regular), (1120.0, 599.0, Density::Compact), (640.0, 400.0, Density::Compact), (400.0, 260.0, Density::Tiny)] {
+        assert_eq!(Density::of(width, height), density);
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = drafted(&format!("plan-under-{width}-{}", lang.tag()), 2, 0, lang);
+            scan_of_demo(&f);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let under = lang.t(Msg::AppPlanRingUnder);
+            let ring = window.widgets.iter().find(|w| w.role == Role::Image);
+            // The smaller windows have no room for a ring at all.
+            assert_eq!(ring.is_some(), width >= 900.0, "{width}x{height} {lang:?}");
+            let Some(ring) = ring else { continue };
+            let said = window.painted.iter().find(|p| p.text == under).unwrap_or_else(|| panic!("{width} {lang:?}: {:#?}", window.painted));
+            // No wider than the core, the disc the figure and its words are written on, and each
+            // corner of its ink clear of the arc around it, so that nothing is cut or covered.
+            let r = radii(ring.rect.width());
+            let ink = said.ink;
+            assert!(ink.width() <= 2.0 * r.core, "{width} {lang:?}: {} in {}", ink.width(), 2.0 * r.core);
+            for corner in [ink.left_top(), ink.right_top(), ink.left_bottom(), ink.right_bottom()] {
+                let out = corner.distance(ring.rect.center());
+                assert!(out < r.held_inner, "{width} {lang:?}: {ink:?} reaches {out} of {}", r.held_inner);
+            }
+            assert!(!said.elided && said.clip.expand(1.0).contains_rect(said.ink), "{width} {lang:?}: {said:?}");
         }
     }
 }
@@ -482,7 +516,17 @@ fn the_title_and_the_ring_say_what_deleting_is_expected_to_free() {
     let size = wdc_core::fmt::bytes(Lang::En, 1_000_000);
     let title = Lang::En.fmt(Msg::AppPlanCanFree, &[("size", &size)]);
     assert!(window.find(&title).is_some(), "{title}: {:#?}", window.widgets);
-    let ring = format!("{size} {}.", Lang::En.t(Msg::AppPlanRingUnder));
+    let ring = format!("{size} can be freed.");
+    assert!(window.widgets.iter().any(|w| w.text.starts_with(&ring)), "{ring}: {:#?}", window.widgets);
+
+    // Items that free nothing are still items to act on: the figure is said, and it is nothing.
+    items.iter_mut().for_each(|i| i.expected_freed_bytes = 0);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft(&items))));
+    window.draw();
+    let none = wdc_core::fmt::bytes(Lang::En, 0);
+    let title = Lang::En.fmt(Msg::AppPlanCanFree, &[("size", &none)]);
+    assert!(window.find(&title).is_some(), "{title}: {:#?}", window.widgets);
+    let ring = format!("{none} can be freed.");
     assert!(window.widgets.iter().any(|w| w.text.starts_with(&ring)), "{ring}: {:#?}", window.widgets);
 
     for i in &mut items {
@@ -514,6 +558,8 @@ fn the_ring_holds_what_quarantine_holds_also_after_a_purge() {
             let draft = Draft { plan: Plan::new(f.long_plan(1).items, 0), not_included: vec![] };
             f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
         }
+        // The list is known before the ring is first worked out: only the purge changes it after.
+        f.core.refresh_quarantine();
         f.core.set_view(View::Plan);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
