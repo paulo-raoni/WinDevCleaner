@@ -286,6 +286,8 @@ pub struct Window {
     pub painted: Vec<Painted>,
     /// The shapes of the latest frame, for what only colour and outline say.
     pub shapes: Vec<egui::epaint::ClippedShape>,
+    /// The short forms the latest frame declared, each with its whole (`kit::text::shortened`).
+    pub declared: Vec<(String, String)>,
     /// The theme Windows asks for.
     pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
@@ -308,6 +310,7 @@ impl Window {
             widgets: Vec::new(),
             painted: Vec::new(),
             shapes: Vec::new(),
+            declared: Vec::new(),
             system_theme: None,
             commands: Vec::new(),
             cover: None,
@@ -332,8 +335,10 @@ impl Window {
         view.occluded = Some(false);
         let app = &mut self.app;
         let cover = self.cover;
+        let declared = &mut self.declared;
         let out = self.ctx.run_ui(input, |ui| {
             app.draw(ui);
+            *declared = crate::ui::kit::text::declared(ui);
             if let Some(r) = cover {
                 let area = egui::Area::new(egui::Id::unique("cover")).order(egui::Order::Tooltip).fixed_pos(r.min);
                 area.show(ui.ctx(), |ui| ui.allocate_space(r.size()));
@@ -452,6 +457,14 @@ impl Window {
     /// The names of the headings on screen.
     pub fn headings(&self) -> Vec<String> {
         self.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Heading).map(|w| w.text.clone()).collect()
+    }
+
+    /// Whether a text that ends in an ellipsis can be read whole: a widget's name holds it, or
+    /// it was declared as a short form and one widget where it is drawn has a name that holds
+    /// the declared whole.
+    pub fn reachable(&self, p: &Painted) -> bool {
+        let here = |whole: &str| self.widgets.iter().any(|w| w.rect.expand(1.0).contains_rect(p.ink) && w.text.contains(whole));
+        self.widgets.iter().any(|w| w.text.contains(&p.text)) || self.declared.iter().any(|(short, whole)| *short == p.text && here(whole))
     }
 
     pub fn shows(&self, part: &str) -> bool {

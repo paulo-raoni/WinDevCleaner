@@ -18,7 +18,7 @@ use wdc_core::system::{Kind, Status as ItemStatus, SystemItem};
 
 use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::platform::Settings;
-use crate::testing::{until, Agent, Fixture, Widget, Window, AGENT};
+use crate::testing::{until, Agent, Fixture, Painted, Widget, Window, AGENT};
 use crate::ui::owns_title;
 
 const VIEWS: [(View, Msg, Msg); 8] = [
@@ -93,7 +93,7 @@ fn nothing_of_the_frame_is_cut(window: &Window, content: egui::Rect, said: &str)
         assert!(p.clip.expand(1.0).contains_rect(p.ink), "{said}: {p:?} is clipped");
         assert!(whole(window).expand(1.0).contains_rect(p.ink), "{said}: {p:?} leaves the window");
         if p.elided {
-            assert!(window.widgets.iter().any(|w| w.text.contains(&p.text)), "{said}: {p:?} is not reachable whole");
+            assert!(window.reachable(p), "{said}: {p:?} is not reachable whole");
         }
     }
 }
@@ -496,7 +496,7 @@ fn nothing_is_lost(window: &Window, said: &str) {
             assert!(has_scroll_bar(window, p.clip.intersect(screen)), "{said}: cut with no scroll bar: {p:?}");
         }
         if p.elided {
-            assert!(window.widgets.iter().any(|w| w.text.contains(&p.text)), "{said}: {p:?} is not reachable whole");
+            assert!(window.reachable(p), "{said}: {p:?} is not reachable whole");
         }
     }
     for w in window.widgets.iter().filter(|w| !screen.expand(1.0).contains_rect(w.rect) && w.rect.is_positive()) {
@@ -646,4 +646,45 @@ fn the_focus_ring_changes_nothing_of_what_counts_as_seen() {
         let id = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
         f.core.cancel_delete(id);
     }
+}
+
+#[test]
+fn a_cut_text_is_reachable_by_its_name_or_by_the_whole_it_was_declared_for() {
+    let f = Fixture::new("frame-shortened");
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    let at = egui::Rect::from_min_size(egui::pos2(10.0, 100.0), egui::vec2(80.0, 16.0));
+    let cut = Painted { text: r"Explained pip\Cache".into(), ink: at, clip: at, elided: true };
+    let widget = |text: &str, rect| Widget { text: text.into(), rect, disabled: false, role: Role::Button, selected: None, expanded: None };
+    let (here, elsewhere) = (at.expand(4.0), at.translate(egui::vec2(0.0, 200.0)));
+    let whole = r"Explained C:\Users\demo\pip\Cache";
+    let declared = vec![(cut.text.clone(), whole.to_string())];
+    let mut says = |names: Vec<Widget>, declared: &[(String, String)]| {
+        window.widgets = names;
+        window.declared = declared.to_vec();
+        window.reachable(&cut)
+    };
+    assert!(says(vec![widget(&format!("Demo. {}", cut.text), elsewhere)], &[]), "a name holds it");
+    assert!(says(vec![widget(&format!("{whole}, 1 GB"), here)], &declared), "declared");
+    assert!(!says(vec![widget(whole, here)], &[]), "not declared");
+    assert!(!says(vec![widget(whole, here)], &[("another short form".into(), whole.into())]), "another one declared");
+    assert!(!says(vec![widget(r"Explained, C:\Users\demo\pip, Cache", here)], &declared), "only its pieces");
+    assert!(!says(vec![widget(whole, elsewhere)], &declared), "the whole is elsewhere");
+}
+
+/// A declaration holds for the frame it was made in and no longer.
+#[test]
+fn a_short_form_is_declared_for_one_frame() {
+    let ctx = egui::Context::default();
+    let mut seen = Vec::new();
+    for declare in [true, false] {
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if declare {
+                crate::ui::kit::text::shortened(ui, "short", "the whole");
+            }
+            seen.push(crate::ui::kit::text::declared(ui));
+        });
+        out.drop_without_applying_deltas();
+    }
+    assert_eq!(seen, [vec![("short".to_string(), "the whole".to_string())], vec![]]);
 }

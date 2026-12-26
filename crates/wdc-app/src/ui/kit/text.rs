@@ -81,6 +81,45 @@ pub fn title_height(ui: &Ui, density: Density, text: &str, width: f32, max_rows:
     ui.fonts_mut(|f| f.layout_job(job)).size().y
 }
 
+/// Declares that `short` is drawn in this frame for `whole`, so that a test can ask a text cut
+/// with an ellipsis to be reachable whole by one widget. Outside tests it does nothing.
+pub fn shortened(ui: &Ui, short: &str, whole: &str) {
+    #[cfg(test)]
+    {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|d| {
+            let said = d.get_temp_mut_or_default::<Shortened>(shortened_id());
+            if said.0 != pass {
+                *said = (pass, Vec::new());
+            }
+            said.1.push((short.to_string(), whole.to_string()));
+        });
+    }
+    #[cfg(not(test))]
+    let _ = (ui, short, whole);
+}
+
+/// The pass, and each short form drawn in it with its whole.
+#[cfg(test)]
+type Shortened = (u64, Vec<(String, String)>);
+
+#[cfg(test)]
+fn shortened_id() -> egui::Id {
+    egui::Id::unique("wdc-kit-shortened")
+}
+
+/// What was declared in the pass that `ui` is in.
+#[cfg(test)]
+pub(crate) fn declared(ui: &Ui) -> Vec<(String, String)> {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let said = ui.ctx().data(|d| d.get_temp::<Shortened>(shortened_id())).unwrap_or_default();
+    if said.0 == pass {
+        said.1
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
