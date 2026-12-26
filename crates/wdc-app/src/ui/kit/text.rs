@@ -42,7 +42,7 @@ pub struct TitleOptions<'a> {
 
 /// A title as it is laid out `width` wide: what [`title`] draws and [`title_height`] measures. A
 /// word wider than that breaks.
-fn title_job(ui: &Ui, density: Density, text: &str, colour: Color32, width: f32, max_rows: Option<usize>) -> LayoutJob {
+fn title_job(density: Density, text: &str, colour: Color32, width: f32, max_rows: Option<usize>) -> LayoutJob {
     let mut job = code(text, Text::Title.font(density), colour);
     job.wrap.max_width = width.max(1.0);
     if let Some(rows) = max_rows {
@@ -54,7 +54,7 @@ fn title_job(ui: &Ui, density: Density, text: &str, colour: Color32, width: f32,
 /// The title of a page or of a request: one heading, named by the whole of its text.
 pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_>) -> Response {
     let colour = options.colour.unwrap_or_else(|| Palette::of(ui).text);
-    let job = title_job(ui, density, text, colour, ui.available_width(), options.max_rows);
+    let job = title_job(density, text, colour, ui.available_width(), options.max_rows);
     let whole = options.spoken.map_or_else(|| job.text.clone(), str::to_string);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let response = ui.add(egui::Label::new(galley).show_tooltip_when_elided(false));
@@ -70,7 +70,7 @@ pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_
 
 /// The height [`title`] takes `width` wide.
 pub fn title_height(ui: &Ui, density: Density, text: &str, width: f32, max_rows: Option<usize>) -> f32 {
-    let job = title_job(ui, density, text, Color32::PLACEHOLDER, width, max_rows);
+    let job = title_job(density, text, Color32::PLACEHOLDER, width, max_rows);
     ui.fonts_mut(|f| f.layout_job(job)).size().y
 }
 
