@@ -59,6 +59,10 @@ icons! {
     Puzzle = '\u{e29c}',
     Cpu = '\u{e0a9}',
     History = '\u{e1f5}',
+    Refresh = '\u{e145}',
+    Lock = '\u{e10b}',
+    Memory = '\u{e445}',
+    Bug = '\u{e20c}',
 }
 
 impl Icon {

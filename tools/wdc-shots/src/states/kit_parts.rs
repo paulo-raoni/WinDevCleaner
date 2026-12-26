@@ -65,6 +65,10 @@ fn page(ui: &mut Ui, contrast: Option<SystemColors>) {
             }
         }
         ui.add_space(8.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::hover());
+        for (n, icon) in [Icon::Refresh, Icon::Lock, Icon::Memory, Icon::Bug].into_iter().enumerate() {
+            icon.paint(ui.painter(), pos2(row.left() + 12.0 + 32.0 * n as f32, row.center().y), 20.0, p.text);
+        }
         ui.label(Text::Small.rich(D, "Shares: all, most, some, almost nothing, not a number.").color(p.text_2));
     });
 }
