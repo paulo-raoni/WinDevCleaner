@@ -69,7 +69,7 @@ fn the_changes_are_in_columns() {
     let window = open(&f, 0);
     let (first, second) = (window.widget(r"C:\Users\demo\first"), window.widget(r"C:\Users\demo\second-folder"));
     assert_eq!(first.rect.left(), second.rect.left());
-    let (more, less) = (window.widget("+3.00 GiB"), window.widget("-4.00 KiB"));
+    let (more, less) = (window.widget("+3.00 GB"), window.widget("-4.00 KB"));
     assert!((more.rect.right() - less.rect.right()).abs() < 0.5, "{more:?} {less:?}");
     assert!(window.shows("2030-01-01 03:04 UTC"));
 }

@@ -87,11 +87,11 @@ fn call(app: &AppCore, tool: &str, target: &str, status: Status, result: Option<
 
 fn calls_read(app: &Arc<AppCore>, lang: Lang) -> Keep {
     no_activity(app, lang);
-    let scanned = lang.fmt(Msg::AppActScanResult, &[("size", &wdc_core::fmt::bytes(61 * GIB)), ("files", "412,345")]);
+    let scanned = lang.fmt(Msg::AppActScanResult, &[("size", &wdc_core::fmt::bytes(lang, 61 * GIB)), ("files", &wdc_core::fmt::count(lang, 412_345))]);
     let projects = format!(r"{HOME}\demo-projects");
     call(app, tools::SCAN, HOME, Status::Done, Some(scanned));
     call(app, tools::TREE, &projects, Status::Done, None);
-    call(app, tools::DIFF, "", Status::Done, Some("+4.00 GiB".into()));
+    call(app, tools::DIFF, "", Status::Done, Some(wdc_core::fmt::signed(lang, 4 * GIB as i64)));
     call(app, tools::SYSTEM_ITEMS, "", Status::Failed, Some("demonstration: the items could not be read".into()));
     call(app, tools::PROGRAMS, "", Status::Running, None);
     None
@@ -100,10 +100,10 @@ fn calls_read(app: &Arc<AppCore>, lang: Lang) -> Keep {
 fn calls_change(app: &Arc<AppCore>, lang: Lang) -> Keep {
     no_activity(app, lang);
     let cache = format!(r"{HOME}\AppData\Local\pip\Cache");
-    let freed = lang.fmt(Msg::ExplainFreed, &[("size", &wdc_core::fmt::bytes(2 * GIB))]);
+    let freed = lang.fmt(Msg::ExplainFreed, &[("size", &wdc_core::fmt::bytes(lang, 2 * GIB))]);
     call(app, tools::EXPLAIN, &cache, Status::Done, Some(freed));
     call(app, tools::PLAN, "", Status::Done, None);
-    call(app, tools::QUARANTINE, "", Status::Done, Some("3.40 GiB".into()));
+    call(app, tools::QUARANTINE, "", Status::Done, Some(wdc_core::fmt::bytes(lang, 34 * GIB / 10)));
     call(app, tools::REQUEST_APPLY, "d3m0d3m0", Status::Waiting, None);
     // A tool this window has no sentence for: shown by its name.
     call(app, "demo_tool", HOME, Status::Done, Some("demonstration".into()));

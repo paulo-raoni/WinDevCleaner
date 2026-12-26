@@ -56,7 +56,7 @@ fn sizes_and_names_are_in_columns() {
     let window = open(&f, Report { programs, ..Default::default() });
     let (a, b) = (window.widget("Demo Editor"), window.widget("Demo Viewer"));
     assert_eq!(a.rect.left(), b.rect.left());
-    let (a, b) = (window.widget("3.00 GiB"), window.widget("4.00 KiB"));
+    let (a, b) = (window.widget("3.00 GB"), window.widget("4.00 KB"));
     assert!((a.rect.right() - b.rect.right()).abs() < 0.5, "{a:?} {b:?}");
 }
 

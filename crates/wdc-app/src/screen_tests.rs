@@ -955,7 +955,7 @@ fn the_items_stand_in_columns_and_narrow_the_class_goes_under_the_name() {
         window.draw();
         let title = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().title(Lang::En).to_string();
         let (names, classes) = (window.all(&title), window.all(wdc_core::rules::Class::RegenerableCache.text(Lang::En)));
-        let sizes = window.all(&wdc_core::fmt::bytes(1_000_000));
+        let sizes = window.all(&wdc_core::fmt::bytes(Lang::En, 1_000_000));
         assert_eq!((names.len(), classes.len(), sizes.len()), (3, 3, 3), "{width}: {:#?}", window.widgets);
         let right = sizes[0].rect.right();
         for ((name, class), size) in names.iter().zip(&classes).zip(&sizes) {
@@ -982,7 +982,7 @@ fn the_cards_the_list_and_the_answers_share_both_edges_with_and_without_a_scroll
         let bar = window.app.request_bars().0;
         assert_eq!(bar > 0.0, scrolls, "{items} {width}");
         // The sizes end where the list does.
-        let size = window.all(&wdc_core::fmt::bytes(1_000_000))[0].rect;
+        let size = window.all(&wdc_core::fmt::bytes(Lang::En, 1_000_000))[0].rect;
         let left = window.widget(Lang::En.t(Msg::AppItemsHeading)).rect.left();
         assert!((size.right() - approve.right()).abs() <= 1.0, "{items} {width}: {size:?} {approve:?}");
         assert!((left - reject.left()).abs() <= 1.0, "{items} {width}: {left} {reject:?}");
@@ -1041,7 +1041,7 @@ fn while_it_runs(f: &Fixture, window: &mut Window, title: &str, figure: &str) {
     for act in [Msg::AppApplyPlan, Msg::AppApplyPurgeNow] {
         assert!(window.find(Lang::En.t(act)).is_none(), "{:#?}", window.widgets);
     }
-    assert!(!window.shows("8.00 KiB moved") && !window.shows("Held in quarantine"), "{:#?}", window.widgets);
+    assert!(!window.shows("8.00 KB moved") && !window.shows("Held in quarantine"), "{:#?}", window.widgets);
     assert!(window.widget(Lang::En.t(Msg::AppDraftAnother)).disabled);
     f.core.fake.advance(Duration::from_secs(65));
     let delay = window.frame(Vec::new());
@@ -1049,7 +1049,7 @@ fn while_it_runs(f: &Fixture, window: &mut Window, title: &str, figure: &str) {
     assert!(delay > Duration::from_millis(800) && delay <= Duration::from_secs(1), "{delay:?}");
 }
 
-/// The result of an earlier apply of 8 KiB, still on the plan screen.
+/// The result of an earlier apply of 8 KB, still on the plan screen.
 fn earlier_result() -> Arc<wdc_core::apply::ApplyReport> {
     Arc::new(wdc_core::apply::ApplyReport {
         plan_hash: "d3m0".into(),
@@ -1093,8 +1093,8 @@ fn while_an_approved_act_runs_the_plan_screen_says_so_and_offers_no_act() {
         // The thread that answers asks for its frames after the card is gone.
         until("the answer", || f.core.fake.ended.load(Ordering::SeqCst) > ended);
         assert!(f.card().is_none());
-        let size = wdc_core::fmt::bytes(plan.items[0].bytes_on_disk);
-        let freed = format!("Up to {}", wdc_core::fmt::bytes(plan.items[0].expected_freed_bytes));
+        let size = wdc_core::fmt::bytes(Lang::En, plan.items[0].bytes_on_disk);
+        let freed = format!("Up to {}", wdc_core::fmt::bytes(Lang::En, plan.items[0].expected_freed_bytes));
         let (title, figure) = if purge_now { ("Deleting for good", freed) } else { ("Moving to the quarantine", size) };
         while_it_runs(&f, &mut window, title, &format!("1 item  \u{b7}  {figure}"));
         drop(held);
@@ -1143,7 +1143,7 @@ fn an_approved_act_that_ends_without_a_result_is_no_longer_said_to_run() {
             window.find("Moving to the quarantine").is_none()
         });
         // The result of an earlier approval does not come back as if it were this one's.
-        assert!(!window.shows("8.00 KiB moved"), "{end}: {:#?}", window.widgets);
+        assert!(!window.shows("8.00 KB moved"), "{end}: {:#?}", window.widgets);
         assert!(cache.exists());
     }
 }

@@ -125,7 +125,7 @@ fn a_small_window_says_each_thing_once_and_whole_in_every_state() {
                 };
                 let first = if tiny {
                     match state {
-                        "delete" => lang.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(48_000_000))]),
+                        "delete" => lang.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(lang, 48_000_000))]),
                         "nothing" => lang.t(Msg::AppUndoNothing).to_string(),
                         _ => lang.t(Msg::AppKeyMove).to_string(),
                     }
@@ -224,7 +224,7 @@ fn what_left_the_first_view_is_found_by_scrolling_a_small_window() {
                 let mut window = Window::new(&f, width, height);
                 window.draw();
                 let read = read(&mut window, &said);
-                let size = wdc_core::fmt::bytes(2_000_000);
+                let size = wdc_core::fmt::bytes(lang, 2_000_000);
                 let act = f.card().unwrap().act.text(lang);
                 let rules = wdc_core::rules::RuleSet::built_in().rules;
                 let cost = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule").cost(lang);
@@ -339,7 +339,7 @@ fn that_it_cannot_be_undone_stays_on_screen_with_notices_and_an_error() {
         let mut window = Window::new(&f, width, height);
         window.draw();
         let undo = if height < 300.0 {
-            Lang::PtBr.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(48_000_000))])
+            Lang::PtBr.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(Lang::PtBr, 48_000_000))])
         } else {
             Lang::PtBr.t(Msg::AppRowUndoNone).to_string()
         };
@@ -832,7 +832,7 @@ fn the_details_of_a_deletion_are_found_by_scrolling_a_small_window() {
             let mut window = Window::new(&f, width, height);
             window.draw();
             let read = read(&mut window, &said);
-            let size = wdc_core::fmt::bytes(2_000_000);
+            let size = wdc_core::fmt::bytes(lang, 2_000_000);
             let act = f.card().unwrap().act.text(lang);
             let rules = wdc_core::rules::RuleSet::built_in().rules;
             let cost = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule").cost(lang);

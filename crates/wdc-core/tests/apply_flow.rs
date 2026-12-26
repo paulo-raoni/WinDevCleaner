@@ -818,7 +818,7 @@ fn held_open_and_open_failed_skips_read_in_both_languages_and_stay_distinct_in_j
 #[test]
 fn the_free_space_line_after_a_move_says_the_items_are_in_quarantine() {
     use wdc_core::i18n::{Lang, Msg};
-    let args = [("volume", "C:\\"), ("before", "12.2 GiB"), ("after", "12.2 GiB"), ("measured", "-16.0 KiB"), ("expected", "148 MB")];
+    let args = [("volume", "C:\\"), ("before", "12.2 GB"), ("after", "12.2 GB"), ("measured", "-16.0 KB"), ("expected", "148 MB")];
     let en = Lang::En.fmt(Msg::CliFreeSpaceMoved, &args);
     let pt = Lang::PtBr.fmt(Msg::CliFreeSpaceMoved, &args);
     assert!(en.contains("in quarantine, not deleted") && en.contains("when they are purged (148 MB expected)"), "{en}");

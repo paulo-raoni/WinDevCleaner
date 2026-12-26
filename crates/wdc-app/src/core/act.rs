@@ -92,7 +92,7 @@ impl Act {
     }
 
     pub fn text(&self, lang: Lang) -> String {
-        let size = |b: &u64| wdc_core::fmt::bytes(*b);
+        let size = |b: &u64| wdc_core::fmt::bytes(lang, *b);
         match self {
             Act::Move { items, bytes, hash } => {
                 // The command line's sentence, with the app's own for one item.

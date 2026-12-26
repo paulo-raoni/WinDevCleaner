@@ -504,11 +504,11 @@ fn rows(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Option<Row>; 4] {
     let space = match act {
         _ if items == 0 => None,
         Act::Delete { freed, .. } | Act::DeleteSome { freed, .. } => {
-            let bold = lang.fmt(Msg::AppRowFreedUpTo, &[("size", &fmt::bytes(*freed))]);
+            let bold = lang.fmt(Msg::AppRowFreedUpTo, &[("size", &fmt::bytes(lang, *freed))]);
             row(Icon::Trash, (p.red, p.text), bold, None, Msg::AppCardSpace)
         }
         _ => {
-            let size = fmt::bytes(sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
+            let size = fmt::bytes(lang, sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
             let rest = lang.fmt(Msg::AppRowFreedLater, &[("size", &size)]);
             row(Icon::Disk, plain, text(Msg::AppRowFreedNone), Some(rest), Msg::AppCardSpace)
         }
@@ -572,7 +572,7 @@ fn key_line(lang: Lang, p: &Palette, a: &Card, act: &Act) -> Key {
     let items = actable(&a.plan).count();
     let text = match act {
         _ if items == 0 => undo.bold,
-        Act::Delete { freed, .. } => lang.fmt(Msg::AppKeyDelete, &[("size", &fmt::bytes(*freed))]),
+        Act::Delete { freed, .. } => lang.fmt(Msg::AppKeyDelete, &[("size", &fmt::bytes(lang, *freed))]),
         Act::DeleteSome { .. } => undo.bold,
         _ => lang.t(Msg::AppKeyMove).into(),
     };
@@ -638,7 +638,7 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     // The key line says a deletion's space whole, and that a move frees nothing now.
     let space = space.filter(|_| !matches!(act, Act::Delete { .. })).map(|row| match act {
         Act::Move { .. } => {
-            let size = fmt::bytes(sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
+            let size = fmt::bytes(lang, sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
             Row { bold: lang.fmt(Msg::AppRowFreedLaterAlone, &[("size", &size)]), rest: None, ..row }
         }
         _ => row,
@@ -788,7 +788,7 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
     }
     leaves.retain(|part| !part.is_empty());
     let leaves = leaves.join(" ");
-    let size = |b: u64| fmt::bytes(b);
+    let size = |b: u64| fmt::bytes(lang, b);
     let (freed, when) = match act {
         Act::Delete { freed, .. } => (lang.fmt(Msg::AppFreedUpTo, &[("size", &size(*freed))]), lang.t(Msg::AppFreedAfter).to_string()),
         Act::DeleteSome { freed, .. } => (
@@ -916,7 +916,7 @@ fn class_text(lang: Lang, i: &PlanItem) -> &'static str {
 fn columns(ui: &egui::Ui, lang: Lang, d: Density, items: &[PlanItem]) -> (f32, f32) {
     let width = |text: String, font: Text| ui.painter().layout_no_wrap(text, font.font(d), Color32::PLACEHOLDER).size().x.ceil();
     items.iter().fold((0.0, 0.0), |(class, size), i| {
-        (width(class_text(lang, i).to_string(), Text::Small).max(class), width(fmt::bytes(i.bytes_on_disk), Text::Strong).max(size))
+        (width(class_text(lang, i).to_string(), Text::Small).max(class), width(fmt::bytes(lang, i.bytes_on_disk), Text::Strong).max(size))
     })
 }
 
@@ -929,7 +929,7 @@ fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem),
     let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
     let name = lay(name, Text::Strong, p.text, width - taken);
     let class = lay(class_text(lang, i), Text::Small, p.text_3, if wide { class_column + 1.0 } else { width - taken });
-    let size = lay(&fmt::bytes(i.bytes_on_disk), Text::Strong, p.text, size_column + 1.0);
+    let size = lay(&fmt::bytes(lang, i.bytes_on_disk), Text::Strong, p.text, size_column + 1.0);
     // Beside the name, the class is level with its letters; else it is under it.
     let drop = if wide { cap_middle(ui.painter(), Text::Strong.font(d)) - cap_middle(ui.painter(), Text::Small.font(d)) } else { name.size().y };
     let height = name.size().y.max(drop + class.size().y).max(size.size().y);
@@ -1042,15 +1042,15 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
         None => items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
     };
     // Deleting, the figure of the card: what is expected to be freed.
-    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(freed))]);
+    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(lang, freed))]);
     let (centre, under, what) = match act {
         Act::Delete { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingDeleteCaption),
         Act::DeleteSome { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
-        Act::Move { bytes, .. } => (fmt::bytes(*bytes), Msg::AppRingChanges, Msg::AppRingMoveCaption),
-        _ => (fmt::bytes(bytes(false)), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        Act::Move { bytes, .. } => (fmt::bytes(lang, *bytes), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        _ => (fmt::bytes(lang, bytes(false)), Msg::AppRingChanges, Msg::AppRingMoveCaption),
     };
     let (caption, scope) = match scanned {
-        Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]))),
+        Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]))),
         None => (lang.t(Msg::AppRingPlanOnly), None),
     };
     let under = lang.t(under).to_string();

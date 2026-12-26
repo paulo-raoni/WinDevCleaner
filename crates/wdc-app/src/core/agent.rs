@@ -107,19 +107,18 @@ impl AgentHandler for AppCore {
                     let files = totals.get("files").and_then(Value::as_u64).unwrap_or(0);
                     lang.fmt(
                         Msg::AppActScanResult,
-                        &[("size", &wdc_core::fmt::bytes(bytes)), ("files", &wdc_core::fmt::count(files))],
+                        &[("size", &wdc_core::fmt::bytes(lang, bytes)), ("files", &wdc_core::fmt::count(lang, files))],
                     )
                 } else if let Some(freed) = v.get("expected_freed_bytes").and_then(Value::as_u64) {
-                    lang.fmt(Msg::ExplainFreed, &[("size", &wdc_core::fmt::bytes(freed))])
+                    lang.fmt(Msg::ExplainFreed, &[("size", &wdc_core::fmt::bytes(lang, freed))])
                 } else if let Some(delta) = v.get("delta_bytes").and_then(Value::as_i64) {
-                    let sign = if delta < 0 { "-" } else { "+" };
-                    format!("{sign}{}", wdc_core::fmt::bytes(delta.unsigned_abs()))
+                    wdc_core::fmt::signed(lang, delta)
                 } else if let Some(status) = v.get("status").and_then(Value::as_str) {
                     status.to_string()
                 } else if let Some(bytes) = v.get("total_bytes").and_then(Value::as_u64) {
-                    wdc_core::fmt::bytes(bytes)
+                    wdc_core::fmt::bytes(lang, bytes)
                 } else if let Some(bytes) = v.get("bytes_on_disk").and_then(Value::as_u64) {
-                    wdc_core::fmt::bytes(bytes)
+                    wdc_core::fmt::bytes(lang, bytes)
                 } else if let (Some(n), Some(left)) = (v.get("count").and_then(Value::as_u64), v.get("leftovers").and_then(Value::as_array)) {
                     lang.fmt(Msg::AppActProgramsResult, &[("n", &n.to_string()), ("left", &left.len().to_string())])
                 } else {

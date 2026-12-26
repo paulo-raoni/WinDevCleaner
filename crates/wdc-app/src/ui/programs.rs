@@ -47,7 +47,7 @@ fn programs(ui: &mut egui::Ui, lang: Lang, density: Density, report: &Report) {
     }
     let count = match report.programs.len() {
         1 => lang.t(Msg::AppProgramsCountOne).to_string(),
-        n => lang.fmt(Msg::AppProgramsCount, &[("n", &fmt::count(n as u64))]),
+        n => lang.fmt(Msg::AppProgramsCount, &[("n", &fmt::count(lang, n as u64))]),
     };
     ui.label(Text::Heading.rich(density, count));
     ui.label(Text::Small.rich(density, lang.t(Msg::AppProgramsIntro)).color(p.text_3));
@@ -75,7 +75,7 @@ fn entry(ui: &mut egui::Ui, lang: Lang, density: Density, program: &Program) {
         ui.spacing_mut().item_spacing.x = 12.0;
         column(ui, density.pick(88.0, 80.0, 72.0), Layout::right_to_left(Align::Min), |ui| {
             match program.reported_size_bytes {
-                Some(bytes) => ui.label(Text::Strong.rich(density, fmt::bytes(bytes))),
+                Some(bytes) => ui.label(Text::Strong.rich(density, fmt::bytes(lang, bytes))),
                 None => ui.label(Text::Small.rich(density, lang.t(Msg::AppProgramsNoSize)).color(p.text_3)),
             };
         });
@@ -114,7 +114,7 @@ fn leftovers(ui: &mut egui::Ui, lang: Lang, density: Density, report: &Report) {
         ui.label(match report.unreadable {
             0 => lang.t(Msg::AppProgramsFirstLook).to_string(),
             1 => lang.t(Msg::AppProgramsUnreadableOne).to_string(),
-            n => lang.fmt(Msg::AppProgramsUnreadable, &[("n", &fmt::count(n as u64))]),
+            n => lang.fmt(Msg::AppProgramsUnreadable, &[("n", &fmt::count(lang, n as u64))]),
         });
         return;
     }

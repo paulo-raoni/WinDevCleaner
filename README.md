@@ -47,7 +47,7 @@ you ask for more, and prints the largest folders and files. Sizes are **sizes on
 with several names (hard links) is counted once, also when its other name is outside the scanned
 folders. Junctions and symbolic links are recorded and never followed. Sparse and compressed files
 count what is allocated. Cloud files not stored locally (OneDrive) count 0 and are never downloaded. Folders of
-1 GiB or more that no rule knows are flagged. A scan of the default scope also lists the **system
+1 GB or more that no rule knows are flagged. A scan of the default scope also lists the **system
 items** Windows manages, read through Windows' own APIs and always report-only: Recycle Bin, paging,
 swap and hibernation files, error reports, crash and memory dumps, live kernel reports and System
 Restore (only an administrator can read the last one). Each names the Windows setting or tool that

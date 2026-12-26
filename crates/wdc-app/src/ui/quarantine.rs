@@ -43,7 +43,7 @@ struct Held {
 
 fn size_and_rule(e: &Entry, lang: Lang) -> (String, String) {
     let title = rule_of(&e.rule_id).map(|r| r.title(lang).to_string()).unwrap_or_else(|| e.rule_id.clone());
-    (fmt::bytes(e.bytes_on_disk), shown_path(&title))
+    (fmt::bytes(lang, e.bytes_on_disk), shown_path(&title))
 }
 
 impl Screen {
@@ -168,7 +168,7 @@ impl Screen {
         });
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
-            let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(bytes))]);
+            let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(lang, bytes))]);
             ui.heading(RichText::new(title).color(orange(ui)));
             ui.separator();
             for (i, e) in c.items.iter().enumerate() {
@@ -205,7 +205,7 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, changin
         RichText::new(if items.is_empty() {
             lang.t(Msg::AppHeldEmpty).to_string()
         } else {
-            lang.fmt(Msg::AppHeld, &[("size", &fmt::bytes(bytes)), ("n", &items.len().to_string())])
+            lang.fmt(Msg::AppHeld, &[("size", &fmt::bytes(lang, bytes)), ("n", &items.len().to_string())])
         })
         .strong(),
     );

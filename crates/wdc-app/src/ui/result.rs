@@ -57,9 +57,9 @@ fn heading(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
     if r.moved == 0 {
         lang.t(Msg::AppResultNothing).into()
     } else if !o.deleted.is_empty() {
-        lang.fmt(Msg::AppResultDeletedTitle, &[("size", &fmt::bytes(r.purged_bytes.unwrap_or(0)))])
+        lang.fmt(Msg::AppResultDeletedTitle, &[("size", &fmt::bytes(lang, r.purged_bytes.unwrap_or(0)))])
     } else {
-        lang.fmt(Msg::AppResultMovedTitle, &[("size", &fmt::bytes(r.moved_bytes))])
+        lang.fmt(Msg::AppResultMovedTitle, &[("size", &fmt::bytes(lang, r.moved_bytes))])
     }
 }
 
@@ -80,7 +80,7 @@ fn detail(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
 fn amount(lang: Lang, bytes: u64) -> String {
     match bytes {
         0 => lang.t(Msg::AppFreedNothing).to_string(),
-        n => fmt::bytes(n),
+        n => fmt::bytes(lang, n),
     }
 }
 
@@ -143,7 +143,7 @@ fn freed(lang: Lang, r: &ApplyReport, o: &Outcome) -> Option<String> {
     }
     Some(match expected_of_deleted(r, o)? {
         0 => lang.t(Msg::AppFreedNothing).into(),
-        bytes => lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(bytes))]),
+        bytes => lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(lang, bytes))]),
     })
 }
 
@@ -184,7 +184,7 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
     rows.extend(freed(lang, r, o).map(|value| (lang.t(Msg::AppResultFreed).to_string(), value)));
     for (volume, before, after) in volumes(r) {
         let measured = match (before, after) {
-            (Some(b), Some(a)) => lang.fmt(Msg::AppResultBeforeAfter, &[("before", &fmt::bytes(b)), ("after", &fmt::bytes(a))]),
+            (Some(b), Some(a)) => lang.fmt(Msg::AppResultBeforeAfter, &[("before", &fmt::bytes(lang, b)), ("after", &fmt::bytes(lang, a))]),
             _ => lang.t(Msg::AppResultNotMeasured).to_string(),
         };
         let volume = shown_path(volume.trim_end_matches('\\'));
@@ -374,15 +374,15 @@ impl Screen {
         let (centre, under) = match free {
             Some((volume, after)) => {
                 let volume = shown_path(volume.trim_end_matches('\\'));
-                (fmt::bytes(after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
+                (fmt::bytes(lang, after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
             }
-            None if o.deleted.is_empty() => (fmt::bytes(r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
+            None if o.deleted.is_empty() => (fmt::bytes(lang, r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
             None => {
-                let size = || fmt::bytes(r.purged_bytes.unwrap_or(0));
+                let size = || fmt::bytes(lang, r.purged_bytes.unwrap_or(0));
                 (freed(lang, r, o).unwrap_or_else(size), lang.t(Msg::AppRingLeaves).to_string())
             }
         };
-        let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))]));
+        let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]));
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
         let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: true };

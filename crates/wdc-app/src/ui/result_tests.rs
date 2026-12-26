@@ -99,13 +99,13 @@ fn says(r: &ApplyReport) -> (String, String, Vec<(String, String)>) {
 #[test]
 fn a_move_says_how_many_of_how_many_and_that_it_freed_nothing() {
     let (title, sentence, rows) = says(&report(2, 1));
-    assert_eq!(title, "2.00 MiB moved");
+    assert_eq!(title, "2.00 MB moved");
     assert_eq!(sentence, "Items moved to quarantine: 2 of 3. Moving did not free space: they still take up the disk.");
-    assert_eq!(value(&rows, "Moved"), "2.00 MiB  ·  2 items");
+    assert_eq!(value(&rows, "Moved"), "2.00 MB  ·  2 items");
     assert_eq!(value(&rows, "Freed now"), "0 GB");
-    assert_eq!(value(&rows, "Free on C:"), "before 100 MiB, after 100 MiB");
+    assert_eq!(value(&rows, "Free on C:"), "before 100 MB, after 100 MB");
     assert_eq!(value(&rows, "Free on D:"), "not measured");
-    assert_eq!(value(&rows, "Held in quarantine"), "2.00 MiB");
+    assert_eq!(value(&rows, "Held in quarantine"), "2.00 MB");
 }
 
 #[test]
@@ -118,18 +118,18 @@ fn nothing_moved_is_said_first() {
 #[test]
 fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
     let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, None]));
-    assert_eq!(title, "2.00 MiB deleted for good");
+    assert_eq!(title, "2.00 MB deleted for good");
     assert_eq!(sentence, "Items deleted for good: 2 of 2. They cannot be restored.");
-    assert_eq!(value(&rows, "Freed now"), "Up to 2.00 MiB");
-    assert_eq!(value(&rows, "Free on C:"), "before 100 MiB, after 102 MiB");
+    assert_eq!(value(&rows, "Freed now"), "Up to 2.00 MB");
+    assert_eq!(value(&rows, "Free on C:"), "before 100 MB, after 102 MB");
 
     let (title, sentence, rows) = says(&purged(report(1, 0), vec![failed()]));
-    assert_eq!(title, "1.00 MiB moved");
+    assert_eq!(title, "1.00 MB moved");
     assert_eq!(sentence, "Items moved to quarantine: 1 of 1. It was not deleted completely.");
     assert_eq!(value(&rows, "Freed now"), "Unknown");
 
     let (title, sentence, rows) = says(&purged(report(2, 0), vec![None, failed()]));
-    assert_eq!(title, "1.00 MiB deleted for good");
+    assert_eq!(title, "1.00 MB deleted for good");
     assert!(sentence.contains("Of those, deleted for good: 1."), "{sentence}");
     assert_eq!(value(&rows, "Freed now"), "Unknown");
 }
@@ -138,7 +138,7 @@ fn a_partial_deletion_reads_neither_as_deleted_nor_as_nothing_deleted() {
 fn everything_moved_was_deleted_reads_so_when_another_item_was_skipped() {
     let r = purged(report(2, 1), vec![None, None]);
     let (title, sentence, _) = says(&r);
-    assert_eq!(title, "2.00 MiB deleted for good");
+    assert_eq!(title, "2.00 MB deleted for good");
     assert_eq!(sentence, Lang::En.fmt(Msg::AppResultDeletedDetail, &[("d", "2"), ("n", "2"), ("m", "3")]));
     assert!(next(&r, &Outcome::of(&r)) == Next::Space);
 }
@@ -219,7 +219,7 @@ fn the_result_stays_until_the_person_drafts_again() {
         s.plan.after = Some(r);
     }
     window.draw();
-    assert!(window.find("1.00 MiB moved").is_some(), "{:#?}", window.widgets);
+    assert!(window.find("1.00 MB moved").is_some(), "{:#?}", window.widgets);
     window.click(newer);
     window.draw();
     assert!(window.find("demonstration: newer").is_some(), "{:#?}", window.widgets);
@@ -243,7 +243,7 @@ fn the_ring_of_a_result_moves_once_and_then_no_frame_is_drawn() {
         f.core.set_view(View::Plan);
         let frames = window.frames_until_still();
         assert_eq!(frames > 3, animations, "{name}: {frames}");
-        assert!(window.widgets.iter().any(|w| w.text.starts_with("100 MiB free on C:")), "{:#?}", window.widgets);
+        assert!(window.widgets.iter().any(|w| w.text.starts_with("100 MB free on C:")), "{:#?}", window.widgets);
         for _ in 0..3 {
             assert_eq!(window.frame(Vec::new()), Duration::MAX, "{name}");
         }
@@ -366,7 +366,7 @@ fn the_same_zero_is_written_one_way_in_the_table() {
     assert!(value(&rows, "Moved").starts_with("0 GB  "), "{rows:?}");
 }
 
-/// A deleted item that takes 4 MiB and whose deletion is expected to free 8 KiB: its data has
+/// A deleted item that takes 4 MB and whose deletion is expected to free 8 KB: its data has
 /// another name elsewhere. The sizes of the report are sizes on disk.
 fn linked(refused: Vec<Option<PurgeRefusal>>) -> ApplyReport {
     let mut r = report(refused.len(), 0);
@@ -386,11 +386,11 @@ fn linked(refused: Vec<Option<PurgeRefusal>>) -> ApplyReport {
 #[test]
 fn freed_now_is_what_deleting_was_expected_to_free_and_never_the_size_deleted() {
     let (title, _, rows) = says(&linked(vec![None, None]));
-    assert_eq!(title, "8.00 MiB deleted for good", "the title speaks of the size deleted");
-    assert_eq!(value(&rows, "Freed now"), "Up to 16.0 KiB");
+    assert_eq!(title, "8.00 MB deleted for good", "the title speaks of the size deleted");
+    assert_eq!(value(&rows, "Freed now"), "Up to 16.0 KB");
     // Only what was deleted is added up.
     let (_, _, rows) = says(&linked(vec![None, Some(PurgeRefusal::NotExplained)]));
-    assert_eq!(value(&rows, "Freed now"), "Up to 8.00 KiB");
+    assert_eq!(value(&rows, "Freed now"), "Up to 8.00 KB");
     // Half a deletion leaves it unknown.
     let (_, _, rows) = says(&linked(vec![None, failed()]));
     assert_eq!(value(&rows, "Freed now"), "Unknown");
@@ -408,7 +408,7 @@ fn freed_now_is_what_deleting_was_expected_to_free_and_never_the_size_deleted() 
     let r = Arc::new(r);
     let o = Outcome::of(&r);
     let ring = super::Screen::default().beside(Lang::En, &f.core, &r, &o).expect("a ring").ring;
-    assert_eq!((ring.centre.as_str(), ring.under.as_str()), ("Up to 16.0 KiB", "leaves the disk"));
+    assert_eq!((ring.centre.as_str(), ring.under.as_str()), ("Up to 16.0 KB", "leaves the disk"));
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn the_first_row_says_deleted_for_what_was_deleted_and_moved_for_the_rest() {
         (Lang::En, "Moved", "Deleted", "Deleted in part", "Moved, not deleted", "1 item", "2 items"),
         (Lang::PtBr, "Movido", "Apagado", "Apagado em parte", "Movido, não apagado", "1 item", "2 itens"),
     ] {
-        let size = |n: u64| wdc_core::fmt::bytes(n * MIB);
+        let size = |n: u64| wdc_core::fmt::bytes(lang, n * MIB);
         // The rows before the freed space.
         let first = |r: ApplyReport| {
             let o = Outcome::of(&r);

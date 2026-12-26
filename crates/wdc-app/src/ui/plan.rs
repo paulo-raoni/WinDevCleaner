@@ -181,7 +181,7 @@ impl Screen {
                 title(ui, d, lang.t(Msg::CliPlanEmpty));
                 another(ui, lang, core, d, true);
             } else {
-                title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(on_disk(plan)))]));
+                title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(lang, on_disk(plan)))]));
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(d.pick(28.0, 24.0, 22.0));
                     let count = count_line(lang, d, plan);
@@ -211,7 +211,7 @@ impl Screen {
             self.scanned = Some((loaded.report.clone(), Snapshot::of_scan(&loaded, &held)));
         }
         let scanned = self.scanned.as_ref()?.1.clone().filter(|s| !s.parts.is_empty())?;
-        let (centre, under) = (fmt::bytes(scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
+        let (centre, under) = (fmt::bytes(lang, scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
         let name = format!("{centre} {under}.");
         let ring = Ring { parts: scanned.parts, slices: vec![], centre, under, name, done: false };
         Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true })
@@ -244,11 +244,11 @@ impl Screen {
             Some(s) => (
                 vec![Slice { bytes, delete: false }],
                 lang.t(Msg::AppPlanRingCaption),
-                Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(s.bytes))])),
+                Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))])),
             ),
             None => (items.iter().map(|i| Slice { bytes: i.bytes_on_disk, delete: false }).collect(), lang.t(Msg::AppRingPlanOnly), None),
         };
-        let (centre, under) = (fmt::bytes(bytes), lang.t(Msg::AppPlanRingUnder).to_string());
+        let (centre, under) = (fmt::bytes(lang, bytes), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
         let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, centre, under, name, done: false };
@@ -287,9 +287,9 @@ fn still(lang: Lang, run: &Running) -> Option<Beside> {
 /// How far it got is not known, and no act is offered.
 fn running(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, act: &Act, secs: u64) {
     let p = Palette::of(ui);
-    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(freed))]);
+    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(lang, freed))]);
     let (heading, items, figure, rest) = match act {
-        Act::Move { items, bytes, .. } => (Msg::AppRunningMove, *items, fmt::bytes(*bytes), 0),
+        Act::Move { items, bytes, .. } => (Msg::AppRunningMove, *items, fmt::bytes(lang, *bytes), 0),
         Act::Delete { items, freed, .. } => (Msg::AppRunningDelete, *items, up_to(*freed), 0),
         Act::DeleteSome { delete, items, freed, .. } => (Msg::AppRunningDelete, *items, up_to(*freed), items - delete),
         // No request approves these: they are the quarantine screen's.
@@ -334,7 +334,7 @@ struct Way {
 
 /// What each act would do with this plan, in the words of its card: (move, delete).
 fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
-    let size = |b: u64| fmt::bytes(b);
+    let size = |b: u64| fmt::bytes(lang, b);
     // What neither act touches.
     let stay = match plan.items.len() - actable(plan).count() {
         0 => String::new(),
@@ -379,7 +379,7 @@ fn count_line(lang: Lang, d: Density, plan: &Plan) -> String {
 /// What each act would do with this plan, in the one line of a small window's card.
 fn short_says(lang: Lang, plan: &Plan) -> (String, String) {
     let deletes = match Act::for_plan(plan, true) {
-        Act::Delete { freed, .. } => lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(freed))]),
+        Act::Delete { freed, .. } => lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(lang, freed))]),
         Act::DeleteSome { delete, items, .. } => {
             lang.fmt(Msg::AppPlanShortDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())])
         }

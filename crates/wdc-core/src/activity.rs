@@ -41,7 +41,7 @@ pub struct Entry {
     #[serde(flatten)]
     pub what: What,
     pub status: Status,
-    /// Short result for display ("6.1 GiB in 12,345 files").
+    /// Short result for display ("6.1 GB in 12,345 files").
     pub result: Option<String>,
     /// Machine-readable result fields (totals of a scan, for example).
     pub data: Option<serde_json::Value>,

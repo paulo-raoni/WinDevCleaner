@@ -61,12 +61,12 @@ fn item(ui: &mut egui::Ui, lang: Lang, density: Density, e: &Explanation) {
         if let Some(partial) = e.partial_line(lang) {
             ui.label(Text::Body.rich(density, partial).color(p.amber));
         }
-        let freed = lang.fmt(Msg::AppExplainFreed, &[("size", &fmt::bytes(e.expected_freed_bytes))]);
+        let freed = lang.fmt(Msg::AppExplainFreed, &[("size", &fmt::bytes(lang, e.expected_freed_bytes))]);
         ui.label(Text::Strong.rich(density, freed));
     }
     for h in &e.hard_links {
         ui.add_space(4.0);
-        ui.label(lang.fmt(Msg::AppExplainLinked, &[("size", &fmt::bytes(h.bytes_on_disk)), ("n", &h.links.to_string())]));
+        ui.label(lang.fmt(Msg::AppExplainLinked, &[("size", &fmt::bytes(lang, h.bytes_on_disk)), ("n", &h.links.to_string())]));
         for n in &h.names {
             ui.indent(n, |ui| {
                 ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(n))).wrap());

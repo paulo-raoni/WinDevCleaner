@@ -70,7 +70,7 @@ fn both_acts_and_their_figures_are_in_the_window() {
             let f = drafted(&format!("plan-acts-{width}-{}", lang.tag()), 3, 0, lang);
             let mut window = Window::new(&f, width, height);
             window.draw();
-            let size = wdc_core::fmt::bytes(3_000_000);
+            let size = wdc_core::fmt::bytes(lang, 3_000_000);
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
             // A small window's cards say one line each.
             let (moves, deletes) = if height >= 600.0 {
@@ -118,7 +118,7 @@ fn what_an_act_cannot_touch_is_said_and_nothing_to_move_offers_no_act() {
     let (moves, deletes, can) = says(Lang::En, &Plan::new(items.clone(), 0));
     assert!(can);
     assert!(moves.ends_with("1 item stays where it is."), "{moves}");
-    assert!(deletes.contains("up to 1.91 MiB") && deletes.ends_with("1 item stays where it is."), "{deletes}");
+    assert!(deletes.contains("up to 1.91 MB") && deletes.ends_with("1 item stays where it is."), "{deletes}");
 
     for i in &mut items {
         i.rule_id = "demo-unknown-rule".into();
@@ -273,7 +273,7 @@ fn without_a_plan_the_last_scan_is_the_ring_and_nothing_is_said_to_go() {
 
     scan_of_demo(&f);
     window.draw();
-    let name = format!("{} {under}.", wdc_core::fmt::bytes(90_000_000));
+    let name = format!("{} {under}.", wdc_core::fmt::bytes(Lang::En, 90_000_000));
     let ring = window.widget(&name);
     assert!(ring.rect.width() >= 420.0, "the short page gives the ring room: {ring:?}");
     assert!(!window.shows(Lang::En.t(Msg::AppPlanRingUnder)), "{:#?}", window.widgets);
@@ -347,7 +347,7 @@ fn the_ring_is_an_image_named_with_what_it_shows() {
         scan_of_demo(&f);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        let moves = format!("{} {}.", wdc_core::fmt::bytes(2_000_000), lang.t(Msg::AppPlanRingUnder));
+        let moves = format!("{} {}.", wdc_core::fmt::bytes(lang, 2_000_000), lang.t(Msg::AppPlanRingUnder));
         let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the ring");
         assert!(ring.text.starts_with(&format!("{moves} {}", lang.t(Msg::AppPlanRingCaption))), "{ring:?}");
         assert!(ring.text.len() > moves.len() + lang.t(Msg::AppPlanRingCaption).len(), "{ring:?}: the scope is not said");
@@ -355,7 +355,7 @@ fn the_ring_is_an_image_named_with_what_it_shows() {
         window.click(lang.t(Msg::AppApplyPurgeNow));
         let id = f.open_id();
         window.draw();
-        let freed = lang.fmt(Msg::AppFreedUpTo, &[("size", &wdc_core::fmt::bytes(2_000_000))]);
+        let freed = lang.fmt(Msg::AppFreedUpTo, &[("size", &wdc_core::fmt::bytes(lang, 2_000_000))]);
         let leaves = format!("{freed} {}.", lang.t(Msg::AppRingLeaves));
         let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the request's ring");
         assert!(ring.text.starts_with(&leaves), "{ring:?}");
@@ -417,7 +417,7 @@ fn the_ring_of_the_approved_request_stays_still_while_its_act_runs() {
                 assert!(ring.text.starts_with(&format!("{heading}. ")), "{}", ring.text);
                 let kept = asked[0].text.split_once('.').expect("a sentence").0;
                 assert!(ring.text.contains(kept), "{} / {}", ring.text, asked[0].text);
-                let scope = lang.fmt(Msg::AppRingOfScan, &[("size", &wdc_core::fmt::bytes(90_000_000))]);
+                let scope = lang.fmt(Msg::AppRingOfScan, &[("size", &wdc_core::fmt::bytes(lang, 90_000_000))]);
                 assert!(ring.text.ends_with(&scope), "{}", ring.text);
                 // The ring at the left, the words beside it.
                 assert!(ring.rect.right() <= window.widget(heading).rect.left(), "{ring:?}");

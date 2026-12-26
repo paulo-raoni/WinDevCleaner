@@ -31,7 +31,7 @@ impl Screen {
         let density = Density::of(window.x, window.y);
         let header = lang.fmt(
             Msg::AppGrowthHeader,
-            &[("from", &when(&d.from.created)), ("to", &when(&d.to.created)), ("delta", &signed(d.delta_bytes))],
+            &[("from", &when(&d.from.created)), ("to", &when(&d.to.created)), ("delta", &signed(lang, d.delta_bytes))],
         );
         ui.label(Text::Heading.rich(density, header));
         ui.add_space(8.0);
@@ -45,7 +45,7 @@ impl Screen {
 fn changes(ui: &mut egui::Ui, lang: Lang, density: Density, d: &Diff) {
     let p = Palette::of(ui);
     if d.dirs.is_empty() {
-        ui.label(lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(d.min_bytes))]));
+        ui.label(lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, d.min_bytes))]));
     }
     for c in &d.dirs {
         let word = match c.change {
@@ -54,12 +54,12 @@ fn changes(ui: &mut egui::Ui, lang: Lang, density: Density, d: &Diff) {
             Change::Shrunk => Msg::AppGrowthShrunk,
             Change::Removed => Msg::AppGrowthRemoved,
         };
-        row(ui, density, (c.delta_bytes, colour(&p, c.delta_bytes)), lang.t(word), &c.path);
+        row(ui, lang, density, (c.delta_bytes, colour(&p, c.delta_bytes)), lang.t(word), &c.path);
     }
     if d.more > 0 {
         let more = match d.more {
             1 => lang.t(Msg::AppGrowthMoreOne).to_string(),
-            n => lang.fmt(Msg::AppGrowthMore, &[("n", &fmt::count(n as u64))]),
+            n => lang.fmt(Msg::AppGrowthMore, &[("n", &fmt::count(lang, n as u64))]),
         };
         ui.label(Text::Small.rich(density, more).color(p.text_3));
     }
@@ -69,7 +69,7 @@ fn changes(ui: &mut egui::Ui, lang: Lang, density: Density, d: &Diff) {
         ui.add_space(4.0);
         for f in &d.files {
             let word = if f.change == Change::New { Msg::AppGrowthNewFile } else { Msg::AppGrowthGrown };
-            row(ui, density, (f.delta_bytes, colour(&p, f.delta_bytes)), lang.t(word), &f.path);
+            row(ui, lang, density, (f.delta_bytes, colour(&p, f.delta_bytes)), lang.t(word), &f.path);
         }
     }
 }
@@ -83,11 +83,11 @@ fn colour(p: &Palette, delta: i64) -> Color32 {
 }
 
 /// One change, in columns: by how much, what happened, and where.
-fn row(ui: &mut egui::Ui, density: Density, delta: (i64, Color32), word: &str, path: &str) {
+fn row(ui: &mut egui::Ui, lang: Lang, density: Density, delta: (i64, Color32), word: &str, path: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         column(ui, density.pick(88.0, 80.0, 72.0), Layout::right_to_left(Align::Min), |ui| {
-            ui.label(Text::Strong.rich(density, signed(delta.0)).color(delta.1));
+            ui.label(Text::Strong.rich(density, signed(lang, delta.0)).color(delta.1));
         });
         column(ui, density.pick(72.0, 64.0, 56.0), Layout::top_down(Align::Min), |ui| {
             ui.label(Text::Body.rich(density, word));
@@ -106,9 +106,9 @@ fn when(created: &str) -> String {
     }
 }
 
-fn signed(delta: i64) -> String {
+fn signed(lang: Lang, delta: i64) -> String {
     let sign = if delta < 0 { "-" } else { "+" };
-    format!("{sign}{}", fmt::bytes(delta.unsigned_abs()))
+    format!("{sign}{}", fmt::bytes(lang, delta.unsigned_abs()))
 }
 
 #[cfg(test)]

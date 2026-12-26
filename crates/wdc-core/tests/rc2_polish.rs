@@ -92,10 +92,10 @@ fn a_folder_with_access_errors_below_it_is_a_partial_measurement() {
 #[test]
 fn partial_items_are_labelled_as_lower_bounds_in_both_languages() {
     let partial = item(Kind::CrashDumps, Some(2048), Status::PartialNeedsAdmin);
-    assert_eq!(size_text(Lang::En, &partial), "at least 2.00 KiB; the rest needs an administrator");
-    assert_eq!(size_text(Lang::PtBr, &partial), "pelo menos 2.00 KiB; o resto precisa de um administrador");
+    assert_eq!(size_text(Lang::En, &partial), "at least 2.00 KB; the rest needs an administrator");
+    assert_eq!(size_text(Lang::PtBr, &partial), "pelo menos 2,00 KB; o resto precisa de um administrador");
     let whole = item(Kind::CrashDumps, Some(2048), Status::Measured);
-    assert_eq!(size_text(Lang::En, &whole), "2.00 KiB");
+    assert_eq!(size_text(Lang::En, &whole), "2.00 KB");
 
     assert!(total_is_lower_bound(&[whole.clone(), partial]));
     assert!(!total_is_lower_bound(&[whole]));

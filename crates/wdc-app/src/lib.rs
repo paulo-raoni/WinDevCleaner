@@ -19,6 +19,8 @@ mod screen_tests;
 mod small_tests;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod units_tests;
 
 use std::sync::Arc;
 

@@ -122,10 +122,10 @@ impl Screen {
         let share = if parent_bytes > 0 { d.bytes as f32 / parent_bytes as f32 } else { 0.0 };
         let text = format!(
             "{:>10}  {:>4.0}%  {}   ({})",
-            fmt::bytes(d.bytes),
+            fmt::bytes(lang, d.bytes),
             share * 100.0,
             shown_path(&d.name),
-            lang.fmt(Msg::AppFiles, &[("n", &fmt::count(d.files))])
+            lang.fmt(Msg::AppFiles, &[("n", &fmt::count(lang, d.files))])
         );
         let kids = &children[n as usize];
         let focused = self.focus_node == Some(n);
@@ -166,7 +166,7 @@ impl Screen {
                 }
                 if kids.len() > MAX_CHILDREN {
                     ui.label(
-                        RichText::new(lang.fmt(Msg::AppMoreItems, &[("n", &fmt::count((kids.len() - MAX_CHILDREN) as u64))]))
+                        RichText::new(lang.fmt(Msg::AppMoreItems, &[("n", &fmt::count(lang, (kids.len() - MAX_CHILDREN) as u64))]))
                             .weak(),
                     );
                 }
@@ -183,7 +183,7 @@ pub(super) fn scan_figures(lang: Lang, sp: &ScanProgress) -> String {
         ScanBy::Human => lang.t(Msg::AppHumanScan).to_string(),
         ScanBy::Agent(name) => shown_name(name),
     };
-    let figures = [("files", fmt::count(sp.progress.files)), ("size", fmt::bytes(sp.progress.bytes_on_disk))];
+    let figures = [("files", fmt::count(lang, sp.progress.files)), ("size", fmt::bytes(lang, sp.progress.bytes_on_disk))];
     let figures: Vec<(&str, &str)> = figures.iter().map(|(name, value)| (*name, value.as_str())).collect();
     format!("{} ({who})", lang.fmt(Msg::AppScanning, &figures))
 }
@@ -202,10 +202,10 @@ fn status(ui: &mut egui::Ui, lang: Lang, scanning: Option<&ScanProgress>, core: 
         ui.label(lang.fmt(
             Msg::AppScanSummary,
             &[
-                ("size", &fmt::bytes(t.bytes_on_disk)),
-                ("files", &fmt::count(t.files)),
-                ("dirs", &fmt::count(t.dirs)),
-                ("secs", &format!("{:.1}", l.report.duration_ms as f64 / 1000.0)),
+                ("size", &fmt::bytes(lang, t.bytes_on_disk)),
+                ("files", &fmt::count(lang, t.files)),
+                ("dirs", &fmt::count(lang, t.dirs)),
+                ("secs", &fmt::seconds(lang, l.report.duration_ms)),
             ],
         ));
     }

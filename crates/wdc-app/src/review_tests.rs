@@ -17,8 +17,8 @@ use crate::testing::{until, Agent, Fixture, Widget, Window};
 
 const APPROVE: &str = "Approve";
 
-fn size(b: u64) -> String {
-    wdc_core::fmt::bytes(b)
+fn size(lang: Lang, b: u64) -> String {
+    wdc_core::fmt::bytes(lang, b)
 }
 
 fn unseen(f: &Fixture) -> usize {
@@ -91,7 +91,7 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
         let hash = plan.short_hash();
         let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
-        let act = lang.fmt(msg, &[("n", "1"), ("size", &size(known.bytes_on_disk)), ("hash", hash)]);
+        let act = lang.fmt(msg, &[("n", "1"), ("size", &size(lang, known.bytes_on_disk)), ("hash", hash)]);
         assert!(window.shows(&lang.fmt(Msg::AppHelloWillShow, &[("act", &act)])), "{said}");
 
         page_to_the_end(&f, &mut window);
@@ -146,7 +146,7 @@ fn the_centre_of_the_ring_is_what_deleting_is_expected_to_free() {
     change_items(&f, |items| items.iter_mut().for_each(|i| i.expected_freed_bytes = 100_000));
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let figure = Lang::En.fmt(Msg::AppFreedUpTo, &[("size", &size(200_000))]);
+    let figure = Lang::En.fmt(Msg::AppFreedUpTo, &[("size", &size(Lang::En, 200_000))]);
     let named = format!("{figure} {}.", Lang::En.t(Msg::AppRingLeaves));
     assert!(window.widgets.iter().any(|w| w.text.starts_with(&named)), "{named}: {:#?}", texts(&window));
     assert!(window.painted.iter().any(|p| p.text == figure), "the card");
@@ -471,7 +471,7 @@ fn sums_of_sizes_stop_at_the_largest_number() {
         });
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        assert!(window.shows(&size(u64::MAX)), "{:#?}", texts(&window));
+        assert!(window.shows(&size(Lang::En, u64::MAX)), "{:#?}", texts(&window));
         end(f, agent);
     }
     // The Plan screen, over a draft of such a plan.
@@ -483,7 +483,7 @@ fn sums_of_sizes_stop_at_the_largest_number() {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let title = Lang::En.fmt(Msg::AppPlanIn, &[("size", &size(u64::MAX))]);
+    let title = Lang::En.fmt(Msg::AppPlanIn, &[("size", &size(Lang::En, u64::MAX))]);
     assert!(window.find(&title).is_some(), "{:#?}", texts(&window));
     let f = Fixture::new("review-huge-held");
     let huge = |id: &str| Entry { id: id.into(), bytes_on_disk: u64::MAX, ..entry(r"C:\demo") };
@@ -496,7 +496,7 @@ fn sums_of_sizes_stop_at_the_largest_number() {
     f.core.start_delete(false);
     until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
     window.draw();
-    assert!(window.shows(&size(u64::MAX)), "{:#?}", texts(&window));
+    assert!(window.shows(&size(Lang::En, u64::MAX)), "{:#?}", texts(&window));
 }
 
 /// Rows that stick out of the list by a point, at each of its edges, are not seen.

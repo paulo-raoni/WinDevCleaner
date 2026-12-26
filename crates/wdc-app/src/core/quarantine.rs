@@ -126,7 +126,7 @@ impl Change {
             }
             Change::Deleted { deleted: 0, .. } => lang.t(Msg::AppNothingDeleted).into(),
             Change::Deleted { deleted, bytes, .. } => {
-                lang.fmt(Msg::AppDeleted, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(*bytes))])
+                lang.fmt(Msg::AppDeleted, &[("n", &deleted.to_string()), ("size", &wdc_core::fmt::bytes(lang, *bytes))])
             }
             Change::NothingToDelete => lang.t(Msg::AppNothingToDelete).into(),
         }

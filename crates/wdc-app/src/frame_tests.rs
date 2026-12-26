@@ -330,7 +330,7 @@ fn a_scan_is_named_on_every_screen_with_its_figures() {
             *f.core.lang.lock().unwrap() = lang;
             start_scan(&f);
             f.core.scan_progress(&scanning(1234));
-            let figures = lang.fmt(Msg::AppScanning, &[("files", "1,234"), ("size", &wdc_core::fmt::bytes(2048))]);
+            let figures = lang.fmt(Msg::AppScanning, &[("files", &wdc_core::fmt::count(lang, 1234)), ("size", &wdc_core::fmt::bytes(lang, 2048))]);
             let said = format!("{figures} ({})", lang.t(Msg::AppHumanScan));
             let mut window = Window::new(&f, width, height);
             for (view, _, _) in VIEWS {
