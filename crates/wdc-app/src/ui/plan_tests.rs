@@ -79,7 +79,7 @@ fn both_acts_and_their_figures_are_in_the_window() {
                 (lang.t(Msg::AppPlanShortMove).to_string(), lang.fmt(Msg::AppPlanShortDelete, &[("size", &size)]))
             };
             let texts =
-                [lang.fmt(Msg::AppPlanIn, &[("size", &size)]), lang.fmt(Msg::AppPlanCount, &[("n", "3")]), moves, deletes];
+                [lang.fmt(Msg::AppPlanCanFree, &[("size", &size)]), lang.fmt(Msg::AppPlanCount, &[("n", "3")]), moves, deletes];
             for text in texts {
                 let found = window.painted.iter().find(|p| p.text == text);
                 let found = found.unwrap_or_else(|| panic!("{width} {lang:?} {text}: {:#?}", window.painted));

@@ -26,11 +26,12 @@ use super::kit::disk::{self, Ring, Slice};
 use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
+use super::list::{Draw, Entry, List, Says};
 use super::plan::Rows;
 use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::{AppCore, Card, Snapshot};
+use crate::core::{rows_per_item, AppCore, Card, Snapshot};
 
 /// The width of the ring's column, and the least area that has one.
 pub(super) const RING: f32 = 340.0;
@@ -40,7 +41,14 @@ pub(super) const TRAVEL: f64 = 0.5;
 
 /// The open request, in all of `area`.
 #[allow(unused_mut, unused_assignments)]
-pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, a: Card, area: Rect) {
+pub(super) fn request(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    core: &Arc<AppCore>,
+    (scroll, list): (&mut Scroll, &mut List),
+    a: Card,
+    area: Rect,
+) {
     let window = ui.ctx().viewport_rect().size();
     let d = Density::of(window.x, window.y);
     let act = a.act.clone();
@@ -59,6 +67,7 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
+    list.prepare(lang, a.id, &a.plan, || entries(&a.plan));
     let out = decide::screen(ui, ("request", a.id), column, scroll, bar, Some(header), |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
         match d {
@@ -66,7 +75,15 @@ pub(super) fn request(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll
             Density::Compact => {}
             Density::Tiny => first_in_the_list(ui, lang, core, &a, &act, named),
         }
-        items(ui, lang, d, &a.plan, Msg::AppWholePlan, &mut rows);
+        // All is in its place on the first frame: no row comes in.
+        let how = Draw {
+            d,
+            paths: a.purge_now,
+            seen: Some((&mut rows, rows_per_item(a.purge_now))),
+            enter: None,
+            whole: d != Density::Regular,
+        };
+        items(ui, lang, d, list, a.plan.items.len(), Msg::AppWholePlan, how);
         left_out(ui, lang, d, &a.snapshot.left_out);
         if d != Density::Regular {
             let who = match d {
@@ -902,59 +919,28 @@ fn cards(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
     }
 }
 
-/// Under this width an item's class goes under its name.
-const COLUMNS_FROM: f32 = 460.0;
-/// Between the columns of an item.
-const COLUMN_GAP: f32 = 16.0;
-
-/// What an item's row says of its class.
-fn class_text(lang: Lang, i: &PlanItem) -> &'static str {
-    class_of(i).map_or_else(|| lang.t(Msg::AppClassNotKnown), |c| c.text(lang))
+/// The plan's items as the list takes them.
+pub(super) fn entries(plan: &Plan) -> Vec<Entry> {
+    plan.items
+        .iter()
+        .map(|i| Entry {
+            rule_id: i.rule_id.clone(),
+            path: i.path.clone(),
+            bytes: Some(i.bytes_on_disk),
+            expected: Some(i.expected_freed_bytes),
+            says: Says::Rule,
+            left: false,
+        })
+        .collect()
 }
 
-/// The widths of the class and size columns: the widest of each in the plan.
-fn columns(ui: &egui::Ui, lang: Lang, d: Density, items: &[PlanItem]) -> (f32, f32) {
-    let width = |text: String, font: Text| ui.painter().layout_no_wrap(text, font.font(d), Color32::PLACEHOLDER).size().x.ceil();
-    items.iter().fold((0.0, 0.0), |(class, size), i| {
-        (width(class_text(lang, i).to_string(), Text::Small).max(class), width(fmt::bytes(lang, i.bytes_on_disk), Text::Strong).max(size))
-    })
-}
-
-/// The first row of an item: its name, and its class and size in their columns. Returns all of it.
-fn head(ui: &mut egui::Ui, lang: Lang, d: Density, (name, i): (&str, &PlanItem), (class_column, size_column): (f32, f32)) -> egui::Response {
-    let p = Palette::of(ui);
-    let width = ui.available_width();
-    let wide = width >= COLUMNS_FROM;
-    let taken = size_column + COLUMN_GAP + if wide { class_column + COLUMN_GAP } else { 0.0 };
-    let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
-    let name = lay(name, Text::Strong, p.text, width - taken);
-    let class = lay(class_text(lang, i), Text::Small, p.text_3, if wide { class_column + 1.0 } else { width - taken });
-    let size = lay(&fmt::bytes(lang, i.bytes_on_disk), Text::Strong, p.text, size_column + 1.0);
-    // Beside the name, the class is level with its letters; else it is under it.
-    let drop = if wide { cap_middle(ui.painter(), Text::Strong.font(d)) - cap_middle(ui.painter(), Text::Small.font(d)) } else { name.size().y };
-    let height = name.size().y.max(drop + class.size().y).max(size.size().y);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height.ceil()), egui::Sense::hover());
-    let right = rect.right() - size_column - COLUMN_GAP;
-    let places = [
-        rect.min,
-        pos2(if wide { right - class.size().x } else { rect.left() }, rect.top() + drop),
-        pos2(rect.right() - size.size().x, rect.top()),
-    ];
-    for (at, galley) in places.into_iter().zip([name, class, size]) {
-        put_left(ui, Rect::from_min_size(at, galley.size()), egui::Label::new(galley));
-    }
-    response
-}
-
-/// Every item, its evidence open, under a heading with what `whole` says of the answer. The rows
-/// reported as shown are the name, class and size, the path, and for a known rule its evidence and
-/// its cost.
-pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, whole: Msg, rows: &mut Rows) {
+/// Every item of the plan, each a row of `list`, under a heading with what `whole` says of the
+/// answer.
+pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, list: &mut List, n: usize, whole: Msg, how: Draw<'_>) {
     let p = Palette::of(ui);
     // The smallest window's request has the heading alone, its name saying the rest, and close
     // under the rows, so that the first item shows with it.
-    let close = d == Density::Tiny && whole == Msg::AppWholePlan;
-    if close {
+    if d == Density::Tiny && whole == Msg::AppWholePlan {
         ui.add_space(2.0);
         let heading = ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
         let name = format!("{}. {}", lang.t(Msg::AppItemsHeading), lang.t(whole));
@@ -966,39 +952,12 @@ pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, whol
             ui.add_space(8.0);
             ui.label(Text::Small.rich(d, lang.t(whole)).color(p.text_2));
         });
+        ui.add_space(d.pick(4.0, 2.0, 1.0));
     }
-    let widths = columns(ui, lang, d, &plan.items);
-    for (n, i) in plan.items.iter().enumerate() {
-        let first = close && n == 0;
-        if !first {
-            ui.add_space(d.pick(6.0, 4.0, 3.0));
-        }
-        separator(ui, p.border);
-        if !first {
-            ui.add_space(d.pick(4.0, 2.0, 1.0));
-        }
-        let rule = rule_of(&i.rule_id);
-        let name = rule.map(|r| r.title(lang).to_string()).unwrap_or_else(|| lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&i.rule_id))]));
-        let mut row = |index: usize, response: egui::Response| rows.push((n, index, response.rect));
-        row(0, head(ui, lang, d, (&name, i), widths));
-        let mut path = ui.label(Text::Mono.rich(d, shown_path(&i.path)).color(p.text_2));
-        if !acts_on(&i.rule_id) {
-            // Read with the path: the two are one row.
-            let msg = if rule.is_some() { Msg::AppItemCannotAct } else { Msg::AppItemNotTouched };
-            path.rect = path.rect.union(ui.label(Text::Small.rich(d, lang.t(msg)).color(p.amber)).rect);
-        }
-        row(1, path);
-        if let Some(r) = rule {
-            let text = |ui: &mut egui::Ui, msg: Msg, text: &str, colour| {
-                ui.add(egui::Label::new(code(&lang.fmt(msg, &[("text", text)]), Text::Small.font(d), colour)).wrap())
-            };
-            row(2, text(ui, Msg::ExplainEvidence, r.evidence(lang), p.text_2));
-            row(3, text(ui, Msg::ExplainCost, r.cost(lang), p.text_3));
-        }
-    }
+    list.draw(ui, 0..n, how);
 }
 
-fn separator(ui: &mut egui::Ui, colour: Color32) {
+pub(super) fn separator(ui: &mut egui::Ui, colour: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, colour));
 }
@@ -1055,7 +1014,7 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     };
     let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
-    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), tones: vec![], slices, held: 0, centre, under, name, scene: disk::Scene::Asked };
+    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), tones: vec![], slices, held: snapshot.held, centre, under, name, scene: disk::Scene::Asked };
     (data, caption, scope)
 }
 
@@ -1132,7 +1091,7 @@ mod tests {
     #[test]
     fn one_class_has_its_sentence_and_only_several_depend_on_each_item() {
         let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, PIP]));
-        assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "The cost of each item is in the list."));
+        assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "Open an item to see its cost."));
         let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]));
         assert_eq!(answer, "Some programs are slow once");
         assert_eq!(detail, rule_of(CACHE.0).unwrap().cost(Lang::En));

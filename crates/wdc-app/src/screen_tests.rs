@@ -11,11 +11,14 @@ use wdc_core::quarantine;
 
 use crate::core::View;
 use crate::testing::{until, Agent, Fixture, Window};
+use crate::ui::item_words;
 
 const APPROVE: &str = "Approve";
 /// The first answer where every item is deleted now.
 const DELETE: &str = "Delete for good";
 const REJECT: &str = "Reject";
+/// How the name of an editor cache's row begins.
+const ROW: &str = "VS Code cache";
 
 fn unseen(f: &Fixture) -> usize {
     f.card().expect("a request").seen.unseen()
@@ -81,11 +84,12 @@ fn the_first_frame_counts_only_the_items_shown_above_the_answers() {
         // The list ends where the sign of what was not seen begins.
         let sign = Lang::En.fmt(Msg::AppUnseenDeleteForGood, &[("n", "48"), ("m", "48")]);
         let bar = window.widget(&sign).rect.top();
-        // The cost is an item's last row: all its rows end above the bar when that one does.
-        let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", "")]);
-        let costs: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(&cost)).collect();
-        assert_eq!(costs.len(), 48);
-        let above = costs.iter().filter(|w| w.rect.bottom() <= bar).count();
+        // Deleting, the path is an item's last row: a row's button ends with the room under it.
+        let rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(ROW)).collect();
+        assert_eq!(rows.len(), 48);
+        assert!(rows.iter().all(|w| w.text.contains(r"\demo-cache-with-a-rather-long-name-")), "each names its path");
+        let under = if width >= 900.0 { 10.0 } else { 6.0 };
+        let above = rows.iter().filter(|w| w.rect.bottom() - under <= bar).count();
         assert!(above < 48, "{width}: {above}");
         assert_eq!(48 - unseen(&f), above, "{width}");
         f.core.disconnect_agent();
@@ -179,7 +183,7 @@ fn a_deletion_can_be_read_and_approved_with_the_keyboard_alone() {
 /// With the focus on each answer in turn, Down and Up move the list and leave the focus there;
 /// Tab moves it.
 pub(crate) fn arrows_scroll_and_keep_the_focus(window: &mut Window, answers: [&str; 2], in_the_list: &str) {
-    let top = |window: &Window| window.widgets.iter().find(|w| w.text.ends_with(in_the_list)).expect("in the list").rect.top();
+    let top = |window: &Window| window.widgets.iter().find(|w| w.text.contains(in_the_list)).expect("in the list").rect.top();
     for answer in answers {
         let focused = window.tab_to(window.widget(answer).rect.center());
         let start = top(window);
@@ -624,7 +628,7 @@ fn still_settings(animations: bool, software: bool) -> Option<crate::platform::S
 fn scanned(f: &Fixture) {
     let mut s = f.core.shared.lock().unwrap();
     let scanned = crate::core::snapshot::Scanned { parts: vec![5_000_000_000, 1_000_000_000], bytes: 6_000_000_000 };
-    s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![], scanned: Some(scanned) });
+    s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![], scanned: Some(scanned), held: 0 });
 }
 
 /// A request of the agent's, open and on screen.
@@ -656,7 +660,7 @@ fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
         } else {
             (Msg::AppTitleMove, Msg::AppUnseenMove, Msg::AppApproveHello)
         };
-        let (f, agent) = open_with(&format!("screen-order-{purge_now}-{}", lang.tag()), 3, purge_now, lang, true);
+        let (f, agent) = open_with(&format!("screen-order-{purge_now}-{}", lang.tag()), 8, purge_now, lang, true);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
         let first = |part: &str| {
@@ -665,13 +669,13 @@ fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
         };
         let parts = [
             first(&lang.fmt(Msg::AppApprovalTitle, &[("client", "Demo Agent")])),
-            first(&lang.fmt(title, &[("n", "3")])),
+            first(&lang.fmt(title, &[("n", "8")])),
             first(lang.t(Msg::AppCardLeaves)),
             first(lang.t(Msg::AppCardHappens)),
             first(lang.t(Msg::AppItemsHeading)),
-            // The first item's last row: it is whole.
-            first(&lang.fmt(Msg::ExplainCost, &[("text", "")])),
-            first(&lang.fmt(sign, &[("n", &unseen(&f).to_string()), ("m", "3")])),
+            // The first item's row, with its path where the request deletes: it is whole.
+            first(&item_words(lang, "vscode-caches").expect("the rule").0),
+            first(&lang.fmt(sign, &[("n", &unseen(&f).to_string()), ("m", "8")])),
             window.widget(lang.t(approve)).rect,
         ];
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
@@ -948,24 +952,22 @@ fn decide_later_goes_back_and_the_theme_and_language_change_here() {
 }
 
 #[test]
-fn the_items_stand_in_columns_and_narrow_the_class_goes_under_the_name() {
-    for (width, height, wide) in [(1120.0, 720.0, true), (640.0, 400.0, true), (427.0, 267.0, false)] {
-        let (f, agent) = open_request(&format!("screen-columns-{width}"), 3, false, Lang::En);
+fn a_row_puts_the_name_over_its_line_and_the_sizes_at_one_edge() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (427.0, 900.0)] {
+        let (f, agent) = open_request(&format!("screen-rows-{width}"), 3, false, Lang::En);
         let mut window = Window::new(&f, width, height);
         window.draw();
-        let title = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().title(Lang::En).to_string();
-        let (names, classes) = (window.all(&title), window.all(wdc_core::rules::Class::RegenerableCache.text(Lang::En)));
-        let sizes = window.all(&wdc_core::fmt::bytes(Lang::En, 1_000_000));
-        assert_eq!((names.len(), classes.len(), sizes.len()), (3, 3, 3), "{width}: {:#?}", window.widgets);
-        let right = sizes[0].rect.right();
-        for ((name, class), size) in names.iter().zip(&classes).zip(&sizes) {
-            assert!((size.rect.right() - right).abs() < 0.5, "{width}: one line for the sizes");
-            if wide {
-                assert!(class.rect.right() < size.rect.left() && name.rect.right() < class.rect.left(), "{width}");
-                assert!((class.rect.right() - classes[0].rect.right()).abs() < 0.5, "{width}: one line for the classes");
-            } else {
-                assert!(class.rect.top() >= name.rect.bottom() && class.rect.left() == name.rect.left(), "{width}: {name:?} {class:?}");
-            }
+        let (name, line) = item_words(Lang::En, "vscode-caches").expect("the rule");
+        let rows = window.widgets.iter().filter(|w| w.text.starts_with(&name)).count();
+        let size = wdc_core::fmt::bytes(Lang::En, 1_000_000);
+        let sizes: Vec<_> = window.painted.iter().filter(|p| p.text == size).collect();
+        let names: Vec<_> = window.painted.iter().filter(|p| p.text.starts_with(&name)).collect();
+        let lines: Vec<_> = window.painted.iter().filter(|p| p.text == line).collect();
+        assert!(rows == 3 && !sizes.is_empty() && sizes.len() == names.len() && lines.len() == names.len(), "{width}: {:#?}", window.painted);
+        for ((name, line), at) in names.iter().zip(&lines).zip(&sizes) {
+            assert!((at.ink.right() - sizes[0].ink.right()).abs() < 1.5, "{width}: one edge for the sizes");
+            assert!(line.ink.top() >= name.ink.bottom() - 1.0 && (line.ink.left() - name.ink.left()).abs() < 3.0, "{width}: {name:?} {line:?}");
+            assert!(name.ink.right() < at.ink.left(), "{width}: {name:?} {at:?}");
         }
         end(f, agent);
     }
@@ -981,10 +983,11 @@ fn the_cards_the_list_and_the_answers_share_both_edges_with_and_without_a_scroll
         let (approve, reject) = (window.widget(APPROVE).rect, window.widget(REJECT).rect);
         let bar = window.app.request_bars().0;
         assert_eq!(bar > 0.0, scrolls, "{items} {width}");
-        // The sizes end where the list does.
-        let size = window.all(&wdc_core::fmt::bytes(Lang::En, 1_000_000))[0].rect;
+        // The rows end where the list does.
+        let row = window.widgets.iter().find(|w| w.text.starts_with(ROW)).expect("a row").rect;
         let left = window.widget(Lang::En.t(Msg::AppItemsHeading)).rect.left();
-        assert!((size.right() - approve.right()).abs() <= 1.0, "{items} {width}: {size:?} {approve:?}");
+        assert!((row.right() - approve.right()).abs() <= 1.0, "{items} {width}: {row:?} {approve:?}");
+        assert!((row.left() - reject.left()).abs() <= 1.0, "{items} {width}: {row:?} {reject:?}");
         assert!((left - reject.left()).abs() <= 1.0, "{items} {width}: {left} {reject:?}");
         end(f, agent);
     }

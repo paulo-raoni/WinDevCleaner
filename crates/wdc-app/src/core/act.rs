@@ -52,12 +52,6 @@ pub(crate) fn sum(sizes: impl IntoIterator<Item = u64>) -> u64 {
     sizes.into_iter().fold(0, u64::saturating_add)
 }
 
-/// The size on disk of every item of the plan, added up as `sum` does: the engine's own total
-/// does not stop.
-pub(crate) fn on_disk(plan: &Plan) -> u64 {
-    sum(plan.items.iter().map(|i| i.bytes_on_disk))
-}
-
 #[cfg(test)]
 thread_local! {
     /// How many acts of plans this thread has made.

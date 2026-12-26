@@ -16,8 +16,9 @@ use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, focus_ring, middle, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
+use super::list;
 use super::result;
-use crate::core::act::{actable, on_disk, sum, Act};
+use crate::core::act::{actable, sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
 use crate::core::{AppCore, Loaded, Running, Snapshot};
@@ -26,18 +27,32 @@ use crate::core::{AppCore, Loaded, Running, Snapshot};
 struct Around {
     draft: Arc<Draft>,
     scan: Option<Arc<ScanReport>>,
+    /// The quarantine as it was then: any change of it makes this stale.
+    quarantine: u64,
     scanned: Option<Scanned>,
+    held: u64,
+}
+
+/// What the last scan's ring was worked out from, and what came of it.
+struct Alone {
+    scan: Arc<ScanReport>,
+    quarantine: u64,
+    scanned: Option<Scanned>,
+    held: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Screen {
     /// The open request's list.
     scroll: Scroll,
+    /// The rows of the open request and of the drafted plan.
+    request_rows: list::List,
+    rows: list::List,
     /// The list of the drafted plan or of the result.
     list: Scroll,
     around: Option<Around>,
-    /// The ring of the last scan alone, and the scan it was worked out from.
-    scanned: Option<(Arc<ScanReport>, Option<Scanned>)>,
+    /// The ring of the last scan alone.
+    scanned: Option<Alone>,
     result: result::Screen,
 }
 
@@ -53,6 +68,11 @@ pub(super) struct Beside {
     pub travels: Option<egui::Id>,
     /// Beside a short text the ring takes more room.
     pub wide: bool,
+    /// The seconds of that journey.
+    pub secs: f64,
+    /// The centre counts along with it, from one figure of bytes to another. The ring's name has
+    /// the figure it ends at from the first frame.
+    pub counts: Option<(u64, u64, Lang)>,
 }
 
 /// The widest the ring's column grows beside a short text, and its share of the area.
@@ -78,8 +98,12 @@ pub(super) fn page(
         let stage = Rect::from_min_size(area.min, vec2(width, area.height()));
         rest.min.x = stage.right() + 28.0;
         // Without a journey, the ring is at once as it ends.
-        let travel = b.travels.map_or(1.0, |id| motion::progress(ui, id, core.platform.read().motion(), TRAVEL));
-        approval::stage(ui, &b.ring, &b.caption, b.scope, travel, stage);
+        let travel = b.travels.map_or(1.0, |id| motion::progress(ui, id, core.platform.read().motion(), b.secs));
+        let mut ring = b.ring;
+        if let Some((from, to, lang)) = b.counts.filter(|_| travel < 1.0) {
+            ring.centre = fmt::bytes(lang, motion::count(from, to, travel));
+        }
+        approval::stage(ui, &ring, &b.caption, b.scope, travel, stage);
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
         scroll.list(ui, id, |ui| {
@@ -123,7 +147,7 @@ impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, area: egui::Rect) {
         let card = core.shared.lock().unwrap().approval.approval.as_ref().map(|a| a.card());
         if let Some(card) = card {
-            approval::request(ui, lang, core, &mut self.scroll, card, area);
+            approval::request(ui, lang, core, (&mut self.scroll, &mut self.request_rows), card, area);
             return;
         }
         let (drafting, draft, last, newer) = {
@@ -175,13 +199,20 @@ impl Screen {
     fn drafted(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, draft: Arc<Draft>) {
         let beside = self.beside(lang, core, &draft);
         let id = Arc::as_ptr(&draft) as u64;
+        self.rows.prepare(lang, 0, &draft, || approval::entries(&draft.plan));
+        let motion = core.platform.read().motion();
+        let rows = &mut self.rows;
         page(ui, core, &mut self.list, id, beside, |ui, d| {
             let plan = &draft.plan;
             if plan.items.is_empty() {
                 title(ui, d, lang.t(Msg::CliPlanEmpty));
                 another(ui, lang, core, d, true);
             } else {
-                title(ui, d, &lang.fmt(Msg::AppPlanIn, &[("size", &fmt::bytes(lang, on_disk(plan)))]));
+                let heading = match actable(plan).next() {
+                    Some(_) => lang.fmt(Msg::AppPlanCanFree, &[("size", &fmt::bytes(lang, can_free(plan)))]),
+                    None => lang.t(Msg::AppPlanCanFreeNothing).into(),
+                };
+                title(ui, d, &heading);
                 ui.horizontal_wrapped(|ui| {
                     ui.set_row_height(d.pick(28.0, 24.0, 22.0));
                     let count = count_line(lang, d, plan);
@@ -196,7 +227,8 @@ impl Screen {
                 if d == Density::Tiny {
                     another(ui, lang, core, d, true);
                 }
-                approval::items(ui, lang, d, plan, Msg::AppPlanWhole, &mut Vec::new());
+                let how = list::Draw { d, paths: false, seen: None, enter: Some(motion), whole: false };
+                approval::items(ui, lang, d, rows, plan.items.len(), Msg::AppPlanWhole, how);
             }
             approval::left_out(ui, lang, d, &draft.not_included);
         });
@@ -205,16 +237,20 @@ impl Screen {
     /// The ring of the last scan, with no slice: there is no plan to say what can go.
     fn scan_alone(&mut self, lang: Lang, core: &Arc<AppCore>) -> Option<Beside> {
         let loaded = loaded(core)?;
-        if !self.scanned.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, &loaded.report)) {
-            // Once for a scan: it reads the quarantine's list.
+        let quarantine = core.quarantine_version();
+        if !self.scanned.as_ref().is_some_and(|a| Arc::ptr_eq(&a.scan, &loaded.report) && a.quarantine == quarantine) {
+            // Once for a scan and a change of the quarantine: it reads the quarantine's list.
             let held = wdc_core::quarantine::list(core.data_dir());
-            self.scanned = Some((loaded.report.clone(), Snapshot::of_scan(&loaded, &held)));
+            let (scanned, held) = (Snapshot::of_scan(&loaded, &held), sum(held.iter().map(|e| e.bytes_on_disk)));
+            self.scanned = Some(Alone { scan: loaded.report.clone(), quarantine, scanned, held });
         }
-        let scanned = self.scanned.as_ref()?.1.clone().filter(|s| !s.parts.is_empty())?;
+        let alone = self.scanned.as_ref()?;
+        let held = alone.held;
+        let scanned = alone.scanned.clone().filter(|s| !s.parts.is_empty())?;
         let (centre, under) = (fmt::bytes(lang, scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
         let name = format!("{centre} {under}.");
-        let ring = Ring { parts: scanned.parts, tones: vec![], slices: vec![], held: 0, centre, under, name, scene: super::kit::disk::Scene::Asked };
-        Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true })
+        let ring = Ring { parts: scanned.parts, tones: vec![], slices: vec![], held, centre, under, name, scene: super::kit::disk::Scene::Asked };
+        Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true, secs: TRAVEL, counts: None })
     }
 
     /// The ring of what the plan can move, within the last scan where that holds all of it.
@@ -225,20 +261,25 @@ impl Screen {
         }
         let loaded = loaded(core);
         let scan = loaded.as_ref().map(|l| l.report.clone());
+        let quarantine = core.quarantine_version();
         let same = |a: &Around| {
             Arc::ptr_eq(&a.draft, draft)
+                && a.quarantine == quarantine
                 && match (&a.scan, &scan) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                     (a, b) => a.is_none() && b.is_none(),
                 }
         };
         if !self.around.as_ref().is_some_and(same) {
-            // Once for a draft and a scan: it reads the quarantine's list.
+            // Once for a draft, a scan and a change of the quarantine: it reads the quarantine's
+            // list.
             let held = wdc_core::quarantine::list(core.data_dir());
-            let scanned = Snapshot::of(&draft.plan, None, loaded.as_ref(), &held).scanned.filter(|s| !s.parts.is_empty());
-            self.around = Some(Around { draft: draft.clone(), scan: scan.clone(), scanned });
+            let snapshot = Snapshot::of(&draft.plan, None, loaded.as_ref(), &held);
+            let scanned = snapshot.scanned.filter(|s| !s.parts.is_empty());
+            self.around = Some(Around { draft: draft.clone(), scan: scan.clone(), quarantine, scanned, held: snapshot.held });
         }
         let scanned = self.around.as_ref().and_then(|a| a.scanned.clone());
+        let held = self.around.as_ref().map_or(0, |a| a.held);
         let bytes = sum(items.iter().map(|i| i.bytes_on_disk));
         let (slices, caption, scope) = match &scanned {
             Some(s) => (
@@ -248,12 +289,18 @@ impl Screen {
             ),
             None => (items.iter().map(|i| Slice { bytes: i.bytes_on_disk, delete: false }).collect(), lang.t(Msg::AppRingPlanOnly), None),
         };
-        let (centre, under) = (fmt::bytes(lang, bytes), lang.t(Msg::AppPlanRingUnder).to_string());
+        // The figure of the title.
+        let (centre, under) = (fmt::bytes(lang, can_free(&draft.plan)), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held: 0, centre, under, name, scene: super::kit::disk::Scene::Asked };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: false })
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held, centre, under, name, scene: super::kit::disk::Scene::Asked };
+        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: false, secs: TRAVEL, counts: None })
     }
+}
+
+/// What deleting what the plan can act on is expected to free.
+fn can_free(plan: &Plan) -> u64 {
+    sum(actable(plan).map(|i| i.expected_freed_bytes))
 }
 
 /// The last scan, if there is one.
@@ -280,7 +327,7 @@ fn still(lang: Lang, run: &Running) -> Option<Beside> {
     });
     let name = [format!("{doing}. {} {}.", ring.centre, ring.under), scope.clone().unwrap_or_default()].join(" ");
     ring.name = name.trim_end().to_string();
-    Some(Beside { ring, caption: caption.to_string(), scope, travels: None, wide: true })
+    Some(Beside { ring, caption: caption.to_string(), scope, travels: None, wide: true, secs: TRAVEL, counts: None })
 }
 
 /// The page while an approved act runs: what it does, to how much, and for how long so far.

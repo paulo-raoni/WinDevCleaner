@@ -26,6 +26,8 @@ pub struct Snapshot {
     /// What the app's own draft left out, when that draft is this plan.
     pub left_out: Vec<NotIncluded>,
     pub scanned: Option<Scanned>,
+    /// What the quarantine held.
+    pub held: u64,
 }
 
 /// A path for comparing: one separator, no trailing one, one case.
@@ -46,7 +48,8 @@ fn within(path: &str, folder: &str) -> bool {
 impl Snapshot {
     pub fn of(plan: &Plan, draft: Option<&Draft>, loaded: Option<&Loaded>, held: &[Entry]) -> Snapshot {
         let left_out = draft.filter(|d| d.plan.hash == plan.hash).map(|d| d.not_included.clone()).unwrap_or_default();
-        Snapshot { left_out, scanned: loaded.and_then(|l| scanned(plan, l, held)) }
+        let bytes = sum(held.iter().map(|e| e.bytes_on_disk));
+        Snapshot { left_out, scanned: loaded.and_then(|l| scanned(plan, l, held)), held: bytes }
     }
 
     /// The last scan's parts with no plan taken out of them.

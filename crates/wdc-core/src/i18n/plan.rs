@@ -25,9 +25,6 @@ messages! {
     AppPlanFailedDo =>
         "Nothing was changed. Draft again; if it fails again, check that the disk has free space.",
         "Nada foi alterado. Monte de novo; se falhar outra vez, veja se o disco tem espaço livre.";
-    AppPlanIn =>
-        "{size} in this plan",
-        "{size} neste plano";
     AppPlanCount =>
         "{n} items. Nothing has changed yet.",
         "{n} itens. Nada mudou ainda.";

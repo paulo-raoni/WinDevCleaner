@@ -94,7 +94,7 @@ impl Scroll {
 }
 
 /// Up and Down scroll the list: they never take the focus off an answer. Tab does.
-fn keep_focus(ui: &egui::Ui, answer: &egui::Response) {
+pub(super) fn keep_focus(ui: &egui::Ui, answer: &egui::Response) {
     if answer.has_focus() {
         let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
         ui.memory_mut(|m| m.set_focus_lock_filter(answer.id, filter));

@@ -13,6 +13,7 @@ use wdc_testkit::guard_assert;
 
 use crate::core::notice::{Asked, Who, Why};
 use crate::core::View;
+use crate::ui::item_words;
 use crate::testing::{until, Agent, Fixture, Widget, Window};
 
 const APPROVE: &str = "Approve";
@@ -88,7 +89,12 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         guard_assert!("act-actable", window.find(title).is_some(), "the title counts what will not move: {said}");
         assert!(window.shows(lang.t(Msg::AppCardItemOne)), "{said}");
         assert!(window.shows(lang.t(Msg::AppNotTouchedOne)), "{said}");
-        assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
+        // The row says that nothing knows the item; the sentence that says why opens.
+        let unknown = window.widgets.iter().find(|w| w.text.contains(lang.t(Msg::ItemLineUnknown))).expect("the row").text.clone();
+        assert!(!window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
+        window.click(&unknown);
+        window.draw();
+        assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{:#?}", texts(&window));
         let hash = plan.short_hash();
         let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
         let act = lang.fmt(msg, &[("n", "1"), ("size", &size(lang, known.bytes_on_disk)), ("hash", hash)]);
@@ -209,7 +215,7 @@ fn a_page_moves_by_less_than_what_shows() {
         let mut window = Window::new(&f, 320.0, height);
         window.draw();
         for _ in 0..3 {
-            let top = |w: &Window| w.widgets.iter().find(|w| w.text.ends_with("name-20")).map(|w| w.rect.top()).expect("a row");
+            let top = |w: &Window| w.widgets.iter().find(|w| w.text.contains("name-20")).map(|w| w.rect.top()).expect("a row");
             let (before, shown) = (top(&window), window.app.request_visible().height());
             window.key(Key::PageDown);
             let moved = before - top(&window);
@@ -228,7 +234,7 @@ fn every_item_left_out_is_listed_and_the_card_counts_the_same() {
         let left_out = (0..60)
             .map(|i| NotIncluded { path: format!(r"C:\left\{i:02}"), rule_id: None, why_not: vec![wdc_core::explain::WhyNot::NoRule] })
             .collect();
-        card.snapshot = Arc::new(crate::core::Snapshot { left_out, scanned: None });
+        card.snapshot = Arc::new(crate::core::Snapshot { left_out, scanned: None, held: 0 });
     }
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
@@ -286,11 +292,16 @@ fn a_path_or_rule_from_outside_is_shown_and_never_obeyed() {
     {
         let mut s = f.core.shared.lock().unwrap();
         let left = NotIncluded { path: HOSTILE.into(), rule_id: None, why_not: vec![wdc_core::explain::WhyNot::NoRule] };
-        s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![left], scanned: None });
+        s.approval.approval.as_mut().unwrap().snapshot = Arc::new(crate::core::Snapshot { left_out: vec![left], scanned: None, held: 0 });
     }
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     obeys_nothing(&window, "card");
+    // The rule's id and the path are in what opens.
+    let row = window.widgets.iter().find(|w| w.text.starts_with(Lang::En.t(Msg::ItemNameUnknown))).expect("the row").text.clone();
+    window.click(&row);
+    window.draw();
+    obeys_nothing(&window, "card, open");
     let rule = Lang::En.fmt(Msg::AppRuleUnknown, &[("rule", "")]);
     assert!(window.widgets.iter().any(|w| w.text.starts_with(&rule) && w.text.contains("U+202E")), "{:#?}", texts(&window));
     end(f, agent);
@@ -483,7 +494,7 @@ fn sums_of_sizes_stop_at_the_largest_number() {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let title = Lang::En.fmt(Msg::AppPlanIn, &[("size", &size(Lang::En, u64::MAX))]);
+    let title = Lang::En.fmt(Msg::AppPlanCanFree, &[("size", &size(Lang::En, u64::MAX))]);
     assert!(window.find(&title).is_some(), "{:#?}", texts(&window));
     let f = Fixture::new("review-huge-held");
     let huge = |id: &str| Entry { id: id.into(), bytes_on_disk: u64::MAX, ..entry(r"C:\demo") };
@@ -529,40 +540,44 @@ fn a_row_across_an_edge_of_the_list_is_not_seen() {
 }
 
 #[test]
-fn the_cost_of_an_item_cut_by_the_sign_is_not_seen() {
-    let cost = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().cost(Lang::En).to_string();
-    let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", &cost)]).replace('`', "");
-    // Where the cost stands in a tall window, and where the sign does.
-    let measure = |height: f32| {
-        let (f, agent) = // Two items, so that the sign stays whatever is counted of the first.
-        request(&format!("review-cost-{height}"), 2, false);
-        let mut window = Window::new(&f, 640.0, height);
-        window.draw();
-        let row = window.all(&cost).first().expect("the first cost").rect;
-        let list = window.app.request_visible();
-        let left = unseen(&f);
-        end(f, agent);
-        (row, list, left)
-    };
-    // The height at which the list ends half way down the cost: the window is shortened by what
-    // is shown beyond that half.
-    let mut height = 600.0;
-    let mut found = None;
-    for _ in 0..8 {
-        let (row, list, left) = measure(height);
-        let shown = list.bottom() - row.top();
-        if shown > 3.0 && shown < row.height() - 3.0 {
-            found = Some((height, left));
-            break;
+fn a_row_cut_by_the_sign_is_not_seen() {
+    let (name, _) = item_words(Lang::En, "vscode-caches").expect("the rule");
+    // Moving, the row is all there is to see; deleting, its path too, under it.
+    for purge_now in [false, true] {
+        // Where the first row stands in a tall window, and where the sign does.
+        let measure = |height: f32| {
+            // Two items, so that the sign stays whatever is counted of the first.
+            let (f, agent) = request(&format!("review-cut-{purge_now}-{height}"), 2, purge_now);
+            let mut window = Window::new(&f, 640.0, height);
+            window.draw();
+            let row = window.widgets.iter().find(|w| w.text.starts_with(&name)).expect("a row").rect;
+            let list = window.app.request_visible();
+            let left = unseen(&f);
+            end(f, agent);
+            (row, list, left)
+        };
+        // The height at which the list ends in the last line of the first row, which is its path
+        // where that is in sight: the window is shortened by what is shown beyond.
+        let mut height = 600.0;
+        let mut found = None;
+        for _ in 0..12 {
+            let (row, list, left) = measure(height);
+            let shown = list.bottom() - row.top();
+            // Above the room under the row, and past all but the last line.
+            let (low, high) = (row.height() - 20.0, row.height() - 8.0);
+            if shown > low && shown < high {
+                found = Some((height, left));
+                break;
+            }
+            height -= (shown - (low + high) / 2.0).round();
         }
-        height -= (shown - row.height() / 2.0).round();
+        let (height, left) = found.unwrap_or_else(|| panic!("{purge_now}: no height cuts the row"));
+        assert_eq!(left, 2, "{purge_now} {height}: the row is cut and the item counts as seen");
     }
-    let (height, left) = found.expect("a height that cuts the cost");
-    assert_eq!(left, 2, "{height}: the cost is cut and the item counts as seen");
 }
 
 #[test]
-fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
+fn what_opens_shows_the_rules_class_and_none_for_an_unknown_rule() {
     for lang in [Lang::En, Lang::PtBr] {
         let f = Fixture::new(&format!("review-class-{}", lang.tag()));
         *f.core.lang.lock().unwrap() = lang;
@@ -571,8 +586,20 @@ fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
         items[0].class = Class::NeverTouch;
         items[1].rule_id = "demo-unknown-rule".into();
         let shown = |window: &Window| {
-            let row = |class: &str| window.widgets.iter().any(|w| w.text == class);
-            (row(Class::RegenerableCache.text(lang)), row(lang.t(Msg::AppClassNotKnown)), row(Class::NeverTouch.text(lang)))
+            // The line under an open item: the rule's title and its class.
+            let row = |class: &str| window.widgets.iter().filter(|w| w.text.ends_with(&format!("\u{b7}  {class}"))).count();
+            (row(Class::RegenerableCache.text(lang)), row(Class::NeverTouch.text(lang)))
+        };
+        let open_all = |window: &mut Window| {
+            let size = wdc_core::fmt::bytes(lang, 1_000_000);
+            let unknown = lang.t(Msg::ItemNameUnknown);
+            let ours = |text: &str| text.starts_with(&item_words(lang, "vscode-caches").expect("the rule").0) || text.starts_with(unknown);
+            let rows: Vec<_> = window.widgets.iter().filter(|w| ours(&w.text) && w.text.ends_with(&size)).map(|w| w.text.clone()).collect();
+            assert_eq!(rows.len(), 2, "{:#?}", texts(window));
+            for row in rows {
+                window.click(&row);
+                window.draw();
+            }
         };
 
         // The drafted plan.
@@ -581,7 +608,9 @@ fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
         f.core.set_view(View::Plan);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        assert_eq!(shown(&window), (true, true, false), "draft: {:#?}", texts(&window));
+        assert_eq!(shown(&window), (0, 0), "closed: {:#?}", texts(&window));
+        open_all(&mut window);
+        assert_eq!(shown(&window), (1, 0), "draft: {:#?}", texts(&window));
 
         // The request.
         let plan = saved(&f, items);
@@ -589,7 +618,9 @@ fn a_row_shows_the_rules_class_and_none_for_an_unknown_rule() {
         agent.apply(&plan, false);
         f.open_id();
         window.draw();
-        assert_eq!(shown(&window), (true, true, false), "request: {:#?}", texts(&window));
+        assert_eq!(shown(&window), (0, 0), "a new request starts closed: {:#?}", texts(&window));
+        open_all(&mut window);
+        assert_eq!(shown(&window), (1, 0), "request: {:#?}", texts(&window));
         end(f, agent);
     }
 }

@@ -20,7 +20,7 @@ pub mod space;
 pub mod system;
 
 pub(crate) use agent::start_agent_link;
-pub(crate) use approval::Card;
+pub(crate) use approval::{rows_per_item, Card};
 pub use approval::{Approval, Decision, Running};
 pub use seen::Seen;
 pub use snapshot::Snapshot;

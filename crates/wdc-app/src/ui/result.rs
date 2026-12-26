@@ -14,7 +14,8 @@ use wdc_core::quarantine::{PurgeOutcome, PurgeRefusal};
 use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::widgets::{Button, Kind};
-use super::kit::{Density, Icon, Palette, Text};
+use super::kit::{motion, Density, Icon, Palette, Text};
+use super::list::{Draw, Entry, Ink, List, Says};
 use super::plan::{page, sentence, title, Beside};
 use crate::core::act::sum;
 use crate::core::notice::shown_path;
@@ -24,7 +25,58 @@ use crate::core::{AppCore, Snapshot, View};
 #[derive(Default)]
 pub(super) struct Screen {
     /// What the ring of the latest result is drawn within, worked out when it is first shown.
-    around: Option<(Arc<ApplyReport>, Option<Scanned>)>,
+    around: Option<Around>,
+    /// The rows of the latest result.
+    rows: List,
+}
+
+struct Around {
+    report: Arc<ApplyReport>,
+    /// The quarantine as it was then: any change of it makes what it held stale.
+    quarantine: u64,
+    scanned: Option<Scanned>,
+    /// What the quarantine holds that this apply did not move.
+    held: u64,
+}
+
+/// The items of the result, each in one group: what needs attention (what stayed, what the
+/// deletion refused, what it deleted only in part), what was moved and what was deleted.
+fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5]) {
+    let entry = |rule_id: &str, path: &str, bytes, says| Entry {
+        rule_id: rule_id.into(),
+        path: path.into(),
+        bytes,
+        expected: None,
+        says,
+        left: true,
+    };
+    let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).collect();
+    let rule_of_id = |id: &str| moved.iter().find(|e| e.id == id).map_or("", |e| e.rule_id.as_str());
+    let mut out = Vec::new();
+    for i in &r.items {
+        if let Some(why) = &i.skipped {
+            out.push(entry(&i.rule_id, &i.path, None, Says::Reason(why.text(lang), Ink::Amber)));
+        }
+    }
+    let skipped = out.len();
+    for (i, why) in &o.refused {
+        out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why.text(lang), Ink::Amber)));
+    }
+    for (i, error) in &o.partly {
+        let why = lang.fmt(Msg::AppDeletedInPart, &[("path", &i.original), ("why", error)]);
+        out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why, Ink::Red)));
+    }
+    let attention = out.len();
+    let gone = |id: &str| o.refused.iter().any(|(i, _)| i.id == id) || o.partly.iter().any(|(i, _)| i.id == id);
+    for e in moved.iter().filter(|e| !o.deleted.contains(&e.id.as_str()) && !gone(&e.id)) {
+        out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
+    }
+    let kept = out.len() - attention;
+    for e in moved.iter().filter(|e| o.deleted.contains(&e.id.as_str())) {
+        out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
+    }
+    let deleted = out.len() - attention - kept;
+    (out, [skipped, o.refused.len(), o.partly.len(), kept, deleted])
 }
 
 /// What became of the items, from the report alone.
@@ -220,6 +272,10 @@ impl Screen {
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, newer: bool) {
         let o = Outcome::of(&r);
         let beside = self.beside(lang, core, &r, &o);
+        let (items, [skipped, refused, partly, moved, deleted]) = entries(lang, &r, &o);
+        self.rows.prepare(lang, 0, &r, || items);
+        let motion = core.platform.read().motion();
+        let list = &mut self.rows;
         page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
             let p = Palette::of(ui);
             title(ui, d, &heading(lang, &r, &o));
@@ -230,10 +286,9 @@ impl Screen {
                 let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
                 ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
             }
-            let skipped: Vec<_> = r.items.iter().filter_map(|i| i.skipped.as_ref().map(|s| (i.path.as_str(), s.text(lang)))).collect();
             // The smallest window has the buttons before the table where the table is all that
-            // follows.
-            let first = d == Density::Tiny && skipped.is_empty() && o.refused.is_empty() && o.partly.is_empty();
+            // needs reading before the lists.
+            let first = d == Density::Tiny && skipped + refused + partly == 0;
             let buttons = |ui: &mut egui::Ui| {
                 ui.add_space(d.pick(12.0, 8.0, 4.0));
                 ui.horizontal_wrapped(|ui| {
@@ -289,25 +344,25 @@ impl Screen {
                 row(ui, d, &label, &value);
             }
 
-            let msg = one_or(skipped.len(), Msg::AppResultSkippedOne, Msg::AppResultSkipped);
-            section(ui, d, lang, msg, p.amber, skipped.len());
-            for (path, why) in &skipped {
-                item(ui, d, path, why);
+            let how = || Draw { d, paths: false, seen: None, enter: Some(motion), whole: false };
+            let attention = [
+                (skipped, Msg::AppResultSkippedOne, Msg::AppResultSkipped, p.amber),
+                (refused, Msg::AppResultRefusedOne, Msg::AppResultRefused, p.amber),
+                (partly, Msg::AppResultPartlyOne, Msg::AppResultPartly, p.red),
+            ];
+            let mut at = 0;
+            for (n, one, many, ink) in attention {
+                section(ui, d, lang, one_or(n, one, many), ink, n);
+                list.draw(ui, at..at + n, how());
+                at += n;
             }
-            let msg = one_or(o.refused.len(), Msg::AppResultRefusedOne, Msg::AppResultRefused);
-            section(ui, d, lang, msg, p.amber, o.refused.len());
-            for (i, why) in &o.refused {
-                item(ui, d, &i.original, &why.text(lang));
-            }
-            let msg = one_or(o.partly.len(), Msg::AppResultPartlyOne, Msg::AppResultPartly);
-            section(ui, d, lang, msg, p.red, o.partly.len());
-            for (i, error) in &o.partly {
-                let line = lang.fmt(Msg::AppDeletedInPart, &[("path", &i.original), ("why", error)]);
-                item(ui, d, &i.original, &line);
-            }
-
             if !first {
                 buttons(ui);
+            }
+            for (n, msg) in [(moved, Msg::AppResultListMoved), (deleted, Msg::AppResultListDeleted)] {
+                section(ui, d, lang, msg, p.text, n);
+                list.draw(ui, at..at + n, how());
+                at += n;
             }
         });
     }
@@ -319,7 +374,8 @@ impl Screen {
             return None;
         }
         let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).collect();
-        if !self.around.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, r)) {
+        let quarantine = core.quarantine_version();
+        if !self.around.as_ref().is_some_and(|a| Arc::ptr_eq(&a.report, r) && a.quarantine == quarantine) {
             let first_move = moved.iter().map(|e| e.moved_at).min().unwrap_or(0);
             // A scan started after the move no longer holds what left.
             let loaded = core
@@ -350,10 +406,12 @@ impl Screen {
             let mut held = wdc_core::quarantine::list(core.data_dir());
             // What this apply moved was not in the quarantine when the scan was made.
             held.retain(|h| !moved.iter().any(|e| e.id == h.id));
-            let scanned = Snapshot::of(&Plan::new(items, 0), None, loaded.as_ref(), &held).scanned.filter(|s| !s.parts.is_empty());
-            self.around = Some((r.clone(), scanned));
+            let snapshot = Snapshot::of(&Plan::new(items, 0), None, loaded.as_ref(), &held);
+            let scanned = snapshot.scanned.filter(|s| !s.parts.is_empty());
+            self.around = Some(Around { report: r.clone(), quarantine, scanned, held: snapshot.held });
         }
-        let scanned = self.around.as_ref().and_then(|a| a.1.clone());
+        let scanned = self.around.as_ref().and_then(|a| a.scanned.clone());
+        let held = self.around.as_ref().map_or(0, |a| a.held);
         let slices: Vec<Slice> = moved.iter().map(|e| Slice { bytes: e.bytes_on_disk, delete: o.deleted.contains(&e.id.as_str()) }).collect();
         let slices = match &scanned {
             // One slice for each way of leaving.
@@ -370,9 +428,14 @@ impl Screen {
             _ => Msg::AppResultRingSome,
         });
         // The free space there is now, where it was measured.
-        let free = volumes(r).into_iter().find_map(|(volume, _, after)| Some((volume, after?)));
+        let free = volumes(r).into_iter().find_map(|(volume, before, after)| Some((volume, before, after?)));
+        // Deleting, the centre counts up to it from what was free before, where both were
+        // measured and there is more room.
+        let counts = free
+            .as_ref()
+            .and_then(|(_, before, after)| before.filter(|b| !o.deleted.is_empty() && b < after).map(|b| (b, *after, lang)));
         let (centre, under) = match free {
-            Some((volume, after)) => {
+            Some((volume, _, after)) => {
                 let volume = shown_path(volume.trim_end_matches('\\'));
                 (fmt::bytes(lang, after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
             }
@@ -384,9 +447,10 @@ impl Screen {
         };
         let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]));
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
-        let travels = scanned.is_some().then(|| egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held: 0, centre, under, name, scene: super::kit::disk::Scene::Done };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true })
+        let travels = Some(egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
+        let secs = if o.deleted.is_empty() { motion::MOVE } else { motion::DELETE };
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held, centre, under, name, scene: super::kit::disk::Scene::Done };
+        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true, secs, counts })
     }
 }
 
@@ -417,17 +481,3 @@ fn section(ui: &mut egui::Ui, d: Density, lang: Lang, msg: Msg, ink: egui::Color
     ui.add_space(d.pick(12.0, 8.0, 4.0));
     ui.add(egui::Label::new(Text::Heading.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
 }
-
-/// An item of such a list: its path and, below, why. A reason that begins with that path is
-/// written without it.
-fn item(ui: &mut egui::Ui, d: Density, path: &str, why: &str) {
-    let p = Palette::of(ui);
-    ui.add_space(2.0);
-    let why = why.strip_prefix(path).map_or(why, |rest| rest.trim_start_matches([':', ' ']));
-    ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(path)).color(p.text_2)).wrap());
-    ui.add(egui::Label::new(Text::Small.rich(d, shown_path(why)).color(p.text)).wrap());
-}
-
-#[cfg(test)]
-#[path = "result_tests.rs"]
-mod tests;

@@ -97,11 +97,24 @@ pub(crate) struct Card {
     pub snapshot: Arc<Snapshot>,
 }
 
+/// How many rows of each item count as seen, where the request deletes anything right away or
+/// not: the item's row, and with a deletion its path too, which is then in sight.
+pub(crate) fn rows_per_item(purge_now: bool) -> usize {
+    if purge_now {
+        2
+    } else {
+        1
+    }
+}
+
+/// Nothing of `plan` seen yet.
+fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
+    Seen::new(plan.items.iter().map(|_| rows_per_item(purge_now)))
+}
+
 impl Approval {
     pub fn new(id: u64, plan: Arc<Plan>, purge_now: bool, agent: Option<String>, hello: bool) -> Approval {
-        let built_in = RuleSet::built_in();
-        // Path, then size and rule; a known rule adds its evidence and its cost.
-        let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
+        let seen = unseen_of(&plan, purge_now);
         let snapshot = Arc::default();
         let act = Act::for_plan(&plan, purge_now);
         Approval { id, plan, purge_now, act, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen, snapshot, half_second: false }
@@ -110,6 +123,7 @@ impl Approval {
     /// Changes what is asked, where a card is made up (the image tool and the tests): the act is
     /// made again with it.
     pub fn ask(&mut self, plan: Arc<Plan>, purge_now: bool) {
+        self.seen = unseen_of(&plan, purge_now);
         self.act = Act::for_plan(&plan, purge_now);
         self.plan = plan;
         self.purge_now = purge_now;

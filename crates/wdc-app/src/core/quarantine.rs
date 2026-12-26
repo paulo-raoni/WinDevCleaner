@@ -167,6 +167,8 @@ pub struct State {
     preparing: Option<u64>,
     /// How many changes have finished and stored their list.
     finished: u64,
+    /// Goes up whenever the list kept here changes.
+    version: u64,
     /// When the open confirmation was first drawn.
     drawn: Option<Instant>,
     /// The id of the latest confirmation the app opened.
@@ -196,6 +198,7 @@ impl State {
     /// Stores the list a change left behind.
     pub(super) fn changed(&mut self, items: Arc<Vec<QEntry>>) {
         self.finished += 1;
+        self.version += 1;
         self.items = Some(items);
     }
 
@@ -280,6 +283,12 @@ fn outcome(listed: &[QEntry], held: &[QEntry], r: &PurgeReport) -> Change {
 }
 
 impl AppCore {
+    /// Changes whenever the quarantine does, as far as this process knows: what was worked out
+    /// from its list is then worked out again, and not before.
+    pub(crate) fn quarantine_version(&self) -> u64 {
+        self.shared.lock().unwrap().quarantine.version
+    }
+
     pub(crate) fn refresh_quarantine(&self) {
         let read = self.read_quarantine();
         self.show_quarantine(read);
@@ -296,6 +305,9 @@ impl AppCore {
         {
             let mut s = self.shared.lock().unwrap();
             if s.quarantine.finished == read.finished {
+                if s.quarantine.items.as_deref() != Some(&read.items) {
+                    s.quarantine.version += 1;
+                }
                 s.quarantine.items = Some(Arc::new(read.items));
             }
         }

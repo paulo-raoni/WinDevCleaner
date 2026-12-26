@@ -10,6 +10,7 @@ mod explain;
 mod frame;
 mod growth;
 pub mod kit;
+mod list;
 mod notice;
 mod plan;
 mod programs;
@@ -23,7 +24,7 @@ mod zoom;
 #[cfg(test)]
 pub(crate) use kit::gutter;
 #[cfg(test)]
-pub(crate) use shared::uncovered;
+pub(crate) use shared::{item_words, uncovered};
 
 use std::sync::Arc;
 

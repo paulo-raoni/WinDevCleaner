@@ -125,8 +125,8 @@ messages! {
         "It depends on each item",
         "Depende de cada item";
     AppCostInList =>
-        "The cost of each item is in the list.",
-        "O custo de cada item está na lista.";
+        "Open an item to see its cost.",
+        "Abra um item para ver o custo.";
     AppHappensUnknown =>
         "The cost of {n} items is unknown",
         "O custo de {n} itens é desconhecido";
@@ -211,9 +211,6 @@ messages! {
     AppWholePlan =>
         "Your answer covers the whole plan",
         "Sua resposta vale para o plano inteiro";
-    AppClassNotKnown =>
-        "class not known",
-        "classe desconhecida";
     AppRuleUnknown =>
         "Unknown rule: {rule}",
         "Regra desconhecida: {rule}";

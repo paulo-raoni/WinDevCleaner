@@ -10,6 +10,7 @@ use wdc_core::presence::PresenceError;
 
 use wdc_testkit::guard_assert;
 
+use crate::ui::item_words;
 use crate::testing::{Agent, Fixture, Window};
 
 const SIZES: [(f32, f32); 3] = [(640.0, 400.0), (480.0, 300.0), (320.0, 200.0)];
@@ -438,7 +439,8 @@ fn step(window: &mut Window, step: Step, drawn: &mut Drawn) {
 #[test]
 fn what_counts_as_seen_is_what_was_drawn() {
     use Step::{PageDown, PageUp, Resize, Wheel};
-    const RULES: [&str; 5] = ["vscode-caches", "pip-cache", "uv-cache", "playwright-browsers", "demo-unknown-rule"];
+    // A rule of each kind, no two with the same words.
+    const RULES: [&str; 5] = ["vscode-caches", "pip-cache", "temp-old", "playwright-browsers", "demo-unknown-rule"];
     let steps = [Wheel(2.0), Wheel(2.0), Wheel(5.0), PageDown, Resize(-13.0), PageDown, Wheel(1.0), PageUp, PageDown, Resize(13.0), Wheel(9.0)];
     // What was counted as seen and never drawn, over all the sizes.
     let mut undrawn = Vec::new();
@@ -453,12 +455,12 @@ fn what_counts_as_seen_is_what_was_drawn() {
             let mut s = f.core.shared.lock().unwrap();
             let card = s.approval.approval.as_mut().unwrap();
             let mut items = card.plan.items.clone();
-            for (item, rule) in items.iter_mut().zip(RULES) {
+            for (n, (item, rule)) in items.iter_mut().zip(RULES).enumerate() {
                 item.rule_id = rule.into();
+                // Three lines and more of the list's own width.
+                item.path = format!(r"C:\Users\demo\AppData\Local\{}\demo-{n}", "a-long-folder-name-to-wrap\\".repeat(4).trim_end_matches('\\'));
             }
             card.ask(Arc::new(Plan::new(items.clone(), 0)), true);
-            // A new count: an item of an unknown rule has fewer rows.
-            card.seen = crate::core::Approval::new(1, card.plan.clone(), true, None, true).seen;
             items
         };
         let mut drawn = Drawn::default();
@@ -482,17 +484,17 @@ fn what_counts_as_seen_is_what_was_drawn() {
             (0..40).for_each(|_| step(&mut window, next, &mut drawn));
         }
         assert_eq!(unseen(), 0, "{width}: {:?}", items.iter().map(|i| drawn.missing(&i.path)).collect::<Vec<_>>());
-        let rules = wdc_core::rules::RuleSet::built_in().rules;
-        for item in &items {
-            let mut texts = vec![item.path.clone()];
-            match rules.iter().find(|r| r.id == item.rule_id) {
-                Some(r) => {
-                    let said = |msg: Msg, text: &str| Lang::En.fmt(msg, &[("text", text)]).replace('`', "");
-                    texts.extend([r.title(Lang::En).to_string(), said(Msg::ExplainEvidence, r.evidence(Lang::En)), said(Msg::ExplainCost, r.cost(Lang::En))]);
-                }
-                None => texts.push(Lang::En.fmt(Msg::AppRuleUnknown, &[("rule", &item.rule_id)])),
+        for (n, item) in items.iter().enumerate() {
+            let (name, line) = item_words(Lang::En, &item.rule_id)
+                .unwrap_or_else(|| (Lang::En.t(Msg::ItemNameUnknown).into(), Lang::En.t(Msg::ItemLineUnknown).into()));
+            // In these windows the end of a path that tells an item apart is a line of its own.
+            let name = match item.rule_id.as_str() {
+                "temp-old" | "playwright-browsers" => vec![format!("{name}:"), format!("demo-{n}")],
+                _ => vec![name],
+            };
+            for text in name.iter().chain([&line, &item.path]) {
+                undrawn.extend(drawn.missing(text).map(|at| (width, text.clone(), at)));
             }
-            undrawn.extend(texts.iter().filter_map(|text| drawn.missing(text).map(|at| (width, text.clone(), at))));
         }
         end(f, agent);
     }
