@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use wdc_core::apply::{ApplyReport, ItemOutcome, Skip};
 use wdc_core::fsops::{Holder, OpError};
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::presence::{Method, Proof};
 use wdc_core::quarantine::{Entry, PurgeOutcome, PurgeRefusal, PurgeReport, VolumeMeasure};
 use wdc_core::rules::Class;
@@ -25,6 +25,14 @@ pub fn states() -> Vec<State> {
     .into_iter()
     .flatten()
     .chain([State::new("moved-tiny", moved).scaled(2.0)])
+    .chain([
+        State::new("moved-open", moved).size(1120.0, 900.0).open(Msg::ItemNamePip),
+        State::new("deleted-open", deleted).size(1120.0, 900.0).open(Msg::ItemNamePip),
+        State::new("refused-partial-long", refused_partial).size(1120.0, 1100.0),
+        State::new("refused-partial-tiny", refused_partial).size(320.0, 900.0),
+        State::new("moved-held", moved).held(),
+        State::new("deleted-held", deleted).held(),
+    ])
     .collect()
 }
 

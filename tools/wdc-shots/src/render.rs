@@ -54,7 +54,15 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
                 }
                 let img = match state.canvas {
                     Some(canvas) => paint(&state, canvas, lang, theme),
-                    None => draw(&state, lang, theme, &data.0, &mut adapter),
+                    None => {
+                        let own = data.0.join(&name);
+                        let folder = if state.held { &own } else { &data.0 };
+                        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+                        if state.held {
+                            wdc_core::quarantine::record(folder, &crate::demo::held()).map_err(|e| format!("{name}: {e}"))?;
+                        }
+                        draw(&state, lang, theme, folder, &mut adapter)
+                    }
                 };
                 let img = img.map_err(|e| format!("{name}: {e}"))?;
                 img.save(file).map_err(|e| format!("{name}: {e}"))?;
@@ -97,6 +105,11 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             WdcApp::new(app)
         });
     harness.run_steps(STEPS);
+    if let Some(name) = state.open {
+        // By assistive technology's press: no pointer is over the image.
+        harness.query_all_by_label_contains(name.text(lang)).next().ok_or("nothing to open")?.click_accesskit();
+        harness.run_steps(STEPS);
+    }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;

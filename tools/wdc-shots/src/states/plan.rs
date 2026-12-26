@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use wdc_core::explain::WhyNot;
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Draft, NotIncluded, Plan};
 
 use super::{Keep, State};
@@ -32,6 +32,13 @@ pub fn states() -> Vec<State> {
         State::new("applying-small", applying).size(640.0, 400.0),
         State::new("error", error),
         State::new("error-small", error).size(640.0, 400.0),
+        State::new("open", drafted).size(1120.0, 900.0).open(Msg::ItemNameUv),
+        State::new("open-small", drafted).size(640.0, 800.0).open(Msg::ItemNameUv),
+        State::new("open-tiny", drafted).size(320.0, 900.0).open(Msg::ItemNameUv),
+        State::new("many", many).size(1120.0, 1000.0),
+        State::new("many-tiny", many).size(320.0, 1000.0),
+        State::new("held", drafted).held(),
+        State::new("held-scan-alone", none_scanned).held(),
     ]
 }
 
@@ -75,6 +82,11 @@ fn reasons() -> Vec<NotIncluded> {
 
 fn drafted(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, Ok(Draft { plan: demo::plan(), not_included: vec![] }));
+    None
+}
+
+fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: demo::many_plan(), not_included: vec![] }));
     None
 }
 

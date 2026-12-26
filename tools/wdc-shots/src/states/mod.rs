@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 
 use crate::core::AppCore;
 use crate::demo::Agent;
@@ -38,6 +38,11 @@ pub struct State {
     pub fill: Fill,
     /// A state that is no screen: it draws itself, and `fill` is not used.
     pub canvas: Option<Canvas>,
+    /// The first button whose name has this message is pressed before the image: an item's row
+    /// is shown open.
+    pub open: Option<Msg>,
+    /// The quarantine holds [`crate::demo::held`], in a data folder of the state's own.
+    pub held: bool,
 }
 
 /// Draws a state that is no screen.
@@ -51,12 +56,24 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
     pub fn canvas(name: &'static str, size: [f32; 2], at: f64, draw: fn(&mut egui::Ui, Lang)) -> State {
         State { size, canvas: Some(Canvas { draw, at }), ..State::new(name, |_, _| None) }
+    }
+
+    /// The state with the row of this name open.
+    pub fn open(mut self, name: Msg) -> State {
+        self.open = Some(name);
+        self
+    }
+
+    /// The state with a quarantine that holds something.
+    pub fn held(mut self) -> State {
+        self.held = true;
+        self
     }
 
     pub fn size(mut self, width: f32, height: f32) -> State {

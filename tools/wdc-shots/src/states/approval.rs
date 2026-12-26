@@ -6,7 +6,7 @@ use eframe::egui::{pos2, vec2, Color32, Rect};
 
 use wdc_core::activity::{Status, What};
 use wdc_core::explain::WhyNot;
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Draft, NotIncluded, Plan};
 use wdc_core::presence::PresenceError;
 use wdc_core::tools;
@@ -70,6 +70,20 @@ pub fn states() -> Vec<State> {
         State::new("notice-480", with_notice).size(480.0, 300.0),
         State::new("move-half-screen", move_items).size(683.0, 728.0),
         State::new("move-low", move_items).size(1120.0, 560.0),
+        State::new("open", move_items).open(Msg::ItemNamePip),
+        State::new("open-small", move_items).size(640.0, 400.0).open(Msg::ItemNamePip),
+        State::new("open-tiny", move_items).size(320.0, 800.0).open(Msg::ItemNamePip),
+        State::new("many", many).size(1120.0, 1100.0),
+        State::new("many-small", many).size(640.0, 800.0),
+        State::new("many-tiny", many).size(320.0, 900.0),
+        State::new("many-delete", many_delete).size(1120.0, 1100.0),
+        State::new("many-delete-small", many_delete).size(640.0, 900.0),
+        State::new("many-delete-tiny", many_delete).size(320.0, 1100.0),
+        State::new("untouched", untouched).size(1120.0, 900.0),
+        State::new("untouched-open", untouched).size(1120.0, 1100.0).open(Msg::ItemNameClaude),
+        State::new("unknown-open", untouched).size(1120.0, 1100.0).open(Msg::ItemNameUnknown),
+        State::new("untouched-tiny", untouched).size(320.0, 800.0),
+        State::new("held", held).size(1120.0, 720.0),
     ]
 }
 
@@ -99,6 +113,27 @@ fn request(app: &Arc<AppCore>, plan: Plan, change: impl FnOnce(&mut Approval)) -
 
 fn move_items(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, known_plan(), |_| {})
+}
+
+fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::many_plan(), |_| {})
+}
+
+fn many_delete(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::many_plan(), |a| a.ask(a.plan.clone(), true))
+}
+
+fn untouched(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::untouched_plan(), |_| {})
+}
+
+/// A request while the quarantine holds something: the ring's inner arc.
+fn held(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    if let Some(a) = app.shared.lock().unwrap().approval.approval.as_mut() {
+        a.snapshot = Arc::new(Snapshot::of(&a.plan, None, Some(&demo::loaded()), &demo::held()));
+    }
+    keep
 }
 
 /// Every row has been on screen.
