@@ -1416,8 +1416,9 @@ fn no_tooltip_comes_over_a_row_whose_name_is_cut() {
     let cut = window.painted.iter().find(|p| p.text.contains('\u{2026}') && p.text.ends_with("-end")).expect("a cut name").clone();
     let texts = |window: &Window| window.painted.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
     let before = texts(&window);
+    window.frame(vec![egui::Event::PointerMoved(cut.ink.center())]);
     for _ in 0..25 {
-        window.frame(vec![egui::Event::PointerMoved(cut.ink.center())]);
+        window.frame(Vec::new());
     }
     assert_eq!(texts(&window), before, "something was drawn over the list");
     end(f, agent);
@@ -1430,12 +1431,13 @@ fn in_a_list_of_two_thousand_items_the_answers_stay_a_few_tabs_away() {
     window.draw();
     let shown = rows(&window).iter().filter(|w| w.rect.bottom() <= window.app.request_visible().bottom()).count();
     assert!(shown > 1 && shown < 20, "{shown}");
-    let reject = window.widget(REJECT).rect.center();
+    // Round from Reject and back to it: what stops on the way is on screen, not every item.
+    let reject = window.tab_to(window.widget(REJECT).rect.center());
     let mut tabs = 0;
     loop {
         window.key(Key::Tab);
         tabs += 1;
-        if window.focused().is_some_and(|id| window.rect_of(id).contains(reject)) {
+        if window.focused() == Some(reject) {
             break;
         }
         assert!(tabs < shown + 20, "Reject is more than {tabs} Tabs away");
