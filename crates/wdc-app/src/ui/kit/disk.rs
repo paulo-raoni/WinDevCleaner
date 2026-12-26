@@ -279,6 +279,15 @@ const CORE: f32 = 0.43;
 const LIFT: f32 = 0.086;
 /// How far beyond that a deleted slice flies.
 const FLING: f32 = 1.0 / 3.0;
+/// How much thicker than the quarantine's ring a purged piece starts, on each side, and how far
+/// it flies: past the outer edge, over the parts.
+const PURGE_GROW: f32 = 0.016;
+const PURGE_FLIGHT: f32 = 0.56;
+/// The width of the edge, in the window's colour, that keeps a purged piece apart from what it
+/// flies over.
+const PURGE_EDGE: f32 = 1.5;
+/// The share of the way a restored piece stays amber before it takes its part's colour.
+const AMBER_UNTIL: f32 = 0.75;
 /// The square's half side over the plate's radius: the rest is the glow and the moving slice.
 const ROOM: f32 = 1.1;
 
@@ -346,7 +355,8 @@ fn faded(colour: Color32, opacity: f32) -> Option<Color32> {
 }
 
 /// The amber arc of what the quarantine holds, after the slice's `place` where there is one. On
-/// the way out of the quarantine or back from it, it moves up into the place that was left.
+/// the way out of the quarantine or back from it, it moves up into the place that was left. What
+/// a move has just brought stands twice as far from it as two parts do from each other.
 fn held_arc(data: &Ring, slice_total: u64, place: f32, t: f32) -> Option<(f32, f32)> {
     if data.held == 0 || data.parts.is_empty() {
         return None;
@@ -354,9 +364,17 @@ fn held_arc(data: &Ring, slice_total: u64, place: f32, t: f32) -> Option<(f32, f
     let parts: f64 = data.parts.iter().map(|&v| v as f64).sum();
     let angle = |of: f64| (data.held as f64 / of) as f32 * TAU;
     let (mut start, mut span) = (place, angle(parts + slice_total as f64));
+    // The second gap, as what was moved arrives, and until what is restored has gone.
+    let moved = data.slices.iter().any(|s| !s.delete);
+    let apart = match data.scene {
+        Scene::Done if moved => GAP * t,
+        Scene::Restored if moved => GAP * (1.0 - t),
+        _ => 0.0,
+    };
     if matches!(data.scene, Scene::Purged | Scene::Restored) {
         start = mix(place, 0.0, t);
     }
+    start += apart;
     if data.scene == Scene::Purged {
         // What was purged no longer counts.
         span = mix(span, angle(parts), t);
@@ -463,12 +481,15 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
     let gone = slice_spans.iter().filter(|s| s.1).fold(None, |all: Option<(f32, f32)>, &((from, to), _)| {
         Some(all.map_or((from, to), |(first, _)| (first, to)))
     });
+    let far = if data.scene == Scene::Purged { PURGE_FLIGHT } else { FLING };
     let flight = match (data.scene, gone) {
-        (Scene::Done | Scene::Purged, Some((from, to))) => t * plate * FLING * towards((from, to)),
+        (Scene::Done | Scene::Purged, Some((from, to))) => t * plate * far * towards((from, to)),
         _ => egui::Vec2::ZERO,
     };
     let left = match data.scene {
         Scene::Asked => 1.0,
+        // The purged piece keeps its opacity longer.
+        Scene::Purged => 1.0 - t * t,
         _ => 1.0 - t,
     };
     // The deleted ones, to be hatched: from the first to the last, and its shift.
@@ -511,7 +532,7 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
                 }
                 ((mix(inner, held_inner, t), mix(outer, held_outer, t)), lifted(1.0 - t), 1.0)
             }
-            Scene::Purged => ((held_inner, held_outer), flight, left),
+            Scene::Purged => ((held_inner - plate * PURGE_GROW, held_outer + plate * PURGE_GROW), flight, left),
             Scene::Restored => {
                 if let Some(ink) = faded(ink, left) {
                     dashed(painter, &place(), ink);
@@ -525,22 +546,30 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
                 };
                 let as_part = p.segments[tone % p.segments.len()];
                 let radii = (mix(held_inner, inner, t), mix(held_outer, outer, t));
+                // Amber most of the way: halfway between the two colours is neither.
+                let turned = ((t - AMBER_UNTIL) / (1.0 - AMBER_UNTIL)).clamp(0.0, 1.0);
                 if p.high_contrast {
                     // The fill goes and the outline of a part comes.
-                    if let Some(amber) = faded(ink, left) {
+                    if let Some(amber) = faded(ink, 1.0 - turned) {
                         sector(painter, c, radii.0, radii.1, span, amber);
                     }
-                    if let Some(line) = faded(as_part, t) {
+                    if let Some(line) = faded(as_part, turned) {
                         painter.add(epaint::Shape::line(outline(c, radii.0, radii.1, span.0, span.1), Stroke::new(1.0, line)));
                     }
                 } else {
-                    sector(painter, c, radii.0, radii.1, span, ink.lerp_to_gamma(as_part, t));
+                    sector(painter, c, radii.0, radii.1, span, ink.lerp_to_gamma(as_part, turned));
                 }
                 continue;
             }
         };
         let Some(ink) = faded(ink, opacity) else { continue };
         sector(painter, c + shift, radii.0, radii.1, span, ink);
+        if data.scene == Scene::Purged {
+            if let Some(edge) = faded(p.bg, opacity) {
+                let around = outline(c + shift, radii.0, radii.1, span.0, span.1);
+                painter.add(epaint::Shape::line(around, Stroke::new(PURGE_EDGE, edge)));
+            }
+        }
         if delete {
             let from = deleted.map_or(span.0, |((from, _), ..)| from);
             deleted = Some(((from, span.1), shift, radii.0, radii.1));
@@ -852,7 +881,12 @@ mod motion_tests {
             let piece = meshes(&start, p.red_fill);
             assert_eq!(piece.len(), 1, "{contrast}");
             let (low, high) = radii(&start, piece[0]);
-            assert!((low - PLATE * HELD_INNER).abs() < 0.5 && (high - PLATE * HELD_OUTER).abs() < 0.5, "{low} {high}");
+            // A little thicker than the inner ring, by the same on each side.
+            let (from, to) = (HELD_INNER - PURGE_GROW, HELD_OUTER + PURGE_GROW);
+            assert!((low - PLATE * from).abs() < 0.5 && (high - PLATE * to).abs() < 0.5, "{low} {high}");
+            assert!(low < PLATE * HELD_INNER - 1.0 && high > PLATE * HELD_OUTER + 1.0, "{low} {high}");
+            let edged = |s: &egui::Shape| matches!(s, egui::Shape::Path(l) if l.stroke.width == PURGE_EDGE && l.stroke.color == epaint::ColorMode::Solid(p.bg));
+            assert_eq!(start.iter().filter(|s| edged(s)).count(), 1, "{contrast}: an edge in the window's colour");
             assert!(lines(&start) > 0, "hatched");
             assert_eq!(freed(&start), 0);
             // What stays is drawn as if the slice were not there, from the first frame.
@@ -906,6 +940,21 @@ mod motion_tests {
     }
 
     #[test]
+    fn a_restored_slice_is_amber_until_the_last_quarter_and_a_moved_one_arrives_apart() {
+        let p = Palette::dark();
+        let at = |t: f32| shown(false, &data(&[100, 50], &[MOVED], 0, Scene::Restored), t);
+        for t in [0.0, 0.5, 0.75] {
+            assert_eq!(meshes(&at(t), p.amber_fill).len(), 1, "{t}");
+        }
+        assert_eq!(meshes(&at(0.9), p.amber_fill).len(), 0);
+        // Where the held arc starts, past the slice's place: once a gap, and after a move twice.
+        let start = |scene, t| held_arc(&data(&[100, 50], &[MOVED], 25, scene), 30, 1.0, t).unwrap().0;
+        let gap = |scene, t| start(scene, t) - (1.0 - GAP / 2.0);
+        assert!((gap(Scene::Asked, 1.0) - GAP).abs() < 1e-5 && (gap(Scene::Done, 0.0) - GAP).abs() < 1e-5);
+        assert!((gap(Scene::Done, 1.0) - 2.0 * GAP).abs() < 1e-5, "{}", gap(Scene::Done, 1.0));
+    }
+
+    #[test]
     fn a_leaving_slice_fades_as_it_goes_and_is_gone_at_the_end() {
         let p = Palette::dark();
         for scene in [Scene::Done, Scene::Purged] {
@@ -913,15 +962,16 @@ mod motion_tests {
             let mut far = 0.0;
             for t in [0.0, 0.25, 0.5, 0.75] {
                 let shapes = ring_at(t);
-                let piece = meshes(&shapes, faded(p.red_fill, 1.0 - t).unwrap());
+                // A purged one keeps its opacity longer.
+                let opacity = if scene == Scene::Purged { 1.0 - t * t } else { 1.0 - t };
+                let piece = meshes(&shapes, faded(p.red_fill, opacity).unwrap());
                 assert_eq!(piece.len(), 1, "{scene:?} {t}: as opaque as what is left of the way");
                 let (_, high) = radii(&shapes, piece[0]);
                 assert!(high > far, "{scene:?} {t}: farther out");
                 far = high;
             }
-            // A deleted slice leaves the plate; a purged one leaves the quarantine's ring.
-            let past = if scene == Scene::Done { OUTER } else { INNER };
-            assert!(far > PLATE * past, "{scene:?}: {far}");
+            // Both pass the outer edge: the plate's parts.
+            assert!(far > PLATE * OUTER, "{scene:?}: {far}");
             let gone = ring_at(1.0);
             assert!(!gone.iter().any(|s| matches!(s, egui::Shape::Mesh(m) if m.vertices.iter().any(|v| v.color.r() > 200 && v.color.g() < 50))));
             assert_eq!(lines(&gone), 0);
