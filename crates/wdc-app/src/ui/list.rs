@@ -154,8 +154,11 @@ fn build(lang: Lang, entries: Vec<Entry>) -> Vec<Item> {
     let words: Vec<(String, String)> = entries
         .iter()
         .map(|e| {
-            item_words(lang, &e.rule_id)
-                .unwrap_or_else(|| (lang.t(Msg::ItemNameUnknown).into(), lang.t(Msg::ItemLineUnknown).into()))
+            item_words(lang, &e.rule_id).unwrap_or_else(|| {
+                // What has left was touched: only that no rule knows it is said of it.
+                let line = if e.left { Msg::ItemLineUnknownLeft } else { Msg::ItemLineUnknown };
+                (lang.t(Msg::ItemNameUnknown).into(), lang.t(line).into())
+            })
         })
         .collect();
     let named: Vec<(&str, &str, bool)> =
@@ -472,6 +475,54 @@ mod tests {
                 assert_eq!(drawn, wanted, "{purge_now} {rules:?}");
                 assert!(rows.iter().all(|&(.., r)| r.height() > 0.0 && screen.contains_rect(r)), "{rows:?}");
             }
+        }
+    }
+
+    #[test]
+    fn an_unknown_item_that_has_left_is_not_said_to_be_left_alone() {
+        for lang in [Lang::En, Lang::PtBr] {
+            for (left, line) in [(true, Msg::ItemLineUnknownLeft), (false, Msg::ItemLineUnknown)] {
+                let entry = Entry { rule_id: "demo".into(), path: "demo".into(), bytes: None, expected: None, says: Says::Rule, left };
+                let items = build(lang, vec![entry]);
+                assert_eq!(items[0].line, lang.t(line), "{left}");
+            }
+            assert!(!lang.t(Msg::ItemLineUnknownLeft).contains(','), "{lang:?}: it says one thing");
+        }
+    }
+
+    /// The size and the chevron of a row are level with the capitals of its name.
+    #[test]
+    fn the_size_and_the_chevron_are_level_with_the_name() {
+        for d in [Density::Regular, Density::Compact, Density::Tiny] {
+            let ctx = egui::Context::default();
+            super::super::kit::install(&ctx);
+            let mut list = List::default();
+            let entry = Entry { rule_id: "pip-cache".into(), path: "demo".into(), bytes: Some(1 << 30), expected: None, says: Says::Rule, left: false };
+            list.prepare(Lang::En, 0, &Arc::new(()), || vec![entry]);
+            let mut levels = Vec::new();
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), ..Default::default() };
+                let out = ctx.run_ui(input, |ui| list.draw(ui, 0..1, Draw { d, paths: false, seen: None, enter: None, whole: false }));
+                let chevron = Icon::ChevronRight.glyph().to_string();
+                // The middle of the capitals of a text where it was painted; a glyph's own middle.
+                let capitals = |start: &str, style: Text| {
+                    let at = out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text.starts_with(start) => Some(t.pos.y),
+                        _ => None,
+                    });
+                    let mut middle = 0.0;
+                    let measured = ctx.run_ui(egui::RawInput::default(), |ui| middle = cap_middle(ui.painter(), style.font(d)));
+                    measured.drop_without_applying_deltas();
+                    at.unwrap_or_else(|| panic!("{start}")) + middle
+                };
+                let mark = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == chevron => Some(t.visual_bounding_rect().center().y),
+                    _ => None,
+                });
+                levels = vec![capitals("pip cache", Text::Name), capitals("1.00 GB", Text::Size), mark.expect("a chevron")];
+                out.drop_without_applying_deltas();
+            }
+            assert!(levels.iter().all(|y| (y - levels[0]).abs() <= 1.0), "{d:?}: {levels:?}");
         }
     }
 

@@ -11,7 +11,7 @@ use wdc_core::rules::Class;
 
 use super::{Keep, State};
 use crate::core::{AppCore, View};
-use crate::demo::{self, GIB, T0};
+use crate::demo::{self, GIB, HOME, T0};
 
 pub fn states() -> Vec<State> {
     let both = |name: &'static str, small: &'static str, fill: super::Fill| [State::new(name, fill), State::new(small, fill).size(640.0, 400.0)];
@@ -47,18 +47,23 @@ fn report(moved: usize) -> ApplyReport {
         .items
         .iter()
         .enumerate()
-        .map(|(n, i)| ItemOutcome {
-            path: i.path.clone(),
-            rule_id: i.rule_id.clone(),
+        .map(|(n, i)| {
+            // The engine never acts on a rule it does not know: what left has a known one.
+            let known = n >= moved || i.rule_id != "demo-unknown-rule";
+            let path = if known { i.path.clone() } else { format!(r"{HOME}\AppData\Roaming\Code\CachedData") };
+            let rule_id = if known { i.rule_id.clone() } else { "vscode-caches".into() };
+            ItemOutcome {
+            path: path.clone(),
+            rule_id: rule_id.clone(),
             expected_freed_bytes: i.expected_freed_bytes,
             moved: (n < moved).then(|| Entry {
                 id: n.to_string(),
                 plan_hash: plan.hash.clone(),
-                original: i.path.clone(),
+                original: path,
                 stored: format!(r"C:\demo-quarantine\{n}"),
                 file_id: i.file_id.clone(),
                 is_dir: true,
-                rule_id: i.rule_id.clone(),
+                rule_id,
                 class: Class::RegenerableCache,
                 bytes_on_disk: i.bytes_on_disk,
                 expected_freed_bytes: i.expected_freed_bytes,
@@ -73,7 +78,7 @@ fn report(moved: usize) -> ApplyReport {
                     holders: vec![Holder { name: "demo-editor.exe".into(), pid: 4242 }],
                 },
             }),
-        })
+        }})
         .collect();
     let moved_bytes = items.iter().filter_map(|i| i.moved.as_ref()).map(|e| e.bytes_on_disk).sum();
     ApplyReport {

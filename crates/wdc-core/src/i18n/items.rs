@@ -41,6 +41,7 @@ messages! {
     ItemNameWindows => "Windows folder", "Pasta do Windows";
     ItemLineWindows => "Breaks Windows", "Quebra o Windows";
     ItemNameUnknown => "Unknown item", "Item desconhecido";
+    ItemLineUnknownLeft => "No rule knows this item", "Nenhuma regra conhece este item";
     ItemLineUnknown => "No rule knows this item, so it is not touched", "Nenhuma regra conhece este item, então ele não é alterado";
     ItemStays => "Stays where it is", "Fica onde está";
     ItemFreesUpTo => "Frees up to {bytes}", "Libera até {bytes}";

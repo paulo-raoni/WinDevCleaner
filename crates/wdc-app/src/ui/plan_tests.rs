@@ -547,3 +547,31 @@ fn the_ring_holds_what_quarantine_holds_also_after_a_purge() {
         assert_eq!(shown(&window), 0, "{scan_only}: the ring still holds what was purged");
     }
 }
+
+#[test]
+fn draft_another_stands_level_with_the_title_at_the_contents_right_edge_where_both_fit() {
+    for (width, lang, beside) in [(1120.0, Lang::En, true), (1600.0, Lang::PtBr, true), (940.0, Lang::PtBr, false)] {
+        let f = drafted(&format!("plan-another-{width}-{}", lang.tag()), 3, 0, lang);
+        // With a ring beside it, the column is narrow enough at the last width.
+        scan_of_demo(&f);
+        if !beside {
+            // A figure long enough that the title leaves no room for the button.
+            let mut s = f.core.shared.lock().unwrap();
+            let mut plan = f.long_plan(3);
+            plan.items[0].expected_freed_bytes = u64::MAX;
+            s.plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+        }
+        let mut window = Window::new(&f, width, 720.0);
+        window.draw();
+        let title = window.widgets.iter().find(|w| w.role == Role::Heading).expect("a title").rect;
+        let button = window.widget(lang.t(Msg::AppDraftAnother)).rect;
+        let row = window.widgets.iter().find(|w| w.text.contains("long-name")).expect("a row").rect;
+        let said = format!("{width} {lang:?}: {title:?} {button:?} {row:?}");
+        if beside {
+            assert!((button.center().y - title.center().y).abs() <= 1.0, "{said}");
+            assert!((button.right() - row.right()).abs() <= 1.0 && button.left() >= title.right() + 11.0, "{said}");
+        } else {
+            assert!(button.top() >= title.bottom(), "{said}");
+        }
+    }
+}

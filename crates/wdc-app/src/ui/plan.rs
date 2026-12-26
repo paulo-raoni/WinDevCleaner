@@ -119,6 +119,30 @@ pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
     kit::text::title(ui, d, text, Default::default());
 }
 
+/// The title of a drafted plan's page. In a full-size window "Draft another plan" stands level
+/// with it at the right edge of the content, where both fit side by side; returns whether it does.
+fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, heading: &str) -> bool {
+    if d == Density::Regular {
+        let button = Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d).measure(ui, f32::INFINITY);
+        let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Title.font(d), Color32::PLACEHOLDER).size();
+        let width = ui.available_width();
+        if text.x + BESIDE_TITLE + button.x <= width {
+            let room = vec2(width, text.y.max(button.y));
+            ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.set_min_size(room);
+                another(ui, lang, core, d, true);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| title(ui, d, heading));
+            });
+            return true;
+        }
+    }
+    title(ui, d, heading);
+    false
+}
+
+/// The least between a title and the button beside it.
+const BESIDE_TITLE: f32 = 12.0;
+
 /// A sentence under a title.
 pub(super) fn sentence(ui: &mut egui::Ui, d: Density, text: &str) {
     let p = Palette::of(ui);
@@ -207,22 +231,27 @@ impl Screen {
         page(ui, core, &mut self.list, id, beside, |ui, d| {
             let plan = &draft.plan;
             if plan.items.is_empty() {
-                title(ui, d, lang.t(Msg::CliPlanEmpty));
-                another(ui, lang, core, d, true);
+                if !headed(ui, lang, core, d, lang.t(Msg::CliPlanEmpty)) {
+                    another(ui, lang, core, d, true);
+                }
             } else {
                 let heading = match actable(plan).next() {
                     Some(_) => lang.fmt(Msg::AppPlanCanFree, &[("size", &fmt::bytes(lang, can_free(plan)))]),
                     None => lang.t(Msg::AppPlanCanFreeNothing).into(),
                 };
-                title(ui, d, &heading);
-                ui.horizontal_wrapped(|ui| {
-                    ui.set_row_height(d.pick(28.0, 24.0, 22.0));
-                    let count = count_line(lang, d, plan);
+                let beside_title = headed(ui, lang, core, d, &heading);
+                let count = count_line(lang, d, plan);
+                if beside_title {
                     sentence(ui, d, &count);
-                    if d != Density::Tiny {
-                        another(ui, lang, core, d, true);
-                    }
-                });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_row_height(d.pick(28.0, 24.0, 22.0));
+                        sentence(ui, d, &count);
+                        if d != Density::Tiny {
+                            another(ui, lang, core, d, true);
+                        }
+                    });
+                }
                 ui.add_space(d.pick(8.0, 4.0, 2.0));
                 acts(ui, lang, core, d, plan);
                 // The smallest window has the two acts first.
