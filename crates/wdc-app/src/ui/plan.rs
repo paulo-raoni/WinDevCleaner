@@ -15,7 +15,7 @@ use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, focus_ring, middle, Button, Kind};
-use super::kit::{motion, Density, Icon, Palette, Text};
+use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list;
 use super::result;
 use crate::core::act::{actable, sum, Act};
@@ -116,8 +116,7 @@ pub(super) fn page(
 
 /// The large title of a page.
 pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
-    let p = Palette::of(ui);
-    ui.add(egui::Label::new(Text::Title.rich(d, text).color(p.text)).wrap());
+    kit::text::title(ui, d, text, Default::default());
 }
 
 /// A sentence under a title.
@@ -127,6 +126,9 @@ pub(super) fn sentence(ui: &mut egui::Ui, d: Density, text: &str) {
 }
 
 impl Screen {
+    /// Each of the plan's pages has a title of its own.
+    pub(in crate::ui) const OWNS_TITLE: bool = true;
+
     #[cfg(test)]
     pub(super) fn bars(&self) -> (f32, f32) {
         self.scroll.bars()

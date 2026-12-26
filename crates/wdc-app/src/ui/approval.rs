@@ -25,7 +25,7 @@ use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Spill, Tone};
 use super::kit::disk::{self, Ring, Slice};
 use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
-use super::kit::{motion, text::code, Density, Icon, Palette, Text};
+use super::kit::{self, motion, text::code, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, List, Says};
 use super::plan::Rows;
 use super::shared::{class_of, clock_text, rule_of};
@@ -324,7 +324,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     let one_line = ui.painter().layout_no_wrap(title.clone(), Text::Title.font(d), Color32::PLACEHOLDER).size().x;
     let marked = d != Density::Tiny || one_line <= inner - icon - 10.0;
     let beside = if marked { icon + 10.0 } else { 0.0 };
-    let title_height = decide::height_of(ui, &title, Text::Title.font(d), inner - beside).max(if marked { icon } else { 0.0 });
+    let title_height = kit::text::title_height(ui, d, &title, inner - beside, None).max(if marked { icon } else { 0.0 });
     let extra_height = extra.as_ref().map_or(0.0, |e| decide::height_of(ui, e, Text::Small.font(d), inner) + 2.0);
     let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 4.0, 2.0));
     let p = Palette::of(ui);
@@ -384,7 +384,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                     mark.paint(ui.painter(), pos2(r.center().x, level), icon, colour);
                     ui.add_space(2.0);
                 }
-                ui.add(egui::Label::new(Text::Title.rich(d, &title).color(p.text)).wrap());
+                kit::text::title(ui, d, &title, Default::default());
             });
             if let Some(e) = &extra {
                 ui.add_space(2.0);

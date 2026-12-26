@@ -36,6 +36,38 @@ use crate::core::{AppCore, View};
 const ENTRANCE: f64 = 0.2;
 const RISE: f32 = 8.0;
 
+/// Whether a screen draws the page's title itself. It does not until its file says so:
+///
+/// ```ignore
+/// impl Screen {
+///     pub(in crate::ui) const OWNS_TITLE: bool = true;
+/// }
+/// ```
+///
+/// A type's own associated constant shadows the trait's, which is every screen's default.
+// Once every screen opts in, the default is used by none.
+#[allow(dead_code)]
+trait GenericTitle {
+    const OWNS_TITLE: bool = false;
+}
+
+impl<T> GenericTitle for T {}
+
+/// Whether the screen of `view` draws its own title. Each path names its type: in a generic
+/// function the default would be taken for all.
+pub(crate) fn owns_title(view: View) -> bool {
+    match view {
+        View::Space => space::Screen::OWNS_TITLE,
+        View::Growth => growth::Screen::OWNS_TITLE,
+        View::Explain => explain::Screen::OWNS_TITLE,
+        View::Plan => plan::Screen::OWNS_TITLE,
+        View::Quarantine => quarantine::Screen::OWNS_TITLE,
+        View::System => system::Screen::OWNS_TITLE,
+        View::Programs => programs::Screen::OWNS_TITLE,
+        View::Agent => agent::Screen::OWNS_TITLE,
+    }
+}
+
 pub struct WdcApp {
     core: Arc<AppCore>,
     // One per screen, so that a screen can keep interface state without editing this file.
@@ -172,10 +204,12 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                // The plan's pages write titles of their own, and in the smallest windows the list
-                // of a confirmation needs the room.
-                if view != View::Plan && !(confirming && notice::in_the_list(ui.ctx())) {
-                    ui.add(egui::Label::new(kit::Text::Title.rich(density, lang.t(frame::title(view))).color(p.text)).wrap());
+                // A confirmation's own title scrolls with its list: the one above keeps the list
+                // clear of the strip's tooltips, whoever owns the screen's title. In the
+                // smallest windows the list needs the room.
+                let titled = if confirming { !notice::in_the_list(ui.ctx()) } else { !owns_title(view) };
+                if titled {
+                    kit::text::title(ui, density, lang.t(frame::title(view)), Default::default());
                     ui.add_space(density.pick(12.0, 4.0, 2.0));
                 }
                 match view {
@@ -190,5 +224,22 @@ impl WdcApp {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GenericTitle;
+
+    struct Drawn;
+    struct Owns;
+
+    impl Owns {
+        const OWNS_TITLE: bool = true;
+    }
+
+    #[test]
+    fn a_screen_owns_its_title_only_where_it_says_so() {
+        assert_eq!((Drawn::OWNS_TITLE, Owns::OWNS_TITLE), (false, true));
     }
 }

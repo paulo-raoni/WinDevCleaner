@@ -218,6 +218,23 @@ pub fn bar(
 /// The height of a button in a [`bar`].
 pub const BAR_BUTTON: f32 = 24.0;
 
+/// A column of at most `max_width` points in the middle of what is available, for a screen
+/// without a ring; all of the width where there is less. Its edges are on whole pixels.
+pub fn centred<R>(ui: &mut Ui, max_width: f32, inside: impl FnOnce(&mut Ui) -> R) -> R {
+    let area = ui.available_rect_before_wrap();
+    let points = ui.ctx().pixels_per_point();
+    let whole = |v: f32| (v * points).floor() / points;
+    let width = whole(max_width).min(area.width());
+    let left = area.left() + whole((area.width() - width) / 2.0);
+    let column = egui::Rect::from_min_max(pos2(left, area.top()), pos2(left + width, area.bottom()));
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(column).layout(layout), |ui| {
+        ui.set_width(width);
+        inside(ui)
+    })
+    .inner
+}
+
 /// A column of a row, `width` points wide whatever is in it, so that what stands beside it lines
 /// up from one row to the next.
 pub fn column<R>(ui: &mut Ui, width: f32, layout: egui::Layout, inside: impl FnOnce(&mut Ui) -> R) -> R {
@@ -271,6 +288,26 @@ mod tests {
             out.drop_without_applying_deltas();
         }
         ringed
+    }
+
+    #[test]
+    fn a_centred_column_is_in_the_middle_on_whole_pixels_and_no_wider_than_there_is() {
+        for (screen, zoom, wanted) in [(1000.0, 1.0, (70.0, 860.0)), (861.0, 1.0, (0.0, 860.0)), (500.0, 1.0, (0.0, 500.0)), (1001.0, 1.5, (70.0, 860.0))] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts::definitions());
+            let mut got = Rect::NOTHING;
+            for _ in 0..2 {
+                let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(screen, 200.0))), ..Default::default() };
+                input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(zoom);
+                let out = ctx.run_ui(input, |ui| {
+                    centred(ui, 860.0, |ui| got = ui.available_rect_before_wrap());
+                });
+                out.drop_without_applying_deltas();
+            }
+            assert!((got.left() - wanted.0).abs() < 1.0 && (got.width() - wanted.1).abs() < 0.01, "{screen} {zoom}: {got:?}");
+            let pixels = got.left() * zoom;
+            assert!((pixels - pixels.round()).abs() < 0.01, "{screen} {zoom}: {pixels}");
+        }
     }
 
     #[test]

@@ -449,6 +449,11 @@ impl Window {
         found.unwrap_or_else(|| panic!("{text:?} is not drawn"))
     }
 
+    /// The names of the headings on screen.
+    pub fn headings(&self) -> Vec<String> {
+        self.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Heading).map(|w| w.text.clone()).collect()
+    }
+
     pub fn shows(&self, part: &str) -> bool {
         self.widgets.iter().any(|w| w.text.contains(part))
     }

@@ -19,6 +19,7 @@ use wdc_core::system::{Kind, Status as ItemStatus, SystemItem};
 use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::platform::Settings;
 use crate::testing::{until, Agent, Fixture, Widget, Window, AGENT};
+use crate::ui::owns_title;
 
 const VIEWS: [(View, Msg, Msg); 8] = [
     (View::Space, Msg::NavSpace, Msg::AppWhereIsMySpace),
@@ -45,6 +46,25 @@ fn whole(window: &Window) -> egui::Rect {
 fn destinations(window: &Window) -> Vec<Widget> {
     let mut found: Vec<Widget> = window.widgets.iter().filter(|w| w.role == Role::Tab).cloned().collect();
     found.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+    found
+}
+
+/// The one heading of what is on screen.
+fn heading(window: &Window, said: &str) -> Widget {
+    let found: Vec<&Widget> = window.widgets.iter().filter(|w| w.role == Role::Heading).collect();
+    assert_eq!(found.len(), 1, "{said}: {found:?}");
+    found[0].clone()
+}
+
+/// The page's title is the one heading: of a screen that does not own its title, and of the
+/// plan, the one in `VIEWS`.
+fn page_title(window: &Window, view: View, title: Msg, lang: Lang, said: &str) -> Widget {
+    let found = heading(window, said);
+    if view == View::Plan || !owns_title(view) {
+        assert_eq!(found.text, lang.t(title), "{said}");
+    } else {
+        assert!(!found.text.is_empty(), "{said}");
+    }
     found
 }
 
@@ -105,7 +125,7 @@ fn every_screen_has_the_strip_and_the_navigation_whole_in_both_sizes_and_languag
                     let written = window.painted.iter().find(|p| p.text == lang.t(name) && tab.rect.contains_rect(p.ink));
                     assert!(written.is_some_and(|p| !p.elided), "{said} {name:?}: {written:?}");
                 }
-                let title = window.all(lang.t(title)).into_iter().find(|w| w.role != Role::Tab).expect("the page's title");
+                let title = page_title(&window, view, title, lang, &said);
                 let content = egui::Rect::from_min_max(egui::pos2(0.0, title.rect.bottom()), egui::pos2(width, tabs[0].rect.top() - 4.0));
                 nothing_of_the_frame_is_cut(&window, content, &said);
             }
@@ -128,6 +148,7 @@ fn a_request_has_the_strip_whole_and_no_navigation() {
             let said = format!("{width} {lang:?} request");
             controls_are_inside(&window, lang, &said);
             assert!(destinations(&window).is_empty(), "{said}");
+            heading(&window, &said);
             // By its status: a small window's rows of the request have a " · " of their own.
             let waits = lang.t(Msg::AppStatusWaitingForYou);
             let call = window.widgets.iter().find(|w| w.text.ends_with(&format!(" \u{b7} {waits}"))).expect("the last call");
@@ -147,9 +168,10 @@ fn the_smallest_enlarged_window_keeps_every_control_of_the_frame() {
         *f.core.lang.lock().unwrap() = lang;
         let _agent = Agent::connect(&f);
         let mut window = Window::new(&f, 320.0, 200.0);
-        for (view, _, _) in VIEWS {
+        for (view, _, title) in VIEWS {
             f.core.set_view(view);
             window.draw();
+            page_title(&window, view, title, lang, &format!("320 {lang:?} {view:?}"));
             controls_are_inside(&window, lang, &format!("320 {lang:?} {view:?}"));
             let tabs = destinations(&window);
             assert_eq!(tabs.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), VIEWS.map(|(_, name, _)| lang.t(name)));
@@ -224,7 +246,7 @@ fn settings(animations: bool, software: bool) -> Option<Settings> {
 }
 
 fn title_top(window: &Window) -> f32 {
-    window.all(Lang::En.t(Msg::AppTabGrowth)).into_iter().find(|w| w.role != Role::Tab).expect("the title").rect.top()
+    heading(window, "growth").rect.top()
 }
 
 #[test]
@@ -504,6 +526,7 @@ fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
             f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
             f.core.set_view(View::Plan);
             window.draw();
+            heading(&window, &format!("{width} {lang:?} drafted"));
             assert!(window.shows("long-name-00"), "{:#?}", window.widgets);
             nothing_is_lost(&window, &format!("{width} {lang:?} drafted"));
         }
@@ -519,4 +542,48 @@ fn the_strips_last_call_is_the_connected_agents() {
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     assert!(window.shows("demo-own") && !window.shows("demo-other"), "{:#?}", window.widgets);
+}
+
+#[test]
+fn a_plan_being_drafted_or_that_failed_has_one_heading() {
+    for (width, height) in SIZES {
+        let f = Fixture::new(&format!("frame-plan-headings-{width}"));
+        let mut window = Window::new(&f, width, height);
+        f.core.set_view(View::Plan);
+        f.core.shared.lock().unwrap().plan.drafting = 1;
+        window.draw();
+        assert_eq!(heading(&window, "drafting").text, Lang::En.t(Msg::AppPlanDrafting));
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.plan.drafting = 0;
+            s.plan.draft = Some(Err("demonstration".into()));
+        }
+        window.draw();
+        assert_eq!(heading(&window, "failed").text, Lang::En.t(Msg::AppPlanFailed));
+    }
+}
+
+/// The confirmation's own title scrolls with its list; the one above keeps the list clear of the
+/// strip's tooltips.
+#[test]
+fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
+    for (width, height) in SIZES {
+        let f = Fixture::new(&format!("frame-confirm-tip-{width}"));
+        f.hello(true);
+        fill_every_screen(&f);
+        f.core.set_view(View::Quarantine);
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let button = window.hover("Language");
+        // It comes once the pointer rests.
+        for _ in 0..10 {
+            window.frame(Vec::new());
+        }
+        let tip = window.tooltip(&button);
+        let list = window.app.confirm_visible();
+        assert!(list.is_positive() && !tip.intersects(list), "{width}: {tip:?} over {list:?}");
+        assert_eq!(heading(&window, "confirmation").text, Lang::En.t(Msg::AppTabQuarantine));
+    }
 }

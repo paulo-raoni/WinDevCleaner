@@ -408,6 +408,7 @@ fn the_ring_of_the_approved_request_stays_still_while_its_act_runs() {
             let delay = window.frame(Vec::new());
             assert!(delay > Duration::from_millis(800) && delay <= Duration::from_secs(1), "a frame asked for motion: {delay:?}");
             let heading = lang.t(if purge_now { Msg::AppRunningDelete } else { Msg::AppRunningMove });
+            assert_eq!(window.headings(), [heading]);
             let drawn = images(&window);
             if asked.is_empty() {
                 assert!(drawn.is_empty(), "no ring in the small window: {drawn:#?}");

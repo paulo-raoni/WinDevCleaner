@@ -258,6 +258,7 @@ fn drawn(name: &str, r: ApplyReport) -> (Fixture, Window) {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
+    assert_eq!(window.headings().len(), 1, "{:?}", window.headings());
     (f, window)
 }
 

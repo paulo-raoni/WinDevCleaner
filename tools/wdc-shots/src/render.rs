@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use image::{Rgba, RgbaImage};
 use wdc_core::i18n::{Lang, Msg};
@@ -152,32 +152,49 @@ fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) 
     harness.render()
 }
 
+/// How far past its widget's rect the smoothed edge of a text is painted, in points.
+const BLEED: f32 = 2.0;
+
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
-/// moved still shows as a difference). Only the Agent screen shows clocks, one label per entry;
-/// one scrolled out of the list is not painted over.
+/// moved still shows as a difference), and [`BLEED`] around it. Only the Agent screen shows
+/// clocks, one label per entry; one scrolled out of the list is not painted over.
 fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
     let mut clocks: Vec<&str> = entries.iter().map(|e| e.clock.as_str()).collect();
     clocks.sort_unstable();
     clocks.dedup();
-    // The list lies between the page's title and the navigation.
-    let shown = {
-        let s = app.shared.lock().unwrap();
-        s.view == View::Agent
-    };
+    // The list lies between the page's heading and the navigation. A heading that scrolls with
+    // the list may be above the page: the strip ends under its language button.
+    let shown = app.shared.lock().unwrap().view == View::Agent;
     let list = shown.then(|| {
-        let title = harness.query_all_by_label(lang.t(Msg::AppActivity)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
+        let heading = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
+        let name = lang.fmt(Msg::AppLanguageIs, &[("name", if lang == Lang::En { "English" } else { "Português (Brasil)" })]);
+        let strip = harness.query_all_by_label(&name).map(|n| n.rect().bottom() + 4.0).fold(0.0, f32::max);
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
-        (title, navigation - 4.0)
+        (heading.max(strip), navigation - 4.0)
     });
+    // Nodes are in points, the image in pixels.
+    let scale = harness.ctx.pixels_per_point();
+    let mut texts = Vec::new();
+    for clipped in &harness.output().shapes {
+        painted(&clipped.shape, clipped.clip_rect, &mut texts);
+    }
     let mut found = 0;
-    for clock in clocks {
+    for &clock in &clocks {
         for node in harness.query_all_by_label(clock) {
             found += 1;
-            let r = node.rect();
             let Some((top, bottom)) = list else { continue };
-            for y in r.min.y.max(top).floor() as u32..r.max.y.min(bottom).max(0.0).ceil() as u32 {
-                for x in r.min.x.floor() as u32..r.max.x.ceil() as u32 {
+            let r = node.rect().expand(BLEED);
+            let mask = egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y.max(top)), egui::pos2(r.max.x, r.max.y.min(bottom)));
+            if !mask.is_positive() {
+                continue;
+            }
+            // Nothing but a clock is hidden by it.
+            if let Some((text, at)) = texts.iter().find(|(text, at)| !clocks.contains(&text.as_str()) && at.intersects(mask)) {
+                return Err(format!("the mask of {clock} at {mask:?} covers {text:?} at {at:?}"));
+            }
+            for y in (mask.min.y * scale).floor() as u32..((mask.max.y * scale).ceil() as u32).min(img.height()) {
+                for x in (mask.min.x * scale).floor().max(0.0) as u32..((mask.max.x * scale).ceil() as u32).min(img.width()) {
                     img.put_pixel(x, y, MASK);
                 }
             }
@@ -187,4 +204,18 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())
+}
+
+/// Each text a shape paints, with where its ink shows.
+fn painted(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(t) => {
+            let at = t.visual_bounding_rect().intersect(clip);
+            if at.is_positive() {
+                out.push((t.galley.job.text.clone(), at));
+            }
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted(s, clip, out)),
+        _ => {}
+    }
 }
