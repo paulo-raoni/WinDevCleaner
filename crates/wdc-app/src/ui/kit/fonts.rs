@@ -103,6 +103,10 @@ pub enum Text {
     Body,
     Small,
     Mono,
+    /// An item's name in the list, the line under it and its size.
+    Name,
+    Line,
+    Size,
 }
 
 impl Text {
@@ -114,6 +118,9 @@ impl Text {
             Text::Strong => (d.pick(14.0, 13.0, 12.0), Weight::Semibold),
             Text::Body => (d.pick(14.0, 12.5, 12.0), Weight::Regular),
             Text::Small => (d.pick(13.0, 11.5, 11.0), Weight::Regular),
+            Text::Name => (d.pick(16.0, 14.0, 12.5), Weight::Semibold),
+            Text::Line => (d.pick(13.5, 12.0, 11.5), Weight::Regular),
+            Text::Size => (d.pick(17.0, 14.0, 13.0), Weight::Bold),
             Text::Mono => return FontId::new(d.pick(12.5, 11.5, 11.0), FontFamily::Monospace),
         };
         FontId::new(size, weight.family())
