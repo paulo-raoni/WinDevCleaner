@@ -7,6 +7,7 @@ use wdc_core::programs::{explain_command, Field, Leftover, Program, Report, Scop
 use wdc_core::rules::Class;
 
 use super::{Keep, State};
+use crate::core::programs::Open;
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
@@ -18,6 +19,9 @@ pub fn states() -> Vec<State> {
         State::new("none", none),
         State::new("first-look", first_look).size(1120.0, 900.0),
         State::new("read-errors", read_errors).size(1120.0, 900.0),
+        State::new("list-open", list_open).size(1120.0, 900.0),
+        State::new("many", many).size(1120.0, 900.0),
+        State::new("many-small", many).size(640.0, 400.0),
     ]
 }
 
@@ -102,5 +106,32 @@ fn read_errors(app: &Arc<AppCore>, _: Lang) -> Keep {
         r"demonstration: HKLM\...\Uninstall: access is denied".into(),
     ];
     show(app, Report { programs: programs(), unreadable: 2, errors, ..Default::default() });
+    None
+}
+
+/// The row of the first program open, with its commands.
+fn list_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    with_leftovers(app, lang);
+    app.shared.lock().unwrap().programs.open = Some(Open::Program(Scope::User, RegistryView::X64, "Demo Editor".into()));
+    None
+}
+
+/// Twelve programs of varied sizes, two of them without one.
+fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let names = [
+        "Editor", "Viewer", "Player", "Compiler", "Terminal", "Archiver", "Browser", "Designer", "Debugger", "Notebook", "Recorder", "Scanner",
+    ];
+    let sizes = [2048, 180, 940, 5200, 12, 45, 610, 3300, 88, 7];
+    let programs = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            let mut p = program(&format!("Demo {name}"), if n % 3 == 0 { Scope::Machine } else { Scope::User });
+            p.publisher = (n % 4 != 3).then(|| "Demo Vendor".into());
+            p.reported_size_bytes = sizes.get(n).map(|mib| mib * MIB);
+            p
+        })
+        .collect();
+    show(app, Report { programs, leftovers_checked: true, ..Default::default() });
     None
 }
