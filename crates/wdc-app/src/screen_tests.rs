@@ -1321,3 +1321,199 @@ fn a_double_click_on_reject_does_not_reject_the_next_request_and_the_keyboard_is
     window.key(Key::Enter);
     assert_eq!(agent.result().expect("answered")["status"], "rejected");
 }
+
+/// Changes the items of the open request.
+fn change_items(f: &Fixture, change: impl FnOnce(&mut Vec<wdc_core::plan::PlanItem>)) {
+    let mut s = f.core.shared.lock().unwrap();
+    let card = s.approval.approval.as_mut().unwrap();
+    let mut items = card.plan.items.clone();
+    change(&mut items);
+    card.ask(Arc::new(wdc_core::plan::Plan::new(items, 0)), card.purge_now);
+}
+
+/// The rows of editor caches, top to bottom.
+fn rows(window: &Window) -> Vec<crate::testing::Widget> {
+    let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(ROW) && w.role == egui::accesskit::Role::Button).cloned().collect();
+    rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+    rows
+}
+
+/// Whether what an open row says of why the item is there is on the page.
+fn says_why(window: &Window) -> Option<egui::Rect> {
+    let start = Lang::En.fmt(Msg::ExplainEvidence, &[("text", "")]);
+    window.widgets.iter().find(|w| w.text.starts_with(&start)).map(|w| w.rect)
+}
+
+#[test]
+fn a_click_on_the_words_of_a_row_opens_it_and_answers_nothing() {
+    let (f, agent) = open_request("screen-open-click", 2, true, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    let first = rows(&window)[0].clone();
+    assert_eq!((first.expanded, says_why(&window)), (Some(false), None));
+    let words = window.painted.iter().find(|p| p.text.starts_with("VS Code cache") && first.rect.contains(p.ink.center())).expect("the name").ink;
+    let answers = [window.widget(DELETE).rect, window.widget(REJECT).rect];
+    window.click_at(words.center());
+    window.draw();
+    let now = rows(&window);
+    assert_eq!((now[0].expanded, now[1].expanded), (Some(true), Some(false)));
+    // It opens under the row: the row stays where it was, and the answers do too.
+    assert_eq!(now[0].rect, first.rect);
+    assert!(says_why(&window).is_some_and(|at| at.top() >= first.rect.bottom() - 0.5 && at.bottom() <= now[1].rect.top() + 0.5));
+    assert_eq!([window.widget(DELETE).rect, window.widget(REJECT).rect], answers);
+    assert!(f.card().is_some_and(|c| !c.busy), "nothing was answered");
+    assert!(f.core.fake.messages().is_empty());
+    window.click_at(words.center());
+    window.draw();
+    assert_eq!((rows(&window)[0].expanded, says_why(&window)), (Some(false), None));
+    end(f, agent);
+}
+
+#[test]
+fn with_a_row_focused_the_arrows_still_scroll_and_enter_and_space_open_it() {
+    let (f, agent) = open_request("screen-row-keys", 48, true, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    let first = rows(&window)[0].clone();
+    let focused = window.tab_to(first.rect.center());
+    window.draw();
+    let top = |window: &Window| rows(window)[0].rect.top();
+    let start = top(&window);
+    for _ in 0..2 {
+        window.key(Key::ArrowDown);
+        assert_eq!(window.focused(), Some(focused), "Down left the row");
+    }
+    assert!(top(&window) < start, "Down did not scroll with the focus on a row");
+    for _ in 0..2 {
+        window.key(Key::ArrowUp);
+        assert_eq!(window.focused(), Some(focused), "Up left the row");
+    }
+    assert_eq!(top(&window), start);
+    for (key, open) in [(Key::Enter, true), (Key::Space, false)] {
+        window.key(key);
+        window.draw();
+        assert_eq!(rows(&window)[0].expanded, Some(open), "{key:?}");
+        assert!(f.card().is_some_and(|c| !c.busy), "{key:?} answered the request");
+    }
+    window.key(Key::PageDown);
+    assert_eq!(window.focused(), Some(focused), "PageDown left the row");
+    assert!(window.rect_of(focused).top() < start, "PageDown did not scroll");
+    end(f, agent);
+}
+
+#[test]
+fn no_tooltip_comes_over_a_row_whose_name_is_cut() {
+    let (f, agent) = open_request("screen-no-tooltip", 1, false, Lang::En);
+    change_items(&f, |items| {
+        items[0].rule_id = "temp-old".into();
+        items[0].path = format!(r"C:\Users\demo\Temp\{}-end", "demo-long-name-".repeat(20));
+    });
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let cut = window.painted.iter().find(|p| p.text.contains('\u{2026}') && p.text.ends_with("-end")).expect("a cut name").clone();
+    let texts = |window: &Window| window.painted.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
+    let before = texts(&window);
+    for _ in 0..25 {
+        window.frame(vec![egui::Event::PointerMoved(cut.ink.center())]);
+    }
+    assert_eq!(texts(&window), before, "something was drawn over the list");
+    end(f, agent);
+}
+
+#[test]
+fn in_a_list_of_two_thousand_items_the_answers_stay_a_few_tabs_away() {
+    let (f, agent) = open_request("screen-2000", 2000, false, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let shown = rows(&window).iter().filter(|w| w.rect.bottom() <= window.app.request_visible().bottom()).count();
+    assert!(shown > 1 && shown < 20, "{shown}");
+    let reject = window.widget(REJECT).rect.center();
+    let mut tabs = 0;
+    loop {
+        window.key(Key::Tab);
+        tabs += 1;
+        if window.focused().is_some_and(|id| window.rect_of(id).contains(reject)) {
+            break;
+        }
+        assert!(tabs < shown + 20, "Reject is more than {tabs} Tabs away");
+    }
+    end(f, agent);
+}
+
+#[test]
+fn deleting_an_item_whose_path_is_below_the_edge_keeps_approve_off() {
+    let (f, agent) = open_request("screen-path-below", 1, true, Lang::En);
+    change_items(&f, |items| {
+        items[0].path = format!(r"C:\Users\demo\{}demo", "a-long-folder-name-to-wrap\\".repeat(60));
+    });
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    let list = window.app.request_visible();
+    let row = rows(&window)[0].rect;
+    let name = window.painted.iter().find(|p| p.text == "VS Code cache").expect("the name").ink;
+    assert!(list.contains_rect(name) && row.bottom() > list.bottom(), "{name:?} {row:?} {list:?}");
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert_eq!(unseen(&f), 1);
+    assert!(window.widget(DELETE).disabled);
+    page_to_the_end(&f, &mut window);
+    window.draw();
+    assert_eq!(unseen(&f), 0);
+    assert!(!window.widget(DELETE).disabled);
+    end(f, agent);
+}
+
+#[test]
+fn what_opens_under_a_row_need_not_be_seen() {
+    for (purge_now, approve) in [(false, APPROVE), (true, DELETE)] {
+        let (f, agent) = open_request(&format!("screen-open-below-{purge_now}"), 1, purge_now, Lang::En);
+        change_items(&f, |items| items[0].rule_id = "pip-cache".into());
+        let mut window = Window::new(&f, 480.0, 360.0);
+        // Opened while nothing counts: the window has no focus.
+        window.focused = false;
+        window.draw();
+        let name = item_words(Lang::En, "pip-cache").expect("the rule").0;
+        let row = window.widgets.iter().find(|w| w.text.starts_with(&name)).expect("a row").clone();
+        window.click(&row.text);
+        window.draw();
+        assert_eq!(unseen(&f), 1, "{purge_now}");
+        window.focused = true;
+        window.draw();
+        let list = window.app.request_visible();
+        let why = says_why(&window).expect("open");
+        assert!(why.bottom() > list.bottom(), "{purge_now}: the reason fits, {why:?} {list:?}");
+        let row = window.widgets.iter().find(|w| w.text == row.text).expect("the row").rect;
+        assert!(row.bottom() <= list.bottom(), "{purge_now}: the row is cut, {row:?} {list:?}");
+        assert_eq!(unseen(&f), 0, "{purge_now}: the reason under the edge is needed");
+        f.core.fake.advance(Duration::from_millis(500));
+        window.draw();
+        assert!(!window.widget(approve).disabled, "{purge_now}");
+        end(f, agent);
+    }
+}
+
+#[test]
+fn a_move_is_explained_once_every_row_was_on_screen_and_not_before() {
+    for (height, all) in [(900.0, true), (400.0, false)] {
+        let f = Fixture::new(&format!("screen-explained-{all}"));
+        let caches = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache"].map(|name| f.cache(name));
+        let plan = f.plan(&caches.iter().collect::<Vec<_>>());
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, height);
+        window.draw();
+        // Moving, no path is on the page: it opens with the row.
+        assert!(rows(&window).iter().all(|w| !w.text.contains(r"\Roaming\")), "{:#?}", rows(&window));
+        assert_eq!(unseen(&f) == 0, all, "{height}: {}", unseen(&f));
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.approve(id);
+        assert_eq!(agent.result().expect("approved")["status"], "approved");
+        let held = quarantine::list(&f.data);
+        assert_eq!(held.len(), 5);
+        assert!(held.iter().all(|e| e.explained == all), "{height}: {held:?}");
+    }
+}

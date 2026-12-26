@@ -14,7 +14,7 @@ use super::{detail, heading, next, table, Next, Outcome};
 use crate::core::View;
 use crate::platform::Settings;
 use crate::testing::{Fixture, Window};
-use crate::ui::kit::Palette;
+use crate::ui::kit::{motion, Palette};
 use crate::ui::plan::tests::{nothing_is_cut_at_a_side, read_through, scan_of_demo};
 
 const MIB: u64 = 1 << 20;
@@ -282,6 +282,20 @@ fn the_ring_says_and_shows_what_is_after_a_move_a_deletion_and_a_partial_one() {
         let (_f, window) = drawn(&format!("result-ring-drawn-{name}"), r);
         assert!(window.find(&data.name).is_some(), "{name}: {:#?}", window.widgets);
     }
+    // The centre counts only where something was deleted and the free space measured grew, and
+    // the slice takes the time of its act.
+    let moves = |name: &str, r: ApplyReport| {
+        let f = Fixture::new(&format!("result-counts-{name}"));
+        scan_of_demo(&f);
+        let r = Arc::new(r);
+        let b = super::Screen::default().beside(Lang::En, &f.core, &r, &Outcome::of(&r)).expect("a ring");
+        (b.counts.map(|(from, to, _)| (from, to)), b.secs)
+    };
+    assert_eq!(moves("moved", report(2, 0)), (None, motion::MOVE));
+    assert_eq!(moves("deleted", purged(report(2, 0), vec![None, None])), (Some((100 * MIB, 102 * MIB)), motion::DELETE));
+    let mut unmeasured = purged(report(2, 0), vec![None, None]);
+    unmeasured.purge.as_mut().unwrap().volumes[0].free_after = None;
+    assert_eq!(moves("unmeasured", unmeasured), (None, motion::DELETE));
     assert!(ring("result-ring-partly", purged(report(2, 0), vec![None, failed()])).is_none(), "partly deleted: no ring");
     assert!(ring("result-ring-nothing", report(0, 2)).is_none());
 }
@@ -456,5 +470,56 @@ fn the_first_row_says_deleted_for_what_was_deleted_and_moved_for_the_rest() {
         assert_eq!(some, [row(in_part, one.to_string()), row(not_deleted, one.to_string())]);
         assert_eq!(first(purged(report(2, 0), vec![refused(), refused()])), [row(moved, format!("{}  ·  {two}", size(2)))]);
         assert_eq!(first(report(2, 0)), [row(moved, format!("{}  ·  {two}", size(2)))]);
+    }
+}
+
+#[test]
+fn each_item_is_under_one_heading_and_what_needs_attention_comes_first() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let outcome = |name: &str, r: ApplyReport| {
+            let f = Fixture::new(&format!("result-groups-{name}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(r));
+            f.core.set_view(View::Plan);
+            let mut window = Window::new(&f, 1120.0, 1400.0);
+            window.draw();
+            (f, window)
+        };
+        let (_f, window) = outcome("moved", report(3, 0));
+        assert!(window.find(&lang.fmt(Msg::AppResultListMoved, &[("n", "3")])).is_some(), "{:#?}", window.widgets);
+
+        let (_f, window) = outcome("mixed", purged(report(4, 0), vec![None, None, Some(PurgeRefusal::NotExplained), failed()]));
+        let top = |text: String| window.widget(&text).rect.top();
+        let attention = top(lang.fmt(Msg::AppResultRefusedOne, &[("n", "1")]));
+        let buttons = top(lang.t(Msg::AppDraftAnother).to_string());
+        let deleted = top(lang.fmt(Msg::AppResultListDeleted, &[("n", "2")]));
+        assert!(attention < buttons && buttons < deleted, "{attention} {buttons} {deleted}");
+        assert!(window.find(&lang.fmt(Msg::AppResultListMoved, &[("n", "0")])).is_none());
+        // Four rows, one for each item.
+        assert_eq!(window.widgets.iter().filter(|w| w.expanded.is_some()).count(), 4, "{:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn the_centre_counts_up_after_a_deletion_only_where_motion_is_allowed() {
+    for animations in [true, false] {
+        let f = Fixture::new(&format!("result-count-frames-{animations}"));
+        scan_of_demo(&f);
+        f.core.platform.replace(Some(Settings { animations, contrast: None, software: false }));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(purged(report(2, 0), vec![None, None])));
+        f.core.set_view(View::Plan);
+        // Every figure the centre shows: it is painted on its own.
+        let mut said = Vec::new();
+        for _ in 0..30 {
+            window.frame(Vec::new());
+            said.extend(window.painted.iter().filter(|p| p.text.ends_with(" MB") && p.text.starts_with("10") && p.text.len() == 6).map(|p| p.text.clone()));
+        }
+        said.dedup();
+        assert_eq!(said.last().map(String::as_str), Some("102 MB"), "{animations}: {said:?}");
+        assert_eq!(said.len() > 1, animations, "{said:?}");
+        // The name says the final figure from the first frame, and nothing moves after.
+        assert_eq!(window.frame(Vec::new()), Duration::MAX, "{animations}");
     }
 }

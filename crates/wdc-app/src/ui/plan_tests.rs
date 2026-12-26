@@ -463,3 +463,86 @@ fn a_scan_whose_figures_cannot_be_told_leaves_the_plans_ring_alone_and_none_with
         assert!(!window.widgets.iter().any(|w| w.text.contains("in the last scan")), "{:#?}", window.widgets);
     }
 }
+
+#[test]
+fn the_title_and_the_ring_say_what_deleting_is_expected_to_free() {
+    let f = Fixture::new("plan-title");
+    let mut items = f.long_plan(3).items;
+    for i in &mut items {
+        i.expected_freed_bytes = 500_000;
+    }
+    // Not counted: no act touches it.
+    items[2].rule_id = "demo-unknown-rule".into();
+    let draft = |items: &[wdc_core::plan::PlanItem]| Draft { plan: Plan::new(items.to_vec(), 0), not_included: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft(&items))));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let size = wdc_core::fmt::bytes(Lang::En, 1_000_000);
+    let title = Lang::En.fmt(Msg::AppPlanCanFree, &[("size", &size)]);
+    assert!(window.find(&title).is_some(), "{title}: {:#?}", window.widgets);
+    let ring = format!("{size} {}.", Lang::En.t(Msg::AppPlanRingUnder));
+    assert!(window.widgets.iter().any(|w| w.text.starts_with(&ring)), "{ring}: {:#?}", window.widgets);
+
+    for i in &mut items {
+        i.rule_id = "demo-unknown-rule".into();
+    }
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft(&items))));
+    window.draw();
+    assert!(window.find(Lang::En.t(Msg::AppPlanCanFreeNothing)).is_some(), "{:#?}", window.widgets);
+}
+
+#[test]
+fn the_ring_holds_what_quarantine_holds_also_after_a_purge() {
+    for scan_only in [false, true] {
+        let f = Fixture::new(&format!("plan-held-{scan_only}"));
+        f.hello(true);
+        let cache = f.cache("CachedData");
+        let held = {
+            let plan = f.plan(&[&cache]);
+            let context = f.core.fake.context.lock().unwrap();
+            let opts = wdc_core::apply::ApplyOptions { purge_now: false, explained: true };
+            let proof = wdc_core::presence::Proof::new(wdc_core::presence::Method::AppApproval);
+            let rules = wdc_core::rules::RuleSet::built_in();
+            let report = wdc_core::apply::apply(&plan, &rules, &context, &f.data, &opts, &proof, wdc_core::time::now_unix_ms() / 1000).expect("applies");
+            report.items.into_iter().filter_map(|i| i.moved).map(|e| e.bytes_on_disk).sum::<u64>()
+        };
+        assert!(held > 0);
+        scan_of_demo(&f);
+        if !scan_only {
+            let draft = Draft { plan: Plan::new(f.long_plan(1).items, 0), not_included: vec![] };
+            f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+        }
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let shown = |window: &Window| {
+            let screen = &window.app.plan;
+            let of = if scan_only { screen.scanned.as_ref().map(|a| a.held) } else { screen.around.as_ref().map(|a| a.held) };
+            of.expect("a ring")
+        };
+        assert_eq!(shown(&window), held, "{scan_only}");
+        f.core.set_view(View::Quarantine);
+        until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+        f.core.refresh_quarantine();
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let (id, items) = {
+            let s = f.core.shared.lock().unwrap();
+            let c = s.quarantine.confirm.as_ref().unwrap();
+            (c.id, c.seen.len())
+        };
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let seen: Vec<_> = (0..items).flat_map(|i| [(i, 0, area), (i, 1, area)]).collect();
+        f.core.confirm_rows_shown(id, &seen, area);
+        f.core.confirm_drawn(id);
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.confirm_delete(id);
+        until("the question", || !f.core.fake.messages().is_empty());
+        f.core.fake.answer(0, true);
+        until("the deletion", || wdc_core::quarantine::list(&f.data).is_empty() && !f.core.shared.lock().unwrap().quarantine.busy);
+        f.core.set_view(View::Plan);
+        window.draw();
+        assert_eq!(shown(&window), 0, "{scan_only}: the ring still holds what was purged");
+    }
+}

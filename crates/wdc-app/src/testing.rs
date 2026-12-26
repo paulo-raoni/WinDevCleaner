@@ -251,6 +251,7 @@ pub struct Widget {
     pub disabled: bool,
     pub role: egui::accesskit::Role,
     pub selected: Option<bool>,
+    pub expanded: Option<bool>,
 }
 
 /// A text as it was painted.
@@ -348,7 +349,7 @@ impl Window {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected() })
+                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), expanded: n.is_expanded() })
             })
             .collect();
         self.shapes = out.shapes.clone();

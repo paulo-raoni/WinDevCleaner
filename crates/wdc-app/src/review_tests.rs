@@ -550,7 +550,9 @@ fn a_row_cut_by_the_sign_is_not_seen() {
             let (f, agent) = request(&format!("review-cut-{purge_now}-{height}"), 2, purge_now);
             let mut window = Window::new(&f, 640.0, height);
             window.draw();
-            let row = window.widgets.iter().find(|w| w.text.starts_with(&name)).expect("a row").rect;
+            // The upper of the two: the tree gives no order.
+            let rows = window.widgets.iter().filter(|w| w.text.starts_with(&name)).map(|w| w.rect);
+            let row = rows.min_by(|a, b| a.top().total_cmp(&b.top())).expect("a row");
             let list = window.app.request_visible();
             let left = unseen(&f);
             end(f, agent);

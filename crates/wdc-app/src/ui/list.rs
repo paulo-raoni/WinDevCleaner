@@ -438,6 +438,43 @@ mod tests {
         ends(items).into_iter().map(Option::unwrap_or_default).collect()
     }
 
+    /// The rows the drawing reports are exactly those a request waits for: of a known item, one
+    /// of no rule and one no act touches, moving and deleting.
+    #[test]
+    fn the_rows_drawn_are_the_rows_a_request_waits_for() {
+        let entry = |rule: &str| Entry {
+            rule_id: rule.into(),
+            path: r"C:\Users\demo\demo".into(),
+            bytes: Some(1),
+            expected: Some(1),
+            says: Says::Rule,
+            left: false,
+        };
+        for purge_now in [false, true] {
+            // The second list has nothing that may be deleted now.
+            for rules in [["vscode-caches", "demo-unknown-rule", "claude-desktop-data"], ["demo-unknown-rule", "claude-desktop-data", "demo"]] {
+                let ctx = egui::Context::default();
+                super::super::kit::install(&ctx);
+                let (mut list, mut rows) = (List::default(), Rows::new());
+                let of = Arc::new(rules);
+                list.prepare(Lang::En, 0, &of, || rules.iter().map(|r| entry(r)).collect());
+                let each = crate::core::rows_per_item(purge_now);
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    rows.clear();
+                    let how = Draw { d: Density::Regular, paths: purge_now, seen: Some((&mut rows, each)), enter: None, whole: false };
+                    list.draw(ui, 0..rules.len(), how);
+                });
+                out.drop_without_applying_deltas();
+                let drawn: Vec<(usize, usize)> = rows.iter().map(|&(n, row, _)| (n, row)).collect();
+                let wanted: Vec<(usize, usize)> = (0..rules.len()).flat_map(|n| (0..each).map(move |row| (n, row))).collect();
+                assert_eq!(drawn, wanted, "{purge_now} {rules:?}");
+                assert!(rows.iter().all(|&(.., r)| r.height() > 0.0 && screen.contains_rect(r)), "{rows:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_name_carries_the_shortest_end_of_the_path_that_tells_it_apart() {
         let edge = [("Edge cache", r"C:\u\Default\Cache", false), ("Edge cache", r"C:\u\Profile 1\Cache", false)];
