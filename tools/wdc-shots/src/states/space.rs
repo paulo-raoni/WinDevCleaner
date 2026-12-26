@@ -87,14 +87,22 @@ fn drilled(app: &Arc<AppCore>, lang: Lang) -> Keep {
 
 /// Many folders, the small ones listed.
 fn others_open(app: &Arc<AppCore>, _: Lang) -> Keep {
-    let mut tree = Tree::new();
-    let home = tree.node(demo::HOME);
+    show(app, many_folders().loaded(vec![]));
+    app.shared.lock().unwrap().space.show = Some(Show { at: None, others: true });
+    None
+}
+
+/// What the folders hold, and some loose files, make the 61 GiB of the home folder.
+fn many_folders() -> Tree {
+    let mut tree = Tree(Vec::new());
+    let home = tree.add(demo::HOME, NO_PARENT, 61 * GIB, 412_345);
+    for (name, gib) in [("AppData", 38), ("demo-projects", 14), (".cargo", 5), (".vscode", 2)] {
+        tree.add(name, home, gib * GIB, 1_000);
+    }
     for (i, name) in ["demo-cache", "demo-logs", "demo-notes"].iter().enumerate() {
         tree.add(name, home, (400 - 100 * i as u64) * MIB, 40);
     }
-    show(app, tree.loaded(vec![]));
-    app.shared.lock().unwrap().space.show = Some(Show { at: None, others: true });
-    None
+    tree
 }
 
 fn no_one_folder(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -203,4 +211,18 @@ fn scan_by_agent(app: &Arc<AppCore>, lang: Lang) -> Keep {
     app.log.push(demo::AGENT, What::Call { tool: tools::SCAN.into(), target: demo::HOME.into() }, Status::Running);
     running(app, ScanBy::Agent(demo::AGENT.into()));
     Some(agent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shown total is the sum of the folders and the loose files: it is the scan's total only
+    /// while the folders hold no more than the home folder.
+    #[test]
+    fn the_folders_of_the_many_folders_state_fit_in_their_home() {
+        let tree = many_folders();
+        let below: u64 = tree.0.iter().filter(|d| d.parent == 0).map(|d| d.bytes).sum();
+        assert!(below <= tree.0[0].bytes, "{below} in {}", tree.0[0].bytes);
+    }
 }

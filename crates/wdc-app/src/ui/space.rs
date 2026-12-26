@@ -5,6 +5,7 @@
 //! have yet is added in one place, [`picture`].
 
 use std::f32::consts::TAU;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -24,6 +25,9 @@ use super::kit::{Density, Icon, Palette, Text};
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Reading, Segment};
 use crate::core::{AppCore, Loaded, ScanBy, ScanProgress, View};
+
+/// How far under the first run's words its button stands.
+const UNDER_LEAD: f32 = 20.0;
 
 /// Under this height the whole page scrolls.
 const SHORT: f32 = 220.0;
@@ -47,8 +51,8 @@ pub(super) struct Screen {
     seen_focus: u64,
     /// The folder whose contents are shown; none is the top.
     at: Option<u32>,
-    /// "Other items" is open.
-    others: bool,
+    /// The levels whose "Other items" is open.
+    open_others: HashSet<Option<u32>>,
     details: bool,
     /// The details have just been opened: scroll to them.
     reveal: bool,
@@ -161,10 +165,10 @@ struct Page {
     lead: String,
     /// The lead is a path: monospace, one line.
     path: bool,
-    /// Smaller lines under the lead; a path is monospace.
-    under: Vec<(String, bool)>,
-    /// A paragraph of the first run.
-    note: Option<&'static str>,
+    /// Where the running scan is: a path under the lead, when the order is not known.
+    path_read: Option<String>,
+    /// The running scan's figures: under the ring where it has a caption, else under the lead.
+    figures: Option<String>,
     rows: Vec<Row>,
     /// What "About this scan" opens.
     about: Vec<String>,
@@ -181,8 +185,13 @@ impl Screen {
         }
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
+        let pending = self.focus_next;
         let page = self.page(lang, core);
         self.draw(ui, lang, core, d, page);
+        // A row that was to have the focus and is not in the list: nothing waits for it.
+        if matches!(pending, Some(Next::Row(_))) && self.focus_next == pending {
+            self.focus_next = None;
+        }
     }
 
     /// Reads the shared state and says what this frame shows.
@@ -201,17 +210,23 @@ impl Screen {
             self.known = Some(loaded.report.clone());
             self.seen_focus = s.space.focus_seq;
             self.go(None);
-            self.others = false;
+            self.open_others.clear();
             self.details = false;
             self.focus_next = None;
         } else if s.space.focus_seq != self.seen_focus {
             self.seen_focus = s.space.focus_seq;
-            self.go(s.space.focus.filter(|&n| Some(n) != opened));
-            self.others = false;
+            match s.space.focus.filter(|&n| Some(n) != opened) {
+                Some(n) => self.enter(n),
+                None => self.go(None),
+            }
         }
         if let Some(show) = s.space.show.take() {
             self.go(show.at);
-            self.others = show.others;
+            if show.others {
+                self.open_others.insert(show.at);
+            } else {
+                self.open_others.remove(&show.at);
+            }
         }
         // A node that is not of this scan.
         self.at = self.at.filter(|&n| (n as usize) < loaded.report.dirs.len());
@@ -239,12 +254,25 @@ impl Screen {
         }
         let disk = s.space.disk.clone();
         drop(s);
+        // Going back to a row that is among the other items opens them.
+        if let (Some(Next::Row(n)), Some(c)) = (self.focus_next, &self.computed) {
+            let among = |s: &Segment| s.others && c.level.entries[s.entries.clone()].iter().any(|e| e.node == Some(n));
+            if c.segments.iter().any(among) {
+                self.open_others.insert(self.at);
+            }
+        }
         self.loaded_page(lang, &loaded, opened, disk)
     }
 
     fn go(&mut self, at: Option<u32>) {
         self.at = at;
         self.to_top = true;
+    }
+
+    /// Opens a folder: its other items start closed.
+    fn enter(&mut self, folder: u32) {
+        self.open_others.remove(&Some(folder));
+        self.go(Some(folder));
     }
 
     fn loaded_page(&mut self, lang: Lang, loaded: &Loaded, opened: Option<u32>, disk: Option<Disk>) -> Page {
@@ -254,6 +282,7 @@ impl Screen {
         let report = &loaded.report;
         let short_of = |n: u32| shown_path(short(&report.dirs[n as usize].name));
         let unread: Vec<_> = report.roots.iter().filter(|r| r.node.is_none()).collect();
+        let others_open = self.open_others.contains(&self.at);
 
         let mut page = Page::default();
         match self.at {
@@ -281,7 +310,7 @@ impl Screen {
                 let parent = Some(report.dirs[n as usize].parent).filter(|&p| p != NO_PARENT && Some(p) != opened);
                 page.back = Some(match (parent, opened) {
                     (Some(p), _) => short_of(p),
-                    (None, Some(o)) if report.roots.len() == 1 => short_of(o),
+                    (None, Some(o)) if report.roots.len() == unread.len() + 1 => short_of(o),
                     _ => lang.t(Msg::AppSpaceAll).to_string(),
                 });
                 let size = fmt::bytes(level.bytes);
@@ -294,7 +323,7 @@ impl Screen {
 
         // The ring.
         let (centre, under) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
-            (Some(n), _) => (fmt::bytes(level.bytes), lang.fmt(Msg::AppSpaceInName, &[("name", &short_of(n))])),
+            (Some(_), _) => (fmt::bytes(level.bytes), lang.t(Msg::AppSpaceInFolder).to_string()),
             (None, Some((volume, free))) => {
                 (fmt::bytes(free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]))
             }
@@ -347,7 +376,7 @@ impl Screen {
                 other.size = fmt::bytes(segment.bytes);
                 (other.colour, other.segment) = (Some(i), Some(i));
                 other.act = Some(Act::Others);
-                other.chevron = Some(self.others);
+                other.chevron = Some(others_open);
                 if level.doubled {
                     other.label = format!("{}, {}", other.name, other.size);
                 } else {
@@ -357,7 +386,7 @@ impl Screen {
                 }
                 page.ring.segments.push(segment_name(lang, &other, i, segments.len()));
                 page.rows.push(other);
-                if self.others {
+                if others_open {
                     let below = &level.entries[segment.entries.clone()];
                     page.rows.extend(below.iter().take(MAX_CHILDREN).enumerate().map(|(k, e)| {
                         let mut row = row(e, at + k, i);
@@ -478,9 +507,44 @@ fn first_page(lang: Lang, disk: Option<&Disk>) -> Page {
         ring: Picture::new(lang, centre, under),
         title: lang.t(Msg::AppSpaceFirstTitle).into(),
         lead: lang.t(Msg::AppSpaceFirstLead).into(),
-        note: Some(lang.t(Msg::AppReadOnlyNote)),
         buttons: Buttons::Scan,
         ..Default::default()
+    }
+}
+
+/// The parts of a running scan's ring, and the place of each done part's colour. The parts too
+/// small to be seen are joined into the first, so that the others keep their places; the last is
+/// what is not read, with its share of the turn still right after the kit's least angles.
+fn running_parts(done: &[u64], ready: usize, n: usize) -> (Vec<u64>, Vec<usize>) {
+    let total: f64 = done.iter().map(|&b| b as f64).sum();
+    if ready == 0 || ready >= n || total <= 0.0 {
+        return (Vec::new(), vec![0; done.len()]);
+    }
+    let turn = f64::from(TAU);
+    let least = f64::from(LEAST);
+    let unread = turn * (n - ready) as f64 / n as f64;
+    let read = turn - unread;
+    let mut tiny = vec![false; done.len()];
+    loop {
+        let small: f64 = done.iter().zip(&tiny).filter(|(_, &t)| t).map(|(&b, _)| b as f64).sum();
+        let joined = if small > 0.0 { (small / total * read).max(least) } else { 0.0 };
+        let each = |b: u64| b as f64 / (total - small) * (read - joined).max(0.0);
+        let mut again = false;
+        for (&b, t) in done.iter().zip(&mut tiny) {
+            if !*t && each(b) < least {
+                (*t, again) = (true, true);
+            }
+        }
+        if !again {
+            // Angles as whole numbers, fine enough to be the kit's shares.
+            let value = |angle: f64| (angle * 1e12) as u64;
+            let parts = std::iter::once(value(joined))
+                .chain(done.iter().zip(&tiny).map(|(&b, &t)| if t { 0 } else { value(each(b)) }))
+                .chain([value(unread)])
+                .collect();
+            let places = tiny.iter().enumerate().map(|(i, &t)| if t { 0 } else { i + 1 }).collect();
+            return (parts, places);
+        }
     }
 }
 
@@ -491,29 +555,29 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
         ring: Picture::new(lang, fmt::bytes(total), lang.t(Msg::AppSpaceReadWord).into()),
         title: lang.t(Msg::AppSpaceScanningTitle).into(),
         caption: lang.t(Msg::AppSpaceNothingChanges).into(),
+        figures: Some(scan_figures(lang, sp)),
         ..Default::default()
     };
-    let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
-    page.under = vec![(scan_figures(lang, sp), false), (shown_path(current), true)];
-    let Some(reading) = reading.filter(|r| r.known()) else { return page };
+    let Some(reading) = reading.filter(|r| r.known()) else {
+        let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
+        page.path_read = Some(shown_path(current));
+        return page;
+    };
     let (ready, n) = (reading.ready(), reading.folders.len());
     page.lead = lang.fmt(Msg::AppSpaceReady, &[("done", &fmt::count(ready as u64)), ("n", &fmt::count(n as u64))]);
 
     // What is done keeps its place, and so its colour, until the scan ends.
     let parts: Vec<_> = reading.done.iter().filter(|d| d.bytes > 0).collect();
-    page.ring.parts = parts.iter().map(|d| d.bytes).collect();
-    let done = page.ring.parts.iter().fold(0u64, |sum, &b| sum.saturating_add(b));
-    if ready > 0 && ready < n && done > 0 {
-        page.ring.parts.push((u128::from(done) * (n - ready) as u128 / ready as u128).min(u128::from(u64::MAX)) as u64);
-        page.ring.pending = true;
-    }
+    let sizes: Vec<u64> = parts.iter().map(|d| d.bytes).collect();
+    let (ring_parts, places) = running_parts(&sizes, ready, n);
+    page.ring.pending = !ring_parts.is_empty();
+    page.ring.parts = ring_parts;
 
-    let largest = parts.iter().map(|d| d.bytes).max().unwrap_or(1).max(1);
+    let largest = sizes.iter().copied().max().unwrap_or(1).max(1);
     let figures = |mut row: Row, bytes: u64, place: Option<usize>| {
         row.size = format!("~{}", fmt::bytes(bytes));
         row.label = lang.fmt(Msg::AppSpaceAboutSize, &[("name", &row.name), ("size", &fmt::bytes(bytes))]);
         if let Some(place) = place {
-            row.percent = format!("~{}", percent(bytes, total));
             row.bar = Some((bytes as f64 / largest as f64) as f32);
             row.colour = Some(place);
         }
@@ -525,7 +589,7 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
         row.label = format!("{}, {}", row.name, row.size);
         page.rows.push(row);
     }
-    let named = parts.iter().enumerate().rev().filter_map(|(place, d)| d.folder.map(|f| (place, f, d.bytes)));
+    let named = parts.iter().zip(&places).rev().filter_map(|(d, &place)| d.folder.map(|f| (place, f, d.bytes)));
     let mut shown = 0;
     let mut rest = 0u64;
     for (place, folder, bytes) in named {
@@ -537,12 +601,15 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
             rest = rest.saturating_add(bytes);
         }
     }
-    if let Some((place, small)) = parts.iter().enumerate().find(|(_, d)| d.folder.is_none()) {
+    // Folders passed between two reports are in the row of the others, and counted nowhere else.
+    let mut finished = ready;
+    if let Some((small, &place)) = parts.iter().zip(&places).find(|(d, _)| d.folder.is_none()) {
         let row = Row::new("small", lang.t(Msg::AppSpaceSmall).to_string());
         page.rows.push(figures(row, small.bytes, Some(place)));
+        finished = reading.done.iter().filter(|d| d.folder.is_some()).count();
     }
-    if ready > shown {
-        let count = fmt::count((ready - shown) as u64);
+    if finished > shown {
+        let count = fmt::count((finished - shown) as u64);
         let row = Row::new("ready", lang.fmt(Msg::AppSpaceMoreReady, &[("n", &count)]));
         page.rows.push(if rest > 0 { figures(row, rest, None) } else { row });
     }
@@ -923,10 +990,14 @@ impl Screen {
             }
             super::kit::scroll(ui, scroll, |ui| {
                 ui.set_max_width((area.width() - super::kit::gutter()).max(1.0));
-                self.head(ui, lang, d, &page);
-                ui.add_space(8.0);
-                self.rows(ui, lang, d, 0.0, &mut page);
-                ui.add_space(8.0);
+                self.head(ui, lang, d, &page, true);
+                if matches!(page.buttons, Buttons::Scan) {
+                    ui.add_space(UNDER_LEAD - ui.spacing().item_spacing.y);
+                } else {
+                    ui.add_space(8.0);
+                    self.rows(ui, lang, d, 0.0, &mut page);
+                    ui.add_space(8.0);
+                }
                 self.buttons(ui, lang, core, d, &page.buttons);
                 ui.add_space(4.0);
             });
@@ -936,10 +1007,12 @@ impl Screen {
         let (left_width, gap) = (d.pick(380.0, 190.0, 190.0), d.pick(28.0, 14.0, 14.0));
         let right = Rect::from_min_max(pos2(area.left() + left_width + gap, area.top()), pos2(area.right(), area.bottom() - 4.0));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
-        self.head(&mut head, lang, d, &page);
+        self.head(&mut head, lang, d, &page, d != Density::Regular);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
         let buttons = self.buttons_height(ui, lang, d, &page.buttons, right.width());
-        let buttons_top = right.bottom() - buttons;
+        // The first run has nothing to list: its button stands under the words.
+        let first = matches!(page.buttons, Buttons::Scan);
+        let buttons_top = if first { head.min_rect().bottom() + UNDER_LEAD } else { right.bottom() - buttons };
         let under = if buttons > 0.0 { d.pick(14.0, 8.0, 8.0) } else { 0.0 };
         let list = Rect::from_min_max(pos2(right.left() - REACH, top), pos2(right.right(), (buttons_top - under).max(top)));
         let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
@@ -957,8 +1030,17 @@ impl Screen {
 
         // The ring, after the list in the order of Tab.
         let regular = d == Density::Regular;
-        let side = if regular { (area.height() - 48.0).min(370.0) } else { area.height().min(180.0) }.min(left_width).max(1.0);
-        let caption = if regular && !page.caption.is_empty() { 40.0 } else { 0.0 };
+        let figures = page.figures.as_deref().filter(|_| regular);
+        let under_ring: Vec<&str> = figures.into_iter().chain(Some(page.caption.as_str()).filter(|c| regular && !c.is_empty())).collect();
+        let small = Text::Small.font(d);
+        let caption = match under_ring.as_slice() {
+            [] => 0.0,
+            lines => {
+                let height = |t: &&str| ui.painter().layout(t.to_string(), small.clone(), Color32::PLACEHOLDER, left_width).size().y;
+                (lines.iter().map(height).sum::<f32>() + 4.0 * lines.len() as f32).max(40.0)
+            }
+        };
+        let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { area.height().min(180.0) }.min(left_width).max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
         let square = Rect::from_min_size(pos2(area.left() + (left_width - side) / 2.0, from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
@@ -967,7 +1049,10 @@ impl Screen {
             let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + left_width, area.bottom()));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
             let p = Palette::of(&ui);
-            words(&mut ui, Text::Small.font(d), p.text_2, &page.caption, 2, true);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for text in &under_ring {
+                words(&mut ui, small.clone(), p.text_2, text, 3, true);
+            }
         }
         let p = Palette::of(ui);
         for h in &listed.highlights {
@@ -980,7 +1065,7 @@ impl Screen {
         }
 
         if buttons > 0.0 {
-            let rect = Rect::from_min_max(pos2(right.left(), buttons_top), right.max);
+            let rect = Rect::from_min_max(pos2(right.left(), buttons_top), pos2(right.right(), right.bottom().max(buttons_top + buttons)));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
             self.buttons(&mut ui, lang, core, d, &page.buttons);
         }
@@ -992,9 +1077,9 @@ impl Screen {
         let Some(computed) = &self.computed else { return };
         let Some(chosen) = computed.segments.get(segment) else { return };
         if chosen.others {
-            self.others = true;
+            self.open_others.insert(self.at);
         } else if let Some(n) = computed.level.entries[chosen.entries.start].node {
-            self.go(Some(n));
+            self.enter(n);
             self.focus_next = keyboard.then_some(Next::Back);
         }
         ui.ctx().request_repaint();
@@ -1011,7 +1096,7 @@ impl Screen {
     }
 
     /// The back button, the title, the lead and what stands under it.
-    fn head(&mut self, ui: &mut Ui, lang: Lang, d: Density, page: &Page) {
+    fn head(&mut self, ui: &mut Ui, lang: Lang, d: Density, page: &Page, with_figures: bool) {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = d.pick(6.0, 3.0, 3.0);
         if let Some(name) = &page.back {
@@ -1034,9 +1119,11 @@ impl Screen {
             let (font, rows) = if page.path { (Text::Mono.font(d), 1) } else { (Text::Body.font(d), 2) };
             words(ui, font, p.text_2, &page.lead, rows, false);
         }
-        for (text, path) in &page.under {
-            let font = if *path { Text::Mono.font(d) } else { Text::Small.font(d) };
-            words(ui, font, p.text_2, text, if *path { 1 } else { 2 }, false);
+        if let Some(figures) = page.figures.as_ref().filter(|_| with_figures) {
+            words(ui, Text::Small.font(d), p.text_2, figures, 2, false);
+        }
+        if let Some(path) = &page.path_read {
+            words(ui, Text::Mono.font(d), p.text_2, path, 1, false);
         }
     }
 
@@ -1046,12 +1133,6 @@ impl Screen {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut listed = Listed::default();
-        if let Some(note) = page.note {
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| words(ui, Text::Small.font(d), p.text_2, note, 4, false));
-            });
-        }
         let height = d.pick(48.0, 30.0, 28.0);
         let width = ui.available_width();
         for row in &page.rows {
@@ -1091,10 +1172,14 @@ impl Screen {
             if response.clicked() {
                 match row.act {
                     Some(Act::Open(n)) => {
-                        self.go(Some(n));
+                        self.enter(n);
                         self.focus_next = (!response.clicked_by(egui::PointerButton::Primary)).then_some(Next::Back);
                     }
-                    Some(Act::Others) => self.others = !self.others,
+                    Some(Act::Others) => {
+                        if !self.open_others.remove(&self.at) {
+                            self.open_others.insert(self.at);
+                        }
+                    }
                     Some(Act::About) => {
                         self.details = !self.details;
                         self.reveal = self.details;
@@ -1115,7 +1200,7 @@ impl Screen {
                         for text in &page.about {
                             words(ui, Text::Small.font(d), p.text, text, usize::MAX, false);
                         }
-                        self.faster(ui, lang, d);
+                        self.faster(ui, lang, d, Palette::of(ui).text);
                         words(ui, Text::Small.font(d), p.text_2, lang.t(Msg::AppScanFasterHint), usize::MAX, false);
                         ui.add_space(4.0);
                     });
@@ -1129,11 +1214,11 @@ impl Screen {
     }
 
     /// The "Scan faster" box.
-    fn faster(&mut self, ui: &mut Ui, lang: Lang, d: Density) -> egui::Response {
+    fn faster(&mut self, ui: &mut Ui, lang: Lang, d: Density, ink: Color32) -> egui::Response {
         // A box with nothing in it is seen by its outline alone.
         let own = ui.visuals().widgets.inactive.bg_stroke.color;
         ui.visuals_mut().widgets.inactive.bg_stroke.color = Palette::of(ui).outline;
-        let response = ui.checkbox(&mut self.scan_faster, Text::Body.rich(d, lang.t(Msg::AppScanFaster)));
+        let response = ui.checkbox(&mut self.scan_faster, Text::Body.rich(d, lang.t(Msg::AppScanFaster)).color(ink));
         ui.visuals_mut().widgets.inactive.bg_stroke.color = own;
         response
     }
@@ -1191,7 +1276,8 @@ impl Screen {
                 }
             }
             if matches!(buttons, Buttons::Scan) {
-                self.faster(ui, lang, d).on_hover_text(lang.t(Msg::AppScanFasterHint));
+                let ink = Palette::of(ui).text_2;
+                self.faster(ui, lang, d, ink).on_hover_text(lang.t(Msg::AppScanFasterHint));
             }
         });
     }
@@ -1202,7 +1288,8 @@ impl Screen {
 fn see_the_plan(core: &Arc<AppCore>) {
     let empty = {
         let s = core.shared.lock().unwrap();
-        s.plan.draft.is_none() && s.plan.drafting == 0 && s.approval.approval.is_none() && s.approval.last_apply.is_none()
+        let idle = s.approval.approval.is_none() && s.approval.running.is_empty() && s.approval.last_apply.is_none();
+        s.plan.draft.is_none() && s.plan.drafting == 0 && idle
     };
     core.set_view(View::Plan);
     if empty {

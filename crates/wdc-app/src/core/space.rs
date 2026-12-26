@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use wdc_core::apply::ApplyReport;
 use wdc_core::fsops;
 use wdc_core::quarantine::{self, Entry, VOLUME_FOLDER};
 use wdc_core::rules::{canon, native};
@@ -97,6 +98,30 @@ pub struct State {
     pub show: Option<Show>,
 }
 
+/// The same move of the same item.
+fn same(a: &Entry, b: &Entry) -> bool {
+    a.id == b.id && a.moved_at == b.moved_at
+}
+
+impl State {
+    /// Keeps what an ended apply moved out of the scan, so that it stays out after a purge.
+    pub fn moved(&mut self, report: &ApplyReport) {
+        for e in report.items.iter().filter_map(|i| i.moved.as_ref()) {
+            if !self.left.iter().any(|l| same(l, e)) {
+                self.left.push(e.clone());
+            }
+        }
+    }
+
+    /// Takes what was worked out from `known` as what has left, with what was recorded since.
+    fn keep_left(&mut self, mut left: Vec<Entry>, known: &[Entry], started_unix_ms: u64) {
+        let since = self.left.iter().filter(|e| !known.iter().any(|k| same(k, e)));
+        let since: Vec<Entry> = since.filter(|e| e.moved_at.saturating_mul(1000) >= started_unix_ms).cloned().collect();
+        left.extend(since.into_iter().filter(|e| !left.iter().any(|l| same(l, e))).collect::<Vec<_>>());
+        self.left = left;
+    }
+}
+
 /// A view the screen should show, when something other than a click on it decides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Show {
@@ -120,20 +145,32 @@ fn disk_of(path: &std::path::Path) -> Option<Disk> {
 }
 
 /// What was moved after a scan that started at `started_unix_ms` and is still away: `known` and
-/// `more`, without what has come back to where it was. It looks at the disk for what is no
-/// longer held.
-fn left_after(started_unix_ms: u64, known: Vec<Entry>, more: &[Entry], held: &[Entry]) -> Vec<Entry> {
+/// what is `held`, without what has come back to where it was. It looks at the disk for what is
+/// no longer held: only the very item (a restore is a rename and keeps its file ID) has come back,
+/// so a folder that its program made again is still away, and so is what cannot be asked.
+fn left_after(started_unix_ms: u64, known: Vec<Entry>, held: &[Entry]) -> Vec<Entry> {
     let mut left = known;
-    for e in held.iter().chain(more) {
-        if !left.contains(e) {
+    for e in held {
+        if !left.iter().any(|l| same(l, e)) {
             left.push(e.clone());
         }
     }
     left.retain(|e| {
         e.moved_at.saturating_mul(1000) >= started_unix_ms
-            && (held.contains(e) || std::fs::symlink_metadata(native(&e.original)).is_err())
+            && (held.iter().any(|h| same(h, e)) || fsops::file_id(&native(&e.original)).as_ref() != Some(&e.file_id))
     });
     left
+}
+
+/// What the disk was asked for, to be kept by the screen.
+struct Asked {
+    disk: Option<Disk>,
+    held: Vec<Entry>,
+    left: Vec<Entry>,
+    /// What was known to have left when the disk was asked.
+    known: Vec<Entry>,
+    /// The start of the scan that was loaded then.
+    started: Option<u64>,
 }
 
 impl AppCore {
@@ -142,14 +179,7 @@ impl AppCore {
     pub(crate) fn scan(&self, by: ScanBy, args: &tools::ScanArgs, cancel: Option<&AtomicBool>) -> Value {
         let _one_at_a_time = self.scan_lock.lock().unwrap();
         let _background = wdc_core::background::ThreadBackground::enter();
-        // Asked before the walk starts, so that its reports can be told apart folder by folder.
-        let reading = Reading::of(args);
-        {
-            let mut s = self.shared.lock().unwrap();
-            s.space.scanning = Some(ScanProgress { by: by.clone(), target: args.target.clone(), progress: Progress::default() });
-            s.space.reading = Some(reading);
-        }
-        self.ctx.request_repaint();
+        self.announce(by.clone(), args.target.clone(), || Reading::of(args));
         let mut on_progress = |p: &Progress| self.scan_progress(p);
         let (report, summary) = tools::run_scan(args, &self.data_dir, Some(&mut on_progress), cancel);
         let children = report.children_index();
@@ -158,7 +188,8 @@ impl AppCore {
         let first = report.roots.first().map(|r| native(&r.path)).unwrap_or_else(|| self.data_dir.clone());
         let disk = disk_of(&first);
         let held = quarantine::list(&self.data_dir);
-        let left = left_after(report.started_unix_ms, Vec::new(), &[], &held);
+        let known = self.shared.lock().unwrap().space.left.clone();
+        let left = left_after(report.started_unix_ms, known.clone(), &held);
         let folder = self.data_dir.join("quarantine").to_string_lossy().into_owned();
         // What grew since the previous scan of the same folders, ready in the growth view.
         let diff = tools::run_diff(&self.data_dir, wdc_core::diff::DiffOptions::default()).map(Arc::new);
@@ -169,7 +200,7 @@ impl AppCore {
             s.space.default_scope = args.default_scope;
             s.space.disk = disk;
             s.space.held = held;
-            s.space.left = left;
+            s.space.keep_left(left, &known, report.started_unix_ms);
             s.space.quarantine = Some(folder);
             s.space.show = None;
             let who = match &by {
@@ -185,6 +216,20 @@ impl AppCore {
         }
         self.ctx.request_repaint();
         summary
+    }
+
+    /// Says that a scan runs, and then lists its folders: listing takes a while, and a second
+    /// click in that while must find the scan running. The list is asked before the walk starts,
+    /// so that its reports can be told apart folder by folder.
+    fn announce(&self, by: ScanBy, target: String, list: impl FnOnce() -> Reading) {
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.space.scanning = Some(ScanProgress { by, target, progress: Progress::default() });
+            s.space.reading = None;
+        }
+        self.ctx.request_repaint();
+        let reading = list();
+        self.shared.lock().unwrap().space.reading = Some(reading);
     }
 
     /// Keeps the figures of the running scan, and asks for the redraw that shows the latest
@@ -205,27 +250,33 @@ impl AppCore {
     /// Asks the disk for what the Space screen shows besides the scan: the free space, what the
     /// quarantine holds and what has left since the scan. Not for every frame.
     pub(crate) fn refresh_space(&self) {
-        let (first, started, known, moved) = {
-            let s = self.shared.lock().unwrap();
+        let asked = self.ask_space();
+        self.keep_space(asked);
+    }
+
+    fn ask_space(&self) -> Asked {
+        let (first, started, known) = {
+            let mut s = self.shared.lock().unwrap();
+            if let Some(apply) = s.approval.last_apply.clone() {
+                s.space.moved(&apply);
+            }
             let report = s.space.loaded.as_ref().map(|l| l.report.clone());
             let first = report.as_ref().and_then(|r| r.roots.first()).map(|r| native(&r.path));
-            let moved: Vec<Entry> = s
-                .approval
-                .last_apply
-                .iter()
-                .flat_map(|a| a.items.iter().filter_map(|i| i.moved.clone()))
-                .collect();
-            (first, report.map(|r| r.started_unix_ms), s.space.left.clone(), moved)
+            (first, report.map(|r| r.started_unix_ms), s.space.left.clone())
         };
         let disk = disk_of(first.as_deref().unwrap_or(&self.data_dir));
         let held = quarantine::list(&self.data_dir);
-        let left = started.map_or_else(Vec::new, |t| left_after(t, known, &moved, &held));
+        let left = started.map_or_else(Vec::new, |t| left_after(t, known.clone(), &held));
+        Asked { disk, held, left, known, started }
+    }
+
+    fn keep_space(&self, asked: Asked) {
         let mut s = self.shared.lock().unwrap();
-        s.space.disk = disk;
-        s.space.held = held;
+        s.space.disk = asked.disk;
+        s.space.held = asked.held;
         // A scan that finished meanwhile has its own.
-        if s.space.loaded.as_ref().map(|l| l.report.started_unix_ms) == started {
-            s.space.left = left;
+        if s.space.loaded.as_ref().map(|l| l.report.started_unix_ms) == asked.started {
+            s.space.keep_left(asked.left, &asked.known, asked.started.unwrap_or(0));
         }
         s.space.quarantine = Some(self.data_dir.join("quarantine").to_string_lossy().into_owned());
     }
@@ -360,11 +411,14 @@ fn doubled(report: &ScanReport, real: &[Option<String>]) -> bool {
     })
 }
 
-/// The root whose folders stand at the top beside the other roots: the single root, or the
-/// person's profile, which the default read scope lists first.
+/// The root whose folders stand at the top beside the other roots: the only one that could be
+/// read, or the person's profile, which the default read scope lists first.
 pub fn opened(report: &ScanReport, default_scope: bool) -> Option<u32> {
-    let first = report.roots.first()?;
-    first.node.filter(|_| report.roots.len() == 1 || default_scope)
+    let mut read = report.roots.iter().filter_map(|r| r.node);
+    if let (Some(only), None) = (read.next(), read.next()) {
+        return Some(only);
+    }
+    report.roots.first()?.node.filter(|_| default_scope)
 }
 
 /// How much of each folder is not the scan's to show.
@@ -434,7 +488,8 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
             out.gone.insert(n);
         }
     }
-    // What was moved after the scan: counted where it was. The outer of two first.
+    // What was moved after the scan: counted where it was, each move for what it held when it
+    // was made. The outer of two first.
     let mut moved: Vec<&Entry> = entries
         .into_iter()
         .filter(|e| e.moved_at.saturating_mul(1000) >= report.started_unix_ms)
@@ -445,12 +500,8 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
         })
         .collect();
     moved.sort_by_key(|e| key(&e.original));
-    let mut taken: Vec<String> = Vec::new();
     for e in moved {
         let original = key(&e.original);
-        if taken.iter().any(|t| within(&original, t)) {
-            continue;
-        }
         let at = if e.is_dir { original.as_str() } else { parent_of(&original) };
         let Some(n) = node_at(report, children, real, at) else { continue };
         if out.inside_gone(report, n) {
@@ -463,7 +514,6 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
         if e.is_dir && out.of(report, n) == 0 {
             out.gone.insert(n);
         }
-        taken.push(original);
     }
     out
 }
@@ -769,6 +819,13 @@ mod tests {
         let after = [entry(&code, ELSEWHERE, 30, true, 2000), entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
         assert_eq!(at(&r, &after, None).bytes, 140 - 20 - 30);
         assert_eq!(at(&r, &after, Some(5)).bytes, 0);
+        // What was inside was moved first: the folder held 18 when it followed.
+        let in_turn = [entry(&code, ELSEWHERE, 18, true, 2001), entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
+        assert_eq!(at(&r, &in_turn, None).bytes, 90);
+        // One path moved twice: both.
+        let mut again = entry(&code, ELSEWHERE, 8, true, 3000);
+        again.id.push('2');
+        assert_eq!(at(&r, &[entry(&code, ELSEWHERE, 10, true, 2000), again], None).bytes, 120 - 18);
         // A part of a folder, by the name the quarantine holds.
         let part = [entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
         assert_eq!(at(&r, &part, None).bytes, 140 - 20 - 12);
@@ -855,10 +912,12 @@ mod tests {
         Reading::new(folders, ordered)
     }
 
-    fn step(r: &mut Reading, current: &str, total: u64) {
+    /// One report; `highest` is the largest total given so far.
+    fn step(r: &mut Reading, highest: &mut u64, current: &str, total: u64) {
         r.progress(&Progress { dirs: 1, files: 1, bytes_on_disk: total, current: current.into() });
+        *highest = total.max(*highest);
         let done: u64 = r.done.iter().map(|d| d.bytes).sum();
-        assert!(done <= total.max(done), "{done} of {total}");
+        assert!(done <= *highest, "{done} of {highest}");
     }
 
     fn done(r: &Reading) -> Vec<(Option<usize>, u64)> {
@@ -868,35 +927,38 @@ mod tests {
     #[test]
     fn a_folder_is_done_when_the_next_is_seen_and_skipped_ones_get_no_figure() {
         let mut r = reading(true);
+        let mut high = 0;
         // The root's own listing is in no folder.
-        step(&mut r, r"C:\Users\demo", 1);
+        step(&mut r, &mut high, r"C:\Users\demo", 1);
         assert_eq!((r.current(), r.ready()), (None, 0));
-        step(&mut r, r"c:\users\DEMO\a", 2);
-        step(&mut r, r"C:\Users\demo\a\deep", 30);
-        step(&mut r, r"C:\Users\demo\b", 40);
+        step(&mut r, &mut high, r"c:\users\DEMO\a", 2);
+        step(&mut r, &mut high, r"C:\Users\demo\a\deep", 30);
+        step(&mut r, &mut high, r"C:\Users\demo\b", 40);
         assert_eq!((r.current(), r.ready(), done(&r)), (Some(1), 1, vec![(Some(0), 38)]));
         // Unknown, and backwards: nothing changes.
-        step(&mut r, r"D:\elsewhere", 50);
-        step(&mut r, r"C:\Users\demo\a", 55);
+        step(&mut r, &mut high, r"D:\elsewhere", 50);
+        step(&mut r, &mut high, r"C:\Users\demo\a", 55);
         assert_eq!((r.current(), done(&r).len()), (Some(1), 1));
-        step(&mut r, r"C:\Users\demo\b\x", 60);
+        step(&mut r, &mut high, r"C:\Users\demo\b\x", 60);
         // c is passed between two reports: b has what was surely its own, the rest is small.
-        step(&mut r, r"C:\Users\demo\d", 75);
+        step(&mut r, &mut high, r"C:\Users\demo\d", 75);
         assert_eq!(done(&r), vec![(Some(0), 38), (Some(1), 20), (None, 15)]);
         // Skipped again: the small ones keep their place. The other root is a folder too.
-        step(&mut r, r"C:\ProgramData\x", 90);
+        step(&mut r, &mut high, r"C:\ProgramData\x", 90);
         assert_eq!(done(&r), vec![(Some(0), 38), (Some(1), 20), (None, 30), (Some(3), 0)]);
         assert_eq!((r.ready(), r.pending().len()), (5, 0));
         // A first report that is already past some folders.
         let mut r = reading(true);
-        step(&mut r, r"C:\Users\demo\c", 9);
+        let mut high = 0;
+        step(&mut r, &mut high, r"C:\Users\demo\c", 9);
         assert_eq!((r.ready(), done(&r)), (2, vec![(None, 9)]));
     }
 
     #[test]
     fn with_several_threads_or_no_list_nothing_is_said_to_be_done() {
         let mut r = reading(false);
-        step(&mut r, r"C:\Users\demo\c", 9);
+        let mut high = 0;
+        step(&mut r, &mut high, r"C:\Users\demo\c", 9);
         assert!(!r.known() && r.current().is_none() && r.done.is_empty());
         assert!(!Reading::new(Vec::new(), true).known());
     }
@@ -905,21 +967,126 @@ mod tests {
     fn what_left_after_the_scan_stays_out_until_it_is_back() {
         let dir = std::env::temp_dir().join(format!("wdc-left-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let back = dir.join("back");
-        std::fs::write(&back, b"x").unwrap();
-        let gone = entry(&dir.join("gone").to_string_lossy(), ELSEWHERE, 1, true, 2000);
-        let restored = entry(&back.to_string_lossy(), ELSEWHERE, 1, true, 2000);
-        let before = entry(&dir.join("before").to_string_lossy(), ELSEWHERE, 1, true, 500);
+        let (back, again, aside) = (dir.join("back"), dir.join("again"), dir.join("aside"));
+        for file in [&back, &again, &aside] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        let item = |path: &std::path::Path, id_of: &std::path::Path, moved_at| {
+            let mut e = entry(&path.to_string_lossy(), ELSEWHERE, 1, true, moved_at);
+            e.file_id = fsops::file_id(id_of).unwrap_or_else(|| "none".into());
+            e
+        };
+        let gone = item(&dir.join("gone"), &aside, 2000);
+        let restored = item(&back, &back, 2000);
+        // Deleted, and its program made it again: what is there now is another item.
+        let remade = item(&again, &aside, 2000);
+        let before = item(&dir.join("before"), &aside, 500);
         // Held, then purged; purged right away; restored; moved before the scan.
-        let held = left_after(1_000_000, Vec::new(), &[], std::slice::from_ref(&gone));
+        let held = left_after(1_000_000, Vec::new(), std::slice::from_ref(&gone));
         assert_eq!(held, vec![gone.clone()]);
-        assert_eq!(left_after(1_000_000, held, &[], &[]), vec![gone.clone()]);
-        assert_eq!(left_after(1_000_000, Vec::new(), std::slice::from_ref(&gone), &[]), vec![gone.clone()]);
-        assert_eq!(left_after(1_000_000, vec![restored.clone()], std::slice::from_ref(&restored), &[]), vec![]);
-        // Held again where the folder was made anew: still out.
-        assert_eq!(left_after(1_000_000, Vec::new(), &[], std::slice::from_ref(&restored)), vec![restored]);
-        assert_eq!(left_after(1_000_000, Vec::new(), std::slice::from_ref(&before), std::slice::from_ref(&before)), vec![]);
+        assert_eq!(left_after(1_000_000, held, &[]), vec![gone.clone()]);
+        assert_eq!(left_after(1_000_000, vec![restored.clone()], &[]), vec![], "restored");
+        assert_eq!(left_after(1_000_000, vec![remade.clone()], &[]), vec![remade], "a folder made again is not it");
+        // Still held: not restored, whatever is at its place.
+        assert_eq!(left_after(1_000_000, Vec::new(), std::slice::from_ref(&restored)), vec![restored]);
+        assert_eq!(left_after(1_000_000, vec![before.clone()], std::slice::from_ref(&before)), vec![]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn applied(entries: &[Entry]) -> ApplyReport {
+        use wdc_core::apply::ItemOutcome;
+        let items: Vec<ItemOutcome> = entries
+            .iter()
+            .map(|e| ItemOutcome {
+                path: e.original.clone(),
+                rule_id: e.rule_id.clone(),
+                expected_freed_bytes: 0,
+                moved: Some(e.clone()),
+                skipped: None,
+            })
+            .collect();
+        ApplyReport {
+            plan_hash: "demo".into(),
+            moved: items.len(),
+            items,
+            skipped: 0,
+            moved_bytes: 0,
+            skipped_bytes: 0,
+            purged_bytes: None,
+            expected_freed_bytes: 0,
+            volumes: vec![],
+            purge: None,
+            quarantine_held_bytes: 0,
+            proof: wdc_core::presence::Proof::new(wdc_core::presence::Method::AppApproval),
+        }
+    }
+
+    #[test]
+    fn what_an_apply_moved_is_kept_once_for_each_move() {
+        let one = entry(r"C:\demo\a", ELSEWHERE, 1, true, 2000);
+        let later = entry(r"C:\demo\a", ELSEWHERE, 1, true, 3000);
+        let mut state = State::default();
+        state.moved(&applied(std::slice::from_ref(&one)));
+        state.moved(&applied(&[one.clone(), later.clone()]));
+        assert_eq!(state.left, vec![one, later]);
+    }
+
+    #[test]
+    fn what_the_last_apply_moved_stays_out_though_it_was_purged() {
+        let f = crate::testing::Fixture::new("space-applied");
+        let mut report = report();
+        report.started_unix_ms = 1_000_000;
+        let children = Arc::new(report.children_index());
+        let gone = entry(&f.base.join("demo-gone").to_string_lossy(), ELSEWHERE, 1, true, 2000);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
+            s.approval.last_apply = Some(Arc::new(applied(std::slice::from_ref(&gone))));
+        }
+        // The quarantine holds nothing of it any more.
+        f.core.refresh_space();
+        assert_eq!(f.core.shared.lock().unwrap().space.left, vec![gone]);
+    }
+
+    #[test]
+    fn a_scan_is_said_to_run_before_its_folders_are_listed() {
+        let f = crate::testing::Fixture::new("space-announce");
+        f.core.announce(ScanBy::Human, "demo".into(), || {
+            assert!(f.core.shared.lock().unwrap().space.scanning.is_some(), "a second click finds no scan");
+            reading(true)
+        });
+        assert!(f.core.shared.lock().unwrap().space.reading.is_some());
+    }
+
+    #[test]
+    fn what_was_asked_of_the_disk_for_an_older_scan_does_not_replace_a_newer_ones() {
+        let f = crate::testing::Fixture::new("space-older");
+        let loaded = |started| {
+            let mut report = report();
+            report.started_unix_ms = started;
+            let children = Arc::new(report.children_index());
+            Loaded { report: Arc::new(report), children, real: Default::default() }
+        };
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.space.loaded = Some(loaded(1_000_000));
+            s.space.left = vec![entry(r"C:\demo\older", ELSEWHERE, 1, true, 2000)];
+        }
+        let asked = f.core.ask_space();
+        let newer = entry(r"C:\demo\newer", ELSEWHERE, 1, true, 5000);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.space.loaded = Some(loaded(4_000_000));
+            s.space.left = vec![newer.clone()];
+        }
+        f.core.keep_space(asked);
+        assert_eq!(f.core.shared.lock().unwrap().space.left, vec![newer.clone()]);
+        // What an apply records while the disk is asked is kept.
+        let asked = f.core.ask_space();
+        let since = entry(r"C:\demo\since", ELSEWHERE, 1, true, 6000);
+        f.core.shared.lock().unwrap().space.moved(&applied(std::slice::from_ref(&since)));
+        f.core.keep_space(asked);
+        assert_eq!(f.core.shared.lock().unwrap().space.left, vec![newer, since]);
     }
 
     #[test]

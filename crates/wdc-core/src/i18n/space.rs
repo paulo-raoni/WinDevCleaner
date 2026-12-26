@@ -95,9 +95,9 @@ messages! {
     AppSpaceReadWord =>
         "read",
         "lidos";
-    AppSpaceInName =>
-        "in {name}",
-        "em {name}";
+    AppSpaceInFolder =>
+        "in this folder",
+        "nesta pasta";
 
     AppSpaceSee =>
         "See what can be cleaned",
@@ -144,8 +144,8 @@ messages! {
         "{name}, not read yet",
         "{name}, ainda não lida";
     AppSpaceSmall =>
-        "Small folders",
-        "Pastas pequenas";
+        "Other folders and files",
+        "Outras pastas e arquivos";
     AppSpaceMoreReady =>
         "{n} more ready",
         "Mais {n} prontas";

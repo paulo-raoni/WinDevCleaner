@@ -90,6 +90,23 @@ fn held(bytes: u64) -> Entry {
     }
 }
 
+/// `n` folders of a running scan, of which the first `done` are read: one of 1000 and the rest
+/// of one byte each.
+fn running_scan(f: &Fixture, n: usize, done: usize) {
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+        let folders = (0..n).map(|i| (format!("demo-{i:02}"), format!(r"C:\Users\demo\demo-{i:02}"))).collect();
+        s.space.reading = Some(Reading::new(folders, true));
+    }
+    let mut total = 0;
+    progress(f, "demo-00", 0);
+    for i in 1..=done {
+        total += if i == 1 { GB } else { GB / 1000 };
+        progress(f, &format!("demo-{i:02}"), total);
+    }
+}
+
 fn open(f: &Fixture, width: f32, height: f32) -> Window {
     f.core.set_view(View::Space);
     // Only what a test puts there: the screen's own reading of the disk is done first.
@@ -175,8 +192,9 @@ fn a_folder_name_from_outside_is_shown_and_never_obeyed() {
     let f = Fixture::new("space-hostile");
     let mut bad = root(&hostile("root"), None);
     bad.error = Some(hostile("error"));
-    let dirs = vec![dir(&hostile("top"), NO_PARENT, 10), dir(&hostile("child"), 0, 10)];
-    load(&f, report(vec![root("demo", Some(0)), bad], dirs));
+    // Two folders that could be read, so that the top lists them by name.
+    let dirs = vec![dir(&hostile("top"), NO_PARENT, 10), dir(&hostile("child"), 0, 10), dir("demo-other", NO_PARENT, 1)];
+    load(&f, report(vec![root("demo", Some(0)), root("demo-other", Some(2)), bad], dirs));
     let mut window = open(&f, 1120.0, 720.0);
     window.click(Lang::En.t(Msg::AppSpaceAbout));
     window.draw();
@@ -314,6 +332,8 @@ fn a_running_scan_shows_what_is_done_what_is_read_and_what_waits() {
         assert_eq!(rows[0].text, format!("{name}, not read yet"));
     }
     assert!(window.shows("and 1 more to read"));
+    let shares: Vec<_> = window.widgets.iter().filter(|w| w.text.contains('%')).collect();
+    assert!(shares.is_empty() && !window.painted.iter().any(|p| p.text.contains('%')), "no share of a scan not ended: {shares:?}");
     assert!(!window.shows("AppData"), "an older result is not shown");
     assert!(window.find(Lang::En.t(Msg::AppSpaceSee)).is_none());
     // The finished scan replaces all of it.
@@ -649,4 +669,259 @@ fn opening_the_screen_asks_what_left_after_the_scan() {
     let _window = open(&f, 1120.0, 720.0);
     let s = f.core.shared.lock().unwrap();
     assert_eq!((s.space.held.clone(), s.space.left.clone()), (vec![gone.clone()], vec![gone]));
+}
+
+/// The angle that the fills of the unread share cover, in turns.
+fn unread_painted(window: &Window, track: Color32, ring: egui::Rect) -> f32 {
+    let (c, plate) = (ring.center(), ring.width() / 2.0 / super::ROOM);
+    let mut turn = 0.0;
+    for s in &window.shapes {
+        let egui::Shape::Mesh(m) = &s.shape else { continue };
+        let outer = |v: &egui::epaint::Vertex| (v.pos - c).length() > plate * super::INNER - 2.0;
+        if m.texture_id != egui::TextureId::default() || !m.vertices.iter().all(|v| v.color == track && outer(v)) {
+            continue;
+        }
+        // The outer points are every other one.
+        let angles: Vec<f32> = m.vertices.iter().step_by(2).map(|v| (v.pos.x - c.x).atan2(c.y - v.pos.y)).collect();
+        turn += angles.windows(2).map(|w| (w[1] - w[0]).rem_euclid(std::f32::consts::TAU)).sum::<f32>() / std::f32::consts::TAU;
+    }
+    turn
+}
+
+#[test]
+fn the_ring_of_a_running_scan_leaves_the_unread_share_empty() {
+    let f = Fixture::new("space-unread-share");
+    running_scan(&f, 60, 40);
+    let window = open_running(&f);
+    let ring = window.widgets.iter().find(|w| w.text.starts_with("Ring of the folders read")).expect("the ring").rect;
+    let turn = unread_painted(&window, Palette::dark().track, ring);
+    // The gap beside it is not painted.
+    assert!((turn - 20.0 / 60.0).abs() < 0.01, "{turn}");
+}
+
+#[test]
+fn small_read_folders_are_one_part_and_the_unread_share_is_exact() {
+    let turn = |v: u64, parts: &[u64]| v as f64 / parts.iter().sum::<u64>() as f64;
+    let mut done = vec![1000u64];
+    done.extend([1; 39]);
+    let (parts, places) = super::running_parts(&done, 40, 60);
+    assert!((turn(*parts.last().unwrap(), &parts) - 1.0 / 3.0).abs() < 1e-6);
+    assert_eq!(parts.len(), 42);
+    // Joined into the first; the large one keeps its own.
+    assert!(parts[0] > 0 && parts[2..41].iter().all(|&v| v == 0), "{parts:?}");
+    assert_eq!((places[0], places[1], places[39]), (1, 0, 0));
+    // Each part that is drawn is at least as large as the kit's least, so it keeps its share.
+    let least = f64::from(super::LEAST) / std::f64::consts::TAU;
+    assert!(parts.iter().filter(|&&v| v > 0).all(|&v| turn(v, &parts) >= least - 1e-6), "{parts:?}");
+    assert_eq!(super::running_parts(&[], 0, 60).0, Vec::<u64>::new());
+    assert_eq!(super::running_parts(&[0], 1, 60).0, Vec::<u64>::new());
+}
+
+#[test]
+fn a_running_scan_names_at_most_5_read_folders_and_counts_each_once() {
+    let f = Fixture::new("space-five");
+    running_scan(&f, 20, 8);
+    let window = open_running(&f);
+    let read = window.widgets.iter().filter(|w| w.text.starts_with("demo-") && w.text.contains(", about ")).count();
+    assert_eq!(read, 5, "{:#?}", window.widgets);
+    assert!(window.shows("3 more ready"), "{:#?}", window.widgets);
+    // Two read, then three passed unseen: those are in the row of the others, and not counted
+    // again.
+    let f = Fixture::new("space-skipped");
+    running_scan(&f, 20, 2);
+    progress(&f, "demo-06", 3 * GB);
+    let window = open_running(&f);
+    assert!(window.shows("6 of 20 folders ready"), "{:#?}", window.widgets);
+    assert!(starting(&window, "Other folders and files, about ").len() == 1, "{:#?}", window.widgets);
+    // Of the 6, two are named, one is counted and the other three are in that row.
+    assert!(window.shows("1 more ready") && !window.shows("4 more ready"), "{:#?}", window.widgets);
+}
+
+#[test]
+fn a_running_scans_figures_stand_under_the_ring_and_the_path_only_without_an_order() {
+    for (width, height, under_ring) in [(1120.0, 720.0, true), (640.0, 400.0, false)] {
+        let f = Fixture::new(&format!("space-figures-{width}"));
+        running_scan(&f, 10, 3);
+        f.core.set_view(View::Space);
+        let mut window = Window::new(&f, width, height);
+        for _ in 0..4 {
+            window.frame(Vec::new());
+        }
+        let figures = starting(&window, "Scanning in background mode")[0].rect;
+        let title = window.widget("Scanning...").rect;
+        assert_eq!(figures.right() < title.left(), under_ring, "{width}: {figures:?} {title:?}");
+        assert!(!window.shows(r"Users"), "{:#?}", window.widgets);
+        // The order not known: the path says where it is.
+        f.core.shared.lock().unwrap().space.reading = Some(Reading::new(Vec::new(), false));
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(window.shows(r"Users"), "{:#?}", window.widgets);
+    }
+}
+
+/// Two roots outside the default scope: each with folders of its own.
+fn two_readable() -> ScanReport {
+    let dirs = vec![dir(r"C:\demo-one", NO_PARENT, 60 * GB), dir("demo-inner", 0, 60 * GB), dir(r"C:\demo-two", NO_PARENT, 40 * GB)];
+    report(vec![root(r"C:\demo-one", Some(0)), root(r"C:\demo-two", Some(2))], dirs)
+}
+
+#[test]
+fn a_new_scan_of_several_roots_opens_at_the_top() {
+    let f = Fixture::new("space-roots");
+    load(&f, demo());
+    let mut window = open(&f, 1120.0, 720.0);
+    load(&f, two_readable());
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.focus = Some(0);
+        s.space.focus_seq += 1;
+    }
+    window.draw();
+    // The frame after the new scan's first is where a focus would be followed.
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(window.shows(r"C:\demo-one takes more than half"), "{:#?}", window.widgets);
+    assert!(starting(&window, "Back to ").is_empty());
+}
+
+#[test]
+fn the_one_root_that_could_be_read_is_opened() {
+    let f = Fixture::new("space-one-read");
+    let mut r = demo();
+    r.roots.insert(0, root(r"D:\demo-none", None));
+    load(&f, r);
+    let mut window = open(&f, 1120.0, 720.0);
+    assert!(window.shows("AppData takes more than half"), "{:#?}", window.widgets);
+    window.click(&row("AppData", 60 * GB, "60%"));
+    window.draw();
+    assert!(window.find(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).is_some(), "{:#?}", window.widgets);
+}
+
+#[test]
+fn the_first_runs_button_stands_under_its_words() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("space-first-{width}"));
+        let window = open(&f, width, height);
+        let lead = window.widget(Lang::En.t(Msg::AppSpaceFirstLead)).rect;
+        let button = window.widget(Lang::En.t(Msg::AppScan)).rect;
+        let faster = window.widget(Lang::En.t(Msg::AppScanFaster)).rect;
+        assert!((button.top() - lead.bottom() - 20.0).abs() <= 1.0, "{width}: {lead:?} {button:?}");
+        assert!((faster.center().y - button.center().y).abs() <= 1.0, "{width}: {faster:?} {button:?}");
+        assert!(!window.shows(Lang::En.t(Msg::AppReadOnlyNote)), "{:#?}", window.widgets);
+        let words = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == Lang::En.t(Msg::AppScanFaster) => {
+                Some(t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color))
+            }
+            _ => None,
+        });
+        assert_eq!(words, Some(Palette::dark().text_2), "{width}");
+    }
+}
+
+#[test]
+fn inside_a_folder_the_ring_names_no_folder_that_could_be_cut() {
+    let (f, mut window) = shown("space-in-folder", 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+    window.draw();
+    let said = Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(60 * GB)), ("under", "in this folder")]);
+    assert!(window.find(&said).is_some(), "{:#?}", window.widgets);
+}
+
+/// A root of eight folders, the first with eight of its own.
+fn many() -> ScanReport {
+    let mut dirs = vec![dir(r"C:\Users\demo", NO_PARENT, 100 * GB), dir("demo-big", 0, 65 * GB)];
+    dirs.extend((1..8).map(|i| dir(&format!("demo-top-{i}"), 0, (8 - i) * GB)));
+    dirs.extend((0..8).map(|i| dir(&format!("demo-sub-{i}"), 1, (15 - i) * GB / 2)));
+    report(vec![root(r"C:\Users\demo", Some(0))], dirs)
+}
+
+fn others_row(window: &Window) -> &Widget {
+    starting(window, "Other ").into_iter().find(|w| w.text.contains(" items, ")).unwrap_or_else(|| panic!("{:#?}", window.widgets))
+}
+
+#[test]
+fn other_items_are_open_for_their_own_level_alone() {
+    let f = Fixture::new("space-levels");
+    load(&f, many());
+    let mut window = open(&f, 1120.0, 2000.0);
+    let others = others_row(&window).text.clone();
+    window.click(&others);
+    window.draw();
+    assert!(!starting(&window, "demo-top-7, ").is_empty(), "{:#?}", window.widgets);
+    // Into a folder: its own start closed.
+    window.click(&named(&window, "demo-big, "));
+    window.draw();
+    assert!(starting(&window, "demo-sub-7, ").is_empty(), "closed on entering: {:#?}", window.widgets);
+    let others = others_row(&window).text.clone();
+    window.click(&others);
+    window.draw();
+    assert!(!starting(&window, "demo-sub-7, ").is_empty());
+    window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")]));
+    window.draw();
+    assert!(!starting(&window, "demo-top-7, ").is_empty(), "restored on going back: {:#?}", window.widgets);
+    window.click(&named(&window, "demo-big, "));
+    window.draw();
+    assert!(starting(&window, "demo-sub-7, ").is_empty(), "closed on entering again");
+}
+
+#[test]
+fn going_back_to_a_row_among_the_other_items_opens_them() {
+    let f = Fixture::new("space-back-other");
+    load(&f, many());
+    let mut window = open(&f, 1120.0, 2000.0);
+    // The agent looks at a folder that is under "other items", which are closed.
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false });
+    window.draw();
+    window.key(Key::Escape);
+    window.draw();
+    let row = starting(&window, "demo-top-7, ");
+    assert!(!row.is_empty(), "{:#?}", window.widgets);
+    let rect = row[0].rect;
+    let id = window.focused().expect("the focus is on a row");
+    assert!(rect.contains_rect(window.rect_of(id)) || window.rect_of(id).contains_rect(rect));
+}
+
+#[test]
+fn a_focus_that_no_row_takes_is_dropped() {
+    let f = Fixture::new("space-no-row");
+    let r = many();
+    // The whole of a folder left after the scan: it has no row.
+    let mut gone = held(100 * GB);
+    gone.original = r.dir_path(8);
+    gone.moved_at = 2_000;
+    load(&f, r);
+    f.core.shared.lock().unwrap().space.left = vec![gone];
+    let mut window = open(&f, 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false });
+    window.draw();
+    window.key(Key::Escape);
+    window.draw();
+    assert!(starting(&window, "demo-top-7, ").is_empty() && window.focused().is_none(), "{:#?}", window.widgets);
+    // Later, when the row is there again, it does not take the focus.
+    f.core.shared.lock().unwrap().space.left = Vec::new();
+    window.draw();
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: None, others: true });
+    window.draw();
+    assert!(!starting(&window, "demo-top-7, ").is_empty(), "{:#?}", window.widgets);
+    assert_eq!(window.focused(), None, "{:#?}", window.widgets);
+}
+
+#[test]
+fn no_draft_starts_while_an_approved_act_runs() {
+    let f = Fixture::new("space-acting");
+    load(&f, demo());
+    let plan = Arc::new(wdc_core::plan::Plan::new(vec![], 0));
+    f.core.shared.lock().unwrap().approval.running.push(crate::core::approval::Running {
+        id: 1,
+        act: crate::core::act::Act::for_plan(&plan, false),
+        since: std::time::Instant::now(),
+        plan,
+        purge_now: false,
+        snapshot: Default::default(),
+    });
+    let mut window = open(&f, 1120.0, 720.0);
+    window.click(Lang::En.t(Msg::AppSpaceSee));
+    let s = f.core.shared.lock().unwrap();
+    assert!(s.view == View::Plan);
+    assert!(s.plan.drafting == 0 && s.plan.draft.is_none());
 }
