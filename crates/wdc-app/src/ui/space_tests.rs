@@ -1,14 +1,125 @@
-//! "Where is my space?": the scan as it advances and the rows of its tree.
+//! "Where is my space?": the ring, the list, the scan as it advances and moving in and out.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
+use eframe::egui::{self, pos2, vec2, Color32, Key};
 
-use crate::core::{Loaded, View};
+use wdc_core::fmt;
+use wdc_core::i18n::{Lang, Msg};
+use wdc_core::quarantine::Entry;
+use wdc_core::rules::Class;
+use wdc_core::scan::{DirNode, Progress, RootReport, ScanReport, Totals, NO_PARENT};
+
+use crate::core::space::{Disk, EntryKind, Item, Level, Reading, Show};
+use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::frame_tests::{scanning, start_scan};
-use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Widget, Window};
+use crate::ui::kit::Palette;
+
+const GB: u64 = 1 << 30;
+const SIZES: [(f32, f32); 5] = [(1120.0, 720.0), (900.0, 600.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)];
+
+fn dir(name: &str, parent: u32, bytes: u64) -> DirNode {
+    DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 }
+}
+
+fn root(path: &str, node: Option<u32>) -> RootReport {
+    RootReport { path: path.into(), node, bytes_on_disk: 0, files: 0, is_link: false, error: None }
+}
+
+fn report(roots: Vec<RootReport>, dirs: Vec<DirNode>) -> ScanReport {
+    let total = dirs.iter().filter(|d| d.parent == NO_PARENT).map(|d| d.bytes).sum();
+    ScanReport {
+        started_unix_ms: 1_000_000,
+        duration_ms: 1500,
+        roots,
+        totals: Totals { bytes_on_disk: total, dirs: dirs.len() as u64, ..Default::default() },
+        dirs,
+        top_files: vec![],
+        links: vec![],
+        errors: vec![],
+        excluded: vec![],
+        cancelled: false,
+        large_files: vec![],
+    }
+}
+
+fn loaded(report: ScanReport) -> Loaded {
+    let children = Arc::new(report.children_index());
+    Loaded { report: Arc::new(report), children, real: Default::default() }
+}
+
+/// A profile of 100 GB: AppData (Local and Roaming), four folders and two small ones.
+fn demo() -> ScanReport {
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 100 * GB),
+        dir("AppData", 0, 60 * GB),
+        dir("Local", 1, 40 * GB),
+        dir("Roaming", 1, 20 * GB),
+        dir("demo-projects", 0, 20 * GB),
+        dir("demo-media", 0, 10 * GB),
+        dir("demo-cache", 0, 6 * GB),
+        dir("demo-logs", 0, 3 * GB),
+        dir("demo-notes", 0, GB / 2),
+        dir("demo-tiny", 0, GB / 4),
+    ];
+    report(vec![root(r"C:\Users\demo", Some(0))], dirs)
+}
+
+fn load(f: &Fixture, report: ScanReport) {
+    let mut s = f.core.shared.lock().unwrap();
+    s.space.loaded = Some(loaded(report));
+}
+
+fn held(bytes: u64) -> Entry {
+    Entry {
+        id: "demo".into(),
+        plan_hash: "demo".into(),
+        original: r"C:\demo-gone".into(),
+        stored: r"C:\demo-quarantine\demo\q\1".into(),
+        file_id: "1".into(),
+        is_dir: true,
+        rule_id: "vscode-caches".into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: bytes,
+        expected_freed_bytes: bytes,
+        moved_at: 0,
+        explained: true,
+    }
+}
+
+fn open(f: &Fixture, width: f32, height: f32) -> Window {
+    f.core.set_view(View::Space);
+    // Only what a test puts there: the screen's own reading of the disk is done first.
+    let mut window = Window::new(f, width, height);
+    window.draw();
+    window
+}
+
+/// The demonstration scan on screen, with a volume and nothing held.
+fn shown(name: &str, width: f32, height: f32) -> (Fixture, Window) {
+    let f = Fixture::new(name);
+    load(&f, demo());
+    let mut window = open(&f, width, height);
+    disk(&f);
+    window.draw();
+    (f, window)
+}
+
+fn disk(f: &Fixture) {
+    let mut s = f.core.shared.lock().unwrap();
+    s.space.disk = Some(Disk { volume: r"C:\".into(), free: Some(52 * GB) });
+}
+
+fn row(name: &str, bytes: u64, percent: &str) -> String {
+    format!("{name}, {}, {percent}", fmt::bytes(bytes))
+}
+
+fn starting<'a>(window: &'a Window, start: &str) -> Vec<&'a Widget> {
+    window.widgets.iter().filter(|w| w.text.starts_with(start)).collect()
+}
 
 #[test]
 fn a_scan_asks_for_at_most_4_redraws_a_second_and_shows_the_last_figures() {
@@ -53,6 +164,7 @@ fn a_long_row_of_the_tree_does_not_widen_the_space_screen() {
         f.core.call_tool("scan", &serde_json::json!({ "roots": [root] }), &cancel).unwrap();
         let mut window = Window::new(&f, width, height);
         window.draw();
+        assert!(window.shows("demo-folder-with-a-very-long-name-"), "{:#?}", window.widgets);
         let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.right() > width + 0.5).collect();
         assert!(wide.is_empty(), "{width}: {wide:?}");
     }
@@ -61,31 +173,480 @@ fn a_long_row_of_the_tree_does_not_widen_the_space_screen() {
 #[test]
 fn a_folder_name_from_outside_is_shown_and_never_obeyed() {
     let f = Fixture::new("space-hostile");
-    let dir = |name: String, parent| DirNode { name, parent, depth: 0, bytes: 10, files: 1, own_bytes: 0, own_files: 0 };
-    let root = |path: String, node, error| RootReport { path, node, bytes_on_disk: 10, files: 1, is_link: false, error };
-    let report = ScanReport {
-        started_unix_ms: 0,
-        duration_ms: 0,
-        roots: vec![root("demo".into(), Some(0), None), root(hostile("root"), None, Some(hostile("error")))],
-        totals: Totals::default(),
-        dirs: vec![dir(hostile("top"), NO_PARENT), dir(hostile("child"), 0)],
-        top_files: vec![],
-        links: vec![],
-        errors: vec![],
-        excluded: vec![],
-        cancelled: false,
-        large_files: vec![],
-    };
-    let children = Arc::new(report.children_index());
-    f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
-    f.core.set_view(View::Space);
-    let mut window = Window::new(&f, 1120.0, 720.0);
+    let mut bad = root(&hostile("root"), None);
+    bad.error = Some(hostile("error"));
+    let dirs = vec![dir(&hostile("top"), NO_PARENT, 10), dir(&hostile("child"), 0, 10)];
+    load(&f, report(vec![root("demo", Some(0)), bad], dirs));
+    let mut window = open(&f, 1120.0, 720.0);
+    window.click(Lang::En.t(Msg::AppSpaceAbout));
     window.draw();
-    shows_and_never_obeys(&window, &["top", "child", "root", "error"]);
+    shows_and_never_obeys(&window, &["top", "root", "error"]);
+    let top = starting(&window, "demo-top")[0].text.clone();
+    window.click(&top);
+    window.draw();
+    shows_and_never_obeys(&window, &["top", "child"]);
     // Where a running scan is.
     start_scan(&f);
     f.core.shared.lock().unwrap().space.scanning.as_mut().unwrap().progress.current = hostile("current");
     window.frame(Vec::new());
     window.frame(Vec::new());
     shows_and_never_obeys(&window, &["current"]);
+}
+
+/// The fills of the small squares, top to bottom, and the colours of the ring's parts.
+fn chips(window: &Window) -> Vec<Color32> {
+    let mut found: Vec<(f32, Color32)> = window
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - 14.0).abs() < 0.5 && (r.rect.height() - 14.0).abs() < 0.5 => {
+                Some((r.rect.top(), if r.fill == Color32::TRANSPARENT { r.stroke.color } else { r.fill }))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|c| c.1).collect()
+}
+
+fn filled(window: &Window, colour: Color32) -> usize {
+    window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == colour))).count()
+}
+
+#[test]
+fn every_entry_is_in_one_part_and_has_its_colour() {
+    let (_f, window) = shown("space-colours", 1120.0, 720.0);
+    let p = Palette::dark();
+    // 5 parts of their own, then the two under a hundredth and the one that does not fit.
+    let chips = chips(&window);
+    assert_eq!(chips.len(), 6, "{chips:?}");
+    assert_eq!(chips, p.segments.to_vec(), "rows are not in the parts' colours");
+    for (i, colour) in p.segments.iter().enumerate() {
+        let same = p.segments.iter().filter(|c| *c == colour).count();
+        assert_eq!(filled(&window, *colour), same, "part {i} of the ring");
+    }
+    let names: Vec<_> = window.widgets.iter().filter(|w| w.text.ends_with(" of 6")).collect();
+    assert_eq!(names.len(), 6, "{:#?}", window.widgets);
+    assert!(names.iter().any(|w| w.text.starts_with("Other 3 items, ")), "{names:?}");
+}
+
+#[test]
+fn every_title_says_what_the_figures_say() {
+    let folder = |name: &str, bytes| Item { node: Some(0), name: name.into(), bytes, kind: EntryKind::Folder };
+    let files = |bytes| Item { node: None, name: String::new(), bytes, kind: EntryKind::Files };
+    let level = |entries: Vec<Item>| Level { bytes: entries.iter().map(|e| e.bytes).sum(), entries, doubled: false };
+    let cases: [(Level, &str, &str); 10] = [
+        (level(vec![folder("A", 51), folder("B", 49)]), "A takes more than half", "A ocupa mais da metade"),
+        // Exactly half is not more than half: the two together are.
+        (level(vec![folder("A", 50), folder("B", 30), folder("C", 20)]), "A and B take more than half", "A e B ocupam mais da metade"),
+        (level(vec![folder("A", 30), folder("B", 20), folder("C", 25), folder("D", 25)]), "What was read is spread over many folders", "O que foi lido está espalhado em várias pastas"),
+        (level(vec![files(51), folder("B", 49)]), "Loose files take more than half", "Arquivos soltos ocupam mais da metade"),
+        (level(vec![files(40), folder("B", 30), folder("C", 30)]), "B and loose files take more than half", "B e arquivos soltos ocupam mais da metade"),
+        (level(vec![folder("A", 40), files(30), folder("C", 30)]), "A and loose files take more than half", "A e arquivos soltos ocupam mais da metade"),
+        (level(vec![folder("A", 7)]), "Everything read is in A", "Tudo o que foi lido está em A"),
+        (level(vec![files(7)]), "Loose files take more than half", "Arquivos soltos ocupam mais da metade"),
+        (level(vec![]), "Nothing was found to measure", "Nada foi encontrado para medir"),
+        (Level { doubled: true, ..level(vec![folder("A", 1)]) }, "Folders inside one another were read", "Foram lidas pastas dentro de outras"),
+    ];
+    for (level, en, pt) in &cases {
+        assert_eq!(super::title(Lang::En, level, false), *en);
+        assert_eq!(super::title(Lang::PtBr, level, false), *pt);
+        assert_eq!(super::title(Lang::En, level, true), "The scan stopped before the end");
+        assert_eq!(super::title(Lang::PtBr, level, true), "A análise parou antes do fim");
+    }
+    assert_eq!(super::percent(1, 1000), "<1%");
+    assert_eq!(super::percent(1000, 1000), "100%");
+}
+
+#[test]
+fn what_was_not_read_is_said_without_a_click() {
+    let f = Fixture::new("space-unread");
+    let mut r = demo();
+    let mut link = root(r"D:\demo-link", None);
+    link.is_link = true;
+    r.roots.push(link);
+    r.excluded = vec![r"C:\Users\demo\Documents".into()];
+    r.cancelled = true;
+    load(&f, r.clone());
+    let mut window = open(&f, 1120.0, 720.0);
+    assert!(window.shows("The scan stopped before the end"));
+    let size = fmt::bytes(100 * GB);
+    assert!(window.shows(&format!("{size} read until then. 1 could not be read.")), "{:#?}", window.widgets);
+    r.cancelled = false;
+    load(&f, r);
+    window.draw();
+    assert!(window.shows(&format!("{size} read in 10 folders. Your personal folders were not read. 1 could not be read.")), "{:#?}", window.widgets);
+    window.click(Lang::En.t(Msg::AppSpaceAbout));
+    window.draw();
+    assert!(window.shows(r"Documents") && window.shows("It is a link, and links are not followed."), "{:#?}", window.widgets);
+}
+
+fn progress(f: &Fixture, current: &str, bytes: u64) {
+    f.core.scan_progress(&Progress { dirs: 1, files: 1, bytes_on_disk: bytes, current: format!(r"C:\Users\demo\{current}") });
+}
+
+#[test]
+fn a_running_scan_shows_what_is_done_what_is_read_and_what_waits() {
+    let f = Fixture::new("space-running");
+    load(&f, demo());
+    let names = ["demo-a", "demo-b", "demo-c", "demo-d", "demo-e", "demo-f"];
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+        let folders = names.iter().map(|n| (n.to_string(), format!(r"C:\Users\demo\{n}"))).collect();
+        s.space.reading = Some(Reading::new(folders, true));
+    }
+    progress(&f, "demo-a", 0);
+    progress(&f, "demo-b", 4 * GB);
+    progress(&f, "demo-c", 5 * GB);
+    let mut window = open_running(&f);
+    let lang = Lang::En;
+    assert!(window.shows("2 of 6 folders ready"), "{:#?}", window.widgets);
+    for (name, bytes) in [("demo-a", 4 * GB), ("demo-b", GB)] {
+        let said = lang.fmt(Msg::AppSpaceAboutSize, &[("name", name), ("size", &fmt::bytes(bytes))]);
+        assert!(window.find(&said).is_some(), "{said}: {:#?}", window.widgets);
+    }
+    assert!(window.find("demo-c, reading").is_some());
+    // Two waiting by name, with no size, and the rest counted.
+    for name in ["demo-d", "demo-e"] {
+        let rows = starting(&window, name);
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(rows[0].text, format!("{name}, not read yet"));
+    }
+    assert!(window.shows("and 1 more to read"));
+    assert!(!window.shows("AppData"), "an older result is not shown");
+    assert!(window.find(Lang::En.t(Msg::AppSpaceSee)).is_none());
+    // The finished scan replaces all of it.
+    f.core.shared.lock().unwrap().space.scanning = None;
+    window.draw();
+    assert!(window.shows("AppData takes more than half") && !window.shows("demo-c, reading"), "{:#?}", window.widgets);
+}
+
+fn open_running(f: &Fixture) -> Window {
+    f.core.set_view(View::Space);
+    let mut window = Window::new(f, 1120.0, 720.0);
+    for _ in 0..4 {
+        window.frame(Vec::new());
+    }
+    window
+}
+
+fn named(window: &Window, start: &str) -> String {
+    starting(window, start).first().unwrap_or_else(|| panic!("no {start}: {:#?}", window.widgets)).text.clone()
+}
+
+fn title(window: &Window, text: &str) -> bool {
+    window.find(text).is_some()
+}
+
+/// The node of the ring's part whose name starts so.
+fn part(window: &Window, name: &str) -> Widget {
+    let found = window.widgets.iter().find(|w| w.text.starts_with(name) && w.text.ends_with(" of 6"));
+    found.unwrap_or_else(|| panic!("no part {name}: {:#?}", window.widgets)).clone()
+}
+
+#[test]
+fn the_ring_is_one_tab_stop_moved_with_the_arrows_and_enter_opens() {
+    let (_f, mut window) = shown("space-ring-keys", 1120.0, 720.0);
+    let parts: Vec<egui::Id> = (0..6).map(super::segment_id).collect();
+    let mut stops = Vec::new();
+    for _ in 0..40 {
+        window.key(Key::Tab);
+        stops.extend(window.focused().filter(|id| parts.contains(id)));
+        if !stops.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(stops, [parts[0]], "Tab reaches the current part alone");
+    window.key(Key::Tab);
+    assert!(!window.focused().is_some_and(|id| parts.contains(&id)), "one stop, not six");
+    let mut back = 0;
+    while window.focused() != Some(parts[0]) && back < 60 {
+        window.frame(vec![egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT }]);
+        window.draw();
+        back += 1;
+    }
+    window.key(Key::ArrowRight);
+    assert_eq!(window.focused(), Some(parts[1]));
+    window.key(Key::ArrowLeft);
+    window.key(Key::ArrowUp);
+    assert_eq!(window.focused(), Some(parts[5]), "it goes round");
+    window.key(Key::ArrowDown);
+    assert_eq!(window.focused(), Some(parts[0]));
+    window.key(Key::Enter);
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))), "{:#?}", window.widgets);
+    let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
+    assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
+}
+
+#[test]
+fn a_part_answers_assistive_technology_and_the_pointer_but_the_hole_does_not() {
+    let (_f, mut window) = shown("space-ring-pointer", 1120.0, 720.0);
+    let app_data = format!("{}, 1 of 6", row("AppData", 60 * GB, "60%"));
+    assert_eq!(part(&window, "AppData").text, app_data);
+    // The middle of the ring, and then of the first part: a third of a turn from the top.
+    let ring = window.widget(&Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(52 * GB)), ("under", "free on C:")])).rect;
+    let holds = format!("AppData holds {}", fmt::bytes(60 * GB));
+    window.click_at(ring.center());
+    window.draw();
+    assert!(!title(&window, &holds), "the hole opens nothing");
+    let plate = ring.width() / 2.0 / super::ROOM;
+    let radius = plate * (super::INNER + super::OUTER) / 2.0;
+    let angle = 0.6 * std::f32::consts::PI;
+    window.click_at(ring.center() + radius * vec2(angle.sin(), -angle.cos()));
+    window.draw();
+    assert!(title(&window, &holds), "{:#?}", window.widgets);
+    // The Click action of assistive technology on a part's node.
+    window.key(Key::Escape);
+    assert!(title(&window, "AppData takes more than half"));
+    let request = egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: super::segment_id(1).accesskit_id(),
+        data: None,
+    };
+    window.frame(vec![egui::Event::AccessKitActionRequest(request)]);
+    window.draw();
+    assert!(title(&window, &format!("demo-projects holds {}", fmt::bytes(20 * GB))), "{:#?}", window.widgets);
+}
+
+#[test]
+fn the_quarantine_has_its_arc_and_its_name() {
+    let (f, mut window) = shown("space-held", 1120.0, 720.0);
+    let p = Palette::dark();
+    assert_eq!(filled(&window, p.amber_fill), 0);
+    f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
+    window.draw();
+    assert_eq!(filled(&window, p.amber_fill), 1);
+    assert!(window.find(&Lang::En.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(5 * GB))])).is_some(), "{:#?}", window.widgets);
+    assert!(window.shows(Lang::En.t(Msg::AppSpaceCaption)));
+}
+
+#[test]
+fn folders_open_and_close_and_the_focus_follows() {
+    let (f, mut window) = shown("space-drill", 1120.0, 720.0);
+    let app_data = row("AppData", 60 * GB, "60%");
+    let at = window.widget(&app_data).rect.center();
+    let folder = window.tab_to(at);
+    window.key(Key::Enter);
+    let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
+    assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))));
+    assert!(window.shows(r"C:\Users\demo"));
+    // One level more, and Back goes to the parent.
+    window.click(&row("Local", 40 * GB, "67%"));
+    window.draw();
+    assert!(title(&window, &format!("Local holds {}", fmt::bytes(40 * GB))), "{:#?}", window.widgets);
+    window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "AppData")]));
+    window.draw();
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))));
+    // Back by the keyboard: the focus returns to the row left.
+    let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect.center();
+    window.tab_to(back);
+    window.key(Key::Enter);
+    assert_eq!(window.focused(), Some(folder), "{:#?}", window.widgets);
+    // The agent looks at a folder; the view follows, and a new scan starts at the top.
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.focus = Some(2);
+        s.space.focus_seq += 1;
+    }
+    window.draw();
+    assert!(title(&window, &format!("Local holds {}", fmt::bytes(40 * GB))), "{:#?}", window.widgets);
+    load(&f, demo());
+    window.draw();
+    assert!(title(&window, "AppData takes more than half"));
+}
+
+#[test]
+fn what_is_this_folder_asks_about_its_path() {
+    let (f, mut window) = shown("space-explain", 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+    window.draw();
+    window.click(Lang::En.t(Msg::AppSpaceWhat));
+    until("the explanation", || f.core.shared.lock().unwrap().explain.explanation.is_some());
+    let asked = f.core.shared.lock().unwrap().explain.explanation.clone().unwrap().path.clone();
+    let report = demo();
+    assert_eq!(asked.replace('\\', "/"), report.dir_path(1).replace('\\', "/"));
+}
+
+#[test]
+fn a_rested_window_asks_for_no_frame() {
+    let f = Fixture::new("space-still");
+    let mut window = open(&f, 1120.0, 720.0);
+    assert_eq!(window.frames_until_still(), 1, "first run");
+    load(&f, demo());
+    window.draw();
+    assert_eq!(window.frames_until_still(), 1, "at the top");
+    window.click(&named(&window, "AppData, "));
+    window.draw();
+    assert_eq!(window.frames_until_still(), 1, "drilled");
+    window.tab_to(window.widget(&row("Local", 40 * GB, "67%")).rect.center());
+    window.draw();
+    assert_eq!(window.frames_until_still(), 1, "a row with the focus");
+}
+
+#[test]
+fn what_stands_one_under_another_is_aligned() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let (_f, window) = shown(&format!("space-align-{width}"), width, height);
+        let painted = |text: &str| window.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("no {text}")).ink;
+        let names = ["AppData", "demo-projects", "demo-media"].map(painted);
+        let sizes = [60 * GB, 20 * GB, 10 * GB].map(|b| painted(&fmt::bytes(b)));
+        for i in 1..3 {
+            assert!((names[i].left() - names[0].left()).abs() <= 1.0, "{width}: {names:?}");
+            assert!((sizes[i].right() - sizes[0].right()).abs() <= 1.0, "{width}: {sizes:?}");
+        }
+        let left = window.widget("AppData takes more than half").rect.left();
+        let lead = named(&window, &format!("{} read in", fmt::bytes(100 * GB)));
+        let button = window.widget(Lang::En.t(Msg::AppSpaceSee)).rect;
+        assert!((window.widget(&lead).rect.left() - left).abs() <= 1.0 && (button.left() - left).abs() <= 1.0, "{width}");
+        // The chip stands on the same edge.
+        let chip = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == Palette::dark().segments[0] && r.rect.width() <= 14.5 => Some(r.rect.left()),
+            _ => None,
+        });
+        assert!((chip.expect("a chip") - left).abs() <= 1.0, "{width}: {chip:?} {left}");
+    }
+}
+
+#[test]
+fn every_size_keeps_the_screen_within_reach() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            for state in ["first", "scanning", "loaded", "drilled", "root-error"] {
+                let said = format!("{width} {lang:?} {state}");
+                let f = Fixture::new(&format!("space-size-{width}-{}-{state}", lang.tag()));
+                *f.core.lang.lock().unwrap() = lang;
+                let mut bad = root(r"D:\demo-folder-with-a-rather-long-name-that-goes-on-and-on", None);
+                bad.error = Some("demonstration: access is denied".into());
+                let mut r = demo();
+                if state == "root-error" {
+                    r.roots.push(bad);
+                }
+                match state {
+                    "first" => {}
+                    "scanning" => start_scan(&f),
+                    _ => load(&f, r),
+                }
+                if state == "drilled" {
+                    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+                }
+                f.core.set_view(View::Space);
+                let mut window = Window::new(&f, width, height);
+                for _ in 0..6 {
+                    window.frame(Vec::new());
+                }
+                let beyond: Vec<_> = window.widgets.iter().filter(|w| w.rect.right() > width + 0.5 || w.rect.left() < -0.5).collect();
+                assert!(beyond.is_empty(), "{said}: {beyond:?}");
+                let cut: Vec<_> = window
+                    .painted
+                    .iter()
+                    .filter(|p| p.ink.is_positive() && p.clip.intersects(p.ink) && p.ink.right() > p.clip.right().min(width) + 1.0)
+                    .collect();
+                assert!(cut.is_empty(), "{said}: {cut:?}");
+                let button = match state {
+                    "first" => Msg::AppScan,
+                    "drilled" => Msg::AppSpaceWhat,
+                    "scanning" => continue,
+                    _ => Msg::AppSpaceSee,
+                };
+                // Reachable: on screen, at once or after scrolling to the end.
+                for _ in 0..40 {
+                    let at = pos2(width / 2.0, height / 2.0);
+                    window.frame(vec![
+                        egui::Event::PointerMoved(at),
+                        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -200.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() },
+                    ]);
+                    window.frame(Vec::new());
+                }
+                let found = window.widget(lang.t(button)).rect;
+                assert!(found.top() >= 0.0 && found.bottom() <= height + 0.5, "{said}: {found:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn high_contrast_outlines_what_colour_fills_and_uses_the_systems_colours() {
+    let system = crate::platform::SystemColors {
+        window: Color32::BLACK,
+        window_text: Color32::WHITE,
+        highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+        highlight_text: Color32::BLACK,
+        hotlight: Color32::YELLOW,
+        gray_text: Color32::GREEN,
+    };
+    let f = Fixture::new("space-contrast");
+    f.core.platform.replace(Some(crate::platform::Settings { animations: false, contrast: Some(system), software: false }));
+    load(&f, demo());
+    let mut window = open(&f, 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
+    window.draw();
+    assert_eq!(chips(&window), vec![system.window_text; 6]);
+    let outlined = |colour: Color32| {
+        window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Path(p) if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == colour))).count()
+    };
+    assert_eq!(outlined(system.highlight), 1, "the held arc");
+    let bars = window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.height() == 12.0 && r.stroke.color == system.window_text && r.fill == Color32::TRANSPARENT)).count();
+    assert_eq!(bars, 6);
+    let own = [system.window, system.window_text, system.highlight, system.highlight_text, system.hotlight, Color32::TRANSPARENT];
+    // Between the strip and the navigation.
+    let content = egui::Rect::from_min_max(pos2(0.0, 50.0), pos2(1120.0, 640.0));
+    for s in window.shapes.iter().filter(|s| content.contains_rect(s.shape.visual_bounding_rect())) {
+        if let egui::Shape::Rect(r) = &s.shape {
+            assert!(own.contains(&r.fill), "{r:?}");
+        }
+        if let egui::Shape::Mesh(m) = &s.shape {
+            // Glyphs are meshes of the font's texture.
+            if m.texture_id == egui::TextureId::default() && m.vertices.iter().all(|v| v.uv == egui::epaint::WHITE_UV) {
+                assert!(m.vertices.iter().all(|v| own.contains(&v.color)), "{:?}", m.vertices[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_first_run_scans_and_the_plan_button_drafts_once() {
+    let f = Fixture::new("space-buttons");
+    let mut window = open(&f, 1120.0, 720.0);
+    assert!(window.shows("See where your space is"));
+    window.click(Lang::En.t(Msg::AppScan));
+    until("the scan", || {
+        let s = f.core.shared.lock().unwrap();
+        s.space.loaded.is_some() && s.space.scanning.is_none()
+    });
+    load(&f, demo());
+    f.core.set_view(View::Space);
+    window.draw();
+    window.click(Lang::En.t(Msg::AppSpaceSee));
+    assert!(f.core.shared.lock().unwrap().view == View::Plan);
+    until("the draft", || {
+        let s = f.core.shared.lock().unwrap();
+        s.plan.drafting == 0 && s.plan.draft.is_some()
+    });
+    let first = f.core.shared.lock().unwrap().plan.draft.clone();
+    f.core.set_view(View::Space);
+    window.draw();
+    window.click(Lang::En.t(Msg::AppSpaceSee));
+    let s = f.core.shared.lock().unwrap();
+    assert_eq!(s.plan.drafting, 0, "a draft is there already");
+    assert!(matches!((&first, &s.plan.draft), (Some(Ok(a)), Some(Ok(b))) if Arc::ptr_eq(a, b)));
+}
+
+#[test]
+fn opening_the_screen_asks_what_left_after_the_scan() {
+    let f = Fixture::new("space-refresh");
+    let mut r = demo();
+    r.started_unix_ms = 1_000_000;
+    load(&f, r);
+    let mut gone = held(GB);
+    gone.original = f.base.join("demo-gone").to_string_lossy().into_owned();
+    gone.moved_at = 2_000;
+    wdc_core::quarantine::record(&f.data, &[gone.clone()]).unwrap();
+    // The person opens the screen from another one.
+    f.core.set_view(View::Growth);
+    let _window = open(&f, 1120.0, 720.0);
+    let s = f.core.shared.lock().unwrap();
+    assert_eq!((s.space.held.clone(), s.space.left.clone()), (vec![gone.clone()], vec![gone]));
 }

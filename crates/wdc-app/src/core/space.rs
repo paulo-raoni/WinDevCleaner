@@ -1,12 +1,17 @@
 //! The scan and the tree of where the space is.
 
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use wdc_core::scan::{Progress, ScanReport};
+use wdc_core::fsops;
+use wdc_core::quarantine::{self, Entry, VOLUME_FOLDER};
+use wdc_core::rules::{canon, native};
+use wdc_core::scan::{Progress, ScanReport, NO_PARENT};
 use wdc_core::tools;
 
 use super::notice::Who;
@@ -76,6 +81,59 @@ pub struct State {
     /// looks at a folder, the view follows it.
     pub focus: Option<u32>,
     pub focus_seq: u64,
+    /// The loaded scan was of the default read scope.
+    pub default_scope: bool,
+    /// The volume of the first scanned folder and its free space, as last asked.
+    pub disk: Option<Disk>,
+    /// What the quarantine held when last asked.
+    pub held: Vec<Entry>,
+    /// What was moved after the loaded scan and has not come back: it is taken out of the scan.
+    pub left: Vec<Entry>,
+    /// The tool's quarantine folder in the data folder.
+    pub quarantine: Option<String>,
+    /// How far the running scan is, folder by folder.
+    pub reading: Option<Reading>,
+    /// What the screen should show, taken once: a folder opened and the small ones listed.
+    pub show: Option<Show>,
+}
+
+/// A view the screen should show, when something other than a click on it decides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Show {
+    /// The folder whose contents are shown; none is the top.
+    pub at: Option<u32>,
+    /// The "Other items" row is open.
+    pub others: bool,
+}
+
+/// A volume, such as `C:\`, and its free space, where it can be told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Disk {
+    pub volume: String,
+    pub free: Option<u64>,
+}
+
+fn disk_of(path: &std::path::Path) -> Option<Disk> {
+    let volume = fsops::volume_root(path)?;
+    let free = fsops::free_space(&native(&volume));
+    Some(Disk { volume, free })
+}
+
+/// What was moved after a scan that started at `started_unix_ms` and is still away: `known` and
+/// `more`, without what has come back to where it was. It looks at the disk for what is no
+/// longer held.
+fn left_after(started_unix_ms: u64, known: Vec<Entry>, more: &[Entry], held: &[Entry]) -> Vec<Entry> {
+    let mut left = known;
+    for e in held.iter().chain(more) {
+        if !left.contains(e) {
+            left.push(e.clone());
+        }
+    }
+    left.retain(|e| {
+        e.moved_at.saturating_mul(1000) >= started_unix_ms
+            && (held.contains(e) || std::fs::symlink_metadata(native(&e.original)).is_err())
+    });
+    left
 }
 
 impl AppCore {
@@ -84,9 +142,12 @@ impl AppCore {
     pub(crate) fn scan(&self, by: ScanBy, args: &tools::ScanArgs, cancel: Option<&AtomicBool>) -> Value {
         let _one_at_a_time = self.scan_lock.lock().unwrap();
         let _background = wdc_core::background::ThreadBackground::enter();
+        // Asked before the walk starts, so that its reports can be told apart folder by folder.
+        let reading = Reading::of(args);
         {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = Some(ScanProgress { by: by.clone(), target: args.target.clone(), progress: Progress::default() });
+            s.space.reading = Some(reading);
         }
         self.ctx.request_repaint();
         let mut on_progress = |p: &Progress| self.scan_progress(p);
@@ -94,11 +155,23 @@ impl AppCore {
         let children = report.children_index();
         // Here, on the scan's own thread and with nothing locked: it asks the disk.
         let real = report.roots.iter().map(|r| real_path(&r.path)).collect();
+        let first = report.roots.first().map(|r| native(&r.path)).unwrap_or_else(|| self.data_dir.clone());
+        let disk = disk_of(&first);
+        let held = quarantine::list(&self.data_dir);
+        let left = left_after(report.started_unix_ms, Vec::new(), &[], &held);
+        let folder = self.data_dir.join("quarantine").to_string_lossy().into_owned();
         // What grew since the previous scan of the same folders, ready in the growth view.
         let diff = tools::run_diff(&self.data_dir, wdc_core::diff::DiffOptions::default()).map(Arc::new);
         {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = None;
+            s.space.reading = None;
+            s.space.default_scope = args.default_scope;
+            s.space.disk = disk;
+            s.space.held = held;
+            s.space.left = left;
+            s.space.quarantine = Some(folder);
+            s.space.show = None;
             let who = match &by {
                 ScanBy::Human => Who::You,
                 ScanBy::Agent(client) => Who::Agent(client.clone()),
@@ -117,10 +190,44 @@ impl AppCore {
     /// Keeps the figures of the running scan, and asks for the redraw that shows the latest
     /// ones: a later report before it asks for nothing more.
     pub(crate) fn scan_progress(&self, progress: &Progress) {
-        if let Some(sp) = self.shared.lock().unwrap().space.scanning.as_mut() {
-            sp.progress = progress.clone();
+        {
+            let mut s = self.shared.lock().unwrap();
+            if let Some(sp) = s.space.scanning.as_mut() {
+                sp.progress = progress.clone();
+            }
+            if let Some(reading) = s.space.reading.as_mut() {
+                reading.progress(progress);
+            }
         }
         self.ctx.request_repaint_after(PROGRESS_REDRAW);
+    }
+
+    /// Asks the disk for what the Space screen shows besides the scan: the free space, what the
+    /// quarantine holds and what has left since the scan. Not for every frame.
+    pub(crate) fn refresh_space(&self) {
+        let (first, started, known, moved) = {
+            let s = self.shared.lock().unwrap();
+            let report = s.space.loaded.as_ref().map(|l| l.report.clone());
+            let first = report.as_ref().and_then(|r| r.roots.first()).map(|r| native(&r.path));
+            let moved: Vec<Entry> = s
+                .approval
+                .last_apply
+                .iter()
+                .flat_map(|a| a.items.iter().filter_map(|i| i.moved.clone()))
+                .collect();
+            (first, report.map(|r| r.started_unix_ms), s.space.left.clone(), moved)
+        };
+        let disk = disk_of(first.as_deref().unwrap_or(&self.data_dir));
+        let held = quarantine::list(&self.data_dir);
+        let left = started.map_or_else(Vec::new, |t| left_after(t, known, &moved, &held));
+        let mut s = self.shared.lock().unwrap();
+        s.space.disk = disk;
+        s.space.held = held;
+        // A scan that finished meanwhile has its own.
+        if s.space.loaded.as_ref().map(|l| l.report.started_unix_ms) == started {
+            s.space.left = left;
+        }
+        s.space.quarantine = Some(self.data_dir.join("quarantine").to_string_lossy().into_owned());
     }
 
     /// Starts a scan of the default read scope for the human (the Scan button). With `faster`
@@ -175,8 +282,393 @@ impl AppCore {
     }
 }
 
+// What the screen lists.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Folder,
+    /// The files a folder holds itself.
+    Files,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    /// The folder's node; none for the loose files.
+    pub node: Option<u32>,
+    /// The folder's name; empty for the loose files.
+    pub name: String,
+    pub bytes: u64,
+    pub kind: EntryKind,
+}
+
+/// The contents of one folder, or the top, as the screen lists them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Level {
+    /// The largest first, ties by name. None is empty.
+    pub entries: Vec<Item>,
+    /// The sum of the entries.
+    pub bytes: u64,
+    /// Scanned folders are equal or inside one another: small files are counted twice, so there
+    /// are no shares.
+    pub doubled: bool,
+}
+
+/// What is taken out of a scan: the quarantine's folder and what was moved into it.
+#[derive(Clone, Copy, Default)]
+pub struct Aside<'a> {
+    pub held: &'a [Entry],
+    pub left: &'a [Entry],
+    /// The quarantine folder in the data folder.
+    pub folder: Option<&'a str>,
+}
+
+/// A path for comparing: one separator, no trailing one, one case.
+fn key(path: &str) -> String {
+    canon(path).replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// Whether `path` is `folder` or lies inside it; both as [`key`] writes them.
+fn within(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+/// The names each scanned root goes by.
+fn root_names<'a>(report: &'a ScanReport, real: &'a [Option<String>]) -> impl Iterator<Item = (u32, Vec<String>)> + 'a {
+    report.roots.iter().enumerate().filter_map(move |(n, r)| {
+        let names = std::iter::once(r.path.as_str()).chain(real.get(n).and_then(Option::as_deref));
+        r.node.map(|node| (node, names.map(key).collect()))
+    })
+}
+
+/// The node of the folder at `path`, if the scan has one.
+fn node_at(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], path: &str) -> Option<u32> {
+    let path = key(path);
+    root_names(report, real).find_map(|(root, names)| {
+        names.iter().filter(|name| within(&path, name)).find_map(|name| {
+            path[name.len()..].split('\\').filter(|part| !part.is_empty()).try_fold(root, |node, part| {
+                children[node as usize].iter().copied().find(|&c| report.dirs[c as usize].name.to_lowercase() == part)
+            })
+        })
+    })
+}
+
+/// Whether two scanned roots are one folder or one lies inside the other, by any of their names.
+fn doubled(report: &ScanReport, real: &[Option<String>]) -> bool {
+    let roots: Vec<_> = root_names(report, real).collect();
+    roots.iter().enumerate().any(|(i, (_, a))| {
+        roots[i + 1..].iter().any(|(_, b)| a.iter().any(|a| b.iter().any(|b| within(a, b) || within(b, a))))
+    })
+}
+
+/// The root whose folders stand at the top beside the other roots: the single root, or the
+/// person's profile, which the default read scope lists first.
+pub fn opened(report: &ScanReport, default_scope: bool) -> Option<u32> {
+    let first = report.roots.first()?;
+    first.node.filter(|_| report.roots.len() == 1 || default_scope)
+}
+
+/// How much of each folder is not the scan's to show.
+#[derive(Default)]
+struct Less {
+    bytes: HashMap<u32, u64>,
+    /// Folders taken out whole, with all below them.
+    gone: HashSet<u32>,
+}
+
+impl Less {
+    fn of(&self, report: &ScanReport, n: u32) -> u64 {
+        report.dirs[n as usize].bytes.saturating_sub(self.bytes.get(&n).copied().unwrap_or(0))
+    }
+
+    /// Takes `bytes` out of a folder and of every folder that holds it.
+    fn take(&mut self, report: &ScanReport, mut n: u32, bytes: u64) {
+        while n != NO_PARENT {
+            let less = self.bytes.entry(n).or_default();
+            *less = less.saturating_add(bytes);
+            n = report.dirs[n as usize].parent;
+        }
+    }
+
+    fn inside_gone(&self, report: &ScanReport, mut n: u32) -> bool {
+        while n != NO_PARENT {
+            if self.gone.contains(&n) {
+                return true;
+            }
+            n = report.dirs[n as usize].parent;
+        }
+        false
+    }
+}
+
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('\\').map_or("", |(parent, _)| parent)
+}
+
+/// The quarantine folder of an item stored at `stored`, when it is written as the tool writes
+/// it: an index that says otherwise takes no folder of the scan out.
+fn quarantine_of(stored: &str) -> Option<&str> {
+    let q = parent_of(stored);
+    let folder = parent_of(parent_of(q));
+    let name = folder.rsplit('\\').next()?;
+    (q.ends_with("\\q") && (name == "quarantine" || name == VOLUME_FOLDER)).then_some(folder)
+}
+
+fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], aside: &Aside) -> Less {
+    let mut out = Less::default();
+    let entries: Vec<&Entry> = aside.held.iter().chain(aside.left.iter().filter(|e| !aside.held.contains(e))).collect();
+    // The quarantine folders the scan walked: the data folder's, those the entries are stored
+    // in (`<folder>\<plan>\q\<n>`) and the one at the top of a drive.
+    let mut folders: Vec<String> = aside.folder.map(key).into_iter().collect();
+    folders.extend(entries.iter().filter_map(|e| quarantine_of(&key(&e.stored)).map(str::to_string)));
+    folders.extend(
+        report.roots.iter().map(|r| key(&r.path)).filter(|r| r.ends_with(':')).map(|drive| format!("{drive}\\{VOLUME_FOLDER}")),
+    );
+    let mut nodes: Vec<u32> = folders.iter().filter(|f| !f.is_empty()).filter_map(|f| node_at(report, children, real, f)).collect();
+    // The outer ones first: a parent has the smaller index.
+    nodes.sort_unstable();
+    nodes.dedup();
+    for n in nodes {
+        if !out.inside_gone(report, n) {
+            let bytes = out.of(report, n);
+            out.take(report, n, bytes);
+            out.gone.insert(n);
+        }
+    }
+    // What was moved after the scan: counted where it was. The outer of two first.
+    let mut moved: Vec<&Entry> = entries
+        .into_iter()
+        .filter(|e| e.moved_at.saturating_mul(1000) >= report.started_unix_ms)
+        .filter(|e| {
+            let stored = key(&e.stored);
+            let seen = if e.is_dir { stored.as_str() } else { parent_of(&stored) };
+            node_at(report, children, real, seen).is_none()
+        })
+        .collect();
+    moved.sort_by_key(|e| key(&e.original));
+    let mut taken: Vec<String> = Vec::new();
+    for e in moved {
+        let original = key(&e.original);
+        if taken.iter().any(|t| within(&original, t)) {
+            continue;
+        }
+        let at = if e.is_dir { original.as_str() } else { parent_of(&original) };
+        let Some(n) = node_at(report, children, real, at) else { continue };
+        if out.inside_gone(report, n) {
+            continue;
+        }
+        // Never more than the folder holds; of a file, than the folder holds itself.
+        let holds = if e.is_dir { out.of(report, n) } else { files_of(report, children, &out, n) };
+        let bytes = e.bytes_on_disk.min(holds);
+        out.take(report, n, bytes);
+        if e.is_dir && out.of(report, n) == 0 {
+            out.gone.insert(n);
+        }
+        taken.push(original);
+    }
+    out
+}
+
+/// What a folder holds in files of its own.
+fn files_of(report: &ScanReport, children: &[Vec<u32>], less: &Less, n: u32) -> u64 {
+    let below = children[n as usize].iter().fold(0u64, |sum, &c| sum.saturating_add(less.of(report, c)));
+    less.of(report, n).saturating_sub(below)
+}
+
+/// The top (`at` none) or the contents of a folder, without the quarantine, the largest first.
+pub fn level(
+    report: &ScanReport,
+    children: &[Vec<u32>],
+    real: &[Option<String>],
+    aside: &Aside,
+    default_scope: bool,
+    at: Option<u32>,
+) -> Level {
+    let less = less(report, children, real, aside);
+    let folder = |n: u32| Item { node: Some(n), name: report.dirs[n as usize].name.clone(), bytes: less.of(report, n), kind: EntryKind::Folder };
+    let mut entries = Vec::new();
+    let opened = opened(report, default_scope);
+    match at.or(opened) {
+        Some(n) if at.is_none() || !less.inside_gone(report, n) => {
+            entries.extend(children[n as usize].iter().map(|&c| folder(c)));
+            let files = files_of(report, children, &less, n);
+            entries.push(Item { node: None, name: String::new(), bytes: files, kind: EntryKind::Files });
+        }
+        _ => {}
+    }
+    if at.is_none() {
+        entries.extend(report.roots.iter().filter_map(|r| r.node).filter(|&n| Some(n) != opened).map(folder));
+    }
+    entries.retain(|e| e.bytes > 0);
+    entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    let bytes = entries.iter().fold(0u64, |sum, e| sum.saturating_add(e.bytes));
+    Level { entries, bytes, doubled: doubled(report, real) }
+}
+
+/// The most entries with a segment of their own.
+pub const SEGMENTS: usize = 5;
+
+/// A part of the ring: one entry, or the last one that holds all the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub bytes: u64,
+    pub entries: Range<usize>,
+    pub others: bool,
+}
+
+/// The ring's parts: the first entries of at least a hundredth of the level each, at most
+/// [`SEGMENTS`], and all the others together. A single other stands alone.
+pub fn segments(level: &Level) -> Vec<Segment> {
+    let small = |bytes: u64| u128::from(bytes) * 100 < u128::from(level.bytes);
+    let n = level.entries.len();
+    let mut own = level.entries.iter().take(SEGMENTS).take_while(|e| !small(e.bytes)).count();
+    if n - own == 1 {
+        own = n;
+    }
+    let mut out: Vec<Segment> =
+        level.entries[..own].iter().enumerate().map(|(i, e)| Segment { bytes: e.bytes, entries: i..i + 1, others: false }).collect();
+    if own < n {
+        let bytes = level.entries[own..].iter().fold(0u64, |sum, e| sum.saturating_add(e.bytes));
+        out.push(Segment { bytes, entries: own..n, others: true });
+    }
+    out
+}
+
+// The running scan, folder by folder.
+
+/// A top folder of the running scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Top {
+    pub name: String,
+    path: String,
+}
+
+/// What a finished part of the running scan holds: a folder, or the small folders that passed
+/// between two reports, told apart from none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Done {
+    pub folder: Option<usize>,
+    pub bytes: u64,
+}
+
+/// How far the running scan is. One thread walks the folders one after the other, in the order
+/// they are listed, and each report holds all that was counted before the folder it names. The
+/// figures are approximate.
+#[derive(Clone, Debug, Default)]
+pub struct Reading {
+    /// The top folders in walk order.
+    pub folders: Vec<Top>,
+    /// The order is known: with several threads it is not.
+    ordered: bool,
+    /// The folder being read.
+    at: Option<usize>,
+    /// The total when the folder being read was first seen, and at its latest report.
+    first: u64,
+    last: u64,
+    /// What is finished, in the order it finished.
+    pub done: Vec<Done>,
+}
+
+impl Reading {
+    /// `folders` are names and paths, in walk order.
+    pub fn new(folders: Vec<(String, String)>, ordered: bool) -> Reading {
+        let folders = folders.into_iter().map(|(name, path)| Top { name, path: key(&path) }).collect();
+        Reading { folders, ordered, ..Default::default() }
+    }
+
+    /// The top folders of a scan about to start: those of the opened root, one level, and the
+    /// other roots as themselves. None where they cannot be read.
+    fn of(args: &tools::ScanArgs) -> Reading {
+        let roots = &args.options.roots;
+        let excluded: Vec<String> = args.options.excluded.iter().map(|e| key(&e.to_string_lossy())).collect();
+        let mut folders = Vec::new();
+        for (n, root) in roots.iter().enumerate() {
+            let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+            let display = root.to_string_lossy().into_owned();
+            if n > 0 || (roots.len() > 1 && !args.default_scope) {
+                folders.push((display.clone(), display));
+                continue;
+            }
+            let Ok(listing) = std::fs::read_dir(&root) else { return Reading::default() };
+            for entry in listing.flatten() {
+                // A link is not a folder here: it is not followed.
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    let path = entry.path().to_string_lossy().into_owned();
+                    if !excluded.contains(&key(&path)) {
+                        folders.push((entry.file_name().to_string_lossy().into_owned(), path));
+                    }
+                }
+            }
+        }
+        Reading::new(folders, args.options.jobs <= 1)
+    }
+
+    /// Whether folders can be said to be done.
+    pub fn known(&self) -> bool {
+        self.ordered && !self.folders.is_empty()
+    }
+
+    pub fn progress(&mut self, p: &Progress) {
+        if !self.known() {
+            return;
+        }
+        let current = key(&p.current);
+        let Some(i) = self.folders.iter().position(|f| within(&current, &f.path)) else { return };
+        let total = p.bytes_on_disk;
+        match self.at {
+            Some(a) if i < a => return,
+            Some(a) if i == a => {
+                self.last = total;
+                return;
+            }
+            Some(a) => {
+                // Where folders passed unseen, only what the latest report of this one had
+                // counted is surely its own.
+                let skipped = i > a + 1;
+                let end = if skipped { self.last } else { total };
+                self.done.push(Done { folder: Some(a), bytes: end.saturating_sub(self.first) });
+                if skipped {
+                    self.small(total.saturating_sub(self.last));
+                }
+            }
+            None if i > 0 => self.small(total),
+            None => {}
+        }
+        self.at = Some(i);
+        self.first = total;
+        self.last = total;
+    }
+
+    fn small(&mut self, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        match self.done.iter_mut().find(|d| d.folder.is_none()) {
+            Some(d) => d.bytes = d.bytes.saturating_add(bytes),
+            None => self.done.push(Done { folder: None, bytes }),
+        }
+    }
+
+    /// The folder being read.
+    pub fn current(&self) -> Option<usize> {
+        self.at
+    }
+
+    /// How many folders are done: those before the one being read.
+    pub fn ready(&self) -> usize {
+        self.at.unwrap_or(0)
+    }
+
+    /// The folders not read yet.
+    pub fn pending(&self) -> Range<usize> {
+        self.at.map_or(0, |a| a + 1)..self.folders.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use wdc_core::rules::Class;
+    use wdc_core::scan::{DirNode, RootReport, Totals};
+
     use super::*;
 
     #[test]
@@ -191,5 +683,262 @@ mod tests {
         assert_eq!(plain(r"\\?\UNC\server\share\demo"), r"\\server\share\demo");
         assert_eq!(plain("/home/demo"), "/home/demo");
         assert_eq!(real_path("/demo/no/such/folder"), None);
+    }
+
+    const HOME: &str = r"C:\Users\demo";
+    const HELD: &str = r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine";
+
+    fn dir(name: &str, parent: u32, bytes: u64) -> DirNode {
+        DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 }
+    }
+
+    /// Two roots: a profile of 100 (10 in files of its own) with a quarantine of 20 and a
+    /// folder of code of 30, and ProgramData of 40.
+    fn report() -> ScanReport {
+        let dirs = vec![
+            dir(HOME, NO_PARENT, 100),
+            dir("AppData", 0, 60),
+            dir("Local", 1, 50),
+            dir("WinDevCleaner", 2, 20),
+            dir("quarantine", 3, 20),
+            dir("code", 0, 30),
+            dir("out", 5, 12),
+            dir(r"C:\ProgramData", NO_PARENT, 40),
+        ];
+        let root = |path: &str, node| RootReport { path: path.into(), node: Some(node), bytes_on_disk: 0, files: 0, is_link: false, error: None };
+        ScanReport {
+            started_unix_ms: 1_000_000,
+            duration_ms: 0,
+            roots: vec![root(HOME, 0), root(r"C:\ProgramData", 7)],
+            totals: Totals { bytes_on_disk: 140, ..Default::default() },
+            dirs,
+            top_files: vec![],
+            links: vec![],
+            errors: vec![],
+            excluded: vec![],
+            cancelled: false,
+            large_files: vec![],
+        }
+    }
+
+    fn entry(original: &str, stored: &str, bytes: u64, is_dir: bool, moved_at: u64) -> Entry {
+        Entry {
+            id: original.into(),
+            plan_hash: "demo".into(),
+            original: original.into(),
+            stored: stored.into(),
+            file_id: "1".into(),
+            is_dir,
+            rule_id: "vscode-caches".into(),
+            class: Class::RegenerableCache,
+            bytes_on_disk: bytes,
+            expected_freed_bytes: bytes,
+            moved_at,
+            explained: true,
+        }
+    }
+
+    const ELSEWHERE: &str = r"D:\.wdc-quarantine\demo\q\1";
+
+    /// The level at `at` with these held, and every level's sum checked against its entries.
+    fn at(r: &ScanReport, held: &[Entry], at: Option<u32>) -> Level {
+        let children = r.children_index();
+        let aside = Aside { held, left: &[], folder: Some(HELD) };
+        let out = level(r, &children, &[], &aside, true, at);
+        assert_eq!(out.bytes, out.entries.iter().map(|e| e.bytes).sum::<u64>());
+        out
+    }
+
+    fn named(level: &Level) -> Vec<(&str, u64)> {
+        level.entries.iter().map(|e| (e.name.as_str(), e.bytes)).collect()
+    }
+
+    #[test]
+    fn the_entries_add_up_to_the_scan_less_the_quarantine_at_every_level() {
+        let r = report();
+        // The quarantine the scan walked.
+        let top = at(&r, &[], None);
+        assert_eq!(top.bytes, 140 - 20);
+        assert_eq!(named(&top), vec![("AppData", 40), (r"C:\ProgramData", 40), ("code", 30), ("", 10)]);
+        assert_eq!(named(&at(&r, &[], Some(1))), vec![("Local", 30), ("", 10)]);
+        assert_eq!(named(&at(&r, &[], Some(2))), vec![("", 30)]);
+        assert_eq!(at(&r, &[], Some(4)).bytes, 0);
+
+        // Moved after the scan: taken out where it was, once, with what is inside it.
+        let code = format!(r"{HOME}\code");
+        let after = [entry(&code, ELSEWHERE, 30, true, 2000), entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
+        assert_eq!(at(&r, &after, None).bytes, 140 - 20 - 30);
+        assert_eq!(at(&r, &after, Some(5)).bytes, 0);
+        // A part of a folder, by the name the quarantine holds.
+        let part = [entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
+        assert_eq!(at(&r, &part, None).bytes, 140 - 20 - 12);
+        assert_eq!(at(&r, &part, Some(5)).bytes, 18);
+        // Stored where the scan saw it: counted there alone.
+        let seen = [entry(&code, &format!(r"{HELD}\demo\q\1"), 30, true, 2000)];
+        let mut with_stored = r.clone();
+        with_stored.dirs.extend([dir("demo", 4, 20), dir("q", 8, 20), dir("1", 9, 20)]);
+        assert_eq!(at(&with_stored, &seen, None).bytes, 120);
+        // The folder an entry is stored in is known by it, without being told.
+        let children = with_stored.children_index();
+        let aside = Aside { held: &seen, ..Default::default() };
+        assert_eq!(level(&with_stored, &children, &[], &aside, true, None).bytes, 120);
+        // One not written as the tool writes it takes nothing out.
+        let odd = [entry(&code, &format!(r"{HOME}\AppData\Local\a\b\c"), 30, true, 500)];
+        let aside = Aside { held: &odd, ..Default::default() };
+        assert_eq!(level(&with_stored, &children, &[], &aside, true, None).bytes, 140);
+        // Moved before the scan, stored outside it, and the folder made again.
+        assert_eq!(at(&r, &[entry(&code, ELSEWHERE, 30, true, 500)], None).bytes, 120);
+        // A file, and more than the folder holds: never more than it has.
+        let file = [entry(&format!(r"{HOME}\big.bin"), ELSEWHERE, 1000, false, 2000)];
+        assert_eq!(at(&r, &file, None).bytes, 110);
+        assert_eq!(at(&r, &[entry(&code, ELSEWHERE, 1000, true, 2000)], None).bytes, 90);
+        // A folder the scan never saw takes nothing.
+        assert_eq!(at(&r, &[entry(&format!(r"{HOME}\new"), ELSEWHERE, 9, true, 2000)], None).bytes, 120);
+    }
+
+    #[test]
+    fn several_roots_of_another_scope_stand_each_for_itself_and_nested_ones_have_no_shares() {
+        let r = report();
+        let children = r.children_index();
+        let top = level(&r, &children, &[], &Aside::default(), false, None);
+        assert_eq!(named(&top), vec![(HOME, 100), (r"C:\ProgramData", 40)]);
+        assert!(!top.doubled);
+        // By the asked name, and by the real one, in either order.
+        for (path, real) in [(format!(r"{HOME}\code"), None), (r"E:\alias".to_string(), Some(format!(r"{HOME}\code")))] {
+            for first in [false, true] {
+                let mut r = report();
+                r.roots[1].path = path.clone();
+                if first {
+                    r.roots.swap(0, 1);
+                }
+                let mut reals = vec![None, real.clone()];
+                if first {
+                    reals.swap(0, 1);
+                }
+                assert!(level(&r, &children, &reals, &Aside::default(), false, None).doubled, "{path} {first}");
+            }
+        }
+        // Children larger than their folder: no panic, and the sum is that of the entries.
+        let mut odd = report();
+        odd.dirs[0].bytes = 1;
+        assert_eq!(at(&odd, &[], None).bytes, at(&odd, &[], None).entries.iter().map(|e| e.bytes).sum::<u64>());
+    }
+
+    #[test]
+    fn the_parts_cover_every_entry_once_and_a_small_one_stands_alone_or_with_the_others() {
+        let of = |sizes: &[u64]| {
+            let entries: Vec<Item> =
+                sizes.iter().map(|&b| Item { node: None, name: b.to_string(), bytes: b, kind: EntryKind::Folder }).collect();
+            let level = Level { bytes: sizes.iter().sum(), entries, doubled: false };
+            let parts = segments(&level);
+            let covered: Vec<usize> = parts.iter().flat_map(|p| p.entries.clone()).collect();
+            assert_eq!(covered, (0..sizes.len()).collect::<Vec<_>>(), "{sizes:?}");
+            assert_eq!(parts.iter().map(|p| p.bytes).sum::<u64>(), level.bytes);
+            for (i, p) in parts.iter().enumerate() {
+                assert!(p.others || i + 1 == parts.len() || p.bytes * 100 >= level.bytes, "{sizes:?}: {p:?}");
+            }
+            parts.iter().map(|p| (p.entries.len(), p.others)).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&[]), vec![]);
+        assert_eq!(of(&[50, 20, 10, 8, 6, 4, 2]), vec![(1, false), (1, false), (1, false), (1, false), (1, false), (2, true)]);
+        assert_eq!(of(&[50, 20, 10, 8, 6, 4]).len(), 6, "a single other stands alone");
+        assert_eq!(of(&[1000, 5, 4]), vec![(1, false), (2, true)]);
+        assert_eq!(of(&[1000, 5]), vec![(1, false), (1, false)]);
+        // Exactly a hundredth has its own.
+        assert_eq!(of(&[98, 1, 1]), vec![(1, false), (1, false), (1, false)]);
+    }
+
+    fn reading(ordered: bool) -> Reading {
+        let folders = ["a", "b", "c", "d", "e"].map(|n| (n.to_string(), format!(r"C:\Users\demo\{n}")));
+        let mut folders = folders.to_vec();
+        folders.push((r"C:\ProgramData".into(), r"C:\ProgramData".into()));
+        Reading::new(folders, ordered)
+    }
+
+    fn step(r: &mut Reading, current: &str, total: u64) {
+        r.progress(&Progress { dirs: 1, files: 1, bytes_on_disk: total, current: current.into() });
+        let done: u64 = r.done.iter().map(|d| d.bytes).sum();
+        assert!(done <= total.max(done), "{done} of {total}");
+    }
+
+    fn done(r: &Reading) -> Vec<(Option<usize>, u64)> {
+        r.done.iter().map(|d| (d.folder, d.bytes)).collect()
+    }
+
+    #[test]
+    fn a_folder_is_done_when_the_next_is_seen_and_skipped_ones_get_no_figure() {
+        let mut r = reading(true);
+        // The root's own listing is in no folder.
+        step(&mut r, r"C:\Users\demo", 1);
+        assert_eq!((r.current(), r.ready()), (None, 0));
+        step(&mut r, r"c:\users\DEMO\a", 2);
+        step(&mut r, r"C:\Users\demo\a\deep", 30);
+        step(&mut r, r"C:\Users\demo\b", 40);
+        assert_eq!((r.current(), r.ready(), done(&r)), (Some(1), 1, vec![(Some(0), 38)]));
+        // Unknown, and backwards: nothing changes.
+        step(&mut r, r"D:\elsewhere", 50);
+        step(&mut r, r"C:\Users\demo\a", 55);
+        assert_eq!((r.current(), done(&r).len()), (Some(1), 1));
+        step(&mut r, r"C:\Users\demo\b\x", 60);
+        // c is passed between two reports: b has what was surely its own, the rest is small.
+        step(&mut r, r"C:\Users\demo\d", 75);
+        assert_eq!(done(&r), vec![(Some(0), 38), (Some(1), 20), (None, 15)]);
+        // Skipped again: the small ones keep their place. The other root is a folder too.
+        step(&mut r, r"C:\ProgramData\x", 90);
+        assert_eq!(done(&r), vec![(Some(0), 38), (Some(1), 20), (None, 30), (Some(3), 0)]);
+        assert_eq!((r.ready(), r.pending().len()), (5, 0));
+        // A first report that is already past some folders.
+        let mut r = reading(true);
+        step(&mut r, r"C:\Users\demo\c", 9);
+        assert_eq!((r.ready(), done(&r)), (2, vec![(None, 9)]));
+    }
+
+    #[test]
+    fn with_several_threads_or_no_list_nothing_is_said_to_be_done() {
+        let mut r = reading(false);
+        step(&mut r, r"C:\Users\demo\c", 9);
+        assert!(!r.known() && r.current().is_none() && r.done.is_empty());
+        assert!(!Reading::new(Vec::new(), true).known());
+    }
+
+    #[test]
+    fn what_left_after_the_scan_stays_out_until_it_is_back() {
+        let dir = std::env::temp_dir().join(format!("wdc-left-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let back = dir.join("back");
+        std::fs::write(&back, b"x").unwrap();
+        let gone = entry(&dir.join("gone").to_string_lossy(), ELSEWHERE, 1, true, 2000);
+        let restored = entry(&back.to_string_lossy(), ELSEWHERE, 1, true, 2000);
+        let before = entry(&dir.join("before").to_string_lossy(), ELSEWHERE, 1, true, 500);
+        // Held, then purged; purged right away; restored; moved before the scan.
+        let held = left_after(1_000_000, Vec::new(), &[], std::slice::from_ref(&gone));
+        assert_eq!(held, vec![gone.clone()]);
+        assert_eq!(left_after(1_000_000, held, &[], &[]), vec![gone.clone()]);
+        assert_eq!(left_after(1_000_000, Vec::new(), std::slice::from_ref(&gone), &[]), vec![gone.clone()]);
+        assert_eq!(left_after(1_000_000, vec![restored.clone()], std::slice::from_ref(&restored), &[]), vec![]);
+        // Held again where the folder was made anew: still out.
+        assert_eq!(left_after(1_000_000, Vec::new(), &[], std::slice::from_ref(&restored)), vec![restored]);
+        assert_eq!(left_after(1_000_000, Vec::new(), std::slice::from_ref(&before), std::slice::from_ref(&before)), vec![]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_top_folders_of_a_scan_are_read_before_it_starts() {
+        let base = std::env::temp_dir().join(format!("wdc-tops-{}", std::process::id()));
+        for folder in ["a", "kept-out", "b"] {
+            std::fs::create_dir_all(base.join(folder).join("below")).unwrap();
+        }
+        std::fs::write(base.join("file.txt"), b"x").unwrap();
+        let mut args = tools::parse_scan_args(&serde_json::json!({ "roots": [base.to_string_lossy()] })).unwrap();
+        args.options.excluded = vec![base.join("kept-out")];
+        let reading = Reading::of(&args);
+        let mut names: Vec<&str> = reading.folders.iter().map(|f| f.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!((names, reading.known()), (vec!["a", "b"], true));
+        args.options.jobs = 4;
+        assert!(!Reading::of(&args).known());
+        args.options.roots = vec![base.join("none")];
+        assert!(Reading::of(&args).folders.is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
