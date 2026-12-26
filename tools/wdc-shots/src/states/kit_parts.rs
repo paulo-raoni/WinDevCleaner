@@ -12,7 +12,11 @@ use wdc_app::platform::{Settings, SystemColors};
 const D: Density = Density::Regular;
 
 pub fn states() -> Vec<State> {
-    vec![State::canvas("drawings", [900.0, 460.0], 0.1, drawings), State::canvas("drawings-contrast", [900.0, 460.0], 0.1, drawings_in_contrast)]
+    vec![
+        State::canvas("drawings", [900.0, 460.0], 0.1, drawings), State::canvas("drawings-contrast", [900.0, 460.0], 0.1, drawings_in_contrast),
+        State::canvas("focus-first", [300.0, 200.0], 0.1, focus_first),
+        State::canvas("focus-last", [300.0, 200.0], 0.1, focus_last),
+    ]
 }
 
 fn drawings(ui: &mut Ui, _: Lang) {
@@ -70,5 +74,36 @@ fn page(ui: &mut Ui, contrast: Option<SystemColors>) {
             icon.paint(ui.painter(), pos2(row.left() + 12.0 + 32.0 * n as f32, row.center().y), 20.0, p.text);
         }
         ui.label(Text::Small.rich(D, "Shares: all, most, some, almost nothing, not a number.").color(p.text_2));
+    });
+}
+
+fn focus_first(ui: &mut Ui, _: Lang) {
+    focused_in_a_list(ui, 0);
+}
+
+fn focus_last(ui: &mut Ui, _: Lang) {
+    focused_in_a_list(ui, 3);
+}
+
+/// A list scrolled so that its first and fourth rows are half out, one of them with the focus,
+/// and something over and under it.
+fn focused_in_a_list(ui: &mut Ui, row: usize) {
+    kit::apply(ui, Settings { animations: false, contrast: None, software: false });
+    let p = Palette::of(ui);
+    ui.painter().rect_filled(ui.max_rect(), 0.0, p.bg);
+    widgets::centred(ui, 260.0, |ui| {
+        ui.label(Text::Small.rich(D, "demo data: over the list").color(p.text_2));
+        let area = egui::ScrollArea::vertical().max_height(100.0).vertical_scroll_offset(14.0);
+        area.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for n in 0..8 {
+                let name = format!("Demo row {}", n + 1);
+                let response = ui.add(Button { size: Some(vec2(ui.available_width() - 8.0, 28.0)), ..Button::new(Kind::Quiet, Icon::Check, &name, D) });
+                if n == row {
+                    response.request_focus();
+                }
+            }
+        });
+        ui.label(Text::Small.rich(D, "demo data: under the list").color(p.text_2));
     });
 }

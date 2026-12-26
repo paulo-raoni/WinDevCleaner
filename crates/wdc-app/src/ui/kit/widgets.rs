@@ -303,11 +303,14 @@ pub fn share_bar(painter: &egui::Painter, p: &Palette, rect: egui::Rect, share: 
     }
 }
 
-/// The ring around the widget the keyboard is on.
+/// The ring around the widget the keyboard is on, kept inside what the widget's list shows: at
+/// an edge that cuts the widget it closes along that edge. None where no part of the widget shows.
+/// One rectangle, never lines: a decision's list reads those as rules.
 pub fn focus_ring(ui: &Ui, response: &Response) {
-    if response.has_focus() {
+    let clip = ui.clip_rect();
+    if response.has_focus() && response.rect.intersect(clip).is_positive() {
         let stroke = Stroke::new(2.0, Palette::of(ui).focus);
-        ui.painter().with_clip_rect(response.rect.expand(5.0)).rect_stroke(response.rect.expand(2.0), 10.0, stroke, StrokeKind::Outside);
+        ui.painter().rect_stroke(response.rect.expand(4.0).intersect(clip), 12.0, stroke, StrokeKind::Inside);
     }
 }
 
@@ -328,11 +331,18 @@ mod tests {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))), ..Default::default() };
             let mut focus = Color32::PLACEHOLDER;
+            let mut at = Rect::NOTHING;
             let out = ctx.run_ui(input, |ui| {
                 focus = Palette::of(ui).focus;
-                widget(ui).request_focus();
+                let response = widget(ui);
+                response.request_focus();
+                at = response.rect;
             });
-            ringed = out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus));
+            // Round the widget, in the focus colour, and none of it cut away.
+            ringed = out.shapes.iter().any(|s| {
+                matches!(&s.shape, Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus
+                    && r.rect == at.expand(4.0).intersect(s.clip_rect) && s.clip_rect.contains_rect(r.rect))
+            });
             out.drop_without_applying_deltas();
         }
         ringed
@@ -500,6 +510,74 @@ mod tests {
                     assert_eq!((part.fill, part.stroke), (fill, stroke), "{said}");
                 }
             }
+        }
+    }
+
+    /// A list scrolled so that its focused button is half out, at its `top` or its foot, or
+    /// wholly out, with something under it: what the focus ring paints and what the list shows.
+    fn ring_in_a_list(offset: f32, row: usize) -> (Option<Rect>, Rect) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        let (mut ring, mut view) = (None, Rect::NOTHING);
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))), ..Default::default() };
+            let mut focus = Color32::PLACEHOLDER;
+            let out = ctx.run_ui(input, |ui| {
+                focus = Palette::of(ui).focus;
+                ui.add_space(40.0);
+                let area = egui::ScrollArea::vertical().max_height(100.0).vertical_scroll_offset(offset);
+                area.show(ui, |ui| {
+                    view = ui.clip_rect();
+                    for n in 0..8 {
+                        let button = ui.add(Button::new(Kind::Quiet, Icon::Check, "Demo", Density::Regular));
+                        if n == row {
+                            button.request_focus();
+                        }
+                    }
+                });
+                ui.label("demo: what is under the list");
+            });
+            ring = out.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus => Some(r.rect),
+                _ => None,
+            });
+            out.drop_without_applying_deltas();
+        }
+        (ring, view)
+    }
+
+    #[test]
+    fn a_focus_ring_stays_inside_what_its_list_shows() {
+        // Each row takes 28 points and the 3 between rows: the offsets leave the first and the
+        // fourth half out.
+        for (offset, row) in [(14.0, 0), (14.0, 3), (0.0, 1)] {
+            let (ring, view) = ring_in_a_list(offset, row);
+            let ring = ring.unwrap_or_else(|| panic!("{offset} {row}: no ring"));
+            assert!(view.expand(0.01).contains_rect(ring), "{offset} {row}: {ring:?} past {view:?}");
+        }
+        assert_eq!(ring_in_a_list(0.0, 7).0, None, "a button out of sight has no ring");
+    }
+
+    /// Also for a caller that draws the ring of a widget it does not show.
+    #[test]
+    fn a_widget_wholly_out_of_the_clip_has_no_ring_though_the_ring_would_reach_in() {
+        for (top, rings) in [(101.0, 0), (99.0, 1)] {
+            let ctx = egui::Context::default();
+            let mut found = 0;
+            for _ in 0..3 {
+                let mut focus = Color32::PLACEHOLDER;
+                let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    focus = Palette::of(ui).focus;
+                    ui.set_clip_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0)));
+                    let rect = Rect::from_min_size(pos2(10.0, top), vec2(50.0, 20.0));
+                    let response = ui.interact(rect, egui::Id::unique("demo"), Sense::click());
+                    response.request_focus();
+                    focus_ring(ui, &response);
+                });
+                found = out.shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.stroke.color == focus)).count();
+                out.drop_without_applying_deltas();
+            }
+            assert_eq!(found, rings, "{top}");
         }
     }
 

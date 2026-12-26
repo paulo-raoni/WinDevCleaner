@@ -587,3 +587,63 @@ fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
         assert_eq!(heading(&window, "confirmation").text, Lang::En.t(Msg::AppTabQuarantine));
     }
 }
+
+/// What counts as seen does not change with the focus, whose ring lies over a row's edge.
+#[test]
+fn the_focus_ring_changes_nothing_of_what_counts_as_seen() {
+    for (width, height) in SIZES {
+        let f = Fixture::new(&format!("frame-ring-seen-{width}"));
+        let mut agent = Agent::connect(&f);
+        agent.apply(&f.long_plan(48), false);
+        f.open_id();
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        // The first row the list shows, and the last, which its foot cuts or nearly.
+        for edge in [false, true] {
+            let list = window.app.request_visible();
+            let mut rows: Vec<Widget> = window.widgets.iter().filter(|w| w.text.contains("long-name")).cloned().collect();
+            rows.retain(|w| w.rect.intersect(list).is_positive());
+            rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+            let row = if edge { rows.last() } else { rows.first() }.expect("a row").rect.intersect(list);
+            window.tab_to(row.center());
+            window.draw();
+            // With what the list's texts are cut to, which is what counts as shown.
+            let seen = |window: &Window| {
+                let list = window.app.request_visible();
+                let cut = window.painted.iter().filter(|p| list.expand(1.0).contains_rect(p.clip)).map(|p| p.clip);
+                (list, cut.reduce(egui::Rect::union), f.card().expect("open").seen.unseen())
+            };
+            let with = seen(&window);
+            let focus = window.focused().expect("a focus");
+            f.core.context().memory_mut(|m| m.surrender_focus(focus));
+            window.draw();
+            assert_eq!(seen(&window), with, "{width} {edge}");
+        }
+        f.core.disconnect_agent();
+        assert!(agent.result().is_err());
+    }
+    for (width, height) in SIZES {
+        let f = Fixture::new(&format!("frame-ring-confirm-{width}"));
+        f.hello(true);
+        fill_every_screen(&f);
+        f.core.set_view(View::Quarantine);
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let unseen = |window: &Window| {
+            let s = f.core.shared.lock().unwrap();
+            (window.app.confirm_visible(), s.quarantine.confirm.as_ref().expect("open").card().unseen)
+        };
+        let cancel = window.widget(Lang::En.t(Msg::AppCancel)).rect;
+        window.tab_to(cancel.center());
+        window.draw();
+        let with = unseen(&window);
+        let focus = window.focused().expect("a focus");
+        f.core.context().memory_mut(|m| m.surrender_focus(focus));
+        window.draw();
+        assert_eq!(unseen(&window), with, "{width}");
+        let id = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
+        f.core.cancel_delete(id);
+    }
+}
