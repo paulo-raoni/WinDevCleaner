@@ -65,11 +65,11 @@ messages! {
         "What is installed on this PC?",
         "O que está instalado neste PC?";
     AppProgramsTotalOne =>
-        "1 program, {size} in all",
-        "1 programa, {size} ao todo";
+        "1 program, {size} reported",
+        "1 programa, {size} informados";
     AppProgramsTotal =>
-        "{n} programs, {size} in all",
-        "{n} programas, {size} ao todo";
+        "{n} programs, {size} reported",
+        "{n} programas, {size} informados";
     AppProgramsCopy =>
         "Copy it and run it yourself: WinDevCleaner never does.",
         "Copie e execute você mesmo: o WinDevCleaner nunca executa.";
@@ -79,6 +79,18 @@ messages! {
     AppProgramsFailed =>
         "{n} things could not be read",
         "{n} coisas não puderam ser lidas";
+    AppProgramsNotSavedOne =>
+        "1 thing could not be read or saved",
+        "1 coisa não pôde ser lida ou salva";
+    AppProgramsNotSaved =>
+        "{n} things could not be read or saved",
+        "{n} coisas não puderam ser lidas ou salvas";
+    AppProgramsThisUserLine =>
+        "For you only",
+        "Só para você";
+    AppProgramsAllUsersLine =>
+        "For all users",
+        "Para todos os usuários";
     AppProgramsInstalledGroup =>
         "Installed programs",
         "Programas instalados";

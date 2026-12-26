@@ -277,6 +277,8 @@ fn rows_have_one_shape_on_the_three_screens_in_every_size_open_or_not() {
                     assert!(whole, "{said}: {text:?} is not whole in {:#?}", window.widgets);
                 }
                 window.key(Key::Enter);
+                let s = f.core.shared.lock().unwrap();
+                assert!(s.system.open.is_none() && s.programs.open.is_none() && s.agent.open.is_none(), "{said}: still open");
             }
         }
     }
@@ -480,6 +482,17 @@ fn one_read_at_a_time_and_it_ends_however_it_ends() {
     first.expect("started").join().unwrap();
     assert!(!reading().0);
 
+    let (release, held) = mpsc::channel::<()>();
+    let first = f.core.read_programs(move || {
+        held.recv().unwrap();
+        Report::default()
+    });
+    assert!(reading().1);
+    assert!(f.core.read_programs(Report::default).is_none(), "a second start does nothing");
+    release.send(()).unwrap();
+    first.expect("started").join().unwrap();
+    assert!(!reading().1);
+
     let panicked = f.core.read_system_items(|| panic!("demonstration: the read fails")).expect("started");
     assert!(panicked.join().is_err());
     let panicked = f.core.read_programs(|| panic!("demonstration: the read fails")).expect("started");
@@ -531,5 +544,133 @@ fn a_row_reached_by_the_keyboard_comes_into_view() {
             }
         }
         assert!(seen, "{width}: the last row is not in view");
+    }
+}
+
+/// The system screen of these items, with the row of `open` open.
+fn shown_items(f: &Fixture, lang: Lang, items: Vec<SystemItem>, open: Option<Kind>) -> Window {
+    *f.core.lang.lock().unwrap() = lang;
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.system.items = Some(Arc::new(items));
+        s.system.open = open;
+    }
+    f.core.set_view(View::System);
+    let mut window = Window::new(f, 1120.0, 1400.0);
+    window.draw();
+    window
+}
+
+#[test]
+fn the_bar_says_what_can_be_freed_then_what_windows_needs_and_spans_the_column() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("system-bar-{}", lang.tag()));
+        let items = vec![
+            item(Kind::RecycleBin, None, Some(3 << 30), ItemStatus::Measured),
+            item(Kind::PageFile, None, Some(8 << 30), ItemStatus::Measured),
+        ];
+        let window = shown_items(&f, lang, items, None);
+        let (free, needs) = (fmt::bytes(lang, 3 << 30), fmt::bytes(lang, 8 << 30));
+        let said = match lang {
+            Lang::En => format!("You can free {free}. Windows needs {needs}."),
+            Lang::PtBr => format!("Dá para liberar {free}. O Windows precisa de {needs}."),
+        };
+        let bar = window.widget(&said);
+        let title = window.widget(&lang.fmt(Msg::AppSystemCanFreeTitle, &[("size", &free)]));
+        let again = window.widget(lang.t(Msg::AppReadAgain));
+        // What is painted, not only the room taken.
+        let parts: Vec<egui::Rect> = window
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) if (r.rect.height() - bar.rect.height()).abs() < 0.5 && (r.rect.top() - bar.rect.top()).abs() < 0.5 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        let (left, right) = (parts[0].left(), parts[1].right());
+        assert!((left - title.rect.left()).abs() < 0.5, "{parts:?} {title:?}");
+        assert!((right - again.rect.right()).abs() < 0.5, "{parts:?} {again:?}");
+    }
+}
+
+#[test]
+fn a_kind_measured_as_nothing_has_nothing_to_do_and_no_steps() {
+    let f = Fixture::new("system-nothing");
+    let items = vec![item(Kind::RecycleBin, None, Some(0), ItemStatus::Measured)];
+    let window = shown_items(&f, Lang::En, items, Some(Kind::RecycleBin));
+    assert!(window.shows(Lang::En.t(Msg::AppNothingToDo)), "{:#?}", window.widgets);
+    for step in [Msg::AppHowRecycleBin1, Msg::AppHowRecycleBin2, Msg::AppHowRecycleBin3] {
+        assert!(!window.shows(Lang::En.t(step)), "{:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn each_path_of_a_merged_row_says_its_own_size() {
+    let f = Fixture::new("system-merged");
+    let items = vec![
+        item(Kind::ErrorReports, Some(r"C:\demo\a"), Some(5 << 20), ItemStatus::Measured),
+        item(Kind::ErrorReports, Some(r"C:\demo\b"), None, ItemStatus::NeedsAdmin),
+        item(Kind::ErrorReports, Some(r"C:\demo\c"), Some(100 << 20), ItemStatus::PartialNeedsAdmin),
+    ];
+    let window = shown_items(&f, Lang::En, items, Some(Kind::ErrorReports));
+    let at_least = Lang::En.fmt(Msg::AppAtLeast, &[("size", &fmt::bytes(Lang::En, 100 << 20))]);
+    let sizes = [fmt::bytes(Lang::En, 5 << 20), Lang::En.t(Msg::AppNotMeasured).to_string(), at_least];
+    let mut above = 0.0;
+    for (path, size) in [r"C:\demo\a", r"C:\demo\b", r"C:\demo\c"].into_iter().zip(sizes) {
+        let top = window.widget(path).rect.bottom();
+        let own = window.all(&size).into_iter().find(|w| w.rect.top() >= top - 0.5);
+        let own = own.unwrap_or_else(|| panic!("no {size} under {path}: {:#?}", window.widgets));
+        assert!(top > above && own.rect.top() - top < 12.0, "{path}: {own:?}");
+        above = own.rect.top();
+    }
+}
+
+#[test]
+fn a_groups_figure_ends_where_the_rows_figures_do_at_every_size() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("system-group-figure-{width}"));
+        fill(&f);
+        f.core.set_view(View::System);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let edge = rows_of(&window)[0].rect.right() - rows::PAD - 24.0;
+        let free = Lang::En.fmt(Msg::AppAtLeast, &[("size", &fmt::bytes(Lang::En, (3u64 << 30) + (120 << 20)))]);
+        let needs = fmt::bytes(Lang::En, (8u64 << 30) + (256 << 20) + (6 << 30));
+        for said in [free, needs] {
+            let figure = window.widget(&said);
+            assert!((figure.rect.right() - edge).abs() < 0.5, "{width}: {figure:?} {edge}");
+        }
+    }
+}
+
+#[test]
+fn what_a_row_opens_to_comes_into_view_and_the_row_stays_on_it() {
+    // At 640x400 the details fit under the row; in the smaller window the row goes to the top.
+    for (width, height, kind, name, last, fits) in [
+        (640.0, 400.0, Kind::ErrorReports, Msg::AppItemErrorReports, r"C:\demo\WER", true),
+        (427.0, 267.0, Kind::HibernationFile, Msg::AppItemHibernation, r"C:\hiberfil.sys", false),
+    ] {
+        let f = Fixture::new(&format!("system-reveal-{width}"));
+        fill(&f);
+        f.core.set_view(View::System);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        focus_row(&mut window, Lang::En.t(name));
+        // The clip of the list, from a text of the row that has the focus.
+        let title = window.painted.iter().find(|p| p.text == Lang::En.t(name)).expect("the row is drawn");
+        let view = title.clip;
+        let before = row_named(&window, Lang::En.t(name));
+        window.key(Key::Enter);
+        assert_eq!(f.core.shared.lock().unwrap().system.open, Some(kind));
+        let row = row_named(&window, Lang::En.t(name));
+        let end = window.widget(last).rect.bottom();
+        assert!(row.rect.top() >= view.top() - 4.0 && row.rect.bottom() <= view.bottom() + 4.0, "{width}: {row:?} {view:?}");
+        if fits {
+            assert!(end <= view.bottom(), "{width}: the details end at {end}, out of {view:?}");
+            assert!(row.rect.top() < before.rect.top(), "{width}: nothing had to move: {before:?}");
+        } else {
+            assert!(end > view.bottom() && (row.rect.top() - view.top()).abs() < 8.0, "{width}: {row:?} {view:?} {end}");
+        }
     }
 }

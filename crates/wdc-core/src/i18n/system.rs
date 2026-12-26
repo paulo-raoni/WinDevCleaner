@@ -20,8 +20,8 @@ messages! {
         "{size} you can free in Windows",
         "{size} que você pode liberar no Windows";
     AppSystemNothingTitle =>
-        "Nothing found to free in Windows",
-        "Nada encontrado para liberar no Windows";
+        "Nothing measured to free in Windows",
+        "Nada medido para liberar no Windows";
     AppSystemLead =>
         "WinDevCleaner only shows. Open an item to see how to do it.",
         "O WinDevCleaner só mostra. Abra um item para ver como fazer.";
@@ -36,13 +36,13 @@ messages! {
         "Só um administrador vê";
     AppNotMeasured =>
         "not measured",
-        "sem medida";
+        "não medido";
     AppAtLeast =>
         "at least {size}",
         "pelo menos {size}";
     AppSystemBar =>
-        "{free} can be freed, {needs} Windows needs",
-        "{free} dá para liberar, {needs} o Windows precisa";
+        "You can free {free}. Windows needs {needs}.",
+        "Dá para liberar {free}. O Windows precisa de {needs}.";
     AppItemRecycleBin =>
         "Recycle Bin",
         "Lixeira";

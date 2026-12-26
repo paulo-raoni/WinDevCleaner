@@ -71,7 +71,7 @@ impl List<'_> {
             self.toggled = Some((!is_open).then_some(what));
         }
         if is_open {
-            rows::details(ui, self.density, |ui| opened(ui, shown.cut));
+            rows::details(ui, self.density, &shown, |ui| opened(ui, shown.cut));
         }
     }
 
@@ -79,7 +79,10 @@ impl List<'_> {
         let (lang, density) = (self.lang, self.density);
         let p = Palette::of(ui);
         let name = shown_path(&program.name);
-        let line = shown_path(program.publisher.as_deref().unwrap_or(for_whom(lang, program)));
+        let line = shown_path(program.publisher.as_deref().unwrap_or(lang.t(match program.scope {
+            Scope::User => Msg::AppProgramsThisUserLine,
+            Scope::Machine => Msg::AppProgramsAllUsersLine,
+        })));
         let figure = match program.reported_size_bytes {
             Some(bytes) => Figure::size(fmt::bytes(lang, bytes)),
             None => Figure::words(lang.t(Msg::AppProgramsNoSize).into()),
@@ -105,13 +108,17 @@ impl List<'_> {
                 [program.version.as_deref(), installed.as_deref(), Some(for_whom(lang, program))].into_iter().flatten().collect();
             rows::para(ui, density, &shown_path(&facts.join(" · ")), p.text_2);
             match &program.uninstall_command {
-                Some(c) => rows::value(ui, density, lang.t(Msg::AppProgramsUninstallLabel), &shown_path(c)),
+                Some(c) => {
+                    rows::value(ui, density, lang.t(Msg::AppProgramsUninstallLabel), &shown_path(c));
+                    rows::apart(ui);
+                }
                 None => {
                     rows::para(ui, density, lang.t(Msg::AppProgramsNoCommand), p.text_2);
                 }
             }
             if let Some(c) = &program.quiet_uninstall_command {
                 rows::value(ui, density, lang.t(Msg::AppProgramsQuietLabel), &shown_path(c));
+                rows::apart(ui);
             }
             if program.uninstall_command.is_some() || program.quiet_uninstall_command.is_some() {
                 rows::para(ui, density, lang.t(Msg::AppProgramsCopy), p.text_2);
@@ -127,9 +134,15 @@ impl List<'_> {
         if failed == 0 {
             return;
         }
+        // More errors than unreadable keys: something else failed, such as saving the list.
+        let (one, many) = if report.errors.len() > report.unreadable {
+            (Msg::AppProgramsNotSavedOne, Msg::AppProgramsNotSaved)
+        } else {
+            (Msg::AppProgramsFailedOne, Msg::AppProgramsFailed)
+        };
         let name = match failed {
-            1 => lang.t(Msg::AppProgramsFailedOne).to_string(),
-            n => lang.fmt(Msg::AppProgramsFailed, &[("n", &fmt::count(lang, n as u64))]),
+            1 => lang.t(one).to_string(),
+            n => lang.fmt(many, &[("n", &fmt::count(lang, n as u64))]),
         };
         let unchecked = match report.unreadable {
             0 => None,

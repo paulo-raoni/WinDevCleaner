@@ -196,6 +196,7 @@ fn how(ui: &mut Ui, lang: Lang, density: Density, row: &Merged) {
     let steps = |ui: &mut Ui, msgs: &[Msg]| {
         let texts: Vec<&str> = msgs.iter().map(|m| lang.t(*m)).collect();
         rows::steps(ui, density, &texts);
+        rows::apart(ui);
     };
     let command = |ui: &mut Ui, command: &str, does: Msg| {
         ui.scope(|ui| {
@@ -203,6 +204,7 @@ fn how(ui: &mut Ui, lang: Lang, density: Density, row: &Merged) {
             rows::mono(ui, density, command);
             note(ui, does);
         });
+        rows::apart(ui);
     };
     // Measured as nothing, all of it.
     if row.off || (row.bytes == Some(0) && row.more.is_none()) {
@@ -270,9 +272,9 @@ fn bar(ui: &mut Ui, lang: Lang, density: Density, free: u64, needs: u64) {
         return;
     }
     let p = Palette::of(ui);
-    let width = ui.available_width() - 2.0 * rows::PAD;
+    let width = ui.available_width();
     let height = density.pick(16.0, 12.0, 10.0);
-    let (whole, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let (whole, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let said = lang.fmt(Msg::AppSystemBar, &[("free", &fmt::bytes(lang, free)), ("needs", &fmt::bytes(lang, needs))]);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, &said));
     let gap = if free > 0 && needs > 0 { 3.0 } else { 0.0 };
@@ -284,7 +286,7 @@ fn bar(ui: &mut Ui, lang: Lang, density: Density, free: u64, needs: u64) {
         (_, 0) => room,
         _ => (room * share).clamp(5.0, room - 5.0),
     };
-    let left = whole.left() + rows::PAD;
+    let left = whole.left();
     if free > 0 {
         let part = Rect::from_min_size(egui::pos2(left, whole.top()), vec2(first, height));
         ui.painter().rect_filled(part, 4.0, p.teal);
@@ -371,7 +373,7 @@ impl Screen {
                         toggled = Some((!is_open).then_some(row.kind));
                     }
                     if is_open {
-                        rows::details(ui, density, |ui| opened(ui, lang, density, row, shown.cut));
+                        rows::details(ui, density, &shown, |ui| opened(ui, lang, density, row, shown.cut));
                     }
                 }
             }

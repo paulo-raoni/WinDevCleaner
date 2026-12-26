@@ -147,10 +147,10 @@ messages! {
         "Pedir sua aprovação";
     AppEventConnected =>
         "{client} connected",
-        "{client} conectou";
+        "{client} se conectou";
     AppEventDisconnected =>
         "{client} disconnected",
-        "{client} desconectou";
+        "{client} se desconectou";
     AppEventPaused =>
         "{client} paused by you",
         "{client}: pausado por você";

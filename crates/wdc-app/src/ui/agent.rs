@@ -21,6 +21,8 @@ pub(super) struct Screen {
     /// The list's scroll offset and the newest entry, as last drawn.
     offset: f32,
     newest: u64,
+    /// The height of the head of the "Now" or "Last call" group, when it was last drawn.
+    group: Option<f32>,
 }
 
 /// The last two parts of a path: what tells one from another in a line.
@@ -110,8 +112,10 @@ impl Listed<'_> {
         let (lang, density) = (self.lang, self.density);
         let p = Palette::of(ui);
         let (status, colour, icon) = status_of(lang, e, self.asked, &p);
-        let name = plain(lang, e, true);
+        let is_open = self.open == Some(e.id);
+        // Out of view only the whole form is composed, for assistive technology.
         let said = plain(lang, e, false);
+        let name = if is_open || rows::next_in_view(ui, density) { plain(lang, e, true) } else { String::new() };
         let line = match &e.what {
             What::Call { .. } => {
                 let parts = [(!headed).then(|| status.to_string()), e.result.as_deref().map(shown_path)];
@@ -120,7 +124,6 @@ impl Listed<'_> {
             What::Disconnected { reason } => shown_path(&gone_reason(lang, reason)),
             _ => String::new(),
         };
-        let is_open = self.open == Some(e.id);
         let shown = rows::row(
             ui,
             egui::Id::unique(("agent-entry", e.id)),
@@ -143,7 +146,7 @@ impl Listed<'_> {
         if !is_open {
             return;
         }
-        rows::details(ui, density, |ui| {
+        rows::details(ui, density, &shown, |ui| {
             if shown.cut {
                 rows::para(ui, density, &said, p.text);
                 if !line.is_empty() {
@@ -188,12 +191,31 @@ impl Screen {
         let figure_width = rows::figure_width(ui, density, &figures);
         entries.retain(|e| current.as_ref().is_none_or(|c| c.id != e.id));
 
-        // A list scrolled down stays still when entries arrive above what is on screen.
+        // The head of the current call's group: its dot, its title and the call's status word.
+        let p = Palette::of(ui);
+        let group = current.as_ref().map(|e| {
+            let (status, colour, _): (_, Color32, Icon) = status_of(lang, e, asked, &p);
+            let running = matches!(e.status, Status::Running | Status::Waiting);
+            let title = lang.t(if running { Msg::AppScreenNow } else { Msg::AppScreenLastCall });
+            let dot = if running { colour } else { p.text_3 };
+            (dot, title, Figure { colour: Some(colour), ..Figure::words(status.to_string()) })
+        });
+        let width = rows::column_width(ui);
+        let height = group.as_ref().map(|(_, title, word)| rows::group_height(ui, density, width, title, Some(word)));
+
+        // A list scrolled down stays still when entries arrive above what is on screen, and when
+        // the current call's group appears or goes.
         let newest = current.iter().chain(entries.first()).map(|e| e.id).max().unwrap_or(0);
         let added = entries.iter().chain(current.iter()).filter(|e| e.id > self.newest).count();
-        let row = density.pick(56.0, 44.0, 38.0);
-        let offset = (self.newest > 0 && added > 0 && self.offset > 0.0).then_some(self.offset + added as f32 * row);
+        let appeared = match (self.group, height) {
+            (None, Some(new)) => new,
+            (Some(old), None) => -old,
+            _ => 0.0,
+        };
+        let moved = added as f32 * rows::height(density) + appeared;
+        let offset = (self.newest > 0 && moved != 0.0 && self.offset > 0.0).then_some((self.offset + moved).max(0.0));
         self.newest = newest;
+        self.group = height;
 
         let mut toggled = None;
         let head = |ui: &mut Ui| {
@@ -202,13 +224,8 @@ impl Screen {
         let body = |ui: &mut Ui| {
             let p = Palette::of(ui);
             let mut listed = Listed { lang, density, figure_width, asked, open, toggled: &mut toggled };
-            if let Some(e) = &current {
-                let (status, colour, _): (_, Color32, Icon) = status_of(lang, e, asked, &p);
-                let running = matches!(e.status, Status::Running | Status::Waiting);
-                let head = lang.t(if running { Msg::AppScreenNow } else { Msg::AppScreenLastCall });
-                let dot = if running { colour } else { p.text_3 };
-                let word = Figure { colour: Some(colour), ..Figure::words(status.to_string()) };
-                rows::group(ui, density, (dot, false), head, Some(&word));
+            if let (Some(e), Some((dot, title, word))) = (&current, &group) {
+                rows::group(ui, density, (*dot, false), title, Some(word));
                 listed.entry(ui, e, true);
             }
             if current.is_none() && entries.is_empty() {
@@ -473,6 +490,111 @@ mod tests {
         assert!(window.painted.iter().any(|p| p.text == r"Look at pip\Cache"), "{:#?}", window.painted);
         let row = window.widgets.iter().find(|w| w.text.starts_with("Look at ")).expect("the row");
         assert!(row.text.contains(target), "{row:?}");
+    }
+
+    /// Turns the wheel over the list and lets it come to rest.
+    fn scroll_down(window: &mut Window) {
+        let at = eframe::egui::pos2(400.0, 500.0);
+        let scroll = eframe::egui::Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Point,
+            delta: eframe::egui::vec2(0.0, -300.0),
+            phase: eframe::egui::TouchPhase::Move,
+            source: eframe::egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        };
+        window.frame(vec![eframe::egui::Event::PointerMoved(at), scroll]);
+        for _ in 0..30 {
+            window.frame(Vec::new());
+        }
+    }
+
+    /// The rows of the list, top to bottom.
+    fn rows(window: &Window) -> Vec<crate::testing::Widget> {
+        let button = eframe::egui::accesskit::Role::Button;
+        let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.role == button && w.text.starts_with("Look at ")).cloned().collect();
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        rows
+    }
+
+    fn folder(f: &Fixture, client: &str, n: usize) {
+        let target = format!(r"C:\demo\folder-{n:02}");
+        f.core.log.push(client, What::Call { tool: tools::TREE.into(), target }, Status::Done);
+    }
+
+    #[test]
+    fn what_is_on_screen_stays_still_when_the_current_calls_group_goes_and_comes() {
+        let f = Fixture::new("agent-group-still");
+        (0..30).for_each(|n| folder(&f, AGENT, n));
+        let mut window = open(&f, 1120.0, 720.0);
+        scroll_down(&mut window);
+        let top = |window: &Window| rows(window).iter().find(|w| w.text.contains("folder-15")).expect("the row").rect.top();
+        let group = |window: &Window| window.find(Lang::En.t(Msg::AppScreenLastCall)).is_some();
+        let before = top(&window);
+        assert!(group(&window));
+        // Another client, with no call of its own: the group goes.
+        let _agent = Agent::connect_as(&f, "Other Agent");
+        window.draw();
+        window.draw();
+        assert!(!group(&window));
+        assert!((top(&window) - before).abs() < 1.0, "gone: {before} {}", top(&window));
+        folder(&f, "Other Agent", 30);
+        window.draw();
+        window.draw();
+        assert!(group(&window));
+        assert!((top(&window) - before).abs() < 1.0, "come: {before} {}", top(&window));
+    }
+
+    #[test]
+    fn a_list_at_the_top_stays_at_the_top_when_an_entry_arrives() {
+        let f = Fixture::new("agent-top");
+        (0..30).for_each(|n| folder(&f, AGENT, n));
+        let mut window = open(&f, 1120.0, 720.0);
+        let before = rows(&window)[0].rect.top();
+        folder(&f, AGENT, 30);
+        window.draw();
+        window.draw();
+        let first = rows(&window)[0].clone();
+        assert!(first.text.contains("folder-30") && (first.rect.top() - before).abs() < 0.5, "{first:?} {before}");
+    }
+
+    #[test]
+    fn the_call_shown_is_the_connected_clients_not_anothers_later_one() {
+        let f = Fixture::new("agent-current");
+        let _agent = Agent::connect(&f);
+        folder(&f, AGENT, 1);
+        folder(&f, "Other Agent", 2);
+        let window = open(&f, 1120.0, 720.0);
+        assert!(window.find(Lang::En.t(Msg::AppScreenLastCall)).is_some());
+        let first = rows(&window)[0].clone();
+        assert!(first.text.contains("folder-01"), "{first:?}");
+    }
+
+    #[test]
+    fn a_row_closes_on_a_second_press_and_another_takes_its_place() {
+        let f = Fixture::new("agent-open");
+        folder(&f, AGENT, 1);
+        folder(&f, AGENT, 2);
+        let ids: Vec<u64> = f.core.log.entries().iter().map(|e| e.id).collect();
+        let mut window = open(&f, 1120.0, 900.0);
+        let is_open = || f.core.shared.lock().unwrap().agent.open;
+        let at = |window: &Window, n: &str| rows(window).iter().find(|w| w.text.contains(n)).expect("the row").rect.center();
+        let click = |window: &mut Window, n: &str| {
+            let to = at(window, n);
+            window.click_at(to);
+            window.draw();
+        };
+        click(&mut window, "folder-01");
+        assert_eq!(is_open(), Some(ids[0]));
+        click(&mut window, "folder-02");
+        assert_eq!(is_open(), Some(ids[1]), "another replaces it");
+        click(&mut window, "folder-02");
+        assert_eq!(is_open(), None, "a second click closes");
+        let to = at(&window, "folder-01");
+        window.tab_to(to);
+        window.key(eframe::egui::Key::Enter);
+        assert_eq!(is_open(), Some(ids[0]));
+        window.key(eframe::egui::Key::Enter);
+        assert_eq!(is_open(), None, "a second Enter closes");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::accesskit::Role;
+use eframe::egui::{self, accesskit::Role};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::programs::{explain_command, Field, Leftover, Program, Report, Scope, View as RegistryView};
@@ -162,4 +162,62 @@ fn the_largest_comes_first_those_without_a_size_last_and_what_failed_above_all()
     let total = Lang::En.fmt(Msg::AppProgramsTotal, &[("n", "4"), ("size", &fmt::bytes(Lang::En, (9 << 30) + 1))]);
     assert!(window.find(&total).is_some(), "{:#?}", window.widgets);
     assert!(window.find(&Lang::En.fmt(Msg::AppProgramsNoSizeGroup, &[("n", "2")])).is_some());
+}
+
+#[test]
+fn a_row_closes_on_a_second_press_and_another_takes_its_place() {
+    let f = Fixture::new("programs-open");
+    let programs = vec![program("Demo Editor", Some(3 << 30)), program("Demo Viewer", Some(4096))];
+    let mut window = open(&f, Report { programs, ..Default::default() });
+    let is_open = || match f.core.shared.lock().unwrap().programs.open.clone() {
+        Some(crate::core::programs::Open::Program(_, _, key)) => Some(key),
+        _ => None,
+    };
+    open_row(&mut window, "Demo Editor");
+    assert_eq!(is_open().as_deref(), Some("Demo Editor"));
+    open_row(&mut window, "Demo Viewer");
+    assert_eq!(is_open().as_deref(), Some("Demo Viewer"), "another replaces it");
+    open_row(&mut window, "Demo Viewer");
+    assert_eq!(is_open(), None, "a second click closes");
+    let at = window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Demo Editor")).expect("a row").rect.center();
+    window.tab_to(at);
+    window.key(egui::Key::Enter);
+    assert_eq!(is_open().as_deref(), Some("Demo Editor"));
+    window.key(egui::Key::Enter);
+    assert_eq!(is_open(), None, "a second Enter closes");
+}
+
+#[test]
+fn a_new_report_with_as_many_programs_is_sorted_again() {
+    let f = Fixture::new("programs-resorted");
+    let report = |a: u64, b: u64| Report { programs: vec![program("Demo A", Some(a)), program("Demo B", Some(b))], ..Default::default() };
+    let mut window = open(&f, report(2 << 30, 1 << 20));
+    let first = |window: &Window| {
+        let top = |name: &str| window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with(name)).expect("a row").rect.top();
+        if top("Demo A") < top("Demo B") { "Demo A" } else { "Demo B" }
+    };
+    assert_eq!(first(&window), "Demo A");
+    f.core.shared.lock().unwrap().programs.report = Some(Arc::new(report(1 << 20, 2 << 30)));
+    window.draw();
+    assert_eq!(first(&window), "Demo B");
+}
+
+#[test]
+fn the_error_row_says_read_or_saved_when_more_than_keys_failed() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for (errors, unreadable, message) in [
+            (1, 0, Msg::AppProgramsNotSavedOne),
+            (3, 1, Msg::AppProgramsNotSaved),
+            (1, 1, Msg::AppProgramsFailedOne),
+            (2, 2, Msg::AppProgramsFailed),
+        ] {
+            let f = Fixture::new(&format!("programs-failed-{errors}-{unreadable}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let errors_said = (0..errors).map(|i| format!("demonstration {i}")).collect();
+            let window = open(&f, Report { errors: errors_said, unreadable, ..Default::default() });
+            let said = lang.fmt(message, &[("n", &errors.to_string())]);
+            let row = window.widgets.iter().find(|w| w.role == Role::Button && (w.text == said || w.text.starts_with(&format!("{said}."))));
+            assert!(row.is_some(), "{said}: {:#?}", window.widgets);
+        }
+    }
 }

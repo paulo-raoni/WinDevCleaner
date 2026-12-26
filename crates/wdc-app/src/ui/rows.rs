@@ -26,6 +26,19 @@ const SHARE_FROM: f32 = 620.0;
 /// page's title.
 const FINDING: Text = Text::Figure;
 
+/// Between the items of what a row opens to.
+const BETWEEN: f32 = 6.0;
+
+/// A row's height.
+pub(in crate::ui) fn height(density: Density) -> f32 {
+    density.pick(56.0, 44.0, 38.0)
+}
+
+/// Sets what follows the steps or a command 8 points from it.
+pub(in crate::ui) fn apart(ui: &mut Ui) {
+    ui.add_space(8.0 - BETWEEN);
+}
+
 /// The room the icon of a row takes: its plate, or in the smallest window the icon alone.
 fn plate(density: Density) -> f32 {
     density.pick(36.0, 28.0, 16.0)
@@ -36,10 +49,15 @@ const fn figure_inset() -> f32 {
     PAD + CHEVRON + GAP
 }
 
+/// The width of the page's column, inside `ui`.
+pub(in crate::ui) fn column_width(ui: &Ui) -> f32 {
+    (ui.available_width() - kit::gutter()).min(COLUMN)
+}
+
 /// The page's column, against the page's left edge: under the title that `ui/mod.rs` draws; it
 /// is centred once that title goes. At Regular `head` stays and `list` scrolls; in smaller
-/// windows all of it is one scroll. The scroll bar's room is always kept free, so that opening a
-/// row never shifts the column. `offset` moves the list there; the offset drawn is returned.
+/// windows all of it is one scroll. The scroll bar stands beside the column, and its room is
+/// always kept free, so that opening a row never shifts it. `offset` moves the list there; the offset drawn is returned.
 pub(in crate::ui) fn column(
     ui: &mut Ui,
     density: Density,
@@ -48,7 +66,7 @@ pub(in crate::ui) fn column(
     head: impl FnOnce(&mut Ui),
     list: impl FnOnce(&mut Ui),
 ) -> f32 {
-    let width = (ui.available_width() - kit::gutter()).min(COLUMN);
+    let width = column_width(ui);
     let own = |ui: &mut Ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -66,16 +84,22 @@ pub(in crate::ui) fn column(
     if let Some(offset) = offset {
         area = area.vertical_scroll_offset(offset);
     }
-    let shown = kit::scroll(ui, area, |ui| {
-        ui.vertical(|ui| {
-            own(ui);
-            if let Some(head) = head.take() {
-                head(ui);
-            }
-            list(ui);
-        });
-    });
-    shown.state.clamped_offset().y
+    ui.scope(|ui| {
+        ui.set_max_width(width + kit::gutter());
+        kit::scroll(ui, area, |ui| {
+            ui.vertical(|ui| {
+                own(ui);
+                if let Some(head) = head.take() {
+                    head(ui);
+                }
+                list(ui);
+            });
+        })
+        .state
+        .clamped_offset()
+        .y
+    })
+    .inner
 }
 
 /// `job` breaking a word anywhere when one is wider than the room there is.
@@ -202,18 +226,38 @@ pub(in crate::ui) fn dot(ui: &Ui, centre: egui::Pos2, colour: Color32, outline: 
     }
 }
 
-/// A group's head: its dot, its title and, at the rows' right edge, its figure.
-pub(in crate::ui) fn group(ui: &mut Ui, density: Density, (colour, outline): (Color32, bool), title: &str, figure: Option<&Figure>) {
-    let p = Palette::of(ui);
-    ui.add_space(density.pick(14.0, 8.0, 4.0));
-    let width = ui.available_width();
+/// The room above a group's head and under it.
+fn around(density: Density) -> (f32, f32) {
+    (density.pick(14.0, 8.0, 4.0), density.pick(4.0, 2.0, 1.0))
+}
+
+/// The title of a group's head as laid out in a column `width` wide: its job, the width it has
+/// and the height of the head's line.
+fn head_title(ui: &Ui, density: Density, width: f32, title: &str, figure: Option<&Figure>) -> (LayoutJob, f32, f32) {
     let taken = figure.map_or(0.0, |f| {
         ui.fonts_mut(|fonts| fonts.layout_no_wrap(f.text.clone(), f.font(density), Color32::PLACEHOLDER).size().x) + GAP
     });
     let left = PAD + plate(density) + GAP;
     let title_width = (width - left - figure_inset() - taken).max(40.0);
-    let job = LayoutJob::simple(title.to_owned(), Text::Heading.font(density), p.text, title_width);
+    let job = LayoutJob::simple(title.to_owned(), Text::Heading.font(density), Palette::of(ui).text, title_width);
     let height = ui.fonts_mut(|f| f.layout_job(job.clone()).size().y).ceil().max(20.0);
+    (job, title_width, height)
+}
+
+/// All the height a group's head takes, before it is drawn.
+pub(in crate::ui) fn group_height(ui: &Ui, density: Density, width: f32, title: &str, figure: Option<&Figure>) -> f32 {
+    let (above, under) = around(density);
+    above + head_title(ui, density, width, title, figure).2 + under
+}
+
+/// A group's head: its dot, its title and, at the rows' right edge, its figure.
+pub(in crate::ui) fn group(ui: &mut Ui, density: Density, (colour, outline): (Color32, bool), title: &str, figure: Option<&Figure>) {
+    let p = Palette::of(ui);
+    let (above, under) = around(density);
+    ui.add_space(above);
+    let width = ui.available_width();
+    let (job, title_width, height) = head_title(ui, density, width, title, figure);
+    let left = PAD + plate(density) + GAP;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     dot(ui, pos2(rect.left() + PAD + plate(density) / 2.0, rect.center().y), colour, outline);
     let at = Rect::from_min_size(pos2(rect.left() + left, rect.top()), vec2(title_width, height));
@@ -223,7 +267,7 @@ pub(in crate::ui) fn group(ui: &mut Ui, density: Density, (colour, outline): (Co
         let at = Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(rect.right() - figure_inset(), rect.bottom()));
         figure_label(ui, egui::Id::unique(("group-figure", title)), at, density, figure);
     }
-    ui.add_space(density.pick(4.0, 2.0, 1.0));
+    ui.add_space(under);
     ui.painter().hline(rect.x_range(), ui.cursor().top(), Stroke::new(1.0, p.border));
 }
 
@@ -245,6 +289,8 @@ pub(in crate::ui) struct Row<'a> {
 
 pub(in crate::ui) struct Shown {
     pub response: Response,
+    /// The row was closed when last drawn and is open now.
+    opened: bool,
     /// The name or the line does not fit: what the row opens to begins with it whole.
     pub cut: bool,
 }
@@ -255,12 +301,24 @@ fn one_line(ui: &Ui, text: &str, font: egui::FontId, colour: Color32, width: f32
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// The row: the whole of it is one button that opens and closes.
+/// Whether the row that is drawn next is inside the clip.
+pub(in crate::ui) fn next_in_view(ui: &Ui, density: Density) -> bool {
+    ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height(density))))
+}
+
+/// The row: the whole of it is one button that opens and closes. Out of the clip it lays out no
+/// text but its figure, unless it is open: what it opens to depends on what was cut.
 pub(in crate::ui) fn row(ui: &mut Ui, id: egui::Id, density: Density, row: Row<'_>) -> Shown {
     let p = Palette::of(ui);
-    let height = density.pick(56.0, 44.0, 38.0);
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height(density)));
     let response = ui.interact(rect, id, Sense::click());
+    let open = row.open;
+    let was = ui.data_mut(|d| {
+        let was = d.get_temp::<bool>(id.with("open"));
+        d.insert_temp(id.with("open"), open);
+        was
+    });
+    let in_view = ui.is_rect_visible(rect);
 
     let text_left = rect.left() + PAD + plate(density) + GAP;
     let figure_right = rect.right() - figure_inset();
@@ -269,13 +327,17 @@ pub(in crate::ui) fn row(ui: &mut Ui, id: egui::Id, density: Density, row: Row<'
         let width = density.pick(140.0, 100.0, 80.0);
         (part, Rect::from_min_size(pos2(figure_left - GAP - width, rect.center().y - 3.0), vec2(width, 6.0)))
     });
-    let text_right = share.map_or(figure_left, |(_, bar)| bar.left()) - GAP;
-    let name = one_line(ui, row.name, Text::Strong.font(density), p.text, text_right - text_left);
-    let line = (!row.line.is_empty()).then(|| one_line(ui, row.line, Text::Small.font(density), p.text_2, text_right - text_left));
-    let cut = name.elided || line.as_ref().is_some_and(|l| l.elided);
+    let texts = (in_view || open).then(|| {
+        let room = share.map_or(figure_left, |(_, bar)| bar.left()) - GAP - text_left;
+        let name = one_line(ui, row.name, Text::Strong.font(density), p.text, room);
+        let line = (!row.line.is_empty()).then(|| one_line(ui, row.line, Text::Small.font(density), p.text_2, room));
+        (name, line)
+    });
+    let cut = texts.as_ref().is_some_and(|(name, line)| name.elided || line.as_ref().is_some_and(|l| l.elided));
 
+    // Whole; with the short form too where that one is cut on screen.
     let mut said = row.said.to_string();
-    if name.elided && row.said != row.name {
+    if texts.as_ref().is_some_and(|(name, _)| name.elided) && row.said != row.name {
         said = format!("{said}. {}", row.name);
     }
     if let Some(figure) = &row.figure {
@@ -285,14 +347,13 @@ pub(in crate::ui) fn row(ui: &mut Ui, id: egui::Id, density: Density, row: Row<'
         said = format!("{said}. {}", row.line);
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &said));
-    let open = row.open;
     ui.ctx().accesskit_node_builder(id, |n| n.set_expanded(open));
     // Reached with the keyboard, it comes into view.
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
 
-    if ui.is_rect_visible(rect) {
+    if let Some((name, line)) = texts.filter(|_| in_view) {
         let painter = ui.painter().clone();
         if response.contains_pointer() {
             let edge = if p.high_contrast { Stroke::new(1.0, p.border) } else { Stroke::NONE };
@@ -329,7 +390,7 @@ pub(in crate::ui) fn row(ui: &mut Ui, id: egui::Id, density: Density, row: Row<'
         let at = Rect::from_min_max(pos2(figure_left, rect.top()), pos2(figure_right, rect.bottom()));
         figure_label(ui, id.with("figure"), at, density, figure);
     }
-    Shown { response, cut }
+    Shown { response, cut, opened: open && was == Some(false) }
 }
 
 /// Pointing right, or down when open.
@@ -340,18 +401,29 @@ fn chevron(painter: &egui::Painter, at: egui::Pos2, open: bool, colour: Color32)
     painter.line_segment([at + points[1], at + points[2]], stroke);
 }
 
-/// What an open row shows, its left edge on the row's text edge.
-pub(in crate::ui) fn details(ui: &mut Ui, density: Density, inside: impl FnOnce(&mut Ui)) {
+/// What an open row shows, its left edge on the row's text edge. On the frame the row opens it
+/// comes into view, the row with it, or the row at the top when both do not fit.
+pub(in crate::ui) fn details(ui: &mut Ui, density: Density, row: &Shown, inside: impl FnOnce(&mut Ui)) {
     let p = Palette::of(ui);
     let left = if density == Density::Tiny { PAD } else { PAD + plate(density) + GAP };
     let margin = egui::Margin { left: left as i8, right: PAD as i8, top: 6, bottom: 12 };
     let shown = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.spacing_mut().item_spacing.y = BETWEEN;
         inside(ui);
     });
     let rect = shown.response.rect;
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.border));
+    if row.opened {
+        let row = row.response.rect;
+        let both = row.union(rect);
+        let view = ui.clip_rect();
+        if both.height() > view.height() || row.top() < view.top() {
+            ui.scroll_to_rect(row, Some(Align::TOP));
+        } else {
+            ui.scroll_to_rect(both, None);
+        }
+    }
 }
 
 /// Numbered steps, their texts in one hanging column.
