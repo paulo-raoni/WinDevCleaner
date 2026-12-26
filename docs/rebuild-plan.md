@@ -931,10 +931,24 @@ file. A new guard row, a missing kit part or a shared line is reported to the co
 which lands them one by one. A test that pins one screen of these slices is in that screen's test
 file; the tests of every screen stay shared.
 
+What the shared files give a screen, without editing them:
+
+- **Its own title:** `impl Screen { pub(in crate::ui) const OWNS_TITLE: bool = true; }` in the
+  screen's file; `ui/mod.rs` then draws neither the page's title nor the space under it. A page has
+  exactly one heading, drawn with `kit::text::title` (`title_height` measures it). A confirmation
+  keeps the generic title above it.
+- **A column without a ring:** `kit::widgets::centred`.
+- **Buttons:** `Kind::Outlined` asks before deleting (a filled `Danger` deletes); `Kind::Secondary`
+  stands beside a primary one.
+- **Drawings:** `kit::widgets::trend` and `share_bar`; the icons `Refresh`, `Lock`, `Memory`, `Bug`.
+- **A shortened text:** `kit::text::shortened(ui, short, whole)` where one widget there says the
+  whole.
+
 What keeps each slice inside its files, and what it needs from outside:
 
-- **12.** The ring (`ui/kit/disk.rs`) is one image with one name. Segments reached by keyboard, a
-  name for each, their numbers and the quarantine in the inner ring are a change to the kit. The
+- **12.** The ring (`ui/kit/disk.rs`) is one image with one name; `disk::choose` adds each part as
+  a button reached by keyboard, pointer and assistive technology, and the held arc's name. The
+  screen passes the quarantine's bytes in `held`, at the ring's scale. The
   share of the scan that each folder holds, with the quarantine taken out, is computed in
   `core/space.rs`: the one in `core/snapshot.rs` is for a plan. `ui/notice.rs` calls
   `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
@@ -944,7 +958,8 @@ What keeps each slice inside its files, and what it needs from outside:
   quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
   button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
   title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
-  the coordinating session for any change to them, saying what the confirmation is to show.
+  the coordinating session for any change to them, saying what the confirmation is to show. The
+  ring is the kit's with `lit`: `held` is what stays, `slices` what a purge or restore takes.
 - **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
 

@@ -4,6 +4,10 @@
 //! | To show | Call |
 //! |---|---|
 //! | the disk, its slice and the quarantine | [`disk::ring`] with a [`disk::Ring`] and its [`disk::Scene`] |
+//! | parts a person can choose | [`disk::choose`] with [`disk::Choices`]; a node's id is [`disk::part_id`] |
+//! | the quarantine as the subject | `Ring { lit: true, .. }` |
+//! | what a scan has not read | [`disk::Key::Unread`] in [`disk::parts`], or in [`disk::Ring`]'s `keys` |
+//! | a drawing of a screen's own over the ring | [`disk::angles`] and [`disk::radii`] |
 //! | what happened to the slice | `ring` at `progress(.., motion::MOVE)` (`DELETE`, `PURGE`, `RESTORE`; `ASK` for a lift) |
 //! | parts that change (scan, drill-in) | [`disk::parts`], with [`disk::Pace::Scan`] while scanning |
 //! | a transition of its own | [`motion::progress`] |
