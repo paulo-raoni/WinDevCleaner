@@ -7,8 +7,8 @@ use serde::Serialize;
 pub const RUNS: usize = 5;
 
 /// The rule, as the report states it.
-pub const RULE: &str = "The check passes when this version's median is not above 1.0.0's median plus the spread of \
-1.0.0's own middle three runs (max less min of them): what the same program differs from itself by.";
+pub const RULE: &str = "The check passes when this version's median is not above 1.0.0's median. The spread of \
+1.0.0's own middle three runs (max less min of them) is reported beside it as a measure of noise; it is never added.";
 
 /// One measured run of one version.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -36,8 +36,8 @@ pub struct Verdict {
 pub struct Figures {
     pub median_now_ms: f64,
     pub median_before_ms: f64,
+    /// Noise of 1.0.0's middle three runs; reported, not part of the verdict.
     pub spread_before_ms: f64,
-    pub limit_ms: f64,
 }
 
 /// The CPU ms of `RUNS` good runs, sorted; otherwise `None`, with the reasons in `problems`.
@@ -71,17 +71,12 @@ pub fn judge(now: &[AppRun], before: &[AppRun], expected_bytes: u64) -> Verdict 
     let mut problems = Vec::new();
     let now = good_cpu("this version", now, expected_bytes, &mut problems);
     let before = good_cpu("1.0.0", before, expected_bytes, &mut problems);
-    let figures = now.zip(before).map(|(now, before)| {
-        let median_before_ms = before[RUNS / 2];
-        let spread_before_ms = before[RUNS - 2] - before[1];
-        Figures {
-            median_now_ms: now[RUNS / 2],
-            median_before_ms,
-            spread_before_ms,
-            limit_ms: median_before_ms + spread_before_ms,
-        }
+    let figures = now.zip(before).map(|(now, before)| Figures {
+        median_now_ms: now[RUNS / 2],
+        median_before_ms: before[RUNS / 2],
+        spread_before_ms: before[RUNS - 2] - before[1],
     });
-    let pass = figures.is_some_and(|f| f.median_now_ms <= f.limit_ms);
+    let pass = figures.is_some_and(|f| f.median_now_ms <= f.median_before_ms);
     Verdict { pass, figures, problems }
 }
 
@@ -97,7 +92,7 @@ mod tests {
             .collect()
     }
 
-    /// 1.0.0: median 300, middle three 290, 300, 320, so the spread is 30 and the limit 330.
+    /// 1.0.0: median 300, middle three 290, 300, 320, so the spread is 30.
     /// The outer two runs are far off and must not count.
     fn before() -> Vec<AppRun> {
         runs(&[900.0, 290.0, 320.0, 100.0, 300.0])
@@ -113,20 +108,19 @@ mod tests {
         let v = judge(&before(), &before(), BYTES);
         assert!(v.pass, "{v:?}");
         let f = v.figures.unwrap();
-        assert_eq!((f.median_now_ms, f.median_before_ms, f.spread_before_ms, f.limit_ms), (300.0, 300.0, 30.0, 330.0));
+        assert_eq!((f.median_now_ms, f.median_before_ms, f.spread_before_ms), (300.0, 300.0, 30.0));
     }
 
     #[test]
-    fn just_inside_passes() {
-        assert!(judge(&now(329.0), &before(), BYTES).pass);
-        assert!(judge(&now(330.0), &before(), BYTES).pass, "on the limit is not above it");
+    fn below_passes() {
+        assert!(judge(&now(299.0), &before(), BYTES).pass);
     }
 
     #[test]
-    fn just_outside_fails_with_its_figures() {
-        let v = judge(&now(331.0), &before(), BYTES);
-        assert!(!v.pass);
-        assert_eq!(v.figures.unwrap().median_now_ms, 331.0);
+    fn one_ms_above_fails_even_inside_the_spread() {
+        let v = judge(&now(301.0), &before(), BYTES);
+        assert!(!v.pass, "{v:?}");
+        assert_eq!(v.figures.unwrap().median_now_ms, 301.0);
         assert!(v.problems.is_empty());
     }
 

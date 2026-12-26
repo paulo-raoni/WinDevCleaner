@@ -295,15 +295,19 @@ struct CpuComparison {
     /// The runs of each version, in the order each version ran them.
     now: Vec<AppRun>,
     before: Vec<AppRun>,
+    /// Failures of the unmeasured warm-up runs.
+    warm_up_errors: Vec<String>,
     verdict: Verdict,
 }
 
 /// `compare::RUNS` pairs of runs, alternating which version goes first, after one unmeasured
 /// run of each to warm the cache.
 fn cpu_comparison(args: &Args, before_exe: &Path, root: &Path, expected_bytes: u64) -> CpuComparison {
-    for exe in [before_exe, args.app.as_path()] {
+    let mut warm_up_errors = Vec::new();
+    for (version, exe) in [("1.0.0", before_exe), ("this version", args.app.as_path())] {
         if let Some(e) = cpu_run(exe, root).error {
             eprintln!("warm-up run of {}: {e}", exe.display());
+            warm_up_errors.push(format!("{version}: {e}"));
         }
     }
     let (mut now, mut before) = (Vec::new(), Vec::new());
@@ -317,7 +321,7 @@ fn cpu_comparison(args: &Args, before_exe: &Path, root: &Path, expected_bytes: u
         }
     }
     let verdict = compare::judge(&now, &before, expected_bytes);
-    CpuComparison { now, before, verdict }
+    CpuComparison { now, before, warm_up_errors, verdict }
 }
 
 fn app_budget(args: &Args, root: &Path) -> AppBudget {
@@ -645,8 +649,8 @@ pub fn main() -> i32 {
             &mut checks,
             "app CPU during a scan, median of 5: this version against 1.0.0",
             match &c.verdict.figures {
-                Some(f) => format!("<= {:.0} ms (1.0.0: median {:.0} + spread {:.0})", f.limit_ms, f.median_before_ms, f.spread_before_ms),
-                None => "<= 1.0.0's median + its spread".into(),
+                Some(f) => format!("<= {:.0} ms (1.0.0's median; noise of its middle three runs: {:.0} ms, not added)", f.median_before_ms, f.spread_before_ms),
+                None => "<= 1.0.0's median".into(),
             },
             match &c.verdict.figures {
                 Some(f) => format!("{:.0} ms", f.median_now_ms),
@@ -768,10 +772,13 @@ pub fn main() -> i32 {
         }
         match &c.verdict.figures {
             Some(f) => md.push_str(&format!(
-                "\nMedian CPU: this version {:.0} ms, 1.0.0 {:.0} ms (spread {:.0} ms).\n",
+                "\nMedian CPU: this version {:.0} ms, 1.0.0 {:.0} ms. Noise: 1.0.0's middle three runs differ by {:.0} ms (not added).\n",
                 f.median_now_ms, f.median_before_ms, f.spread_before_ms
             )),
             None => md.push_str("\nNo comparison: see the failed check.\n"),
+        }
+        for e in &c.warm_up_errors {
+            md.push_str(&format!("\nWarm-up run failed (not measured), {e}\n"));
         }
     }
     md.push_str("\n## Parallel walk (plan 6.3)\n\n");
