@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use eframe::egui;
 use wdc_core::i18n::Lang;
 
 use crate::core::AppCore;
@@ -13,6 +14,7 @@ mod approval;
 mod explain;
 mod frame;
 mod growth;
+mod kit;
 mod notice;
 mod plan;
 mod programs;
@@ -34,12 +36,27 @@ pub struct State {
     /// Pixels per point: the window's scale.
     pub scale: f32,
     pub fill: Fill,
+    /// A state that is no screen: it draws itself, and `fill` is not used.
+    pub canvas: Option<Canvas>,
+}
+
+/// Draws a state that is no screen.
+#[derive(Clone, Copy)]
+pub struct Canvas {
+    pub draw: fn(&mut egui::Ui, Lang),
+    /// The interface time of the image, in seconds: what moves is drawn as it is then.
+    pub at: f64,
 }
 
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None }
+    }
+
+    /// A state drawn by `draw` alone, as it is after `at` seconds.
+    pub fn canvas(name: &'static str, size: [f32; 2], at: f64, draw: fn(&mut egui::Ui, Lang)) -> State {
+        State { size, canvas: Some(Canvas { draw, at }), ..State::new(name, |_, _| None) }
     }
 
     pub fn size(mut self, width: f32, height: f32) -> State {
@@ -70,6 +87,7 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("system", system::states()),
         ("programs", programs::states()),
         ("agent", agent::states()),
+        ("kit", kit::states()),
     ]
     .into_iter()
     .flat_map(|(screen, states)| states.into_iter().map(move |s| (screen, s)))

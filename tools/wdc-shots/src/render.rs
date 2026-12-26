@@ -52,7 +52,11 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
                 if file.exists() {
                     return Err(format!("two states are named {screen}-{}", state.name));
                 }
-                let img = draw(&state, lang, theme, &data.0, &mut adapter).map_err(|e| format!("{name}: {e}"))?;
+                let img = match state.canvas {
+                    Some(canvas) => paint(&state, canvas, lang, theme),
+                    None => draw(&state, lang, theme, &data.0, &mut adapter),
+                };
+                let img = img.map_err(|e| format!("{name}: {e}"))?;
                 img.save(file).map_err(|e| format!("{name}: {e}"))?;
                 count += 1;
             }
@@ -98,6 +102,41 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
     let (app, _keep) = filled.ok_or("the app was not built")?;
     mask_clocks(&harness, &app, lang, &mut img)?;
     Ok(img)
+}
+
+/// A state that draws itself with the kit, in the palette of the theme.
+struct Painting(states::Canvas, Lang);
+
+impl eframe::App for Painting {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        (self.0.draw)(ui, self.1);
+    }
+}
+
+/// The interface time one frame of a canvas takes: fine enough to stop on any moment.
+const TICK: f32 = 0.005;
+
+fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) -> Result<RgbaImage, String> {
+    let mut harness: Harness<'_, Painting> = HarnessBuilder::default()
+        .with_size(state.size)
+        .with_pixels_per_point(state.scale)
+        .with_theme(theme)
+        .with_os(egui::os::OperatingSystem::Windows)
+        .with_render_cursor(false)
+        .with_step_dt(TICK)
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .with_render_options(Default::default())
+        .wgpu()
+        .build_eframe(|cc| {
+            crate::ui::kit::install(&cc.egui_ctx);
+            Painting(canvas, lang)
+        });
+    harness.step();
+    while harness.ctx.input(|i| i.time) < canvas.at - f64::from(TICK) / 2.0 {
+        harness.step();
+    }
+    harness.render()
 }
 
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
