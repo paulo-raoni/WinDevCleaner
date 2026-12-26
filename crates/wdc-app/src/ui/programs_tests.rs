@@ -1,7 +1,10 @@
-//! Installed programs: real sentences with singular and plural, and columns that line up.
+//! Installed programs: real sentences with singular and plural, columns that line up and what a
+//! row opens to.
 
 use std::sync::Arc;
 
+use eframe::egui::accesskit::Role;
+use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::programs::{explain_command, Field, Leftover, Program, Report, Scope, View as RegistryView};
 use wdc_core::rules::Class;
@@ -36,6 +39,14 @@ fn open(f: &Fixture, report: Report) -> Window {
     window
 }
 
+/// Opens the row whose name starts with `name`.
+fn open_row(window: &mut Window, name: &str) {
+    let row = window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with(name));
+    let at = row.unwrap_or_else(|| panic!("no row {name}: {:#?}", window.widgets)).rect.center();
+    window.click_at(at);
+    window.draw();
+}
+
 #[test]
 fn the_programs_are_counted_in_a_sentence_in_both_languages() {
     for lang in [Lang::En, Lang::PtBr] {
@@ -54,9 +65,9 @@ fn sizes_and_names_are_in_columns() {
     let f = Fixture::new("programs-columns");
     let programs = vec![program("Demo Editor", Some(3 << 30)), program("Demo Viewer", Some(4096))];
     let window = open(&f, Report { programs, ..Default::default() });
-    let (a, b) = (window.widget("Demo Editor"), window.widget("Demo Viewer"));
-    assert_eq!(a.rect.left(), b.rect.left());
-    let (a, b) = (window.widget("3.00 GB"), window.widget("4.00 KB"));
+    let name = |text: &str| window.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("{text} is not drawn")).ink.left();
+    assert!((name("Demo Editor") - name("Demo Viewer")).abs() < 0.5);
+    let (a, b) = (window.widget(&fmt::bytes(Lang::En, 3 << 30)), window.widget(&fmt::bytes(Lang::En, 4096)));
     assert!((a.rect.right() - b.rect.right()).abs() < 0.5, "{a:?} {b:?}");
 }
 
@@ -75,7 +86,8 @@ fn a_leftover_folder_is_a_candidate_with_no_command_line_to_run() {
         actionable: false,
         note: "demonstration".into(),
     };
-    let window = open(&f, Report { leftovers: vec![left], leftovers_checked: true, ..Default::default() });
+    let mut window = open(&f, Report { leftovers: vec![left], leftovers_checked: true, ..Default::default() });
+    open_row(&mut window, "Demo Player");
     assert!(window.shows(&folder));
     assert!(window.shows(Lang::En.t(Msg::AppProgramsCandidate)));
     assert!(!window.shows("wdc "), "{:#?}", window.widgets);
@@ -87,10 +99,16 @@ fn why_the_leftovers_were_not_checked_is_a_sentence_for_the_window() {
         let f = Fixture::new(&format!("programs-unchecked-{unreadable}"));
         let errors = (0..unreadable).map(|i| format!("demonstration key {i}")).collect();
         let report = Report { unreadable, errors, first_look: unreadable == 0, ..Default::default() };
-        let window = open(&f, report);
+        let mut window = open(&f, report);
         let sentence = Lang::En.fmt(message, &[("n", &unreadable.to_string())]);
         assert!(window.shows(&sentence), "{:#?}", window.widgets);
         assert!(!window.shows("(s)") && !window.shows("Run it"));
+        if unreadable > 0 {
+            open_row(&mut window, &unreadable.to_string());
+            assert!(window.find(&sentence).is_some(), "{:#?}", window.widgets);
+            assert!(window.shows("demonstration key 0"));
+            assert!(!window.shows("(s)") && !window.shows("Run it"));
+        }
     }
 }
 
@@ -123,7 +141,25 @@ fn what_the_registry_says_is_shown_and_never_obeyed() {
         errors: vec![hostile("error")],
         ..Default::default()
     };
-    let window = open(&f, report);
-    let tags = ["program", "publisher", "version", "date", "uninstall", "quiet", "folder", "gone", "error"];
-    shows_and_never_obeys(&window, &tags);
+    let mut window = open(&f, report);
+    shows_and_never_obeys(&window, &["program", "publisher", "folder", "gone"]);
+    open_row(&mut window, "demo-program");
+    shows_and_never_obeys(&window, &["program", "publisher", "version", "date", "uninstall", "quiet"]);
+    open_row(&mut window, "demo-folder");
+    shows_and_never_obeys(&window, &["folder", "gone"]);
+    open_row(&mut window, "1 thing");
+    shows_and_never_obeys(&window, &["error"]);
+}
+
+#[test]
+fn the_largest_comes_first_those_without_a_size_last_and_what_failed_above_all() {
+    let f = Fixture::new("programs-order");
+    let programs = vec![program("Demo b", None), program("Demo small", Some(1)), program("demo A", None), program("Demo Large", Some(9 << 30))];
+    let window = open(&f, Report { programs, errors: vec!["demonstration".into()], ..Default::default() });
+    let top = |name: &str| window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with(name)).expect("a row").rect.top();
+    let order = [Lang::En.t(Msg::AppProgramsFailedOne), "Demo Large", "Demo small", "demo A", "Demo b"].map(top);
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    let total = Lang::En.fmt(Msg::AppProgramsTotal, &[("n", "4"), ("size", &fmt::bytes(Lang::En, (9 << 30) + 1))]);
+    assert!(window.find(&total).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(&Lang::En.fmt(Msg::AppProgramsNoSizeGroup, &[("n", "2")])).is_some());
 }

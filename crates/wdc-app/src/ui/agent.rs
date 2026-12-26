@@ -1,83 +1,230 @@
-//! The Agent screen: every call of the agent, live, with its status in words and an icon.
+//! The Agent screen: who is connected and in what state, its current or last call, then every
+//! other entry, newest first, in words.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, vec2, Color32, RichText};
+use eframe::egui::{self, Color32, Ui};
 
 use wdc_core::activity::{Entry, Status, What};
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::link::DISCONNECTED_BY_HUMAN;
+use wdc_core::tools;
 
 use crate::core::notice::{shown_hash, shown_name, shown_path};
 use crate::core::AppCore;
 
-use super::kit::{Icon, Palette};
+use super::kit::{Density, Icon, Palette};
+use super::system::rows::{self, Figure, Row};
 
 #[derive(Default)]
-pub(super) struct Screen {}
+pub(super) struct Screen {
+    /// The list's scroll offset and the newest entry, as last drawn.
+    offset: f32,
+    newest: u64,
+}
 
-impl Screen {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let entries = core.log.entries();
-        let asked = agent_asks(core);
-        if entries.is_empty() {
-            ui.label(RichText::new(lang.t(Msg::AppNoActivity)).weak());
+/// The last two parts of a path: what tells one from another in a line.
+fn short_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    let mut parts = trimmed.rsplit(['\\', '/']);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(last), Some(before), Some(_)) => format!("{before}\\{last}"),
+        _ => path.to_string(),
+    }
+}
+
+/// The folders of a scan in a line: the first, and how many more.
+fn short_roots(target: &str) -> String {
+    let starts = |s: &str| s.starts_with(['\\', '/']) || s.get(1..3) == Some(":\\");
+    let more = target.match_indices(", ").filter(|(at, sep)| starts(&target[at + sep.len()..])).count();
+    let first = target.match_indices(", ").find(|(at, sep)| starts(&target[at + sep.len()..])).map_or(target, |(at, _)| &target[..at]);
+    match more {
+        0 => short_path(first),
+        n => format!("{} +{n}", short_path(first)),
+    }
+}
+
+/// An entry in plain words that fit any status; `short` shortens the paths in them.
+fn plain(lang: Lang, e: &Entry, short: bool) -> String {
+    let client = shown_name(&e.client);
+    let event = |msg: Msg| lang.fmt(msg, &[("client", &client)]);
+    let path = |target: &str| if short { short_path(target) } else { target.to_string() };
+    let line = match &e.what {
+        What::Connected => return event(Msg::AppEventConnected),
+        What::Disconnected { .. } => return event(Msg::AppEventDisconnected),
+        What::Paused => return event(Msg::AppEventPaused),
+        What::Resumed => return event(Msg::AppEventResumed),
+        What::Call { tool, target } => match tool.as_str() {
+            tools::SCAN => {
+                let roots = if short { short_roots(target) } else { target.clone() };
+                lang.fmt(Msg::AppCallScan, &[("roots", &roots)])
+            }
+            tools::TREE => lang.fmt(Msg::AppCallTree, &[("path", &path(target))]),
+            tools::DIFF => lang.t(Msg::AppCallDiff).to_string(),
+            tools::SYSTEM_ITEMS => lang.t(Msg::AppCallSystem).to_string(),
+            tools::PROGRAMS => lang.t(Msg::AppCallPrograms).to_string(),
+            tools::EXPLAIN => lang.fmt(Msg::AppCallExplain, &[("path", &path(target))]),
+            tools::PLAN => lang.t(Msg::AppCallPlan).to_string(),
+            tools::QUARANTINE => lang.t(Msg::AppCallQuarantine).to_string(),
+            tools::REQUEST_APPLY => lang.t(Msg::AppCallApply).to_string(),
+            other => format!("{other} {target}"),
+        },
+    };
+    shown_path(&line)
+}
+
+/// What the finding says: the title, the line under it and what is wrong.
+fn state(lang: Lang, core: &AppCore) -> (String, Option<String>, Option<String>) {
+    let link = core.control.state();
+    let error = core.shared.lock().unwrap().link_error.clone().map(|e| shown_path(&e));
+    let client = link.client.as_deref().map(shown_name);
+    let say = |title: Msg, lead: Msg, error: Option<String>| (lang.t(title).to_string(), Some(lang.t(lead).to_string()), error);
+    match client {
+        Some(client) => {
+            let (title, lead) = if link.paused {
+                (Msg::AppScreenPaused, Msg::AppScreenPausedLead)
+            } else {
+                (Msg::AppScreenConnected, Msg::AppScreenConnectedLead)
+            };
+            (lang.fmt(title, &[("client", &client)]), Some(lang.t(lead).to_string()), error)
         }
-        super::kit::scroll(ui, egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]), |ui| {
-            for e in &entries {
-                entry(ui, lang, e, asked);
-                ui.separator();
+        None if error.is_some() => (lang.t(Msg::AppScreenLinkError).to_string(), None, error),
+        None if link.refusing => say(Msg::AppScreenRefused, Msg::AppScreenRefusedLead, None),
+        None => say(Msg::AppScreenNoAgent, Msg::AppScreenNoAgentLead, None),
+    }
+}
+
+/// What one entry shows as a row.
+struct Listed<'a> {
+    lang: Lang,
+    density: Density,
+    figure_width: f32,
+    asked: bool,
+    open: Option<u64>,
+    toggled: &'a mut Option<Option<u64>>,
+}
+
+impl Listed<'_> {
+    /// The row of an entry. `headed` when its status word already stands at its group's head.
+    fn entry(&mut self, ui: &mut Ui, e: &Entry, headed: bool) {
+        let (lang, density) = (self.lang, self.density);
+        let p = Palette::of(ui);
+        let (status, colour, icon) = status_of(lang, e, self.asked, &p);
+        let name = plain(lang, e, true);
+        let said = plain(lang, e, false);
+        let line = match &e.what {
+            What::Call { .. } => {
+                let parts = [(!headed).then(|| status.to_string()), e.result.as_deref().map(shown_path)];
+                parts.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+            }
+            What::Disconnected { reason } => shown_path(&gone_reason(lang, reason)),
+            _ => String::new(),
+        };
+        let is_open = self.open == Some(e.id);
+        let shown = rows::row(
+            ui,
+            egui::Id::unique(("agent-entry", e.id)),
+            density,
+            Row {
+                icon,
+                colour,
+                name: &name,
+                said: &said,
+                line: &line,
+                figure: Some(Figure::words(e.clock.clone())),
+                figure_width: self.figure_width,
+                share: None,
+                open: is_open,
+            },
+        );
+        if shown.response.clicked() {
+            *self.toggled = Some((!is_open).then_some(e.id));
+        }
+        if !is_open {
+            return;
+        }
+        rows::details(ui, density, |ui| {
+            if shown.cut {
+                rows::para(ui, density, &said, p.text);
+                if !line.is_empty() {
+                    rows::para(ui, density, &line, p.text_2);
+                }
+            }
+            rows::value(ui, density, lang.t(Msg::AppDetailAgent), &shown_name(&e.client));
+            match &e.what {
+                What::Call { tool, target } => {
+                    rows::value(ui, density, lang.t(Msg::AppDetailTool), &shown_path(tool));
+                    if tool == tools::REQUEST_APPLY {
+                        rows::value(ui, density, lang.t(Msg::AppDetailPlan), &shown_hash(target));
+                    } else if !target.is_empty() {
+                        rows::value(ui, density, lang.t(Msg::AppDetailTarget), &shown_path(target));
+                    }
+                }
+                What::Disconnected { reason } => {
+                    rows::value(ui, density, lang.t(Msg::AppDetailReason), &shown_path(&gone_reason(lang, reason)));
+                }
+                _ => {}
+            }
+            if let Some(result) = &e.result {
+                rows::value(ui, density, lang.t(Msg::AppDetailResult), &shown_path(result));
             }
         });
     }
 }
 
-/// One call: when, how it stands, who and what, and what came of it.
-fn entry(ui: &mut egui::Ui, lang: Lang, e: &Entry, asked: bool) {
-    let p = Palette::of(ui);
-    let (status, colour, icon) = status_of(lang, e, asked, &p);
-    let line = ui.text_style_height(&egui::TextStyle::Body);
-    ui.spacing_mut().interact_size.y = line;
-    ui.spacing_mut().item_spacing.y = 2.0;
-    ui.horizontal_top(|ui| {
-        ui.label(RichText::new(&e.clock).monospace().weak());
-        let (slot, _) = ui.allocate_exact_size(vec2(16.0, line), egui::Sense::hover());
-        icon.paint(ui.painter(), slot.center(), 16.0, colour);
-        ui.vertical(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                fitted(ui, RichText::new(shown_name(&e.client)).strong());
-                fitted(ui, RichText::new(describe(lang, e)));
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(status).color(colour));
-                if let Some(r) = &e.result {
-                    fitted(ui, RichText::new(shown_path(r)).weak());
-                }
-            });
-        });
-    });
-}
+impl Screen {
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
+        let window = ui.ctx().viewport_rect().size();
+        let density = Density::of(window.x, window.y);
+        let mut entries = core.log.entries();
+        entries.reverse();
+        let asked = agent_asks(core);
+        let link = core.control.state();
+        // The call the strip means.
+        let current = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+        let open = core.shared.lock().unwrap().agent.open;
+        let (title, lead, error) = state(lang, core);
+        let figures: Vec<Figure> = entries.iter().map(|e| Figure::words(e.clock.clone())).collect();
+        let figure_width = rows::figure_width(ui, density, &figures);
+        entries.retain(|e| current.as_ref().is_none_or(|c| c.id != e.id));
 
-/// A label that stays inside the screen. A text with a word too long for a whole line breaks
-/// anywhere: left to break between words, such a word can widen the screen.
-fn fitted(ui: &mut egui::Ui, text: RichText) {
-    let room = ui.available_width();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let too_long = text
-        .text()
-        .split(|c: char| c.is_whitespace() && c != '\u{a0}')
-        .any(|word| ui.fonts_mut(|f| f.layout_no_wrap(word.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x) > room);
-    if too_long {
-        // From a line's start, so that no word is broken after its first letters.
-        if ui.cursor().left() > ui.max_rect().left() + 1.0 {
-            ui.end_row();
+        // A list scrolled down stays still when entries arrive above what is on screen.
+        let newest = current.iter().chain(entries.first()).map(|e| e.id).max().unwrap_or(0);
+        let added = entries.iter().chain(current.iter()).filter(|e| e.id > self.newest).count();
+        let row = density.pick(56.0, 44.0, 38.0);
+        let offset = (self.newest > 0 && added > 0 && self.offset > 0.0).then_some(self.offset + added as f32 * row);
+        self.newest = newest;
+
+        let mut toggled = None;
+        let head = |ui: &mut Ui| {
+            rows::finding(ui, density, &title, lead.as_deref(), error.as_deref(), None);
+        };
+        let body = |ui: &mut Ui| {
+            let p = Palette::of(ui);
+            let mut listed = Listed { lang, density, figure_width, asked, open, toggled: &mut toggled };
+            if let Some(e) = &current {
+                let (status, colour, _): (_, Color32, Icon) = status_of(lang, e, asked, &p);
+                let running = matches!(e.status, Status::Running | Status::Waiting);
+                let head = lang.t(if running { Msg::AppScreenNow } else { Msg::AppScreenLastCall });
+                let dot = if running { colour } else { p.text_3 };
+                let word = Figure { colour: Some(colour), ..Figure::words(status.to_string()) };
+                rows::group(ui, density, (dot, false), head, Some(&word));
+                listed.entry(ui, e, true);
+            }
+            if current.is_none() && entries.is_empty() {
+                ui.label(super::kit::Text::Body.rich(density, lang.t(Msg::AppNoActivity)).color(p.text_2));
+            } else if !entries.is_empty() {
+                rows::group(ui, density, (p.text_3, false), lang.t(Msg::AppScreenList), None);
+                for e in &entries {
+                    listed.entry(ui, e, false);
+                }
+            }
+        };
+        self.offset = rows::column(ui, density, "agent", offset, head, body);
+        if let Some(open) = toggled {
+            core.shared.lock().unwrap().agent.open = open;
+            ui.ctx().request_repaint();
         }
-        let job = egui::WidgetText::from(text).into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::Center);
-        let mut job = Arc::unwrap_or_clone(job);
-        job.wrap.break_anywhere = true;
-        ui.label(job);
-    } else {
-        ui.label(text);
     }
 }
 
@@ -147,7 +294,7 @@ const INVALID: &str = "the agent sent an invalid message";
 mod tests {
     use super::*;
     use crate::core::View;
-    use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
+    use crate::testing::{hostile, shows_and_never_obeys, until, Agent, Fixture, Window, AGENT};
 
     #[test]
     fn the_engines_reasons_are_told_in_the_persons_language_and_others_as_they_came() {
@@ -197,8 +344,13 @@ mod tests {
                 f.core.log.update(entry, Status::Failed, Some(word.clone()), None);
                 window.draw();
                 assert!((edge(&window) - before).abs() < 0.5, "{width} {n}: the panel grew from {before} to {}", edge(&window));
+                // The client and the result are whole in what the row opens to.
+                f.core.shared.lock().unwrap().agent.open = Some(entry);
+                window.draw();
+                assert!((edge(&window) - before).abs() < 0.5, "{width} {n}: open, the panel grew to {}", edge(&window));
+                assert!(window.find(&client).is_some() && window.find(word).is_some(), "{width} {n}: {:#?}", window.widgets);
                 let texts: Vec<_> = window.widgets.iter().filter(|w| w.text.contains(&word[word.len() - 40..]) || w.text == client).collect();
-                assert_eq!(texts.len(), 2, "the client and the result");
+                assert!(texts.len() >= 2, "the client and the result");
                 assert!(texts.iter().all(|w| w.rect.left() >= before - 0.5 && w.rect.right() <= width), "{width} {n}: {texts:?}");
             }
         }
@@ -253,5 +405,105 @@ mod tests {
         f.core.set_view(View::Growth);
         window.draw();
         shows_and_never_obeys(&window, &["other"]);
+    }
+
+    fn open(f: &Fixture, width: f32, height: f32) -> Window {
+        f.core.set_view(View::Agent);
+        let mut window = Window::new(f, width, height);
+        window.draw();
+        window
+    }
+
+    #[test]
+    fn who_is_connected_and_in_what_state_is_said_in_words() {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("agent-states-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let client = [("client", AGENT)];
+            let says = |title: &str, lead: Msg| {
+                let window = open(&f, 1120.0, 720.0);
+                assert!(window.find(title).is_some(), "{title}: {:#?}", window.widgets);
+                assert!(window.shows(&lang.t(lead).replace('`', "")), "{title}: {:#?}", window.widgets);
+            };
+            says(lang.t(Msg::AppScreenNoAgent), Msg::AppScreenNoAgentLead);
+            let _agent = Agent::connect(&f);
+            says(&lang.fmt(Msg::AppScreenConnected, &client), Msg::AppScreenConnectedLead);
+            f.core.pause_agent();
+            says(&lang.fmt(Msg::AppScreenPaused, &client), Msg::AppScreenPausedLead);
+            f.core.shared.lock().unwrap().link_error = Some("demonstration error".into());
+            says(&lang.fmt(Msg::AppScreenPaused, &client), Msg::AppScreenPausedLead);
+            assert!(open(&f, 1120.0, 720.0).find("demonstration error").is_some(), "a line under the lead");
+            f.core.shared.lock().unwrap().link_error = None;
+            f.core.disconnect_agent();
+            until("the disconnection", || f.core.control.state().client.is_none());
+            says(lang.t(Msg::AppScreenRefused), Msg::AppScreenRefusedLead);
+            f.core.shared.lock().unwrap().link_error = Some("demonstration error".into());
+            let window = open(&f, 1120.0, 720.0);
+            assert!(window.find(lang.t(Msg::AppScreenLinkError)).is_some() && window.find("demonstration error").is_some());
+        }
+    }
+
+    #[test]
+    fn a_request_not_answered_reads_waiting_for_you() {
+        let f = Fixture::new("agent-waiting");
+        let plan = f.long_plan(1);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        f.open_id();
+        f.core.decide_later();
+        let window = open(&f, 1120.0, 720.0);
+        assert!(window.find(Lang::En.t(Msg::AppStatusWaitingForYou)).is_some(), "{:#?}", window.widgets);
+        assert!(window.find(Lang::En.t(Msg::AppScreenNow)).is_some());
+        assert!(window.shows(Lang::En.t(Msg::AppCallApply)));
+        f.core.disconnect_agent();
+        assert!(agent.result().is_err());
+    }
+
+    #[test]
+    fn a_path_is_told_by_its_last_two_parts_and_whole_in_the_name() {
+        assert_eq!(short_path(r"C:\Users\demo\pip\Cache"), r"pip\Cache");
+        assert_eq!(short_path(r"C:\demo"), r"C:\demo");
+        assert_eq!(short_roots(r"C:\Users\demo\a, D:\x\y\z, E:\w"), r"demo\a +2");
+        assert_eq!(short_roots(r"C:\demo\one, two"), r"demo\one, two");
+        let f = Fixture::new("agent-short");
+        let target = r"C:\Users\demo\AppData\Local\pip\Cache";
+        let id = f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target: target.into() }, Status::Running);
+        f.core.log.update(id, Status::Done, None, None);
+        let window = open(&f, 1120.0, 720.0);
+        assert!(window.painted.iter().any(|p| p.text == r"Look at pip\Cache"), "{:#?}", window.painted);
+        let row = window.widgets.iter().find(|w| w.text.starts_with("Look at ")).expect("the row");
+        assert!(row.text.contains(target), "{row:?}");
+    }
+
+    #[test]
+    fn what_is_on_screen_stays_still_when_an_entry_arrives() {
+        let f = Fixture::new("agent-still");
+        let call = |n: usize| {
+            let target = format!(r"C:\demo\folder-{n:02}");
+            f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target }, Status::Done);
+        };
+        (0..30).for_each(call);
+        let mut window = open(&f, 1120.0, 720.0);
+        let wheel = |window: &mut Window| {
+            let at = eframe::egui::pos2(400.0, 500.0);
+            let scroll = eframe::egui::Event::MouseWheel {
+                unit: eframe::egui::MouseWheelUnit::Point,
+                delta: eframe::egui::vec2(0.0, -300.0),
+                phase: eframe::egui::TouchPhase::Move,
+                source: eframe::egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            };
+            window.frame(vec![eframe::egui::Event::PointerMoved(at), scroll]);
+            for _ in 0..30 {
+                window.frame(Vec::new());
+            }
+        };
+        wheel(&mut window);
+        let top = |window: &Window| window.widgets.iter().find(|w| w.text.starts_with(r"Look at C:\demo\folder-15")).expect("the row").rect.top();
+        let before = top(&window);
+        call(30);
+        window.draw();
+        window.draw();
+        assert!((top(&window) - before).abs() < 1.0, "{before} {}", top(&window));
     }
 }
