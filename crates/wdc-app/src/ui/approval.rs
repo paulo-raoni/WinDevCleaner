@@ -1014,7 +1014,7 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     };
     let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
-    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), tones: vec![], slices, held: snapshot.held, centre, under, name, scene: disk::Scene::Asked };
+    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, held: snapshot.held, centre, under, name, scene: disk::Scene::Asked, ..Default::default() };
     (data, caption, scope)
 }
 

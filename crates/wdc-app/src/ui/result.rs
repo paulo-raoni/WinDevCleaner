@@ -451,7 +451,7 @@ impl Screen {
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = Some(egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
         let secs = if o.deleted.is_empty() { motion::MOVE } else { motion::DELETE };
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), tones: vec![], slices, held, centre, under, name, scene: super::kit::disk::Scene::Done };
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Done, ..Default::default() };
         Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true, secs, counts })
     }
 }
