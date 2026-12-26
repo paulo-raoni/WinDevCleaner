@@ -43,15 +43,8 @@ pub struct TitleOptions<'a> {
 /// A title as it is laid out `width` wide: what [`title`] draws and [`title_height`] measures. A
 /// word wider than that breaks.
 fn title_job(ui: &Ui, density: Density, text: &str, colour: Color32, width: f32, max_rows: Option<usize>) -> LayoutJob {
-    let font = Text::Title.font(density);
-    let mut job = code(text, font.clone(), colour);
-    let width = width.max(1.0);
-    let too_long = job
-        .text
-        .split(|c: char| c.is_whitespace() && c != '\u{a0}')
-        .any(|word| ui.fonts_mut(|f| f.layout_no_wrap(word.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x) > width);
-    job.wrap.max_width = width;
-    job.wrap.break_anywhere = too_long;
+    let mut job = code(text, Text::Title.font(density), colour);
+    job.wrap.max_width = width.max(1.0);
     if let Some(rows) = max_rows {
         job.wrap.max_rows = rows;
     }
