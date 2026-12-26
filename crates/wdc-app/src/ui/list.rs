@@ -335,7 +335,8 @@ impl List {
         let id = egui::Id::unique(("item-row", of, n));
         // Only a row on screen, or the one that has the focus, takes the Tab focus.
         let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
-        let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::hover() });
+        // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab stop).
+        let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
         let name = {
             let mut said = item.name.clone();
             if let Some(end) = &item.end {
@@ -420,10 +421,28 @@ impl List {
             ui.add_space(pad);
         }
         if response.clicked() {
+            let visible = ui.is_rect_visible(rect);
+            // A click asked by assistive technology is no key press.
+            let assisted = ui.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::Click));
+            // A held key toggles once, and a row nobody sees is not toggled by a key.
+            let by_key = !assisted && !response.clicked_by(egui::PointerButton::Primary);
+            if by_key && !(visible && pressed_anew(ui)) {
+                return;
+            }
+            if assisted && !visible {
+                ui.scroll_to_rect(rect, None);
+            }
             self.open[n] = !open;
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// Whether this frame has a press of Enter or Space that is not the repeat of a held key.
+fn pressed_anew(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: false, .. }))
+    })
 }
 
 /// `text` as it is, in one font.
@@ -553,5 +572,166 @@ mod tests {
         let out = said(&items);
         let distinct: std::collections::HashSet<&String> = out.iter().collect();
         assert_eq!(distinct.len(), 2000);
+    }
+
+    /// A list of `n` moving items in a window of 600x400 that scrolls, as a screen draws it.
+    struct Shown {
+        ctx: egui::Context,
+        list: List,
+        paths: bool,
+        offset: Option<f32>,
+        time: f64,
+    }
+
+    fn entry(n: usize) -> Entry {
+        let path = format!(r"C:\Users\demo\item-{n:02}");
+        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false }
+    }
+
+    impl Shown {
+        fn new(n: usize) -> Shown {
+            let ctx = egui::Context::default();
+            super::super::kit::install(&ctx);
+            ctx.enable_accesskit();
+            let mut list = List::default();
+            list.prepare(Lang::En, 0, &Arc::new(()), || (0..n).map(entry).collect());
+            let mut shown = Shown { ctx, list, paths: false, offset: None, time: 0.0 };
+            shown.frame(Vec::new());
+            shown
+        }
+
+        /// Draws one frame: its shapes and what assistive technology is told.
+        fn frame(&mut self, events: Vec<egui::Event>) -> (Vec<egui::epaint::ClippedShape>, Option<egui::accesskit::TreeUpdate>) {
+            self.time += 0.1;
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0));
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+            let (list, paths, offset) = (&mut self.list, self.paths, self.offset.take());
+            let out = self.ctx.run_ui(input, |ui| {
+                let mut area = egui::ScrollArea::vertical();
+                if let Some(offset) = offset {
+                    area = area.vertical_scroll_offset(offset);
+                }
+                area.show(ui, |ui| {
+                    let n = list.items.len();
+                    list.draw(ui, 0..n, Draw { d: Density::Regular, paths, seen: None, enter: None, whole: false });
+                });
+            });
+            let drawn = (out.shapes.clone(), out.platform_output.accesskit_update.clone());
+            out.drop_without_applying_deltas();
+            drawn
+        }
+
+        fn id(&self, n: usize) -> egui::Id {
+            egui::Id::unique(("item-row", self.list.id(), n))
+        }
+
+        fn key(&mut self, key: egui::Key, pressed: bool) {
+            self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
+        }
+
+        fn on_screen(&self, n: usize) -> bool {
+            let row = self.ctx.read_response(self.id(n)).expect("drawn").rect;
+            row.bottom() > 0.0 && row.top() < 400.0
+        }
+
+        /// How many times `text` is painted on its own.
+        fn painted(&mut self, text: &str) -> usize {
+            let (shapes, _) = self.frame(Vec::new());
+            shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == text)).count()
+        }
+    }
+
+    #[test]
+    fn a_new_plan_on_the_same_list_starts_with_every_row_closed() {
+        let mut list = List::default();
+        let (first, next) = (Arc::new(1), Arc::new(2));
+        list.prepare(Lang::En, 0, &first, || vec![entry(0), entry(1)]);
+        list.open = vec![true, true];
+        list.prepare(Lang::En, 0, &next, || vec![entry(2), entry(3)]);
+        assert_eq!(list.open, [false, false]);
+    }
+
+    #[test]
+    fn an_item_of_no_known_rule_gets_the_unknown_icon() {
+        // The second has the shape of an editor's rule and is none.
+        for rule in ["demo-unknown-rule", "vscode-foo-caches"] {
+            assert!(icon_of(rule) == Icon::Help, "{rule}");
+        }
+    }
+
+    #[test]
+    fn an_open_row_does_not_repeat_the_path_that_is_already_in_sight() {
+        for paths in [false, true] {
+            let mut shown = Shown::new(1);
+            shown.paths = paths;
+            shown.list.open[0] = true;
+            assert_eq!(shown.painted(r"C:\Users\demo\item-00"), 1, "{paths}");
+        }
+    }
+
+    #[test]
+    fn what_deleting_frees_is_said_where_it_is_not_the_size() {
+        for (expected, said) in [(1, true), (2, false)] {
+            let items = build(Lang::En, vec![Entry { bytes: Some(2), expected: Some(expected), ..entry(0) }]);
+            let frees = Lang::En.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(Lang::En, expected))]);
+            let found = items[0].open.iter().any(|p| matches!(p, Part::Words(t) if *t == frees));
+            assert_eq!(found, said, "{expected}");
+        }
+    }
+
+    #[test]
+    fn a_held_enter_or_space_toggles_a_row_once() {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            let mut shown = Shown::new(3);
+            let id = shown.id(0);
+            shown.ctx.memory_mut(|m| m.request_focus(id));
+            shown.frame(Vec::new());
+            shown.key(key, true);
+            assert!(shown.list.open[0], "{key:?}: the press opens it");
+            // Pressed again and not released: egui marks each as a repeat.
+            for _ in 0..3 {
+                shown.key(key, true);
+                assert!(shown.list.open[0], "{key:?}: held, it toggles once");
+            }
+            shown.key(key, false);
+            shown.key(key, true);
+            assert!(!shown.list.open[0], "{key:?}: pressed anew, it closes");
+        }
+    }
+
+    #[test]
+    fn enter_and_space_do_nothing_to_a_row_that_is_not_in_sight() {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            let mut shown = Shown::new(40);
+            let id = shown.id(0);
+            shown.ctx.memory_mut(|m| m.request_focus(id));
+            shown.frame(Vec::new());
+            shown.offset = Some(10_000.0);
+            shown.frame(Vec::new());
+            // Where a row was drawn is read one frame later.
+            shown.frame(Vec::new());
+            assert!(!shown.on_screen(0) && shown.ctx.memory(|m| m.has_focus(id)), "{key:?}: it left with the focus");
+            shown.key(key, true);
+            assert!(!shown.list.open[0], "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_off_screen_is_a_button_to_assistive_technology_and_no_tab_stop() {
+        use egui::accesskit::{Action, ActionRequest, TreeId};
+        let mut shown = Shown::new(40);
+        let id = shown.id(30);
+        let (_, update) = shown.frame(Vec::new());
+        let update = update.expect("accesskit is on");
+        let (_, node) = update.nodes.iter().find(|(n, _)| *n == id.accesskit_id()).expect("a node");
+        assert!(node.supports_action(Action::Click) && !node.supports_action(Action::Focus), "{node:?}");
+        assert!(!shown.on_screen(30));
+        let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: id.accesskit_id(), data: None };
+        shown.frame(vec![egui::Event::AccessKitActionRequest(click)]);
+        assert!(shown.list.open[30], "the click opens it");
+        for _ in 0..20 {
+            shown.frame(Vec::new());
+        }
+        assert!(shown.on_screen(30), "and brings it into sight");
     }
 }
