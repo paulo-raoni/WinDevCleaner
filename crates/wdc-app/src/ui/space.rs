@@ -1144,6 +1144,15 @@ impl Screen {
             let response = ui.interact(rect, row.id, sense);
             let role = if row.act.is_some() { Role::Button } else { Role::Label };
             response.widget_info(|| WidgetInfo::labeled(role, true, &row.label));
+            // A row that opens in place says whether it is open.
+            let open = match row.act {
+                Some(Act::Others) => Some(self.open_others.contains(&self.at)),
+                Some(Act::About) => Some(self.details),
+                Some(Act::Open(_)) | None => None,
+            };
+            if let Some(open) = open {
+                ui.ctx().accesskit_node_builder(row.id, |n| n.set_expanded(open));
+            }
             let shape = ui.painter().add(Shape::Noop);
             if response.hovered() && row.act.is_some() {
                 ui.painter().set(shape, epaint::RectShape::filled(rect, 6.0, p.card));

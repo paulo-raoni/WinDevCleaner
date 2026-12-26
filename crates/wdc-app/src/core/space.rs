@@ -489,7 +489,8 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
         }
     }
     // What was moved after the scan: counted where it was, each move for what it held when it
-    // was made. The outer of two first.
+    // was made. The inner of two first, so that the outer, which held less by then, is taken
+    // without what had already gone from it.
     let mut moved: Vec<&Entry> = entries
         .into_iter()
         .filter(|e| e.moved_at.saturating_mul(1000) >= report.started_unix_ms)
@@ -499,7 +500,7 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
             node_at(report, children, real, seen).is_none()
         })
         .collect();
-    moved.sort_by_key(|e| key(&e.original));
+    moved.sort_by_key(|e| std::cmp::Reverse(key(&e.original)));
     for e in moved {
         let original = key(&e.original);
         let at = if e.is_dir { original.as_str() } else { parent_of(&original) };
@@ -822,6 +823,17 @@ mod tests {
         // What was inside was moved first: the folder held 18 when it followed.
         let in_turn = [entry(&code, ELSEWHERE, 18, true, 2001), entry(&format!(r"{code}\out"), ELSEWHERE, 12, true, 2000)];
         assert_eq!(at(&r, &in_turn, None).bytes, 90);
+        // A file directly in it first: nothing of the folder is left.
+        let file_first = [entry(&code, ELSEWHERE, 18, true, 2001), entry(&format!(r"{code}\big.bin"), ELSEWHERE, 12, false, 2000)];
+        let top = at(&r, &file_first, None);
+        assert_eq!(top.bytes, 90);
+        assert!(!named(&top).iter().any(|e| e.0 == "code"), "{top:?}");
+        // A folder in it first: the folder is gone, with its other child.
+        let mut other = r.clone();
+        other.dirs.push(dir("other", 5, 6));
+        let top = at(&other, &in_turn, None);
+        assert_eq!(top.bytes, 90);
+        assert_eq!(at(&other, &in_turn, Some(5)).entries, vec![]);
         // One path moved twice: both.
         let mut again = entry(&code, ELSEWHERE, 8, true, 3000);
         again.id.push('2');
@@ -1046,6 +1058,57 @@ mod tests {
         // The quarantine holds nothing of it any more.
         f.core.refresh_space();
         assert_eq!(f.core.shared.lock().unwrap().space.left, vec![gone]);
+    }
+
+    #[test]
+    fn what_was_moved_before_the_loaded_scan_started_is_not_kept() {
+        let before = entry(r"C:\demo\before", ELSEWHERE, 1, true, 999);
+        let after = entry(r"C:\demo\after", ELSEWHERE, 1, true, 1000);
+        let mut state = State { left: vec![before, after.clone()], ..Default::default() };
+        state.keep_left(Vec::new(), &[], 1_000_000);
+        assert_eq!(state.left, vec![after]);
+    }
+
+    #[test]
+    fn a_scan_that_ends_keeps_what_an_apply_moved_while_it_ran() {
+        let f = crate::testing::Fixture::new("space-during-scan");
+        let scanned = f.base.join("scanned");
+        std::fs::create_dir_all(&scanned).unwrap();
+        // Moved and then purged: the quarantine holds nothing of it.
+        let gone = entry(&f.base.join("demo-gone").to_string_lossy(), ELSEWHERE, 1, true, wdc_core::time::now_unix_ms() / 1000 + 60);
+        let (core, moved) = (Arc::downgrade(&f.core), applied(std::slice::from_ref(&gone)));
+        // The first redraw the scan asks for comes once it is said to run.
+        f.core.ctx.set_request_repaint_callback(move |_| {
+            if let Some(core) = core.upgrade() {
+                let mut s = core.shared.lock().unwrap();
+                if s.space.scanning.is_some() {
+                    s.space.moved(&moved);
+                }
+            }
+        });
+        let args = tools::parse_scan_args(&serde_json::json!({ "roots": [scanned.to_string_lossy()] })).unwrap();
+        f.core.scan(ScanBy::Human, &args, None);
+        let s = f.core.shared.lock().unwrap();
+        assert!(s.space.loaded.is_some() && s.space.held.is_empty());
+        assert_eq!(s.space.left, vec![gone]);
+    }
+
+    #[test]
+    fn what_the_last_apply_moved_joins_what_had_left_already() {
+        let f = crate::testing::Fixture::new("space-applied-more");
+        let mut report = report();
+        report.started_unix_ms = 1_000_000;
+        let children = Arc::new(report.children_index());
+        let first = entry(&f.base.join("demo-first").to_string_lossy(), ELSEWHERE, 1, true, 2000);
+        let second = entry(&f.base.join("demo-second").to_string_lossy(), ELSEWHERE, 1, true, 3000);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
+            s.space.left = vec![first.clone()];
+            s.approval.last_apply = Some(Arc::new(applied(std::slice::from_ref(&second))));
+        }
+        f.core.refresh_space();
+        assert_eq!(f.core.shared.lock().unwrap().space.left, vec![first, second]);
     }
 
     #[test]

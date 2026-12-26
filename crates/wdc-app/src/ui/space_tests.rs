@@ -718,6 +718,16 @@ fn small_read_folders_are_one_part_and_the_unread_share_is_exact() {
 }
 
 #[test]
+fn a_read_folder_just_under_the_least_angle_is_joined_into_the_first_part() {
+    // Two of 4 folders read, so half of the turn: the second is 3/4 of the kit's least angle.
+    let whole = 1_000_000_000u64;
+    let small = (0.75 * f64::from(super::LEAST) / std::f64::consts::PI * whole as f64) as u64;
+    let (parts, places) = super::running_parts(&[whole - small, small], 2, 4);
+    assert!(parts[0] > 0 && parts[1] > 0, "{parts:?}");
+    assert_eq!((parts[2], places), (0, vec![1, 0]), "{parts:?}");
+}
+
+#[test]
 fn a_running_scan_names_at_most_5_read_folders_and_counts_each_once() {
     let f = Fixture::new("space-five");
     running_scan(&f, 20, 8);
@@ -924,4 +934,44 @@ fn no_draft_starts_while_an_approved_act_runs() {
     let s = f.core.shared.lock().unwrap();
     assert!(s.view == View::Plan);
     assert!(s.plan.drafting == 0 && s.plan.draft.is_none());
+}
+
+/// Each widget's name and whether a screen reader is told it is open.
+fn expanded(f: &Fixture, window: &mut Window) -> Vec<(String, Option<bool>)> {
+    let size = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+    let input = egui::RawInput { screen_rect: Some(size), ..Default::default() };
+    let app = &mut window.app;
+    let out = f.core.context().run_ui(input, |ui| app.draw(ui));
+    let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
+    let found = update.nodes.iter().filter_map(|(_, n)| Some((n.label()?.to_string(), n.is_expanded()))).collect();
+    out.drop_without_applying_deltas();
+    found
+}
+
+#[test]
+fn a_row_that_opens_in_place_is_told_open_or_closed_and_a_folder_row_is_not() {
+    let f = Fixture::new("space-expanded");
+    load(&f, many());
+    let mut window = open(&f, 1120.0, 2000.0);
+    // The row, not the ring's part of the same name.
+    let others = row("Other 4 items", 10 * GB, "10%");
+    let opening = [others, Lang::En.t(Msg::AppSpaceAbout).to_string()];
+    let folder = named(&window, "demo-big, ");
+    let state = |found: &[(String, Option<bool>)], name: &str| {
+        found.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}: {found:?}")).1
+    };
+    let found = expanded(&f, &mut window);
+    for name in &opening {
+        assert_eq!(state(&found, name), Some(false), "{name}");
+    }
+    assert_eq!(state(&found, &folder), None);
+    for name in &opening {
+        window.click(name);
+        window.draw();
+    }
+    let found = expanded(&f, &mut window);
+    for name in &opening {
+        assert_eq!(state(&found, name), Some(true), "{name}");
+    }
+    assert_eq!(state(&found, &folder), None);
 }

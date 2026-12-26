@@ -613,6 +613,36 @@ fn a_quarantine_that_shrank_is_one_row_of_what_shrank() {
 }
 
 #[test]
+fn a_folder_left_with_exactly_the_smallest_change_is_listed_and_one_byte_less_is_not() {
+    let f = Fixture::new("growth-remainder");
+    let data = f.data.to_string_lossy().into_owned();
+    for (left, listed_too) in [(MIB, true), (MIB - 1, false)] {
+        let mut quarantine = dir("x", Change::Grown, 100, 108);
+        quarantine.path = format!(r"{data}\quarantine");
+        let mut parent = dir("x", Change::Grown, 100, 108);
+        parent.path = data.clone();
+        parent.new_bytes += left as u64;
+        parent.delta_bytes += left;
+        let got = listed(&diff(0, vec![parent, quarantine], vec![], 0), &f.data);
+        let folders: Vec<_> = got.grew.iter().filter(|i| i.path.is_some()).map(|i| i.delta).collect();
+        assert_eq!(folders, if listed_too { vec![left] } else { vec![] }, "{left}");
+    }
+}
+
+#[test]
+fn joined_quarantine_folders_say_no_sizes_when_one_is_known_only_from_inside() {
+    let f = Fixture::new("growth-joined-inside");
+    let data = f.data.to_string_lossy().into_owned();
+    let mut own = dir("x", Change::Grown, 100, 105);
+    own.path = format!(r"{data}\quarantine");
+    let mut inside = dir("x", Change::Grown, 10, 13);
+    inside.path = r"E:\.wdc-quarantine\demo".into();
+    let got = listed(&diff(0, vec![own, inside], vec![], 0), &f.data);
+    let joined: Vec<_> = got.grew.iter().map(|i| (i.path.is_none(), i.delta, i.old, i.new)).collect();
+    assert_eq!(joined, [(true, 8 * MIB, 0, 0)]);
+}
+
+#[test]
 fn a_new_or_removed_folder_keeps_its_kind_and_each_quarantine_folder_is_taken_out_once() {
     let f = Fixture::new("growth-kinds");
     let data = f.data.to_string_lossy().into_owned();
