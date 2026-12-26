@@ -48,7 +48,7 @@ fn said(lang: Lang, en: &'static str, pt: &'static str) -> &'static str {
 const PARTS: [u64; 5] = [27, 14, 11, 5, 3];
 
 fn demo(scene: Scene, slices: Vec<Slice>, parts: &[u64], held: u64, centre: &str, under: &str) -> Ring {
-    Ring { parts: parts.to_vec(), tones: vec![], slices, held, centre: centre.into(), under: under.into(), name: "demo".into(), scene }
+    Ring { parts: parts.to_vec(), slices, held, centre: centre.into(), under: under.into(), name: "demo".into(), scene, ..Default::default() }
 }
 
 fn ring_at(ui: &mut Ui, at: Rect, side: f32, data: &Ring, t: f32) {

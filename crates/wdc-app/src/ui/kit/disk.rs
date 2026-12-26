@@ -1,8 +1,9 @@
 //! The disk ring: what was scanned as numbered parts, the slice that leaves, at the top, and in
 //! the inner ring what the quarantine holds. It takes plain data, so that any screen can draw one:
 //! [`ring`] draws a [`Ring`] at a moment `t` of its [`Scene`], and [`parts`] morphs the parts when
-//! the list changes (a scan, a drill-in).
+//! the list changes (a scan, a drill-in). [`choose`] is a ring whose parts can be chosen.
 
+use std::borrow::Cow;
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -44,8 +45,19 @@ pub struct Ring {
     pub tones: Vec<usize>,
     pub slices: Vec<Slice>,
     /// What the quarantine holds apart from `slices`: an amber arc in the inner ring, at the
-    /// parts' scale. Not drawn without parts, and no part of the outer ring.
+    /// parts' scale. Not drawn without parts unless `lit`, and no part of the outer ring.
     pub held: u64,
+    /// The quarantine is the subject: the held arc is thicker and glows (in high contrast, a
+    /// second line beside it). Without parts there is no scale: the inner ring is whole, and
+    /// `slices` share it with `held` by bytes, leaving it in [`Scene::Purged`],
+    /// [`Scene::Restored`] and, for the deleted ones, [`Scene::Done`].
+    pub lit: bool,
+    /// What each of `parts` is, as [`Drawn::keys`]; empty, or too short: folders. A part whose
+    /// key is [`Key::Unread`] is drawn as an empty track and cannot be chosen.
+    pub keys: Vec<Key>,
+    /// The place of each of `parts` in the caller's list, as [`Drawn::places`]: none for one that
+    /// is leaving. Empty: each part's own position.
+    pub places: Vec<Option<usize>>,
     /// The centre: a figure and what happens to it.
     pub centre: String,
     pub under: String,
@@ -61,6 +73,8 @@ pub enum Key {
     Part(u64),
     /// The smallest ones joined.
     Rest,
+    /// What a running scan has not read yet. It stays at the end while it leaves.
+    Unread,
 }
 
 /// How often a change of the parts asks to be drawn.
@@ -76,12 +90,15 @@ pub enum Pace {
 /// 4 a second (as `PROGRESS_REDRAW` in `core/space.rs`).
 const SCAN_WAIT: Duration = Duration::from_millis(270);
 
-/// The parts to draw now: what a [`Ring`] takes as `parts` and `tones`. While `moving`, they are
-/// between two lists and no figure to tell the person.
+/// The parts to draw now: what a [`Ring`] takes as `parts`, `tones`, `keys` and `places`. While
+/// `moving`, they are between two lists and no figure to tell the person.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawn {
     pub parts: Vec<u64>,
     pub tones: Vec<usize>,
+    pub keys: Vec<Key>,
+    /// The place of each part in the list given to [`parts`]; none for one that is leaving.
+    pub places: Vec<Option<usize>>,
     pub moving: bool,
 }
 
@@ -112,6 +129,8 @@ fn between(from: &[Segment], to: &[Segment], t: f32) -> Vec<Segment> {
     for old in from {
         match out.iter().position(|s| s.key == old.key) {
             Some(at) => after = at + 1,
+            // It was at the end, and what is new is not put after it.
+            None if old.key == Key::Unread => out.push(Segment { bytes: lerp(old.bytes, 0), ..*old }),
             None => {
                 out.insert(after, Segment { bytes: lerp(old.bytes, 0), ..*old });
                 after += 1;
@@ -129,7 +148,16 @@ fn between(from: &[Segment], to: &[Segment], t: f32) -> Vec<Segment> {
 /// `id` names the ring shown (the screen's), not the list: a new list under it is a change.
 pub fn parts(ui: &Ui, id: Id, list: &[(Key, u64)], allowed: bool, pace: Pace) -> Drawn {
     let now = ui.input(|i| i.time);
-    let to: Vec<Segment> = list.iter().enumerate().map(|(tone, &(key, bytes))| Segment { key, bytes, tone }).collect();
+    // What is unread takes no colour.
+    let mut tones = 0;
+    let to: Vec<Segment> = list
+        .iter()
+        .map(|&(key, bytes)| {
+            let tone = tones;
+            tones += usize::from(key != Key::Unread);
+            Segment { key, bytes, tone }
+        })
+        .collect();
     let id = id.with("wdc-kit-parts");
     let mut change = ui
         .data(|d| d.get_temp::<Change>(id))
@@ -150,7 +178,13 @@ pub fn parts(ui: &Ui, id: Id, list: &[(Key, u64)], allowed: bool, pace: Pace) ->
             Pace::Scan => ui.ctx().request_repaint_after(SCAN_WAIT),
         }
     }
-    Drawn { parts: drawn.iter().map(|s| s.bytes).collect(), tones: drawn.iter().map(|s| s.tone).collect(), moving }
+    Drawn {
+        parts: drawn.iter().map(|s| s.bytes).collect(),
+        tones: drawn.iter().map(|s| s.tone).collect(),
+        keys: drawn.iter().map(|s| s.key).collect(),
+        places: drawn.iter().map(|s| list.iter().position(|&(key, _)| key == s.key)).collect(),
+        moving,
+    }
 }
 
 /// The smallest angle a part is drawn with, so that it shows.
@@ -179,8 +213,10 @@ fn drawn_slices(slices: &[Slice]) -> Vec<Slice> {
     out
 }
 
-/// The angles of each value, clockwise from the top, together a whole turn.
-fn angles(values: &[u64]) -> Vec<(f32, f32)> {
+/// The angles of each value, clockwise from the top in radians, together a whole turn. A value
+/// that is not zero has at least a visible angle; a zero has none unless all are zero. These are
+/// the places before the gap between parts is taken off.
+pub fn angles(values: &[u64]) -> Vec<(f32, f32)> {
     let total: f64 = values.iter().map(|&v| v as f64).sum();
     let shown = |v: u64| if total > 0.0 { ((v as f64 / total) as f32 * TAU).max(LEAST) } else { TAU / values.len() as f32 };
     let raw: Vec<f32> = values.iter().map(|&v| if v == 0 && total > 0.0 { 0.0 } else { shown(v) }).collect();
@@ -291,6 +327,165 @@ const AMBER_UNTIL: f32 = 0.75;
 /// The square's half side over the plate's radius: the rest is the glow and the moving slice.
 const ROOM: f32 = 1.1;
 
+/// The radii of what [`ring`] draws in a square of `side` points, from the centre of the
+/// response's rectangle, for a drawing of a screen's own over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Radii {
+    /// The parts lie between `inner` and `outer`.
+    pub outer: f32,
+    pub inner: f32,
+    /// The quarantine's ring. A lit arc is a little wider on both sides.
+    pub held_outer: f32,
+    pub held_inner: f32,
+    /// The disc the centre's words stand in.
+    pub core: f32,
+}
+
+pub fn radii(side: f32) -> Radii {
+    let plate = side / 2.0 / ROOM;
+    Radii { outer: plate * OUTER, inner: plate * INNER, held_outer: plate * HELD_OUTER, held_inner: plate * HELD_INNER, core: plate * CORE }
+}
+
+/// Where everything of a [`Ring`] stands, in angles.
+struct Layout {
+    slices: Vec<Slice>,
+    slice_total: u64,
+    /// Nothing stays: the slices are the whole ring.
+    whole_ring: bool,
+    /// The places of the slices (or of the one slice) and then of what stays.
+    spans: Vec<(f32, f32)>,
+    /// The same as the outer ring shows what stays, from `top` on.
+    outer_spans: Vec<(f32, f32)>,
+    top: usize,
+}
+
+fn layout(data: &Ring) -> Layout {
+    let slices = drawn_slices(&data.slices);
+    let slice_total = slices.iter().fold(0u64, |sum, s| sum.saturating_add(s.bytes));
+    let whole_ring = data.parts.is_empty();
+    let (values, top) = if whole_ring {
+        (slices.iter().map(|s| s.bytes).collect(), slices.len())
+    } else {
+        let mut values = vec![slice_total];
+        values.extend(&data.parts);
+        (values, 1)
+    };
+    let spans = angles(&values);
+    // A purged slice has no place among what stays.
+    let outer_spans = if data.scene == Scene::Purged && !whole_ring {
+        let mut values = vec![0];
+        values.extend(&data.parts);
+        angles(&values)
+    } else {
+        spans.clone()
+    };
+    Layout { slices, slice_total, whole_ring, spans, outer_spans, top }
+}
+
+/// The angles each of `parts` is drawn between, the gaps taken off.
+fn part_spans(layout: &Layout) -> impl Iterator<Item = (f32, f32)> + '_ {
+    layout.outer_spans.iter().skip(layout.top).map(|s| (s.0 + GAP / 2.0, s.1 - GAP / 2.0))
+}
+
+fn unread(data: &Ring, part: usize) -> bool {
+    data.keys.get(part) == Some(&Key::Unread)
+}
+
+/// How much wider a lit arc is on each side, how far its glow reaches, and where its second line
+/// stands in high contrast.
+const LIT_GROW: f32 = 0.016;
+const LIT_GLOW: f32 = 0.034;
+const LIT_LINE: f32 = 0.032;
+
+/// The inner and outer radius of the held arc.
+fn held_radii(data: &Ring, plate: f32) -> (f32, f32) {
+    let grow = if data.lit { LIT_GROW } else { 0.0 };
+    (plate * (HELD_INNER - grow), plate * (HELD_OUTER + grow))
+}
+
+/// Light that fades from `colour` at the radius `from` to nothing at `to`.
+fn glow(painter: &egui::Painter, c: Pos2, from: f32, to: f32, span: (f32, f32), colour: Color32) {
+    let (a, n) = (span.0, arc(c, from.max(to), span.0, span.1).len() - 1);
+    let mut mesh = epaint::Mesh::default();
+    for i in 0..=n {
+        let angle = a + (span.1 - a) * i as f32 / n as f32;
+        mesh.colored_vertex(at(c, from, angle), colour);
+        mesh.colored_vertex(at(c, to, angle), Color32::TRANSPARENT);
+        if i > 0 {
+            let k = 2 * i as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k, k - 1, k + 1);
+        }
+    }
+    painter.add(epaint::Shape::mesh(mesh));
+}
+
+/// The arc of what is held, where the quarantine is the subject.
+fn lit_arc(painter: &egui::Painter, p: &Palette, c: Pos2, plate: f32, span: (f32, f32)) {
+    let (inner, outer) = (plate * (HELD_INNER - LIT_GROW), plate * (HELD_OUTER + LIT_GROW));
+    if !p.high_contrast {
+        let light = p.amber_fill.gamma_multiply(0.5);
+        glow(painter, c, outer, outer + plate * LIT_GLOW, span, light);
+        glow(painter, c, inner, inner - plate * LIT_GLOW, span, light);
+    }
+    sector(painter, c, inner, outer, span, p.amber_fill);
+    if p.high_contrast {
+        painter.add(epaint::Shape::line(arc(c, outer + plate * LIT_LINE, span.0, span.1), Stroke::new(1.5, p.amber_fill)));
+    }
+}
+
+/// The inner ring of a lit ring without parts: all of it is the quarantine's, shared by bytes
+/// between what stays and what of the slice leaves it.
+fn quarantine_alone(painter: &egui::Painter, p: &Palette, c: Pos2, plate: f32, data: &Ring, layout: &Layout, t: f32) {
+    let deleted = layout.slices.iter().filter(|s| s.delete).fold(0u64, |sum, s| sum.saturating_add(s.bytes));
+    let leaving = match data.scene {
+        Scene::Purged | Scene::Restored => layout.slice_total,
+        Scene::Done => deleted,
+        Scene::Asked => 0,
+    };
+    let all = data.held.saturating_add(layout.slice_total);
+    let staying = all - leaving.min(all);
+    let whole = |bytes: u64| {
+        if bytes > 0 {
+            lit_arc(painter, p, c, plate, (0.0, TAU));
+        }
+    };
+    if leaving == 0 || t >= 1.0 {
+        return whole(staying);
+    }
+    if t <= 0.0 {
+        return whole(all);
+    }
+    let width = if staying == 0 { TAU } else { ((leaving as f64 / all as f64) as f32 * TAU).clamp(LEAST, TAU - LEAST) };
+    // The piece goes first and then what stays closes on its place, so that they do not lie on
+    // each other. A gap comes between them at the start, and the arc closes at the end.
+    let gap = if staying == 0 { 0.0 } else { GAP * (4.0 * t).min(4.0 * (1.0 - t)).min(1.0) };
+    if staying > 0 {
+        let close = (2.0 * t - 1.0).max(0.0);
+        lit_arc(painter, p, c, plate, (mix(width, 0.0, close) + gap / 2.0, TAU - gap / 2.0));
+    }
+    let span = (gap / 2.0, width - gap / 2.0);
+    let (inner, outer) = (plate * (HELD_INNER - LIT_GROW), plate * (HELD_OUTER + LIT_GROW));
+    if data.scene == Scene::Restored {
+        // Out to the parts' ring, and gone at the end: there is no part to join, so it stays amber.
+        let left = 1.0 - ((t - AMBER_UNTIL) / (1.0 - AMBER_UNTIL)).clamp(0.0, 1.0);
+        if let Some(ink) = faded(p.amber_fill, left) {
+            sector(painter, c, mix(inner, plate * INNER, t), mix(outer, plate * OUTER, t), span, ink);
+        }
+    } else {
+        // Deleted: it turns red and hatched, and flies out all round.
+        let out = t * plate * PURGE_FLIGHT;
+        let left = 1.0 - t * t;
+        let turned = (4.0 * t).min(1.0);
+        if let Some(ink) = faded(p.amber_fill.lerp_to_gamma(p.red_fill, turned), left) {
+            sector(painter, c, inner + out, outer + out, span, ink);
+        }
+        if let Some(ink) = faded(p.bg, left * turned) {
+            hatch(painter, c, inner + out, outer + out, span, ink);
+        }
+    }
+}
+
 /// A ring of colour that fades from one radius to the other.
 fn fade(painter: &egui::Painter, c: Pos2, (from, from_colour): (f32, Color32), (to, to_colour): (f32, Color32)) {
     const STEPS: u32 = 96;
@@ -398,53 +593,51 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
     let painter = ui.painter();
     let c = rect.center();
     let plate = side / 2.0 / ROOM;
-    let (outer, inner) = (plate * OUTER, plate * INNER);
-    let (held_outer, held_inner) = (plate * HELD_OUTER, plate * HELD_INNER);
+    let Radii { outer, inner, held_outer, held_inner, .. } = radii(side);
+    let (held_from, held_to) = held_radii(data, plate);
     stage(painter, &p, c, plate, side);
 
-    let slices = drawn_slices(&data.slices);
-    let slice_total = slices.iter().fold(0u64, |sum, s| sum.saturating_add(s.bytes));
-    let whole_ring = data.parts.is_empty();
+    let layout = layout(data);
+    let (slices, slice_total, whole_ring, spans) = (&layout.slices, layout.slice_total, layout.whole_ring, &layout.spans);
     // What is purged or restored goes as one, whatever it was asked for.
     let (purged, restored) = (data.scene == Scene::Purged, data.scene == Scene::Restored);
-    let (values, top) = if whole_ring {
-        (slices.iter().map(|s| s.bytes).collect(), slices.len())
-    } else {
-        let mut values = vec![slice_total];
-        values.extend(&data.parts);
-        (values, 1)
-    };
-    let spans = angles(&values);
-    // A purged slice has no place among what stays.
-    let outer_spans = if purged && !whole_ring {
-        let mut values = vec![0];
-        values.extend(&data.parts);
-        angles(&values)
-    } else {
-        spans.clone()
-    };
-
     // What stays, the largest first. In high contrast an outline: only the slice is filled.
     let part = |span: (f32, f32), colour: Color32| {
-        let span = (span.0 + GAP / 2.0, span.1 - GAP / 2.0);
         if !p.high_contrast {
             sector(painter, c, inner, outer, span, colour);
         } else if span.1 > span.0 {
             painter.add(epaint::Shape::line(outline(c, inner, outer, span.0, span.1), Stroke::new(1.0, colour)));
         }
     };
-    for (n, span) in outer_spans.iter().enumerate().skip(top) {
-        let tone = data.tones.get(n - top).copied().unwrap_or(n - top);
-        part(*span, p.segments[tone % p.segments.len()]);
+    for (n, span) in part_spans(&layout).enumerate() {
+        if !unread(data, n) {
+            let tone = data.tones.get(n).copied().unwrap_or(n);
+            part(span, p.segments[tone % p.segments.len()]);
+        } else if !p.high_contrast {
+            sector(painter, c, inner, outer, span, p.track);
+        } else if span.1 > span.0 {
+            // A narrow hollow track, told from a part's outline by its shape.
+            let thin = (outer - inner) / 4.0;
+            painter.add(epaint::Shape::line(outline(c, inner + thin, outer - thin, span.0, span.1), Stroke::new(1.0, p.text)));
+        }
     }
 
-    if let Some(span) = held_arc(data, slice_total, spans.first().filter(|_| !whole_ring).map_or(0.0, |s| s.1), t) {
-        sector(painter, c, held_inner, held_outer, span, p.amber_fill);
+    if data.lit && whole_ring {
+        quarantine_alone(painter, &p, c, plate, data, &layout, t);
+    } else if let Some(span) = held_arc(data, slice_total, spans.first().filter(|_| !whole_ring).map_or(0.0, |s| s.1), t) {
+        if data.lit {
+            lit_arc(painter, &p, c, plate, span);
+        } else {
+            sector(painter, c, held_inner, held_outer, span, p.amber_fill);
+        }
     }
 
     // The slice.
-    let slice_spans: Vec<((f32, f32), bool)> = if whole_ring {
-        spans.iter().zip(&slices).map(|(s, x)| (*s, (x.delete || purged) && !restored)).collect()
+    let slice_spans: Vec<((f32, f32), bool)> = if data.lit && whole_ring {
+        // Drawn above, in the inner ring.
+        vec![]
+    } else if whole_ring {
+        spans.iter().zip(slices).map(|(s, x)| (*s, (x.delete || purged) && !restored)).collect()
     } else if purged || restored {
         if slices.is_empty() {
             vec![]
@@ -538,14 +731,14 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
                     dashed(painter, &place(), ink);
                 }
                 // The colour it ends with: the next part's, never the first's again.
-                let count = data.parts.len();
+                let count = (0..data.parts.len()).filter(|&i| !unread(data, i)).count();
                 let tone = match whole_ring {
                     true => n,
                     false if count % p.segments.len() == 0 => 3,
                     false => count,
                 };
                 let as_part = p.segments[tone % p.segments.len()];
-                let radii = (mix(held_inner, inner, t), mix(held_outer, outer, t));
+                let radii = (mix(held_from, inner, t), mix(held_to, outer, t));
                 // Amber most of the way: halfway between the two colours is neither.
                 let turned = ((t - AMBER_UNTIL) / (1.0 - AMBER_UNTIL)).clamp(0.0, 1.0);
                 if p.high_contrast {
@@ -594,8 +787,187 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
         galley = painter.layout_no_wrap(data.centre.clone(), FontId::new(size, Weight::Bold.family()), p.text);
     }
     painter.galley(pos2(c.x - galley.size().x / 2.0, c.y - galley.size().y * 0.75), galley, p.text);
-    painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, &data.under, FontId::new((side * 0.038).max(11.0), Weight::Regular.family()), p.text_2);
+    painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, &data.under, under_font(side), p.text_2);
     response
+}
+
+/// What [`choose`] is told about a ring besides what it draws.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Choices<'a> {
+    /// The accessible name of each part, by its place in the caller's list. A part without one
+    /// (a "rest" after the named ones) cannot be chosen.
+    pub names: &'a [String],
+    /// The accessible name of the held arc.
+    pub held_name: Option<&'a str>,
+    /// The part to outline as if the pointer were on it: the one whose row is under the pointer.
+    pub marked: Option<usize>,
+}
+
+/// What [`choose`] found. Parts are places in the caller's list.
+pub struct Chosen {
+    /// The image's.
+    pub response: egui::Response,
+    pub hovered: Option<usize>,
+    pub focused: Option<usize>,
+    pub clicked: Option<usize>,
+    /// The click was the keyboard's or assistive technology's, not the pointer's.
+    pub keyboard: bool,
+}
+
+/// The id of the node of the part at `place` of the ring `id`.
+pub fn part_id(id: Id, place: usize) -> Id {
+    id.with(("wdc-kit-ring-part", place))
+}
+
+/// `under`, cut to the width of the core with an ellipsis where it is longer.
+fn fitted<'a>(ui: &Ui, side: f32, under: &'a str) -> Cow<'a, str> {
+    let font = under_font(side);
+    let room = radii(side).core * 1.8;
+    let fits = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x <= room;
+    if fits(under) {
+        return Cow::Borrowed(under);
+    }
+    let mut kept = under.chars().count();
+    loop {
+        kept -= 1;
+        let cut = format!("{}\u{2026}", under.chars().take(kept).collect::<String>().trim_end());
+        if kept == 0 || fits(&cut) {
+            return Cow::Owned(cut);
+        }
+    }
+}
+
+fn under_font(side: f32) -> FontId {
+    FontId::new((side * 0.038).max(11.0), Weight::Regular.family())
+}
+
+/// [`ring`] with each part a thing of its own: a button with its name, chosen by pointer (by its
+/// radius and angle), keyboard or assistive technology. The ring is one Tab stop, at `current`;
+/// the arrows go round its parts while one of them has the focus. `current` follows the focus and
+/// is kept on a part that is there. A part that is leaving, or unread, cannot be chosen. `id` keeps
+/// two rings apart. The slice is not chosen here.
+pub fn choose(ui: &mut Ui, id: Id, side: f32, data: &Ring, t: f32, choices: Choices<'_>, current: &mut usize) -> Chosen {
+    let p = Palette::of(ui);
+    // The places drawn that can be outlined, with their angles, in the caller's order.
+    let layout = layout(data);
+    let mut here: Vec<(usize, (f32, f32))> = part_spans(&layout)
+        .enumerate()
+        .filter(|&(n, _)| !unread(data, n))
+        .filter_map(|(n, span)| {
+            let place = if data.places.is_empty() { Some(n) } else { data.places.get(n).copied().flatten() };
+            place.map(|place| (place, span))
+        })
+        .collect();
+    here.sort_by_key(|&(place, _)| place);
+    let named: Vec<(usize, (f32, f32))> = here.iter().copied().filter(|&(place, _)| place < choices.names.len()).collect();
+    let nearest = |to: usize| named.iter().map(|&(place, _)| place).min_by_key(|place| place.abs_diff(to));
+    if let Some(place) = nearest(*current) {
+        *current = place;
+    }
+
+    // Focus on a part that is no longer there goes to the nearest one.
+    let memory_id = id.with("wdc-kit-ring-focus");
+    if let Some(was) = ui.data(|d| d.get_temp::<usize>(memory_id)) {
+        if ui.memory(|m| m.focused()) == Some(part_id(id, was)) && !named.iter().any(|&(place, _)| place == was) {
+            if let Some(place) = nearest(was) {
+                ui.memory_mut(|m| m.request_focus(part_id(id, place)));
+            }
+        }
+    }
+    let focus = ui.memory(|m| m.focused());
+    let mut focused = named.iter().position(|&(place, _)| Some(part_id(id, place)) == focus);
+    if let Some(at) = focused {
+        let (forward, back) = ui.input_mut(|i| {
+            let mut count = |key| i.count_and_consume_key(egui::Modifiers::NONE, key);
+            (count(egui::Key::ArrowRight) + count(egui::Key::ArrowDown), count(egui::Key::ArrowLeft) + count(egui::Key::ArrowUp))
+        });
+        if forward + back > 0 {
+            let n = named.len();
+            let to = (at + forward % n + n - back % n) % n;
+            focused = Some(to);
+            ui.memory_mut(|m| {
+                m.request_focus(part_id(id, named[to].0));
+                // egui would take the arrow as its own move too.
+                m.move_focus(egui::FocusDirection::None);
+            });
+        }
+    }
+    let focused = focused.map(|at| named[at].0);
+    if let Some(place) = focused {
+        *current = place;
+        ui.data_mut(|d| d.insert_temp(memory_id, place));
+    }
+
+    let under = fitted(ui, side, &data.under);
+    let response = match under {
+        Cow::Borrowed(_) => ring(ui, side, data, t),
+        Cow::Owned(under) => ring(ui, side, &Ring { under, ..data.clone() }, t),
+    };
+    let c = response.rect.center();
+    let plate = side / 2.0 / ROOM;
+    let Radii { outer, inner, .. } = radii(side);
+    let mut chosen = Chosen { response, hovered: None, focused, clicked: None, keyboard: false };
+
+    if let Some(name) = choices.held_name {
+        let after = if layout.whole_ring { 0.0 } else { layout.spans[0].1 };
+        let span = if data.lit && layout.whole_ring {
+            (data.held > 0 || layout.slice_total > 0).then_some((0.0, TAU))
+        } else {
+            held_arc(data, layout.slice_total, after, t.clamp(0.0, 1.0))
+        };
+        if let Some((from, to)) = span {
+            let (held_inner, held_outer) = held_radii(data, plate);
+            let middle = at(c, (held_inner + held_outer) / 2.0, (from + to) / 2.0);
+            let node = ui.interact(egui::Rect::from_center_size(middle, vec2(4.0, 4.0)), id.with("wdc-kit-ring-held"), Sense::hover());
+            node.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
+        }
+    }
+
+    for &(place, span) in &named {
+        let middle = at(c, (inner + outer) / 2.0, (span.0 + span.1) / 2.0);
+        // Only the current one is a Tab stop.
+        let sense = if place == *current { Sense::click() } else { Sense::CLICK };
+        let node = ui.interact(egui::Rect::from_center_size(middle, vec2(2.0, 2.0)), part_id(id, place), sense);
+        node.widget_info(|| WidgetInfo::labeled(Role::Button, true, &choices.names[place]));
+        if node.has_focus() {
+            let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(node.id, filter));
+        }
+        if node.clicked() {
+            (chosen.clicked, chosen.keyboard) = (Some(place), !node.clicked_by(egui::PointerButton::Primary));
+        }
+    }
+
+    // The pointer is on a part by its radius and angle, not by a box.
+    if !named.is_empty() {
+        let hit = ui.interact(chosen.response.rect, id.with("wdc-kit-ring-hit"), Sense::CLICK);
+        chosen.hovered = hit.hover_pos().or(hit.interact_pointer_pos()).and_then(|pointer| {
+            let v = pointer - c;
+            let angle = v.x.atan2(-v.y).rem_euclid(TAU);
+            let on = named.iter().find(|(_, s)| (s.0..=s.1).contains(&angle));
+            on.filter(|_| (inner..=outer).contains(&v.length())).map(|&(place, _)| place)
+        });
+        if let Some(place) = chosen.hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if hit.clicked() {
+                (chosen.clicked, chosen.keyboard) = (Some(place), false);
+            }
+        }
+    }
+
+    // In high contrast what stays is already outlined in the text colour: the mark is heavier.
+    let heavy = if p.high_contrast { 3.5 } else { 2.0 };
+    for (place, colour, halo) in [(choices.marked.or(chosen.hovered), p.text, false), (chosen.focused, p.focus, true)] {
+        if let Some(&(_, span)) = here.iter().find(|&&(at, _)| Some(at) == place) {
+            let around = outline(c, inner, outer, span.0, span.1);
+            if halo {
+                // The focus colour may be a part's own: the window's colour sets it apart.
+                ui.painter().add(epaint::Shape::line(around.clone(), Stroke::new(heavy + 3.0, p.bg)));
+            }
+            ui.painter().add(epaint::Shape::line(around, Stroke::new(heavy, colour)));
+        }
+    }
+    chosen
 }
 
 #[cfg(test)]
@@ -1012,7 +1384,7 @@ mod motion_tests {
         sorted.1.sort_unstable();
         assert_eq!(sorted.0, sorted.1);
         let end = at(2.1 + motion::DRILL + 0.01, &c);
-        assert!(end == Drawn { parts: vec![70], tones: vec![0], moving: false }, "{end:?}");
+        assert!(end == Drawn { parts: vec![70], tones: vec![0], keys: vec![Key::Part(3)], places: vec![Some(0)], moving: false }, "{end:?}");
         // Zeros and nothing at all.
         at(4.0, &[]);
         assert!(at(5.0, &[]).parts.is_empty());
@@ -1072,5 +1444,649 @@ mod motion_tests {
             time += delay.as_secs_f64();
         }
         assert!(!last.moving && last.parts == [bytes, bytes / 2], "{last:?}");
+    }
+}
+
+#[cfg(test)]
+mod choose_tests {
+    use egui::{Event, Key as Press, Modifiers, PointerButton, Rect};
+
+    use super::super::motion::tests::{context, frame};
+    use super::*;
+    use crate::platform::{Settings, SystemColors};
+
+    const SIDE: f32 = 300.0;
+
+    fn system() -> SystemColors {
+        SystemColors {
+            window: Color32::BLACK,
+            window_text: Color32::WHITE,
+            highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+            highlight_text: Color32::BLACK,
+            hotlight: Color32::YELLOW,
+            gray_text: Color32::GREEN,
+        }
+    }
+
+    fn ring_of(parts: &[u64]) -> Ring {
+        Ring { parts: parts.to_vec(), centre: "1".into(), under: "u".into(), name: "n".into(), ..Default::default() }
+    }
+
+    fn named(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("part {i}")).collect()
+    }
+
+    fn key(key: Press) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    fn click(at: Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        vec![Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    /// A ring between two buttons, and what it said in the last frame.
+    struct Stage {
+        ctx: egui::Context,
+        data: Ring,
+        t: f32,
+        names: Vec<String>,
+        current: usize,
+        marked: Option<usize>,
+        held_name: Option<String>,
+        contrast: bool,
+    }
+
+    #[derive(Default)]
+    struct Said {
+        hovered: Option<usize>,
+        focused: Option<usize>,
+        clicked: Option<usize>,
+        keyboard: bool,
+        centre: Pos2,
+        shapes: Vec<egui::Shape>,
+        delay: Duration,
+        /// The arrow to the right was still there after the ring.
+        arrow_left: bool,
+    }
+
+    impl Stage {
+        fn new(data: Ring, names: usize) -> Stage {
+            Stage { ctx: context(), data, t: 0.0, names: named(names), current: 0, marked: None, held_name: None, contrast: false }
+        }
+
+        fn run(&mut self, events: Vec<Event>) -> Said {
+            let ctx = self.ctx.clone();
+            let mut said = Said::default();
+            let contrast = self.contrast.then(system);
+            let (shapes, delay) = frame(&ctx, 1.0, events, |ui| {
+                crate::ui::kit::apply(ui, Settings { animations: false, contrast, software: false });
+                let _ = ui.button("before");
+                let choices = Choices { names: &self.names, held_name: self.held_name.as_deref(), marked: self.marked };
+                let chosen = choose(ui, Id::unique("ring"), SIDE, &self.data, self.t, choices, &mut self.current);
+                said.arrow_left = ui.input(|i| i.key_pressed(Press::ArrowRight));
+                let _ = ui.button("after");
+                said.hovered = chosen.hovered;
+                said.focused = chosen.focused;
+                said.clicked = chosen.clicked;
+                said.keyboard = chosen.keyboard;
+                said.centre = chosen.response.rect.center();
+            });
+            (said.shapes, said.delay) = (shapes, delay);
+            said
+        }
+
+        fn focused_part(&self) -> Option<usize> {
+            let focus = self.ctx.memory(|m| m.focused());
+            (0..64).find(|&i| Some(part_id(Id::unique("ring"), i)) == focus)
+        }
+
+        /// Tab until the focus is in the ring.
+        fn enter(&mut self) {
+            self.run(vec![]);
+            for _ in 0..3 {
+                self.run(vec![key(Press::Tab)]);
+                if self.focused_part().is_some() {
+                    self.run(vec![]);
+                    return;
+                }
+            }
+            panic!("Tab did not reach the ring");
+        }
+    }
+
+    /// The angle and distance of a point from the centre.
+    fn polar(c: Pos2, p: Pos2) -> (f32, f32) {
+        let v = p - c;
+        (v.x.atan2(-v.y).rem_euclid(TAU), v.length())
+    }
+
+    /// The middle of each filled part of the outer ring as painted, in the order painted.
+    fn middles(said: &Said, colours: &[Color32]) -> Vec<Pos2> {
+        let r = radii(SIDE);
+        said.shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) if colours.iter().any(|&c| m.vertices.iter().all(|v| v.color == c)) => Some(m),
+                _ => None,
+            })
+            .filter(|m| m.vertices.iter().all(|v| (r.inner - 0.5..=r.outer + 0.5).contains(&polar(said.centre, v.pos).1)))
+            .map(|m| {
+                // The vertices are pairs, outer then inner, from the start to the end.
+                let angle = |v: &epaint::Vertex| polar(said.centre, v.pos).0;
+                let (from, to) = (angle(&m.vertices[1]), angle(&m.vertices[m.vertices.len() - 1]));
+                at(said.centre, (r.inner + r.outer) / 2.0, (from + to) / 2.0)
+            })
+            .collect()
+    }
+
+    fn colours() -> Vec<Color32> {
+        let p = Palette::dark();
+        let mut all = p.segments.to_vec();
+        all.push(p.track);
+        all
+    }
+
+    /// The closed outlines of this colour and width.
+    fn outlines(said: &Said, colour: Color32, width: f32) -> Vec<&epaint::PathShape> {
+        said.shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Path(p) if p.stroke.width == width && p.stroke.color == epaint::ColorMode::Solid(colour) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The node of a part, and where it is.
+    fn node(stage: &Stage, place: usize) -> Option<Pos2> {
+        stage.ctx.read_response(part_id(Id::unique("ring"), place)).map(|r| r.rect.center())
+    }
+
+    #[test]
+    fn tab_reaches_the_ring_once_and_at_the_current_part() {
+        for current in [0, 2] {
+            let mut stage = Stage::new(ring_of(&[40, 30, 20]), 3);
+            stage.current = current;
+            stage.run(vec![]);
+            let mut seen = Vec::new();
+            for _ in 0..3 {
+                stage.run(vec![key(Press::Tab)]);
+                stage.run(vec![]);
+                seen.push(stage.focused_part());
+            }
+            assert_eq!(seen, [None, Some(current), None], "before, the ring, after");
+        }
+    }
+
+    #[test]
+    fn arrows_go_round_both_ways_even_in_frames_that_follow_each_other() {
+        let mut stage = Stage::new(ring_of(&[25, 25, 25, 25]), 4);
+        stage.enter();
+        // No idle frame between these two.
+        stage.run(vec![key(Press::ArrowRight)]);
+        stage.run(vec![key(Press::ArrowRight)]);
+        assert_eq!(stage.focused_part(), Some(2));
+        assert_eq!(stage.run(vec![]).focused, Some(2));
+        assert_eq!(stage.current, 2);
+        for (press, place) in [(Press::ArrowDown, 3), (Press::ArrowRight, 0), (Press::ArrowLeft, 3), (Press::ArrowUp, 2)] {
+            let said = stage.run(vec![key(press)]);
+            assert_eq!((said.focused, stage.focused_part()), (Some(place), Some(place)), "{press:?}");
+        }
+        stage.run(vec![key(Press::ArrowRight), key(Press::ArrowRight), key(Press::ArrowRight)]);
+        assert_eq!(stage.focused_part(), Some(1), "three presses in one frame are three parts");
+        stage.run(vec![]);
+        assert!(!stage.run(vec![key(Press::ArrowRight)]).arrow_left, "consumed");
+        stage.run(vec![]);
+        // Tab leaves, and Escape lets go: neither is the ring's.
+        stage.run(vec![key(Press::Tab)]);
+        stage.run(vec![]);
+        assert_eq!(stage.focused_part(), None);
+        assert!(stage.run(vec![key(Press::ArrowRight)]).arrow_left, "not the ring's without the focus");
+        let mut stage = Stage::new(ring_of(&[50, 50]), 2);
+        stage.enter();
+        stage.run(vec![key(Press::Escape)]);
+        assert_eq!(stage.ctx.memory(|m| m.focused()), None);
+    }
+
+    #[test]
+    fn enter_space_and_assistive_technology_click_and_say_it_was_not_the_pointer() {
+        let mut stage = Stage::new(ring_of(&[40, 30, 20]), 3);
+        stage.enter();
+        stage.run(vec![key(Press::ArrowRight)]);
+        stage.run(vec![]);
+        for press in [Press::Enter, Press::Space] {
+            let said = stage.run(vec![key(press)]);
+            assert_eq!((said.clicked, said.keyboard), (Some(1), true), "{press:?}");
+            stage.run(vec![]);
+        }
+        // Assistive technology, on a part that is not the current one.
+        let target = part_id(Id::unique("ring"), 2).accesskit_id();
+        let request = egui::accesskit::ActionRequest { action: egui::accesskit::Action::Click, target_tree: egui::accesskit::TreeId::ROOT, target_node: target, data: None };
+        let said = stage.run(vec![Event::AccessKitActionRequest(request)]);
+        assert_eq!((said.clicked, said.keyboard), (Some(2), true));
+    }
+
+    #[test]
+    fn a_click_at_the_middle_of_each_painted_part_picks_it_and_none_in_the_core_or_outside() {
+        let moved = Slice { bytes: 30, delete: false };
+        let mut unread_ring = ring_of(&[30, 20, 25]);
+        unread_ring.keys = vec![Key::Part(1), Key::Part(2), Key::Unread];
+        unread_ring.slices = vec![moved];
+        let mut cases = vec![(ring_of(&[40, 30, 20]), 0.0, 3)];
+        for t in [0.0, 0.5, 1.0] {
+            for scene in [Scene::Asked, Scene::Done, Scene::Purged, Scene::Restored] {
+                cases.push((Ring { slices: vec![moved], held: 10, scene, ..ring_of(&[40, 30, 20]) }, t, 3));
+            }
+            cases.push((unread_ring.clone(), t, 2));
+        }
+        for (data, t, choosable) in cases {
+            let scene = data.scene;
+            let mut stage = Stage::new(data, 3);
+            stage.t = t;
+            let first = stage.run(vec![]);
+            let mut points = middles(&first, &Palette::dark().segments);
+            // The restored piece in its part's colour is no part.
+            points.truncate(choosable);
+            assert_eq!(points.len(), choosable, "{scene:?} {t}");
+            for (place, &point) in points.iter().enumerate() {
+                let said = stage.run(click(point));
+                assert_eq!((said.clicked, said.keyboard, said.hovered), (Some(place), false, Some(place)), "{scene:?} {t}");
+                let on = node(&stage, place).expect("a node");
+                assert!(on.distance(point) < 1.0, "{scene:?} {t}: the node is on its part, {on:?} {point:?}");
+            }
+            let r = radii(SIDE);
+            let c = first.centre;
+            for r in [0.0, r.core, r.held_outer - 2.0, r.outer + 4.0] {
+                for point in &points {
+                    let angle = polar(c, *point).0;
+                    let said = stage.run(click(at(c, r, angle)));
+                    assert_eq!((said.clicked, said.hovered), (None, None), "{scene:?} {t} at {r}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn halfway_through_a_change_each_painted_part_gives_its_place_or_nothing() {
+        let ctx = context();
+        let list = |values: &[(u64, u64)]| values.iter().map(|&(k, v)| (Key::Part(k), v)).collect::<Vec<_>>();
+        let (before, after) = (list(&[(1, 40), (2, 30), (3, 20)]), list(&[(1, 40), (4, 30), (3, 20)]));
+        let names = named(3);
+        let mut current = 0;
+        let mut run = |time: f64, list: &[(Key, u64)], events: Vec<Event>| {
+            let mut said = Said::default();
+            let mut drawn = Drawn::default();
+            let (shapes, _) = frame(&ctx, time, events, |ui| {
+                drawn = parts(ui, Id::unique("parts"), list, true, Pace::Smooth);
+                let data = Ring { tones: drawn.tones.clone(), keys: drawn.keys.clone(), places: drawn.places.clone(), ..ring_of(&drawn.parts) };
+                let choices = Choices { names: &names, ..Default::default() };
+                let chosen = choose(ui, Id::unique("ring"), SIDE, &data, 0.0, choices, &mut current);
+                (said.clicked, said.hovered, said.centre) = (chosen.clicked, chosen.hovered, chosen.response.rect.center());
+            });
+            said.shapes = shapes;
+            (said, drawn)
+        };
+        run(1.0, &before, vec![]);
+        run(2.0, &after, vec![]);
+        let (said, drawn) = run(2.1, &after, vec![]);
+        assert_eq!(drawn.places, [Some(0), None, Some(1), Some(2)], "what left stays after what it followed");
+        let points = middles(&said, &colours());
+        assert_eq!(points.len(), 4, "{drawn:?}");
+        for (point, place) in points.into_iter().zip(drawn.places) {
+            let (said, _) = run(2.1, &after, click(point));
+            assert_eq!((said.clicked, said.hovered), (place, place));
+        }
+    }
+
+    #[test]
+    fn only_named_parts_that_are_there_and_read_can_be_chosen() {
+        // Fewer names than parts: the "rest" after them cannot be chosen. More: no panic.
+        let mut stage = Stage::new(ring_of(&[40, 30, 20]), 2);
+        let first = stage.run(vec![]);
+        let points = middles(&first, &Palette::dark().segments);
+        assert_eq!(stage.run(click(points[2])).clicked, None);
+        assert!(node(&stage, 2).is_none() && node(&stage, 1).is_some());
+        stage.names = named(9);
+        stage.current = 40;
+        stage.run(vec![]);
+        assert_eq!(stage.current, 2, "clamped to the last part");
+        assert!(node(&stage, 3).is_none());
+        stage.names = vec![];
+        stage.run(vec![]);
+        let said = stage.run(click(points[0]));
+        assert_eq!((said.clicked, node(&stage, 0)), (None, None));
+
+        // Unread is never chosen: not by pointer, not by arrows, wherever it stands.
+        let mut data = ring_of(&[40, 30, 20]);
+        data.keys = vec![Key::Part(1), Key::Unread, Key::Part(3)];
+        data.places = vec![];
+        let mut stage = Stage::new(data, 3);
+        let first = stage.run(vec![]);
+        let points = middles(&first, &colours());
+        assert_eq!(points.len(), 3);
+        assert!(node(&stage, 1).is_none());
+        let said = stage.run(click(points[1]));
+        assert_eq!((said.clicked, said.hovered), (None, None));
+        stage.marked = Some(1);
+        assert!(outlines(&stage.run(vec![]), Palette::dark().text, 2.0).is_empty());
+        stage.enter();
+        stage.run(vec![key(Press::ArrowRight)]);
+        assert_eq!(stage.focused_part(), Some(2));
+        stage.run(vec![key(Press::ArrowRight)]);
+        assert_eq!(stage.focused_part(), Some(0));
+    }
+
+    #[test]
+    fn focus_on_a_part_that_left_goes_to_the_nearest_one() {
+        let mut stage = Stage::new(ring_of(&[25, 25, 25, 25]), 4);
+        stage.enter();
+        stage.run(vec![key(Press::ArrowLeft)]);
+        stage.run(vec![]);
+        assert_eq!(stage.focused_part(), Some(3));
+        stage.data = ring_of(&[50, 50]);
+        stage.names = named(2);
+        stage.run(vec![]);
+        let said = stage.run(vec![]);
+        assert_eq!((said.focused, stage.current, stage.focused_part()), (Some(1), 1, Some(1)));
+        // And the focus that is elsewhere is not taken.
+        stage.run(vec![key(Press::Tab)]);
+        stage.run(vec![]);
+        stage.data = ring_of(&[100]);
+        stage.names = named(1);
+        stage.run(vec![]);
+        stage.run(vec![]);
+        assert_eq!((stage.focused_part(), stage.current), (None, 0));
+    }
+
+    #[test]
+    fn two_rings_are_apart() {
+        let ctx = context();
+        let data = ring_of(&[40, 30, 20]);
+        let names = named(3);
+        let mut current = [0, 0];
+        let mut run = |events: Vec<Event>| {
+            frame(&ctx, 1.0, events, |ui| {
+                ui.horizontal(|ui| {
+                    for (n, current) in current.iter_mut().enumerate() {
+                        choose(ui, Id::unique(n), 180.0, &data, 0.0, Choices { names: &names, ..Default::default() }, current);
+                    }
+                });
+            });
+        };
+        run(vec![]);
+        for press in [Press::Tab, Press::Tab] {
+            run(vec![key(press)]);
+            run(vec![]);
+        }
+        assert_eq!(ctx.memory(|m| m.focused()), Some(part_id(Id::unique(1usize), 0)));
+        run(vec![key(Press::ArrowRight)]);
+        assert_eq!(current, [0, 1]);
+    }
+
+    #[test]
+    fn the_marked_the_hovered_and_the_focused_part_are_outlined() {
+        for contrast in [false, true] {
+            let p = if contrast { Palette::high_contrast(&system()) } else { Palette::dark() };
+            let heavy = if contrast { 3.5 } else { 2.0 };
+            let mut stage = Stage::new(ring_of(&[40, 30, 20]), 3);
+            stage.contrast = contrast;
+            let still = stage.run(vec![]);
+            assert!(outlines(&still, p.text, heavy).is_empty() && outlines(&still, p.focus, heavy).is_empty(), "{contrast}");
+            stage.marked = Some(2);
+            let marked = stage.run(vec![]);
+            let around = outlines(&marked, p.text, heavy);
+            assert_eq!(around.len(), 1, "{contrast}");
+            let on = node(&stage, 2).unwrap();
+            assert!(Rect::from_points(&around[0].points).contains(on), "{contrast}");
+            stage.marked = None;
+            let point = node(&stage, 1).unwrap();
+            stage.run(vec![Event::PointerMoved(point)]);
+            let hovered = stage.run(vec![]);
+            assert_eq!(hovered.hovered, Some(1));
+            assert!(Rect::from_points(&outlines(&hovered, p.text, heavy)[0].points).contains(point), "{contrast}");
+            stage.run(vec![Event::PointerGone]);
+            stage.enter();
+            let focused = stage.run(vec![]);
+            assert_eq!(outlines(&focused, p.focus, heavy).len(), 1, "{contrast}");
+            assert_eq!(outlines(&focused, p.bg, heavy + 3.0).len(), 1, "{contrast}: set apart from a part of its colour");
+        }
+    }
+
+    #[test]
+    fn standing_still_asks_for_no_frame() {
+        let mut stage = Stage::new(Ring { held: 10, lit: true, ..ring_of(&[40, 30]) }, 2);
+        stage.held_name = Some("held".into());
+        stage.enter();
+        for _ in 0..3 {
+            stage.run(vec![]);
+        }
+        assert_eq!(stage.run(vec![]).delay, Duration::MAX);
+    }
+
+    #[test]
+    fn a_long_under_is_cut_to_the_core_and_a_short_one_is_not() {
+        let texts = |said: &Said| {
+            said.shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.size().x)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let long = "a folder with a very long name indeed, longer than any core";
+        let mut stage = Stage::new(Ring { under: long.into(), ..ring_of(&[1]) }, 1);
+        let shown = texts(&stage.run(vec![]));
+        let (cut, width) = shown.iter().find(|t| t.0.ends_with('\u{2026}')).expect("an ellipsis");
+        assert!(long.starts_with(cut.trim_end_matches('\u{2026}')) && cut.chars().count() > 8, "{cut}");
+        assert!(*width <= radii(SIDE).core * 1.8, "{width}");
+        let mut stage = Stage::new(Ring { under: "moved".into(), ..ring_of(&[1]) }, 1);
+        assert!(texts(&stage.run(vec![])).iter().any(|t| t.0 == "moved"));
+    }
+
+    #[test]
+    fn what_is_held_has_a_node_of_its_own_on_its_arc() {
+        for data in [
+            Ring { held: 30, ..ring_of(&[60, 30]) },
+            Ring { held: 30, lit: true, ..ring_of(&[60, 30]) },
+            Ring { held: 30, lit: true, ..ring_of(&[]) },
+        ] {
+            let ctx = context();
+            ctx.enable_accesskit();
+            let names = named(2);
+            let mut centre = Pos2::ZERO;
+            let mut update = None;
+            for _ in 0..2 {
+                let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let choices = Choices { names: &names, held_name: Some("in quarantine"), marked: None };
+                    centre = choose(ui, Id::unique("ring"), SIDE, &data, 0.0, choices, &mut 0).response.rect.center();
+                });
+                update = out.platform_output.accesskit_update.clone();
+                out.drop_without_applying_deltas();
+            }
+            let id = Id::unique("ring").with("wdc-kit-ring-held");
+            let nodes = update.expect("accesskit").nodes;
+            let held = &nodes.iter().find(|n| n.0 == id.accesskit_id()).expect("the node").1;
+            assert_eq!((held.role(), held.label()), (Role::Image, Some("in quarantine")));
+            let (angle, r) = polar(centre, ctx.read_response(id).unwrap().rect.center());
+            let ring = radii(SIDE);
+            assert!(r > ring.held_inner - 1.0 && r < ring.held_outer + 1.0, "{r}");
+            // With parts it is a third of a turn from the top (30 of 90): its middle is half of that.
+            let middle = if data.parts.is_empty() { TAU / 2.0 } else { TAU / 6.0 };
+            assert!((angle - middle).abs() < 0.1, "{angle}");
+        }
+    }
+
+    fn shown(contrast: bool, data: &Ring, t: f32) -> Vec<egui::Shape> {
+        let ctx = context();
+        let contrast = contrast.then(system);
+        frame(&ctx, 1.0, vec![], |ui| {
+            crate::ui::kit::apply(ui, Settings { animations: false, contrast, software: false });
+            ring(ui, SIDE, data, t);
+        })
+        .0
+    }
+
+    fn lit(parts: &[u64], slices: &[Slice], held: u64, scene: Scene) -> Ring {
+        Ring { lit: true, held, slices: slices.to_vec(), scene, ..ring_of(parts) }
+    }
+
+    fn amber(shapes: &[egui::Shape], colour: Color32) -> Vec<(f32, f32, usize)> {
+        let centre = shapes.iter().find_map(|s| match s {
+            egui::Shape::Circle(c) => Some(c.center),
+            _ => None,
+        });
+        let centre = centre.expect("the core");
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == colour) => {
+                    let all = m.vertices.iter().map(|v| (v.pos - centre).length());
+                    let (low, high) = all.fold((f32::MAX, 0.0_f32), |(l, h), r| (l.min(r), h.max(r)));
+                    Some((low, high, m.vertices.len()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn dashes(shapes: &[egui::Shape]) -> usize {
+        shapes.iter().filter(|s| matches!(s, egui::Shape::LineSegment { .. })).count()
+    }
+
+    #[test]
+    fn lit_without_parts_is_a_whole_thicker_glowing_ring_and_nothing_held_is_no_arc() {
+        let r = radii(SIDE);
+        for contrast in [false, true] {
+            let p = if contrast { Palette::high_contrast(&system()) } else { Palette::dark() };
+            let shapes = shown(contrast, &lit(&[], &[], 5, Scene::Asked), 0.0);
+            let arcs = amber(&shapes, p.amber_fill);
+            assert_eq!(arcs.len(), 1, "{contrast}");
+            let (low, high, _) = arcs[0];
+            assert!(low < r.held_inner - 1.0 && high > r.held_outer + 1.0 && high < r.inner, "{low} {high}");
+            // A whole turn: the mesh is as long as the circle.
+            let steps = arc(Pos2::ZERO, high, 0.0, TAU).len();
+            assert_eq!(arcs[0].2, 2 * steps, "{contrast}: whole");
+            assert_eq!(dashes(&shapes), 0);
+            let none = shown(contrast, &lit(&[], &[], 0, Scene::Asked), 0.0);
+            assert!(amber(&none, p.amber_fill).is_empty(), "{contrast}");
+            // In high contrast a second line, by shape; otherwise a glow that fades out.
+            let beside = shapes.iter().filter(|s| matches!(s, egui::Shape::Path(l) if l.stroke.width == 1.5 && l.stroke.color == epaint::ColorMode::Solid(p.amber_fill))).count();
+            let glows = shapes
+                .iter()
+                .filter(|s| matches!(s, egui::Shape::Mesh(m) if m.vertices.iter().any(|v| v.color == Color32::TRANSPARENT) && m.vertices.iter().any(|v| v.color == p.amber_fill.gamma_multiply(0.5))))
+                .count();
+            assert_eq!((beside, glows), if contrast { (1, 0) } else { (0, 2) });
+        }
+        // Not lit: as before, nothing without parts.
+        assert!(amber(&shown(false, &Ring { held: 5, ..ring_of(&[]) }, 0.0), Palette::dark().amber_fill).is_empty());
+    }
+
+    #[test]
+    fn lit_with_parts_keeps_the_scale_and_has_no_dashes_at_rest() {
+        for contrast in [false, true] {
+            let p = if contrast { Palette::high_contrast(&system()) } else { Palette::dark() };
+            let plain = shown(contrast, &Ring { held: 25, ..ring_of(&[75, 25]) }, 0.0);
+            let bright = shown(contrast, &Ring { held: 25, lit: true, ..ring_of(&[75, 25]) }, 0.0);
+            assert_eq!(dashes(&bright), 0);
+            let held = |shapes: &[egui::Shape]| {
+                amber(shapes, p.amber_fill).into_iter().filter(|a| a.1 < radii(SIDE).inner).collect::<Vec<_>>()
+            };
+            let (a, b) = (held(&plain), held(&bright));
+            assert_eq!((a.len(), b.len()), (1, 1), "{contrast}");
+            assert!(b[0].1 > a[0].1 + 1.0 && b[0].0 < a[0].0 - 1.0, "thicker: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_lit_ring_without_parts_goes_from_what_was_held_to_what_is_left() {
+        const PURGED: Slice = Slice { bytes: 20, delete: true };
+        const BACK: Slice = Slice { bytes: 30, delete: false };
+        for contrast in [false, true] {
+            let rest = |held: u64| shown(contrast, &lit(&[], &[], held, Scene::Asked), 0.0);
+            for held in [0, 50] {
+                for (scene, slices, before, after) in [
+                    (Scene::Purged, &[PURGED][..], held + 20, held),
+                    (Scene::Restored, &[BACK], held + 30, held),
+                    (Scene::Done, &[PURGED, BACK], held + 50, held + 30),
+                    (Scene::Asked, &[PURGED], held + 20, held + 20),
+                ] {
+                    let at = |t: f32| shown(contrast, &lit(&[], slices, held, scene), t);
+                    assert!(at(0.0) == rest(before), "{contrast} {held} {scene:?}: before");
+                    assert!(at(1.0) == rest(after), "{contrast} {held} {scene:?}: after");
+                    assert_eq!(at(0.5) == at(0.0), before == after, "{contrast} {held} {scene:?}: on the way");
+                }
+            }
+        }
+        // On the way the two share the ring by bytes, and what is deleted turns red and hatched.
+        let p = Palette::dark();
+        let half = shown(false, &lit(&[], &[PURGED], 60, Scene::Purged), 0.5);
+        let left = faded(p.red_fill, 0.75).unwrap();
+        let (piece, stays) = (amber(&half, left), amber(&half, p.amber_fill));
+        assert_eq!((piece.len(), stays.len()), (1, 1));
+        assert!(piece[0].1 > stays[0].1 + 20.0, "farther out");
+        assert!(dashes(&half) > 0, "hatched");
+        // A quarter of the bytes is a quarter of the turn.
+        let share = piece[0].2 as f32 / (2 * arc(Pos2::ZERO, piece[0].1, 0.0, TAU).len()) as f32;
+        assert!((share - 0.25).abs() < 0.03, "{share}");
+    }
+
+    #[test]
+    fn unread_is_an_empty_track_that_takes_no_colour_and_stays_at_the_end() {
+        let p = Palette::dark();
+        let ctx = context();
+        let at = |time: f64, list: &[(Key, u64)]| {
+            let mut drawn = Drawn::default();
+            frame(&ctx, time, vec![], |ui| drawn = parts(ui, Id::unique("parts"), list, true, Pace::Smooth));
+            drawn
+        };
+        at(1.0, &[(Key::Part(1), 10), (Key::Unread, 90)]);
+        at(2.0, &[(Key::Part(1), 10), (Key::Part(2), 30), (Key::Unread, 60)]);
+        let reading = at(2.1, &[(Key::Part(1), 10), (Key::Part(2), 30), (Key::Unread, 60)]);
+        assert_eq!(reading.keys, [Key::Part(1), Key::Part(2), Key::Unread]);
+        assert_eq!(reading.tones[..2], [0, 1]);
+        // The scan ends, and smaller folders come with its last list.
+        at(3.0, &[(Key::Part(1), 10), (Key::Part(2), 30), (Key::Part(3), 5), (Key::Rest, 4)]);
+        let ending = at(3.1, &[(Key::Part(1), 10), (Key::Part(2), 30), (Key::Part(3), 5), (Key::Rest, 4)]);
+        assert_eq!(ending.keys.last(), Some(&Key::Unread), "{ending:?}");
+        assert_eq!((ending.places.last(), ending.tones[..4].to_vec()), (Some(&None), vec![0, 1, 2, 3]));
+        // Unread anywhere takes no colour from the ones after it.
+        at(5.0, &[(Key::Unread, 1), (Key::Part(9), 1)]);
+        let mixed = at(6.0, &[(Key::Unread, 1), (Key::Part(9), 1)]);
+        assert_eq!(mixed.tones[mixed.keys.iter().position(|&k| k == Key::Part(9)).unwrap()], 0);
+
+        // Drawn as the track, also while it leaves; in high contrast a narrower outline.
+        let data = Ring { keys: ending.keys.clone(), tones: ending.tones.clone(), ..ring_of(&ending.parts) };
+        let r = radii(SIDE);
+        let outer = |shapes: &[egui::Shape], colour: Color32| amber(shapes, colour).iter().filter(|a| a.1 > r.outer - 0.5 && a.0 > r.inner - 0.5).count();
+        let shapes = shown(false, &data, 0.0);
+        assert_eq!(outer(&shapes, p.track), 1);
+        assert_eq!(p.segments.iter().map(|&c| outer(&shapes, c)).sum::<usize>(), 4);
+        let hc = Palette::high_contrast(&system());
+        let shapes = shown(true, &data, 0.0);
+        let centre = shapes.iter().find_map(|s| match s {
+            egui::Shape::Circle(c) => Some(c.center),
+            _ => None,
+        });
+        let centre = centre.expect("the core");
+        let outlines: Vec<f32> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Path(l) if l.stroke.color == epaint::ColorMode::Solid(hc.text) => Some(l.points.iter().map(|&q| (q - centre).length()).fold(0.0, f32::max)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outlines.iter().filter(|&&far| (far - r.outer).abs() < 0.5).count(), 4, "{outlines:?}");
+        assert_eq!(outlines.iter().filter(|&&far| far < r.outer - 3.0 && far > r.inner).count(), 1, "{outlines:?}");
+    }
+
+    #[test]
+    fn a_restored_piece_takes_the_colour_of_the_next_part_not_counting_the_unread() {
+        let p = Palette::dark();
+        let mut data = Ring { slices: vec![Slice { bytes: 30, delete: false }], scene: Scene::Restored, ..ring_of(&[100, 50, 20]) };
+        data.keys = vec![Key::Part(1), Key::Part(2), Key::Unread];
+        let shapes = shown(false, &data, 1.0);
+        assert_eq!((amber(&shapes, p.segments[2]).len(), amber(&shapes, p.segments[3]).len()), (1, 0));
     }
 }
