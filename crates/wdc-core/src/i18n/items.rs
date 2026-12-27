@@ -7,9 +7,9 @@ messages! {
     ItemLinePip => "pip downloads or builds it again when needed.", "O pip baixa ou monta de novo quando precisar.";
     ItemLineUv => "uv downloads or builds it again when needed.", "O uv baixa ou monta de novo quando precisar.";
     ItemNamePlaywright => "Playwright download", "Download do Playwright";
-    ItemLinePlaywright => "The next tests need it downloaded again.", "Os próximos testes precisam baixar de novo.";
+    ItemLinePlaywright => "The next tests need a new download.", "Os próximos testes precisam baixar de novo.";
     ItemNameTemp => "Old temporary item", "Item temporário antigo";
-    ItemLineTemp => "Unchanged for over 7 days. The contents do not come back.", "Parado há mais de 7 dias. O conteúdo não volta.";
+    ItemLineTemp => "Unchanged for over 7 days. The contents do not come back.", "Sem mudança há mais de 7 dias. O conteúdo não volta.";
     ItemNameNvidiaOta => "NVIDIA download", "Download da NVIDIA";
     ItemLineNvidiaOta => "The NVIDIA app downloads again what it needs", "O app da NVIDIA baixa de novo o que precisar";
     ItemNameShaders => "NVIDIA shader cache", "Cache de shaders da NVIDIA";
@@ -51,7 +51,7 @@ messages! {
     AppResultListMoved => "Moved to quarantine: {n}", "Movidos para a quarentena: {n}";
     AppResultListDeleted => "Deleted for good: {n}", "Apagados de vez: {n}";
     ItemLineTempMove => "Unchanged for over 7 days. Closed programs do not need it.",
-        "Parado há mais de 7 dias. Programas já fechados não precisam dele.";
+        "Sem mudança há mais de 7 dias. Programas já fechados não precisam disso.";
     ItemNamesTemp => "Old temporary items", "Itens temporários antigos";
     ItemNamesPlaywright => "Playwright downloads", "Downloads do Playwright";
     ItemNamesNvidiaOta => "NVIDIA downloads", "Downloads da NVIDIA";
