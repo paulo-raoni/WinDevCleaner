@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, Rect, RichText};
+use eframe::egui::{self, accesskit::Role, pos2, Rect, RichText};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
@@ -169,7 +169,15 @@ impl Screen {
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
             let title = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(lang, bytes))]);
-            ui.heading(RichText::new(title).color(orange(ui)));
+            let heading = ui.heading(RichText::new(&title).color(orange(ui)));
+            // Where the generic title is not drawn, this one is the page's heading.
+            if notice::in_the_list(ui.ctx()) {
+                ui.ctx().accesskit_node_builder(heading.id, |node| {
+                    node.set_role(Role::Heading);
+                    node.set_label(title.as_str());
+                    node.clear_value();
+                });
+            }
             ui.separator();
             for (i, e) in c.items.iter().enumerate() {
                 let (size, rule) = size_and_rule(e, lang);

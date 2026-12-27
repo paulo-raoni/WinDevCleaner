@@ -739,3 +739,28 @@ fn a_title_declares_its_short_form_itself() {
         assert!(window.reachable(&drawn), "{text}: {drawn:?} {:?}", window.declared);
     }
 }
+
+/// A confirmation has one heading: the generic title, or in the smallest windows, where that is
+/// not drawn, the confirmation's own.
+#[test]
+fn a_confirmation_has_one_heading_at_every_size() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("frame-confirm-heading-{width}"));
+        f.hello(true);
+        fill_every_screen(&f);
+        f.core.set_view(View::Quarantine);
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let found = heading(&window, &format!("{width}")).text;
+        let generic = Lang::En.t(Msg::AppTabQuarantine);
+        if width > 320.0 {
+            assert_eq!(found, generic, "{width}");
+        } else {
+            assert!(found != generic && found.contains('('), "{width}: {found}");
+        }
+        let id = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
+        f.core.cancel_delete(id);
+    }
+}
