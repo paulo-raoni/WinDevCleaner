@@ -751,6 +751,34 @@ mod tests {
     }
 
     #[test]
+    fn every_row_of_an_item_is_needed_to_delete_and_to_explain_and_its_head_to_move() {
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "pip-cache".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let plan = Arc::new(Plan::new(vec![item], 0));
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        assert_eq!(rows_of("pip-cache"), 4);
+        for missing in 0..4 {
+            for purge_now in [false, true] {
+                let mut seen = Approval::new(1, plan.clone(), purge_now, None, false).seen;
+                (0..4).filter(|&row| row != missing).for_each(|row| seen.report(0, row, at, at));
+                assert_eq!(seen.unseen(), usize::from(purge_now || missing == 0), "{missing} {purge_now}");
+                assert!(!seen.all(), "{missing} {purge_now}");
+            }
+        }
+    }
+
+    #[test]
     fn a_late_answer_never_approves_another_request() {
         let (core, dir) = app("approval-answer");
         let a = Request::open(&core);
