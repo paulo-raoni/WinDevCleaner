@@ -112,19 +112,22 @@ wdc purge --now                  # earlier, only caches and install leftovers
   are kept and you choose.
 - `purge` deletes quarantined items older than 7 days. `purge --now` (or `apply --purge-now`)
   deletes earlier, and only items that regenerate on their own (caches) or are install leftovers.
-  Everything else waits the 7 days.
+  Everything else waits the 7 days, and so do items approved in the app without their reasons on
+  screen (below).
 - Free space on each affected volume is measured before and after `apply` and `purge`, and shown
   against what was expected.
 
 ### Approving and undoing in the app
 
-While a request waits, the Plan screen shows only that request: every item with its evidence, the
-time left to answer, what Windows Hello will show, and Approve and Reject fixed at the bottom. A
-waiting request is announced on the other screens and in the taskbar.
+While a request waits, the Plan screen shows only that request: every item with its evidence (open
+where something is deleted right away, one click away in a move), the time left to answer, what
+Windows Hello will show, and Approve and Reject fixed at the bottom. A waiting request is announced
+on the other screens and in the taskbar.
 
 - When the request also deletes right away, Approve is enabled only after the whole list has been
-  on screen, in a focused window. When it only moves, Approve is always enabled, but items whose
-  list was not all shown wait the 7 days before they can be deleted, and the app says so.
+  on screen, in a focused window. When it only moves, Approve is always enabled, and all the items
+  wait the 7 days before they can be deleted unless every item's reason was opened and wholly on
+  screen when you approved: then caches and install leftovers can go earlier. The app says so.
 - Where the card says that the click approves, Windows Hello is looked for again at that click; if
   it is set up by then, it is asked and only its answer counts.
 - A request that expires, is withdrawn, is rejected, is refused or fails leaves a message that
@@ -264,9 +267,10 @@ takes an optional `jobs` (1 to 4, default 1), the same as `wdc scan --jobs`, for
 waiting for the result.
 
 An agent can never apply, restore or purge. `request_apply` shows the plan on an approval card in
-the app, with each item's evidence, and the agent gets back approved, rejected or timed out; with
-the app closed it answers `needs-human` and nothing changes. To keep agents from even trying the
-command line, [docs/agent-permissions.md](docs/agent-permissions.md) has a Claude Code snippet that
+the app, with each item's evidence (in a move, one click away), and the agent gets back approved,
+rejected or timed out; with the app closed it answers `needs-human` and nothing changes. To keep
+agents from even trying the command line, [docs/agent-permissions.md](docs/agent-permissions.md) has
+a Claude Code snippet that
 denies `wdc apply`, `restore` and `purge` (a convenience only: such rules match command text).
 
 ## What happened to the old tool

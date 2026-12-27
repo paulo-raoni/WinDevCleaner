@@ -669,10 +669,10 @@ In this order, readable without scrolling at 1120x720:
      wrapped, and a row is not a button.
    - Where things only move, a row is short and no path is in sight: a click on it, or Enter or
      Space, opens the rest, one click away.
-   A name is never cut: what tells two items apart wraps. Beside the heading "Items", a move in a
-   window of at least 900x600 says that the answer covers the whole plan and that deleting before 7
-   days needs every reason opened here; where no item may go early, only the first sentence, and
-   also where the two would not fit on that line;
+   A name is never cut: what tells two items apart wraps. Beside the heading "Items" the request
+   says that the answer covers the whole plan; a move in a window of at least 900x600 where an item
+   may go early also always says that deleting before 7 days needs every reason opened here, the two
+   wrapping to a second line where one does not hold them;
 5. what Windows Hello will show, then Reject and Approve, always in the window.
 
 Items 3 and 5 hold in full in a window of at least 900x600. Below that the owner found the request
@@ -699,8 +699,9 @@ Also:
   anything is deleted right away, Approve is enabled only after all of every item has been on screen.
   When only moving, Approve is always enabled, and the evidence is one click away (the owner accepted
   that for a move only). The items are recorded as explained only if every item's reason was wholly
-  on screen; otherwise they all wait the 7 days, and both the approval and the quarantine say so. It
-  is all or none because the engine has one flag for the whole plan.
+  on screen; otherwise they all wait the 7 days. Where an item could have gone early, the approval
+  says so before the answer (beside "Items", or under Details in a small window) and the quarantine
+  after it. It is all or none because the engine has one flag for the whole plan.
 - A deletion from the quarantine asks first, names each item, and covers exactly the listed items:
   only their ids are passed to the engine.
 - An approval counts only for the plan it was shown for, and only while that request is open.
@@ -808,7 +809,7 @@ runs it.
   deletion's Approve waits for, all rows of every item; a move's sign counts the heads alone. The
   items are explained only when all rows of all items were wholly on screen, in a move too: a closed
   row shows its head alone. What was seen stays seen after its row is closed; a row not yet seen
-  starts again when its size changes.
+  starts again when its size or the language changes.
 - **Sizes are written in GB, MB and KB in steps of 1024,** as Windows Explorer writes them.
 - **The ring's inner arc is what the quarantine holds,** also after a restore or a deletion. A
   request draws the ring as asked; a result draws it as done, the slice travelling for the time of
@@ -905,8 +906,9 @@ Known limits:
 - **The answers have one line of text.** Where the whole text does not fit, both say the act
   alone, and the whole text is the accessible name.
 - **Details is not an item:** it never counts as seen. Where something moves, it says that the items
-  wait 7 days before they can be deleted and, where an item may go early and the rows can open, that
-  caches and leftovers go earlier only if every reason was on screen there.
+  wait 7 days before they can be deleted (of one item moved: that it waits) and, where an item may
+  go early and the rows can open, that caches and leftovers go earlier only if every reason was on
+  screen there.
 - **No line is half drawn** at an edge of the list, nor a button of a notice in it, no line fades,
   no rule is left with nothing under it, and only what is drawn can count as seen.
 - **The drafted plan's cards** say one line each, and below 480x300 "Draft another plan" comes
