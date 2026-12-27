@@ -72,6 +72,9 @@ pub fn states() -> Vec<State> {
         State::new("mixed-first-small", delete_mixed_first).size(640.0, 400.0),
         State::new("delete-no-hello-small", delete_no_hello).size(640.0, 400.0),
         State::new("delete-48-open", seen_delete).open(Msg::ItemNameEditorCaches),
+        State::new("temp", delete_temp).size(1120.0, 720.0),
+        State::new("temp-small", delete_temp).size(640.0, 400.0),
+        State::new("temp-seen", delete_temp_seen).size(1120.0, 720.0),
         State::new("delete-some-small", delete_some).size(640.0, 400.0),
         State::new("delete-some-tiny", delete_some).scaled(2.0),
         State::new("notice-480", with_notice).size(480.0, 300.0),
@@ -171,6 +174,19 @@ fn delete_mixed(app: &Arc<AppCore>, _: Lang) -> Keep {
 /// The same mixed deletion as it first appears: only what the window draws counts as seen.
 fn delete_mixed_first(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, demo::mixed_plan(), |a| a.ask(a.plan.clone(), true))
+}
+
+/// A deletion with twelve old temporary items among others, as it first appears.
+fn delete_temp(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::temp_plan(), |a| a.ask(a.plan.clone(), true))
+}
+
+/// The same once every row has been on screen.
+fn delete_temp_seen(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::temp_plan(), |a| {
+        a.ask(a.plan.clone(), true);
+        all_seen(a);
+    })
 }
 
 /// The deletion of three kinds without Windows Hello, all seen.

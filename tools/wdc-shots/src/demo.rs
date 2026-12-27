@@ -143,6 +143,20 @@ pub fn mixed_plan() -> Plan {
     )
 }
 
+/// A deletion's plan with twelve old temporary items among others.
+pub fn temp_plan() -> Plan {
+    let item = |path: String, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    let mut items = vec![item(r"AppData\Local\pip\Cache".into(), "pip-cache", 2 * GIB + 310 * MIB)];
+    let names = [
+        "demo-installer-7f3a9c2e", "demo-build-0412", "demo-unpack-a81f", "demo-setup-with-a-name-that-goes-on-and-on-to-the-very-end-2030",
+        "demo-logs", "demo-render-cache", "demo-update-9921", "demo-extract-3b7d", "demo-session-55", "demo-report-export",
+        "demo-crash-dump-17", "demo-scratch",
+    ];
+    items.extend(names.iter().zip(1u64..).map(|(name, n)| item(format!(r"AppData\Local\Temp\{name}"), "temp-old", n * 17 * MIB)));
+    items.push(item(r"AppData\Roaming\Code\CachedData".into(), "vscode-caches", 412 * MIB));
+    Plan::new(items, T0)
+}
+
 /// An item no act touches, one of a rule this version does not have and one that moves.
 pub fn untouched_plan() -> Plan {
     let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
