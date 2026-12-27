@@ -260,7 +260,7 @@ impl Screen {
                 if d == Density::Tiny {
                     another(ui, lang, core, d, true);
                 }
-                let how = list::Draw { d, paths: false, seen: None, enter: Some(motion), whole: false };
+                let how = list::Draw { d, open_all: false, seen: None, enter: Some(motion), whole: false };
                 approval::items(ui, lang, d, rows, plan.items.len(), Msg::AppPlanWhole, how);
             }
             approval::left_out(ui, lang, d, &draft.not_included);

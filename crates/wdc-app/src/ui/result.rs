@@ -305,7 +305,7 @@ impl Screen {
             if unexplained > 0 {
                 let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
                 let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
-                ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.amber)).wrap());
+                ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.text_2)).wrap());
             }
             // The smallest window has the buttons before the table where the table is all that
             // needs reading before the lists.
@@ -365,7 +365,7 @@ impl Screen {
                 row(ui, d, &label, &value);
             }
 
-            let how = || Draw { d, paths: false, seen: None, enter: Some(motion), whole: false };
+            let how = || Draw { d, open_all: false, seen: None, enter: Some(motion), whole: false };
             let attention = [
                 (skipped, Msg::AppResultSkippedOne, Msg::AppResultSkipped, p.amber),
                 (refused, Msg::AppResultRefusedOne, Msg::AppResultRefused, p.amber),

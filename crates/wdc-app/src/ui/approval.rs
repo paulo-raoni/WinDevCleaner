@@ -31,7 +31,7 @@ use super::plan::Rows;
 use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::{rows_per_item, AppCore, Card, Snapshot};
+use crate::core::{AppCore, Card, Snapshot};
 
 /// The width of the ring's column, and the least area that has one.
 pub(super) const RING: f32 = 340.0;
@@ -78,12 +78,12 @@ pub(super) fn request(
         // All is in its place on the first frame: no row comes in.
         let how = Draw {
             d,
-            paths: a.purge_now,
-            seen: Some((&mut rows, rows_per_item(a.purge_now))),
+            open_all: a.purge_now,
+            seen: Some(&mut rows),
             enter: None,
             whole: d != Density::Regular,
         };
-        items(ui, lang, d, list, a.plan.items.len(), Msg::AppWholePlan, how);
+        items(ui, lang, d, list, a.plan.items.len(), whole_plan(lang, ui, d, &a, &act), how);
         left_out(ui, lang, d, &a.snapshot.left_out);
         if d != Density::Regular {
             let who = match d {
@@ -115,6 +115,27 @@ pub(super) fn request(
             // The bar is laid out before the list: one more frame for the new count.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
         }
+    }
+}
+
+/// Whether an item of this request may go before the 7 days once its reason was on screen here:
+/// its rows open, it moves, and the engine's own rule of early purge holds for it.
+fn may_go_early(a: &Card, act: &Act) -> bool {
+    !a.purge_now && matches!(act, Act::Move { .. }) && actable(&a.plan).any(|i| deletes_now(&a.plan, i))
+}
+
+/// What is said beside the heading of a request's items. A full-size window adds what an early
+/// deletion needs, where an item may go early and the line holds it without a second line.
+fn whole_plan(lang: Lang, ui: &egui::Ui, d: Density, a: &Card, act: &Act) -> Msg {
+    if d != Density::Regular || !may_go_early(a, act) {
+        return Msg::AppWholePlan;
+    }
+    let width = |text: Text, msg: Msg| ui.painter().layout_no_wrap(lang.t(msg).to_string(), text.font(d), Color32::PLACEHOLDER).size().x;
+    let beside = width(Text::Heading, Msg::AppItemsHeading) + 8.0 + 2.0 * ui.spacing().item_spacing.x;
+    if beside + width(Text::Small, Msg::AppWholePlanEarly) <= ui.available_width() {
+        Msg::AppWholePlanEarly
+    } else {
+        Msg::AppWholePlan
     }
 }
 
@@ -696,7 +717,11 @@ fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: 
     }
     let moves = matches!(act, Act::Move { items, .. } if *items > 0);
     if moves {
-        paragraph(ui, None, lang.t(Msg::AppDetailsSevenDays));
+        let mut said = lang.t(Msg::AppDetailsSevenDays).to_string();
+        if may_go_early(a, act) {
+            said = format!("{said} {}", lang.t(Msg::AppDetailsEarly));
+        }
+        paragraph(ui, None, &said);
     }
     let asks = a.hello && actable(&a.plan).next().is_some();
     let last = if asks {
@@ -764,18 +789,18 @@ fn class_happens(class: Class) -> Msg {
 
 /// What may happen: from the rules the items were found by. A rule this version does not know is
 /// said to be unknown.
-fn happens<I: Borrow<PlanItem>>(lang: Lang, items: &[I]) -> (String, String, usize) {
+fn happens<I: Borrow<PlanItem>>(lang: Lang, items: &[I], in_list: Msg) -> (String, String, usize) {
     let rules: Vec<Option<&Rule>> = items.iter().map(|i| rule_of(&i.borrow().rule_id)).collect();
     let unknown = rules.iter().filter(|r| r.is_none()).count();
     if unknown > 0 {
         let mut detail = counted(lang, unknown, Msg::AppRuleNotKnownOne, Msg::AppRuleNotKnown);
         if unknown < items.len() {
-            detail = format!("{detail} {}", lang.t(Msg::AppCostInList));
+            detail = format!("{detail} {}", lang.t(in_list));
         }
         return (counted(lang, unknown, Msg::AppHappensUnknownOne, Msg::AppHappensUnknown), detail, usize::MAX);
     }
     let class = rules.first().copied().flatten().map(|r| r.class).filter(|&c| rules.iter().flatten().all(|r| r.class == c));
-    let in_list = || lang.t(Msg::AppCostInList).to_string();
+    let in_list = || lang.t(in_list).to_string();
     match (class, rules.first().copied().flatten()) {
         // One rule: its own words on the cost.
         (Some(c), Some(first)) if rules.iter().flatten().all(|r| r.id == first.id) => (lang.t(class_happens(c)).into(), first.cost(lang).into(), 3),
@@ -829,7 +854,9 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
             plain(Icon::Undo, Msg::AppCardUndo, lang.t(Msg::AppUndoNothing).into(), String::new()),
         ];
     }
-    let (happens, cost, lines) = happens(lang, &items);
+    // Where the request deletes, every row is open: nothing is left to open.
+    let in_list = if a.purge_now { Msg::AppCostShown } else { Msg::AppCostInList };
+    let (happens, cost, lines) = happens(lang, &items, in_list);
     let red = Some((p.red_card, p.red));
     let (undo, how, tint, edge) = match act {
         Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string(), red, 2.0),
@@ -1080,7 +1107,7 @@ mod tests {
         let listed = items(&[("vscode-caches", Class::NeverTouch), ("vscode-obsolete-extension", Class::AppManaged)]);
         assert_eq!(classes(Lang::En, &listed), "1 regenerable cache and 1 install leftover.");
         let listed = items(&[("vscode-caches", Class::InstallLeftover), ("pip-cache", Class::AppManaged)]);
-        assert_eq!(happens(Lang::En, &listed).0, "Some programs are slow once");
+        assert_eq!(happens(Lang::En, &listed, Msg::AppCostInList).0, "Some programs are slow once");
         assert_eq!(classes(Lang::En, &items(&[("demo-unknown", Class::RegenerableCache)])), "");
     }
 
@@ -1098,15 +1125,15 @@ mod tests {
 
     #[test]
     fn one_class_has_its_sentence_and_only_several_depend_on_each_item() {
-        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, PIP]));
+        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, PIP]), Msg::AppCostInList);
         assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "Open an item to see its cost."));
-        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]));
+        let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]), Msg::AppCostInList);
         assert_eq!(answer, "Some programs are slow once");
         assert_eq!(detail, rule_of(CACHE.0).unwrap().cost(Lang::En));
         let several = items(&[CACHE, OBSOLETE]);
-        assert_eq!(happens(Lang::En, &several).0, "It depends on each item");
-        assert_eq!(happens(Lang::En, &items(&[LEFTOVER])).0, "The cost of 1 item is unknown");
-        assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER])).0, "O custo de 2 itens é desconhecido");
+        assert_eq!(happens(Lang::En, &several, Msg::AppCostInList).0, "It depends on each item");
+        assert_eq!(happens(Lang::En, &items(&[LEFTOVER]), Msg::AppCostInList).0, "The cost of 1 item is unknown");
+        assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER]), Msg::AppCostInList).0, "O custo de 2 itens é desconhecido");
     }
 
     /// A request of two caches, to be deleted, of which nothing was shown.
@@ -1148,16 +1175,16 @@ mod tests {
         let plan = wdc_core::plan::Plan::new(items(&[CACHE, LEFTOVER]), 0);
         let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
         let sign = bar(Lang::En, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
-        assert!(sign.contains("2 of 2") && sign.contains("the item moved waits 7 days"), "{sign}");
+        assert!(sign.contains("2 of 2") && sign.contains("The item moved waits 7 days"), "{sign}");
         let mut one_left = card.clone();
         one_left.unseen = 1;
         let sign = bar(Lang::PtBr, Density::Regular, &one_left, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
-        assert!(sign.contains("1 de 2 itens ainda não apareceu.") && sign.contains("o item movido espera 7 dias"), "{sign}");
+        assert!(sign.contains("1 de 2 itens ainda não apareceu.") && sign.contains("O item movido espera 7 dias"), "{sign}");
         // With more than one that can move, the plural stands.
         let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE, LEFTOVER]), 0);
         let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
         let sign = bar(Lang::En, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
-        assert!(sign.contains("the items moved wait 7 days"), "{sign}");
+        assert!(sign.contains("The items moved wait 7 days"), "{sign}");
     }
 
     // With the built-in rules, everything that can be moved can also be deleted right away: a

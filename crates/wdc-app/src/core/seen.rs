@@ -17,16 +17,24 @@ struct Row {
     seen: bool,
 }
 
-/// The rows of a list of items, and which of them have been on screen whole.
+/// The rows of a list of items, and which of them have been on screen whole. All of them are
+/// kept; [`Seen::unseen`] may count only the first ones of each item.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     items: Vec<Vec<Row>>,
+    /// How many rows of each item [`Seen::unseen`] counts: none set is all of them.
+    counted: Option<usize>,
 }
 
 impl Seen {
     /// One entry per item: how many rows it has.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Seen {
-        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect() }
+        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: None }
+    }
+
+    /// The same rows, of which [`Seen::unseen`] counts only the first `rows` of each item.
+    pub fn counting(self, rows: usize) -> Seen {
+        Seen { counted: Some(rows), ..self }
     }
 
     pub fn len(&self) -> usize {
@@ -37,9 +45,15 @@ impl Seen {
         self.items.is_empty()
     }
 
-    /// How many items have a row that was not shown whole yet.
+    /// How many items have a counted row that was not shown whole yet.
     pub fn unseen(&self) -> usize {
-        self.items.iter().filter(|rows| !rows.iter().all(|r| r.seen)).count()
+        let counted = self.counted.unwrap_or(usize::MAX);
+        self.items.iter().filter(|rows| !rows.iter().take(counted).all(|r| r.seen)).count()
+    }
+
+    /// Whether every row of every item was shown whole.
+    pub fn all(&self) -> bool {
+        self.items.iter().flatten().all(|r| r.seen)
     }
 
     /// Row `row` of item `item` was drawn at `rect`, with `visible` the part of the window that

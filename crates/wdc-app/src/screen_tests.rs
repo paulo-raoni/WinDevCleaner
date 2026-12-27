@@ -84,12 +84,14 @@ fn the_first_frame_counts_only_the_items_shown_above_the_answers() {
         // The list ends where the sign of what was not seen begins.
         let sign = Lang::En.fmt(Msg::AppUnseenDeleteForGood, &[("n", "48"), ("m", "48")]);
         let bar = window.widget(&sign).rect.top();
-        // Deleting, the path is an item's last row: a row's button ends with the room under it.
-        let rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(ROW)).collect();
-        assert_eq!(rows.len(), 48);
-        assert!(rows.iter().all(|w| w.text.contains(r"\demo-cache-with-a-rather-long-name-")), "each names its path");
-        let under = if width >= 900.0 { 10.0 } else { 6.0 };
-        let above = rows.iter().filter(|w| w.rect.bottom() - under <= bar).count();
+        // The cost, with the rule's title and class under it, is an item's last row: all its rows
+        // end above the bar when that one does.
+        let class = format!("\u{b7}  {}", wdc_core::rules::Class::RegenerableCache.text(Lang::En));
+        let costs: Vec<_> = window.widgets.iter().filter(|w| w.text.ends_with(&class)).collect();
+        assert_eq!(costs.len(), 48);
+        let list = window.app.request_visible();
+        assert!(list.bottom() <= bar, "{width}: {list:?} {bar}");
+        let above = costs.iter().filter(|w| w.rect.bottom() <= list.bottom() + 0.5).count();
         assert!(above < 48, "{width}: {above}");
         assert_eq!(48 - unseen(&f), above, "{width}");
         f.core.disconnect_agent();
@@ -660,7 +662,9 @@ fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
         } else {
             (Msg::AppTitleMove, Msg::AppUnseenMove, Msg::AppApproveHello)
         };
-        let (f, agent) = open_with(&format!("screen-order-{purge_now}-{}", lang.tag()), 8, purge_now, lang, true);
+        // Moving, rows are short: more of them, so that one stays unseen.
+        let (n, items) = if purge_now { ("3", 3) } else { ("8", 8) };
+        let (f, agent) = open_with(&format!("screen-order-{purge_now}-{}", lang.tag()), items, purge_now, lang, true);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
         let first = |part: &str| {
@@ -669,13 +673,13 @@ fn the_request_reads_from_who_asks_to_the_answers_without_scrolling() {
         };
         let parts = [
             first(&lang.fmt(Msg::AppApprovalTitle, &[("client", "Demo Agent")])),
-            first(&lang.fmt(title, &[("n", "8")])),
+            first(&lang.fmt(title, &[("n", n)])),
             first(lang.t(Msg::AppCardLeaves)),
             first(lang.t(Msg::AppCardHappens)),
             first(lang.t(Msg::AppItemsHeading)),
-            // The first item's row, with its path where the request deletes: it is whole.
-            first(&item_words(lang, "vscode-caches").expect("the rule").0),
-            first(&lang.fmt(sign, &[("n", &unseen(&f).to_string()), ("m", "8")])),
+            // The first item's last row: it is whole. Moving, that is its closed row.
+            first(&if purge_now { lang.fmt(Msg::ExplainCost, &[("text", "")]) } else { item_words(lang, "vscode-caches").expect("the rule").0 }),
+            first(&lang.fmt(sign, &[("n", &unseen(&f).to_string()), ("m", n)])),
             window.widget(lang.t(approve)).rect,
         ];
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
@@ -1346,7 +1350,7 @@ fn says_why(window: &Window) -> Option<egui::Rect> {
 
 #[test]
 fn a_click_on_the_words_of_a_row_opens_it_and_answers_nothing() {
-    let (f, agent) = open_request("screen-open-click", 2, true, Lang::En);
+    let (f, agent) = open_request("screen-open-click", 2, false, Lang::En);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
@@ -1354,7 +1358,7 @@ fn a_click_on_the_words_of_a_row_opens_it_and_answers_nothing() {
     let first = rows(&window)[0].clone();
     assert_eq!((first.expanded, says_why(&window)), (Some(false), None));
     let words = window.painted.iter().find(|p| p.text.starts_with("VS Code cache") && first.rect.contains(p.ink.center())).expect("the name").ink;
-    let answers = [window.widget(DELETE).rect, window.widget(REJECT).rect];
+    let answers = [window.widget(APPROVE).rect, window.widget(REJECT).rect];
     window.click_at(words.center());
     window.draw();
     let now = rows(&window);
@@ -1362,7 +1366,7 @@ fn a_click_on_the_words_of_a_row_opens_it_and_answers_nothing() {
     // It opens under the row: the row stays where it was, and the answers do too.
     assert_eq!(now[0].rect, first.rect);
     assert!(says_why(&window).is_some_and(|at| at.top() >= first.rect.bottom() - 0.5 && at.bottom() <= now[1].rect.top() + 0.5));
-    assert_eq!([window.widget(DELETE).rect, window.widget(REJECT).rect], answers);
+    assert_eq!([window.widget(APPROVE).rect, window.widget(REJECT).rect], answers);
     assert!(f.card().is_some_and(|c| !c.busy), "nothing was answered");
     assert!(f.core.fake.messages().is_empty());
     window.click_at(words.center());
@@ -1373,7 +1377,7 @@ fn a_click_on_the_words_of_a_row_opens_it_and_answers_nothing() {
 
 #[test]
 fn with_a_row_focused_the_arrows_still_scroll_and_enter_and_space_open_it() {
-    let (f, agent) = open_request("screen-row-keys", 48, true, Lang::En);
+    let (f, agent) = open_request("screen-row-keys", 48, false, Lang::En);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
@@ -1405,18 +1409,20 @@ fn with_a_row_focused_the_arrows_still_scroll_and_enter_and_space_open_it() {
 }
 
 #[test]
-fn no_tooltip_comes_over_a_row_whose_name_is_cut() {
+fn a_long_name_wraps_whole_and_no_tooltip_comes_over_its_row() {
     let (f, agent) = open_request("screen-no-tooltip", 1, false, Lang::En);
+    let end_of_path = format!("{}-end", "demo-long-name-".repeat(20));
     change_items(&f, |items| {
         items[0].rule_id = "temp-old".into();
-        items[0].path = format!(r"C:\Users\demo\Temp\{}-end", "demo-long-name-".repeat(20));
+        items[0].path = format!(r"C:\Users\demo\Temp\{end_of_path}");
     });
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let cut = window.painted.iter().find(|p| p.text.contains('\u{2026}') && p.text.ends_with("-end")).expect("a cut name").clone();
+    let name = window.painted.iter().find(|p| p.text.ends_with(&format!(": {end_of_path}"))).expect("the name, whole").clone();
+    assert!(!name.elided && name.clip.expand(1.0).contains_rect(name.ink) && name.ink.height() > 30.0, "{name:?}");
     let texts = |window: &Window| window.painted.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
     let before = texts(&window);
-    window.frame(vec![egui::Event::PointerMoved(cut.ink.center())]);
+    window.frame(vec![egui::Event::PointerMoved(name.ink.center())]);
     for _ in 0..25 {
         window.frame(Vec::new());
     }
@@ -1454,9 +1460,9 @@ fn deleting_an_item_whose_path_is_below_the_edge_keeps_approve_off() {
     let mut window = Window::new(&f, 640.0, 400.0);
     window.draw();
     let list = window.app.request_visible();
-    let row = rows(&window)[0].rect;
+    let path = window.widgets.iter().find(|w| w.text.ends_with(r"\demo") && w.text.starts_with(r"C:\Users")).expect("the path").rect;
     let name = window.painted.iter().find(|p| p.text == "VS Code cache").expect("the name").ink;
-    assert!(list.contains_rect(name) && row.bottom() > list.bottom(), "{name:?} {row:?} {list:?}");
+    assert!(list.contains_rect(name) && path.bottom() > list.bottom(), "{name:?} {path:?} {list:?}");
     f.core.fake.advance(Duration::from_millis(500));
     window.draw();
     assert_eq!(unseen(&f), 1);
@@ -1470,52 +1476,170 @@ fn deleting_an_item_whose_path_is_below_the_edge_keeps_approve_off() {
 
 #[test]
 fn what_opens_under_a_row_need_not_be_seen() {
-    for (purge_now, approve) in [(false, APPROVE), (true, DELETE)] {
-        let (f, agent) = open_request(&format!("screen-open-below-{purge_now}"), 1, purge_now, Lang::En);
-        change_items(&f, |items| items[0].rule_id = "pip-cache".into());
-        let mut window = Window::new(&f, 480.0, 360.0);
-        // Opened while nothing counts: the window has no focus.
-        window.focused = false;
-        window.draw();
-        let name = item_words(Lang::En, "pip-cache").expect("the rule").0;
-        let row = window.widgets.iter().find(|w| w.text.starts_with(&name)).expect("a row").clone();
-        window.click(&row.text);
-        window.draw();
-        assert_eq!(unseen(&f), 1, "{purge_now}");
-        window.focused = true;
-        window.draw();
-        let list = window.app.request_visible();
-        let why = says_why(&window).expect("open");
-        assert!(why.bottom() > list.bottom(), "{purge_now}: the reason fits, {why:?} {list:?}");
-        let row = window.widgets.iter().find(|w| w.text == row.text).expect("the row").rect;
-        assert!(row.bottom() <= list.bottom(), "{purge_now}: the row is cut, {row:?} {list:?}");
-        assert_eq!(unseen(&f), 0, "{purge_now}: the reason under the edge is needed");
-        f.core.fake.advance(Duration::from_millis(500));
-        window.draw();
-        assert!(!window.widget(approve).disabled, "{purge_now}");
-        end(f, agent);
-    }
+    let (f, agent) = open_request("screen-open-below", 1, false, Lang::En);
+    change_items(&f, |items| items[0].rule_id = "pip-cache".into());
+    let mut window = Window::new(&f, 480.0, 360.0);
+    // Opened while nothing counts: the window has no focus.
+    window.focused = false;
+    window.draw();
+    let name = item_words(Lang::En, "pip-cache").expect("the rule").0;
+    let row = window.widgets.iter().find(|w| w.text.starts_with(&name)).expect("a row").clone();
+    window.click(&row.text);
+    window.draw();
+    assert_eq!(unseen(&f), 1);
+    window.focused = true;
+    window.draw();
+    let list = window.app.request_visible();
+    let why = says_why(&window).expect("open");
+    assert!(why.bottom() > list.bottom(), "the reason fits, {why:?} {list:?}");
+    let row = window.widgets.iter().find(|w| w.text == row.text).expect("the row").rect;
+    assert!(row.bottom() <= list.bottom(), "the row is cut, {row:?} {list:?}");
+    assert_eq!(unseen(&f), 0, "the reason under the edge is needed");
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert!(!window.widget(APPROVE).disabled);
+    end(f, agent);
+}
+
+/// A move of the editor caches `names`, answered after `look`: what the quarantine then records
+/// of each as explained.
+fn moved_after(name: &str, names: &[&str], (width, height): (f32, f32), look: impl FnOnce(&Fixture, &mut Window)) -> Vec<bool> {
+    let f = Fixture::new(&format!("screen-explained-{name}"));
+    let caches: Vec<_> = names.iter().map(|name| f.cache(name)).collect();
+    let plan = f.plan(&caches.iter().collect::<Vec<_>>());
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.open_id();
+    let mut window = Window::new(&f, width, height);
+    window.draw();
+    // Moving, no path is on the page: it opens with the row.
+    assert!(rows(&window).iter().all(|w| !w.text.contains(r"\Roaming\")), "{:#?}", rows(&window));
+    look(&f, &mut window);
+    f.core.fake.advance(Duration::from_millis(500));
+    f.core.approve(id);
+    assert_eq!(agent.result().expect("approved")["status"], "approved");
+    let held = quarantine::list(&f.data);
+    assert_eq!(held.len(), names.len());
+    held.iter().map(|e| e.explained).collect()
+}
+
+/// Clicks the row `n` from the top, among all of them.
+fn click_row(window: &mut Window, n: usize) {
+    let at = rows(window)[n].rect.center();
+    window.click_at(at);
+    window.draw();
 }
 
 #[test]
 fn a_move_is_explained_once_every_row_was_on_screen_and_not_before() {
-    for (height, all) in [(900.0, true), (400.0, false)] {
-        let f = Fixture::new(&format!("screen-explained-{all}"));
-        let caches = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache"].map(|name| f.cache(name));
-        let plan = f.plan(&caches.iter().collect::<Vec<_>>());
-        let mut agent = Agent::connect(&f);
-        agent.apply(&plan, false);
-        let id = f.open_id();
-        let mut window = Window::new(&f, 1120.0, height);
+    let three = ["Cache", "CachedData", "GPUCache"];
+    let closed = moved_after("closed", &three, (1120.0, 900.0), |f, _| assert_eq!(unseen(f), 0, "every row is in sight"));
+    assert_eq!(closed, [false; 3], "rows closed");
+
+    // Tall enough for every open row.
+    let two_of_three = moved_after("two", &three, (1120.0, 2400.0), |f, window| {
+        click_row(window, 0);
+        click_row(window, 1);
+        assert!(!f.card().unwrap().seen.all());
+    });
+    assert_eq!(two_of_three, [false; 3], "one row left closed");
+
+    let opened = moved_after("opened", &three, (1120.0, 2400.0), |f, window| {
+        (0..3).for_each(|n| click_row(window, n));
+        assert!(f.card().unwrap().seen.all(), "each reason is on screen");
+    });
+    assert_eq!(opened, [true; 3], "every row opened and seen");
+
+    let under = moved_after("under", &["CachedData"], (480.0, 360.0), |f, window| {
+        window.focused = false;
         window.draw();
-        // Moving, no path is on the page: it opens with the row.
-        assert!(rows(&window).iter().all(|w| !w.text.contains(r"\Roaming\")), "{:#?}", rows(&window));
-        assert_eq!(unseen(&f) == 0, all, "{height}: {}", unseen(&f));
-        f.core.fake.advance(Duration::from_millis(500));
-        f.core.approve(id);
-        assert_eq!(agent.result().expect("approved")["status"], "approved");
-        let held = quarantine::list(&f.data);
-        assert_eq!(held.len(), 5);
-        assert!(held.iter().all(|e| e.explained == all), "{height}: {held:?}");
+        click_row(window, 0);
+        window.focused = true;
+        window.draw();
+        let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", "")]);
+        let cost = window.widgets.iter().find(|w| w.text.starts_with(&cost)).expect("open").rect;
+        assert!(cost.bottom() > window.app.request_visible().bottom(), "the cost fits: {cost:?}");
+        assert_eq!(unseen(f), 0);
+    });
+    assert_eq!(under, [false], "the cost under the edge");
+
+    let closed_again = moved_after("again", &three, (1120.0, 2400.0), |f, window| {
+        (0..3).for_each(|n| click_row(window, n));
+        (0..3).for_each(|n| click_row(window, n));
+        assert!(rows(window).iter().all(|w| w.expanded == Some(false)));
+        assert!(f.card().unwrap().seen.all());
+    });
+    assert_eq!(closed_again, [true; 3], "what was seen stays seen");
+}
+
+#[test]
+fn a_row_of_a_deletion_is_open_for_good_and_is_no_button() {
+    let (f, agent) = open_request("screen-fixed-rows", 2, true, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    // The heads of the items; the line under an open one, with its class, is another widget.
+    let named: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(ROW) && !w.text.contains('\u{b7}')).cloned().collect();
+    assert_eq!(named.len(), 2);
+    assert!(named.iter().all(|w| w.role == egui::accesskit::Role::Label && w.expanded.is_none()), "{named:#?}");
+    assert!(rows(&window).is_empty() && says_why(&window).is_some());
+    let chevrons = [crate::ui::kit::Icon::ChevronRight, crate::ui::kit::Icon::ChevronDown].map(|i| i.glyph().to_string());
+    assert!(window.painted.iter().all(|p| !chevrons.contains(&p.text)), "a chevron");
+    let why = says_why(&window).expect("in sight");
+    window.click_at(why.center());
+    window.draw();
+    assert_eq!(says_why(&window), Some(why), "a click closed something");
+    // Tab goes round without stopping on a row.
+    for _ in 0..12 {
+        window.key(Key::Tab);
+        let at = window.focused().map(|id| window.rect_of(id));
+        assert!(at.is_none_or(|at| !at.intersects(named[0].rect)), "{at:?}");
+    }
+    end(f, agent);
+}
+
+/// The first item may go early by its class: only then, in a move whose rows open, is it said
+/// what that needs. It is said on one line beside the heading.
+#[test]
+fn a_move_says_beside_the_items_what_deleting_early_needs() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (long, short) = (lang.t(Msg::AppWholePlanEarly), lang.t(Msg::AppWholePlan));
+        for (state, purge_now, said) in [("move", false, long), ("delete", true, short), ("no-early", false, short)] {
+            let (f, agent) = open_request(&format!("screen-early-{state}-{}", lang.tag()), 2, purge_now, lang);
+            if state == "no-early" {
+                change_items(&f, |items| items.iter_mut().for_each(|i| i.rule_id = "demo-unknown-rule".into()));
+            }
+            let mut window = Window::new(&f, 1120.0, 720.0);
+            window.draw();
+            assert!(window.find(said).is_some(), "{state} {lang:?}: {:#?}", window.widgets);
+            let line = window.painted.iter().find(|p| p.text == said).expect("painted");
+            assert!(!line.elided && line.ink.height() < 20.0, "{state} {lang:?}: on one line, {line:?}");
+            let heading = window.widget(lang.t(Msg::AppItemsHeading)).rect;
+            assert!(window.widget(said).rect.top() < heading.bottom(), "{state} {lang:?}: beside the heading");
+            end(f, agent);
+        }
+    }
+}
+
+/// In a window of 1120x720, three items of three rules show all their rows and both answers.
+#[test]
+fn a_move_of_three_items_of_three_rules_needs_no_scrolling() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for hello in [false, true] {
+            let (f, agent) = open_with(&format!("screen-three-{}-{hello}", lang.tag()), 3, false, lang, hello);
+            change_items(&f, |items| {
+                for (item, rule) in items.iter_mut().zip(["pip-cache", "uv-cache", "vscode-caches"]) {
+                    item.rule_id = rule.into();
+                }
+            });
+            let mut window = Window::new(&f, 1120.0, 720.0);
+            window.draw();
+            assert_eq!(unseen(&f), 0, "{lang:?} {hello}: {:#?}", window.widgets);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+            let approve = lang.t(if hello { Msg::AppApproveHello } else { Msg::AppApproveClick });
+            for answer in [approve, lang.t(Msg::AppReject)] {
+                assert!(screen.contains_rect(window.widget(answer).rect), "{lang:?} {hello}: {answer}");
+            }
+            end(f, agent);
+        }
     }
 }

@@ -127,6 +127,9 @@ messages! {
     AppCostInList =>
         "Open an item to see its cost.",
         "Abra um item para ver o custo.";
+    AppCostShown =>
+        "The cost of each item is in the list.",
+        "O custo de cada item está na lista.";
     AppHappensUnknown =>
         "The cost of {n} items is unknown",
         "O custo de {n} itens é desconhecido";
@@ -211,6 +214,9 @@ messages! {
     AppWholePlan =>
         "Your answer covers the whole plan",
         "Sua resposta vale para o plano inteiro";
+    AppWholePlanEarly =>
+        "Your answer covers the whole plan. Deleting before 7 days needs every reason opened here.",
+        "Sua resposta vale para o plano inteiro. Apagar antes de 7 dias exige abrir aqui todos os motivos.";
     AppRuleUnknown =>
         "Unknown rule: {rule}",
         "Regra desconhecida: {rule}";
@@ -287,20 +293,20 @@ messages! {
         "The item was not shown yet. Scroll through the whole list to enable Delete for good.",
         "O item ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenMove =>
-        "{n} of {m} items not shown yet. If you approve now, the items moved wait 7 days in the quarantine before they can be deleted.",
-        "{n} de {m} itens ainda não apareceram. Se aprovar agora, os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+        "{n} of {m} items not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
+        "{n} de {m} itens ainda não apareceram. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppUnseenMoveLast =>
-        "{n} of {m} items not shown yet. If you approve now, the items moved wait 7 days in the quarantine before they can be deleted.",
-        "{n} de {m} itens ainda não apareceu. Se aprovar agora, os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+        "{n} of {m} items not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
+        "{n} de {m} itens ainda não apareceu. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppUnseenMoveOne =>
-        "The item was not shown yet. If you approve now, it waits 7 days in the quarantine before it can be deleted.",
-        "O item ainda não apareceu. Se aprovar agora, ele espera 7 dias na quarentena antes de poder ser apagado.";
+        "The item was not shown yet. It waits 7 days in the quarantine before it can be deleted.",
+        "O item ainda não apareceu. Ele espera 7 dias na quarentena antes de poder ser apagado.";
     AppUnseenMoveOfOne =>
-        "{n} of {m} items not shown yet. If you approve now, the item moved waits 7 days in the quarantine before it can be deleted.",
-        "{n} de {m} itens ainda não apareceram. Se aprovar agora, o item movido espera 7 dias na quarentena antes de poder ser apagado.";
+        "{n} of {m} items not shown yet. The item moved waits 7 days in the quarantine before it can be deleted.",
+        "{n} de {m} itens ainda não apareceram. O item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppUnseenMoveOfOneLast =>
-        "{n} of {m} items not shown yet. If you approve now, the item moved waits 7 days in the quarantine before it can be deleted.",
-        "{n} de {m} itens ainda não apareceu. Se aprovar agora, o item movido espera 7 dias na quarentena antes de poder ser apagado.";
+        "{n} of {m} items not shown yet. The item moved waits 7 days in the quarantine before it can be deleted.",
+        "{n} de {m} itens ainda não apareceu. O item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppNotStarted =>
         "It could not start ({detail}). Nothing was changed.",
         "Não foi possível começar ({detail}). Nada foi alterado.";
@@ -314,11 +320,11 @@ messages! {
         "Windows Hello is not set up on this PC: the click on Delete for good itself approves.",
         "O Windows Hello não está configurado neste PC: o próprio clique em Apagar de vez aprova.";
     AppMovedUnexplained =>
-        "The list was not all shown when you approved: the {n} items moved wait 7 days in the quarantine before they can be deleted.",
-        "A lista não apareceu inteira quando você aprovou: os {n} itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+        "The reasons were not all on screen when you approved: the {n} items moved wait 7 days in the quarantine before they can be deleted.",
+        "Os motivos não apareceram todos na aprovação: os {n} itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppMovedUnexplainedOne =>
-        "The list was not all shown when you approved: the item moved waits 7 days in the quarantine before it can be deleted.",
-        "A lista não apareceu inteira quando você aprovou: o item movido espera 7 dias na quarentena antes de poder ser apagado.";
+        "The reasons were not all on screen when you approved: the item moved waits 7 days in the quarantine before it can be deleted.",
+        "Os motivos não apareceram todos na aprovação: o item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppRowTitleNothing =>
         "Nothing here can be moved",
         "Nada aqui pode ser movido";
@@ -384,7 +390,7 @@ messages! {
         "Falta ver o item.";
     AppSignThenMove =>
         "Deleting will wait 7 days.",
-        "Sem ver todos, apagar só após 7 dias.";
+        "Apagar, só após 7 dias.";
     AppSignThenMoveTiny =>
         "Deleting will wait 7 days.",
         "Apagar, só após 7 dias.";
@@ -437,8 +443,11 @@ messages! {
         "Details",
         "Detalhes";
     AppDetailsSevenDays =>
-        "If any item was not on screen when you approve, all the items moved wait 7 days in the quarantine before they can be deleted.",
-        "Se algum item não apareceu na tela quando você aprovar, todos os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+        "The items wait 7 days before they can be deleted.",
+        "Os itens esperam 7 dias antes de poderem ser apagados.";
+    AppDetailsEarly =>
+        "Caches and leftovers can go earlier only if every reason was on screen here.",
+        "Caches e sobras só saem antes se todos os motivos tiverem aparecido aqui.";
     AppDetailsPlan =>
         "Plan {hash}",
         "Plano {hash}";

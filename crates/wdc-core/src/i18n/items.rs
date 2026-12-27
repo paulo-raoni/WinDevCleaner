@@ -7,7 +7,7 @@ messages! {
     ItemLineRedownload => "The next install downloads or builds it again", "A próxima instalação baixa ou monta de novo";
     ItemNamePlaywright => "Playwright download", "Download do Playwright";
     ItemLinePlaywright => "Downloaded again before the next test run", "Baixado de novo antes dos próximos testes";
-    ItemNameTemp => "Old temporary file", "Temporário antigo";
+    ItemNameTemp => "Old temporary item", "Item temporário antigo";
     ItemLineTemp => "Nothing changes for programs already closed", "Nada muda para programas já fechados";
     ItemNameNvidiaOta => "NVIDIA download", "Download da NVIDIA";
     ItemLineNvidiaOta => "The NVIDIA app downloads again what it needs", "O app da NVIDIA baixa de novo o que precisar";

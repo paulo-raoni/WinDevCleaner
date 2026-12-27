@@ -240,7 +240,7 @@ fn what_left_the_first_view_is_found_by_scrolling_a_small_window() {
                     paragraph(Msg::AppCardSpace, &lang.fmt(Msg::AppFreedLater, &[("size", &size)])),
                     paragraph(Msg::AppCardHappens, cost),
                     paragraph(Msg::AppCardUndo, lang.t(Msg::AppUndoMoveDetail)),
-                    lang.t(Msg::AppDetailsSevenDays).to_string(),
+                    format!("{} {}", lang.t(Msg::AppDetailsSevenDays), lang.t(Msg::AppDetailsEarly)),
                     last,
                 ] {
                     let wanted = wanted.replace('`', "");
@@ -484,10 +484,21 @@ fn what_counts_as_seen_is_what_was_drawn() {
             (0..40).for_each(|_| step(&mut window, next, &mut drawn));
         }
         assert_eq!(unseen(), 0, "{width}: {:?}", items.iter().map(|i| drawn.missing(&i.path)).collect::<Vec<_>>());
+        let rules = wdc_core::rules::RuleSet::built_in().rules;
         for (n, item) in items.iter().enumerate() {
             let (name, line) = item_words(Lang::En, &item.rule_id)
                 .unwrap_or_else(|| (Lang::En.t(Msg::ItemNameUnknown).into(), Lang::En.t(Msg::ItemLineUnknown).into()));
             // In these windows the end of a path that tells an item apart is a line of its own.
+            let said = |msg: Msg, text: &str| Lang::En.fmt(msg, &[("text", text)]).replace('`', "");
+            let reasons = match rules.iter().find(|r| r.id == item.rule_id) {
+                Some(r) => vec![
+                    said(Msg::ExplainEvidence, r.evidence(Lang::En)),
+                    said(Msg::ExplainCost, r.cost(Lang::En)),
+                    format!("{}  \u{b7}  {}", r.title(Lang::En), r.class.text(Lang::En)),
+                ],
+                None => vec![Lang::En.fmt(Msg::AppRuleUnknown, &[("rule", &item.rule_id)])],
+            };
+            undrawn.extend(reasons.iter().filter_map(|text| drawn.missing(text).map(|at| (width, text.clone(), at))));
             let name = match item.rule_id.as_str() {
                 "temp-old" | "playwright-browsers" => vec![format!("{name}:"), format!("demo-{n}")],
                 _ => vec![name],
@@ -499,6 +510,61 @@ fn what_counts_as_seen_is_what_was_drawn() {
         end(f, agent);
     }
     guard_assert!("approval-drawn", undrawn.is_empty(), "seen but never drawn: {undrawn:?}");
+}
+
+/// Every built-in rule that acts, in one deletion: Approve stays off until the last line of the
+/// last item was on screen, and nothing of a reason is shortened.
+#[test]
+fn a_deletion_waits_for_the_last_line_and_shows_every_reason_whole() {
+    let rules = wdc_core::rules::RuleSet::built_in().rules;
+    let acting: Vec<_> = rules.iter().filter(|r| crate::core::act::acts_on(&r.id)).collect();
+    assert!(acting.len() > 10);
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let said = format!("{width} {}", lang.tag());
+            let f = Fixture::new(&format!("small-every-rule-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            f.hello(true);
+            let plan = f.long_plan(acting.len());
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, true);
+            f.open_id();
+            {
+                let mut s = f.core.shared.lock().unwrap();
+                let card = s.approval.approval.as_mut().unwrap();
+                let mut items = card.plan.items.clone();
+                for (item, rule) in items.iter_mut().zip(&acting) {
+                    item.rule_id = rule.id.clone();
+                }
+                card.ask(Arc::new(Plan::new(items, 0)), true);
+            }
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            f.core.fake.advance(Duration::from_millis(500));
+            window.draw();
+            let foot = |r: &wdc_core::rules::Rule| format!("{}  \u{b7}  {}", r.title(lang), r.class.text(lang));
+            let last = foot(acting.last().unwrap());
+            let mut drawn = Drawn::default();
+            let mut enabled = false;
+            for _ in 0..2000 {
+                drawn.collect(&window);
+                if !window.widget(lang.t(Msg::AppDeleteHello)).disabled {
+                    enabled = true;
+                    break;
+                }
+                step(&mut window, Step::PageDown, &mut drawn);
+            }
+            assert!(enabled, "{said}: never enabled, {} unseen", f.card().unwrap().seen.unseen());
+            assert_eq!(drawn.missing(&last), None, "{said}: enabled before the last line");
+            for r in &acting {
+                let say = |msg: Msg, text: &str| lang.fmt(msg, &[("text", text)]).replace('`', "");
+                for text in [say(Msg::ExplainEvidence, r.evidence(lang)), say(Msg::ExplainCost, r.cost(lang)), foot(r)] {
+                    assert_eq!(drawn.missing(&text), None, "{said} {}: {text}", r.id);
+                }
+            }
+            end(f, agent);
+        }
+    }
 }
 
 /// Whether the text is whole on screen: inside its clip and the window, and not shortened.
@@ -811,6 +877,13 @@ fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_row_sign_and_butto
                 false => [Msg::AppSignThenApprove, Msg::AppSignThenApproveTiny],
             }[usize::from(tiny)];
             let sign = window.painted.iter().find(|p| p.text.ends_with(Lang::En.t(then)));
+            if !some {
+                // Deletion was asked and nothing may go: the rows are open, so the 7 days are
+                // said and nothing of what opening would change.
+                let text = window.widgets.iter().filter(|w| w.text.contains(Lang::En.t(Msg::AppDetailsSevenDays))).count();
+                assert_eq!(text, usize::from(height < 600.0), "{width}: {:#?}", window.widgets);
+                assert!(!window.shows(Lang::En.t(Msg::AppDetailsEarly)), "{width}");
+            }
             assert!(sign.is_some_and(|p| whole(&window, p)), "{width} {some}: {:#?}", window.painted);
             let button = window.widget(Lang::En.t(if some { Msg::AppDeleteHello } else { Msg::AppApproveHello }));
             assert!(button.disabled, "{width} {some}");

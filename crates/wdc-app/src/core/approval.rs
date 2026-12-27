@@ -14,7 +14,7 @@ use wdc_core::quarantine;
 use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
-use super::act::Act;
+use super::act::{built_in, Act};
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
 use super::snapshot::Snapshot;
@@ -26,7 +26,7 @@ pub enum Decision {
     Reject,
 }
 
-/// An accepted answer, with whether the whole list had been on screen when it was given.
+/// An accepted answer, with whether every item's reason had been on screen when it was given.
 pub(super) struct Answer {
     decision: Decision,
     explained: bool,
@@ -97,19 +97,22 @@ pub(crate) struct Card {
     pub snapshot: Arc<Snapshot>,
 }
 
-/// How many rows of each item count as seen, where the request deletes anything right away or
-/// not: the item's row, and with a deletion its path too, which is then in sight.
-pub(crate) fn rows_per_item(purge_now: bool) -> usize {
-    if purge_now {
-        2
+/// How many rows an item of this rule has: 0 its name, line and size; 1 its path, with the line
+/// that says it is not touched; and for a rule this version has, 2 why it is there and 3 what
+/// removing it costs, with the rule's title and class.
+pub(crate) fn rows_of(rule_id: &str) -> usize {
+    if built_in().rules.iter().any(|r| r.id == rule_id) {
+        4
     } else {
-        1
+        2
     }
 }
 
-/// Nothing of `plan` seen yet.
+/// Nothing of `plan` seen yet. Where anything is deleted right away every row counts, else the
+/// first one of each item.
 fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
-    Seen::new(plan.items.iter().map(|_| rows_per_item(purge_now)))
+    let seen = Seen::new(plan.items.iter().map(|i| rows_of(&i.rule_id)));
+    seen.counting(if purge_now { usize::MAX } else { 1 })
 }
 
 impl Approval {
@@ -155,7 +158,7 @@ struct Open {
     deadline: Instant,
     /// When the request was first drawn.
     drawn: Option<Instant>,
-    /// Whether the whole list had been on screen at the latest click on Approve.
+    /// Whether every row of every item had been on screen at the latest click on Approve.
     explained: bool,
     /// Windows Hello was asked about this request and has not answered. Shared with the
     /// waiter, which reads it however the request ends.
@@ -421,6 +424,8 @@ impl AppCore {
             let mut s = self.shared.lock().unwrap();
             let Some(a) = Self::open_approval(&mut s, id) else { return };
             let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
+            // The engine has one flag for the whole plan: one reason not on screen holds all.
+            let every_reason = a.seen.all();
             let act = a.act.clone();
             let Some(open) = s.approval.open.as_mut() else { return };
             let settled = open.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
@@ -431,7 +436,7 @@ impl AppCore {
             if busy || !settled || !may_delete || !in_time(now, open.deadline) {
                 return;
             }
-            open.explained = seen_all;
+            open.explained = every_reason;
             if let Some(a) = s.approval.approval.as_mut() {
                 a.error = None;
                 a.not_started = None;

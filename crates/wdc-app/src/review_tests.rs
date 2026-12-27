@@ -89,11 +89,14 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         guard_assert!("act-actable", window.find(title).is_some(), "the title counts what will not move: {said}");
         assert!(window.shows(lang.t(Msg::AppCardItemOne)), "{said}");
         assert!(window.shows(lang.t(Msg::AppNotTouchedOne)), "{said}");
-        // The row says that nothing knows the item; the sentence that says why opens.
-        let unknown = window.widgets.iter().find(|w| w.text.contains(lang.t(Msg::ItemLineUnknown))).expect("the row").text.clone();
-        assert!(!window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
-        window.click(&unknown);
-        window.draw();
+        // The row says that nothing knows the item. Deleting, the sentence that says why is in
+        // sight; moving, it opens with the row.
+        if !purge_now {
+            let unknown = window.widgets.iter().find(|w| w.text.contains(lang.t(Msg::ItemLineUnknown))).expect("the row").text.clone();
+            assert!(!window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
+            window.click(&unknown);
+            window.draw();
+        }
         assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{:#?}", texts(&window));
         let hash = plan.short_hash();
         let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
@@ -542,8 +545,8 @@ fn a_row_across_an_edge_of_the_list_is_not_seen() {
 #[test]
 fn a_row_cut_by_the_sign_is_not_seen() {
     let (name, _) = item_words(Lang::En, "vscode-caches").expect("the rule");
-    // Moving, the row is all there is to see; deleting, its path too, under it.
-    for purge_now in [false, true] {
+    // Moving, the closed row is all there is to see.
+    for purge_now in [false] {
         // Where the first row stands in a tall window, and where the sign does.
         let measure = |height: f32| {
             // Two items, so that the sign stays whatever is counted of the first.
@@ -576,6 +579,39 @@ fn a_row_cut_by_the_sign_is_not_seen() {
         let (height, left) = found.unwrap_or_else(|| panic!("{purge_now}: no height cuts the row"));
         assert_eq!(left, 2, "{purge_now} {height}: the row is cut and the item counts as seen");
     }
+}
+
+#[test]
+fn the_cost_of_an_item_cut_by_the_sign_is_not_seen() {
+    let cost = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == "vscode-caches").unwrap().cost(Lang::En).to_string();
+    let cost = Lang::En.fmt(Msg::ExplainCost, &[("text", &cost)]).replace('`', "");
+    // Where the cost stands in a tall window, and where the sign does.
+    let measure = |height: f32| {
+        let (f, agent) = // Two items, so that the sign stays whatever is counted of the first.
+        request(&format!("review-cost-{height}"), 2, true);
+        let mut window = Window::new(&f, 640.0, height);
+        window.draw();
+        let row = window.all(&cost).first().expect("the first cost").rect;
+        let list = window.app.request_visible();
+        let left = unseen(&f);
+        end(f, agent);
+        (row, list, left)
+    };
+    // The height at which the list ends half way down the cost: the window is shortened by what
+    // is shown beyond that half.
+    let mut height = 600.0;
+    let mut found = None;
+    for _ in 0..8 {
+        let (row, list, left) = measure(height);
+        let shown = list.bottom() - row.top();
+        if shown > 3.0 && shown < row.height() - 3.0 {
+            found = Some((height, left));
+            break;
+        }
+        height -= (shown - row.height() / 2.0).round();
+    }
+    let (height, left) = found.expect("a height that cuts the cost");
+    assert_eq!(left, 2, "{height}: the cost is cut and the item counts as seen");
 }
 
 #[test]
