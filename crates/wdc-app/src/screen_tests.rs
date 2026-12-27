@@ -1423,6 +1423,36 @@ fn with_a_row_focused_the_arrows_still_scroll_and_enter_and_space_open_it() {
     end(f, agent);
 }
 
+/// The row of one old temporary item in a request: all its words.
+fn temporary_row(name: &str, purge_now: bool, lang: Lang) -> (String, Vec<String>) {
+    let (f, agent) = open_request(name, 1, purge_now, lang);
+    change_items(&f, |items| items[0].rule_id = "temp-old".into());
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let row = window.rows()[0].text.clone();
+    let painted = window.painted.iter().map(|p| p.text.clone()).collect();
+    end(f, agent);
+    (row, painted)
+}
+
+#[test]
+fn old_temporary_items_in_a_move_are_said_not_needed_and_never_lost() {
+    for (lang, lost) in [(Lang::En, "do not come back"), (Lang::PtBr, "não volta")] {
+        let (row, painted) = temporary_row(&format!("screen-temp-move-{}", lang.tag()), false, lang);
+        assert!(row.contains(lang.t(Msg::ItemLineTempMove)), "{row}");
+        assert!(!row.contains(lost) && !painted.iter().any(|t| t.contains(lost)), "{row}: {painted:#?}");
+    }
+}
+
+#[test]
+fn old_temporary_items_in_a_deletion_are_said_not_to_come_back() {
+    for (lang, lost) in [(Lang::En, "The contents do not come back."), (Lang::PtBr, "O conteúdo não volta.")] {
+        let (row, painted) = temporary_row(&format!("screen-temp-delete-{}", lang.tag()), true, lang);
+        assert!(row.contains(lost), "{row}: {painted:#?}");
+        assert!(!row.contains(lang.t(Msg::ItemLineTempMove)), "{row}");
+    }
+}
+
 #[test]
 fn a_long_name_wraps_whole_and_no_tooltip_comes_over_its_row() {
     let (f, agent) = open_request("screen-no-tooltip", 1, false, Lang::En);

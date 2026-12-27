@@ -93,6 +93,12 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         // The row that nothing knows stands open and says that it is not touched.
         assert!(window.shows(lang.t(Msg::ItemLineUnknown)), "{said}");
         assert!(window.shows(&lang.fmt(Msg::AppRuleUnknown, &[("rule", "demo-unknown-rule")])), "{said}");
+        // Rules that only report, or send to the app's own setting, are not acted on either.
+        for rule in ["nvidia-ota-artifacts", "vscode-installed-extension"] {
+            let action = wdc_core::rules::RuleSet::built_in().rules.iter().find(|r| r.id == rule).expect(rule).action;
+            assert_ne!(action, wdc_core::rules::Action::Quarantine, "{rule}");
+            assert!(!crate::core::act::acts_on(rule), "{rule}");
+        }
         window.click(lang.t(Msg::AppDetails));
         window.draw();
         let said = format!("{purge_now} {lang:?}: {:#?}", texts(&window));
@@ -157,7 +163,7 @@ fn the_centre_of_the_ring_is_the_titles_figure_and_the_line_says_what_deleting_f
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     let figure = size(Lang::En, 2_000_000);
-    let named = format!("{figure} {}.", Lang::En.t(Msg::AppRingLeaves));
+    let named = format!("{figure} {}.", Lang::En.t(Msg::AppRingToDelete));
     assert!(window.widgets.iter().any(|w| w.role == egui::accesskit::Role::Image && w.text.starts_with(&named)), "{named}: {:#?}", texts(&window));
     assert!(window.find(&Lang::En.fmt(Msg::AppHeadDelete, &[("size", &figure)])).is_some(), "the title: {:#?}", texts(&window));
     let less = Lang::En.fmt(Msg::ItemFreesUpTo, &[("bytes", &size(Lang::En, 200_000))]);
@@ -165,7 +171,38 @@ fn the_centre_of_the_ring_is_the_titles_figure_and_the_line_says_what_deleting_f
     assert!(window.find(&line).is_some(), "{line}: {:#?}", texts(&window));
     // The ring's centre and the one row, whose size it is.
     assert_eq!(window.painted.iter().filter(|p| p.text == figure).count(), 2, "{:#?}", texts(&window));
+    // Under the figure, what the name says.
+    assert!(window.painted.iter().any(|p| p.text == Lang::En.t(Msg::AppRingToDelete)), "{:#?}", texts(&window));
+    assert!(!window.widgets.iter().any(|w| w.text.starts_with(&format!("{figure} {}", Lang::En.t(Msg::AppRingLeaves)))));
     end(f, agent);
+}
+
+#[test]
+fn the_ring_says_to_delete_only_where_the_header_says_frees_up_to() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for less in [false, true] {
+            let f = Fixture::new(&format!("review-ring-under-{less}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let plan = f.long_plan(2);
+            let mut agent = Agent::connect(&f);
+            agent.apply(&plan, true);
+            f.open_id();
+            if less {
+                change_items(&f, |items| items.iter_mut().for_each(|i| i.expected_freed_bytes = 100_000));
+            }
+            let mut window = Window::new(&f, 1120.0, 720.0);
+            window.draw();
+            let said = format!("{less} {lang:?}: {:#?}", texts(&window));
+            let header = lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &size(lang, 200_000))]);
+            assert_eq!(window.painted.iter().any(|p| p.text.contains(&header)), less, "{said}");
+            let (under, other) = if less { (Msg::AppRingToDelete, Msg::AppRingLeaves) } else { (Msg::AppRingLeaves, Msg::AppRingToDelete) };
+            assert!(window.painted.iter().any(|p| p.text == lang.t(under)), "{said}");
+            assert!(!window.painted.iter().any(|p| p.text == lang.t(other)), "{said}");
+            let named = format!("{} {}.", size(lang, 2_000_000), lang.t(under));
+            assert!(window.widgets.iter().any(|w| w.role == egui::accesskit::Role::Image && w.text.starts_with(&named)), "{named}: {said}");
+            end(f, agent);
+        }
+    }
 }
 
 /// The height, width 320, of the list of a request under three notices.

@@ -267,6 +267,18 @@ fn drawn(name: &str, r: ApplyReport) -> (Fixture, Window) {
 }
 
 #[test]
+fn a_deleted_old_temporary_item_is_said_not_to_come_back() {
+    let mut r = report(1, 0);
+    r.items[0].moved.as_mut().expect("moved").rule_id = "temp-old".into();
+    let (_f, window) = drawn("result-temp-deleted", purged(r, vec![None]));
+    let rows = window.rows();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(rows[0].text.contains(Lang::En.t(Msg::ItemLineTemp)), "{rows:#?}");
+    assert!(rows[0].text.contains("The contents do not come back."), "{rows:#?}");
+    assert!(!rows[0].text.contains(Lang::En.t(Msg::ItemLineTempMove)), "{rows:#?}");
+}
+
+#[test]
 fn the_ring_says_and_shows_what_is_after_a_move_a_deletion_and_a_partial_one() {
     let ring = |name: &str, r: ApplyReport| {
         let f = Fixture::new(name);

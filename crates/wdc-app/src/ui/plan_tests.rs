@@ -97,6 +97,26 @@ fn both_acts_and_their_figures_are_in_the_window() {
 }
 
 #[test]
+fn a_draft_with_no_item_says_how_many_it_left_out() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            for left in [0, 1, 2] {
+                let f = drafted(&format!("plan-empty-{width}-{left}-{}", lang.tag()), 0, left, lang);
+                let mut window = Window::new(&f, width, height);
+                window.draw();
+                let said = format!("{width} {lang:?} {left}: {:#?}", window.painted);
+                assert!(window.find(lang.t(Msg::CliPlanEmpty)).is_some(), "{said}");
+                let (one, two) = (lang.t(Msg::AppPlanStayOne).to_string(), lang.fmt(Msg::AppPlanStay, &[("n", "2")]));
+                assert_eq!(window.all(&one).len(), usize::from(left == 1), "{said}");
+                assert_eq!(window.all(&two).len(), usize::from(left == 2), "{said}");
+                assert!(window.find(&lang.fmt(Msg::AppPlanStay, &[("n", "0")])).is_none(), "{said}");
+                nothing_is_cut_at_a_side(&window, &said);
+            }
+        }
+    }
+}
+
+#[test]
 fn each_button_opens_the_request_of_its_own_act() {
     for (name, button, purge_now) in [("move", Msg::AppApplyPlan, false), ("delete", Msg::AppApplyPurgeNow, true)] {
         let f = drafted(&format!("plan-click-{name}"), 1, 0, Lang::En);
