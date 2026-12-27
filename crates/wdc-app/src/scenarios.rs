@@ -94,6 +94,45 @@ fn a_closed_row_explains_a_deletion_and_not_a_move() {
     }
 }
 
+/// Windows Hello may take long, and the window goes on being read: what a move records is what
+/// was seen when Approve was clicked, neither more nor less.
+#[test]
+fn what_a_move_records_as_explained_is_what_was_seen_at_the_click_not_at_the_answer() {
+    for seen_at_click in [false, true] {
+        let f = Fixture::new(&format!("app-explained-at-click-{seen_at_click}"));
+        f.hello(true);
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 2400.0);
+        window.draw();
+        let row = window.rows()[0].text.clone();
+        if seen_at_click {
+            window.click(&row);
+            window.draw();
+        }
+        assert_eq!(f.card().unwrap().seen.all(), seen_at_click);
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.approve(id);
+        until("the question", || !f.core.fake.messages().is_empty());
+        if seen_at_click {
+            // What is seen is lost while Windows Hello asks.
+            f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().seen = crate::core::Seen::new([4]);
+        } else {
+            window.click(&row);
+            window.draw();
+        }
+        assert_eq!(f.card().unwrap().seen.all(), !seen_at_click);
+        f.core.fake.answer(0, true);
+        assert_eq!(status(&mut agent), "approved");
+        let held = quarantine::list(&f.data);
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].explained, seen_at_click);
+    }
+}
+
 /// A request to delete `n` old temporary items, open.
 fn temporary(name: &str, n: usize, purge_now: bool) -> (Fixture, Agent, u64) {
     let f = Fixture::new(name);

@@ -197,7 +197,11 @@ fn a_list_not_all_seen_waits_and_the_quarantine_opens() {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
+    // In sight, how long it waits; why, in "Details".
+    assert!(window.find(Lang::En.t(Msg::AppResultWaits)).is_some() && !window.shows("the item moved waits 7 days"), "{:#?}", window.widgets);
+    window.open_details(Lang::En);
     assert!(window.shows("the item moved waits 7 days"), "{:#?}", window.widgets);
+    window.key(eframe::egui::Key::Home);
     window.click(Lang::En.t(Msg::AppResultOpen));
     assert!(f.core.shared.lock().unwrap().view == View::Quarantine);
 }
@@ -372,6 +376,8 @@ fn one_and_two_are_each_said_in_their_own_form() {
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
         assert!(window.find(heading).is_some(), "{:#?}", window.widgets);
+        assert!(window.find(Lang::PtBr.t(Msg::AppResultWaits)).is_some() && !window.shows(unexplained), "{:#?}", window.widgets);
+        window.open_details(Lang::PtBr);
         assert!(window.shows(unexplained), "{:#?}", window.widgets);
     }
 }

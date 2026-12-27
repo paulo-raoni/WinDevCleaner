@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn one_class_has_its_sentence_and_only_several_depend_on_each_item() {
         let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, PIP]), Msg::AppCostInList);
-        assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "Open an item to see its cost."));
+        assert_eq!((answer.as_str(), detail.as_str()), ("Some programs are slow once", "Open a row to see its cost."));
         let (answer, detail, _) = happens(Lang::En, &items(&[CACHE, CACHE]), Msg::AppCostInList);
         assert_eq!(answer, "Some programs are slow once");
         assert_eq!(detail, rule_of(CACHE.0).unwrap().cost(Lang::En));
@@ -877,18 +877,18 @@ mod tests {
     }
 
     #[test]
-    fn the_cost_of_several_rules_is_in_the_list_of_a_deletion_and_one_click_away_in_a_move() {
+    fn the_cost_of_several_rules_is_one_click_away_in_a_deletion_and_in_a_move() {
         let plan = Arc::new(wdc_core::plan::Plan::new(items(&[CACHE, PIP]), 0));
-        for (purge_now, said) in [(true, Msg::AppCostShown), (false, Msg::AppCostInList)] {
+        for purge_now in [true, false] {
             let card = crate::core::Approval::new(1, plan.clone(), purge_now, None, false).card();
             let [_, _, happens, _] = facts(Lang::En, &card, &Act::for_plan(&card.plan, purge_now));
-            assert_eq!(happens.detail, Lang::En.t(said), "{purge_now}");
+            assert_eq!(happens.detail, "Open a row to see its cost.", "{purge_now}");
         }
     }
 
-    /// A request of two caches, to be deleted, of which nothing was shown.
+    /// A request of two caches of two rules, to be deleted, of which nothing was shown.
     fn deletion() -> Card {
-        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, PIP]), 0);
         crate::core::Approval::new(1, Arc::new(plan), true, None, false).card()
     }
 
@@ -910,13 +910,18 @@ mod tests {
 
     #[test]
     fn the_sign_agrees_with_one_and_with_two_not_yet_shown() {
-        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
-        for (purge_now, unseen, verb) in [(false, 1, "ainda não apareceu."), (false, 2, "ainda não apareceram."), (true, 1, "ainda não apareceu."), (true, 2, "ainda não apareceram.")] {
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, PIP]), 0);
+        for (purge_now, unseen) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
             let mut card = crate::core::Approval::new(1, Arc::new(plan.clone()), purge_now, None, false).card();
             card.unseen = unseen;
             let sign = bar(Lang::PtBr, Density::Regular, &card, &Act::for_plan(&card.plan, purge_now), None).sign.expect("unseen");
-            assert!(sign.starts_with(&format!("{unseen} de 2 itens {verb}")), "{sign}");
+            assert!(sign.starts_with(&format!("Falta ver {unseen} de 2 itens. ")), "{sign}");
         }
+        // Two items in one row: the row is what is counted, and it is not called an item.
+        let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE]), 0);
+        let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
+        let sign = bar(Lang::PtBr, Density::Regular, &card, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
+        assert!(sign.starts_with("Falta ver a linha. "), "{sign}");
     }
 
     #[test]
@@ -928,7 +933,7 @@ mod tests {
         let mut one_left = card.clone();
         one_left.unseen = 1;
         let sign = bar(Lang::PtBr, Density::Regular, &one_left, &Act::for_plan(&card.plan, false), None).sign.expect("unseen");
-        assert!(sign.contains("1 de 2 itens ainda não apareceu.") && sign.contains("O item movido espera 7 dias"), "{sign}");
+        assert!(sign.contains("Falta ver 1 de 2 itens.") && sign.contains("O item movido espera 7 dias"), "{sign}");
         // With more than one that can move, the plural stands.
         let plan = wdc_core::plan::Plan::new(items(&[CACHE, CACHE, LEFTOVER]), 0);
         let card = crate::core::Approval::new(1, Arc::new(plan), false, None, false).card();
@@ -956,7 +961,8 @@ mod tests {
     fn a_deletion_of_some_of_the_items_says_what_is_deleted_and_how_the_rest_returns() {
         let card = deletion();
         let act = Act::DeleteSome { delete: 1, items: 2, hash: "0".into(), freed: 1 };
-        assert_eq!(title(Lang::En, &card, &act).0, "Delete 1 of 2 items for good");
+        // The two sizes are the plan's own, of what is deleted now and of what only moves.
+        assert_eq!(title(Lang::En, &card, &act).0, "Delete 2 B, move 0 B");
         let [_, freed, _, undo] = facts(Lang::En, &card, &act);
         assert!(freed.detail.ends_with(Lang::En.t(Msg::AppFreedRestLater)));
         assert_eq!(

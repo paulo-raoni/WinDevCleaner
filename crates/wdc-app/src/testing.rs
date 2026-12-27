@@ -34,6 +34,27 @@ fn now() -> u64 {
     wdc_core::time::now_unix_ms() / 1000
 }
 
+/// Every built-in rule that moves, one of each: the items of a list made of them have a row each.
+pub const MOVING: [&str; 17] = [
+    "vscode-caches",
+    "pip-cache",
+    "uv-cache",
+    "vscode-insiders-caches",
+    "cursor-caches",
+    "edge-cache",
+    "steam-htmlcache",
+    "nvidia-shader-caches",
+    "cpptools-ipch",
+    "vscode-obsolete-extension",
+    "vscode-staging-folder",
+    "vscode-insiders-obsolete-extension",
+    "vscode-insiders-staging-folder",
+    "cursor-obsolete-extension",
+    "cursor-staging-folder",
+    "playwright-browsers",
+    "temp-old",
+];
+
 /// The app over a fake user's folder, removed when dropped.
 pub struct Fixture {
     pub core: Arc<AppCore>,
@@ -102,6 +123,24 @@ impl Fixture {
         let plan = Plan::new((0..n).map(item).collect(), now());
         plan.save_in(&self.data).unwrap();
         plan
+    }
+
+    /// As [`Fixture::long_plan`], with a rule of its own for each item: `n` rows, not one.
+    pub fn mixed_plan(&self, n: usize) -> Plan {
+        assert!(n <= MOVING.len(), "a row for each needs a rule for each");
+        let mut items = self.long_plan(n).items;
+        items.iter_mut().zip(MOVING).for_each(|(i, rule)| i.rule_id = rule.into());
+        let plan = Plan::new(items, now());
+        plan.save_in(&self.data).unwrap();
+        plan
+    }
+
+    /// A cache folder of another editor than VS Code: a rule, and so a row, of its own.
+    pub fn cache_of(&self, editor: &str) -> PathBuf {
+        let cache = self.base.join("u").join("AppData").join("Roaming").join(editor).join("CachedData");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("data.bin"), vec![7u8; 5000]).unwrap();
+        cache
     }
 
     pub fn card(&self) -> Option<Approval> {
@@ -425,6 +464,21 @@ impl Window {
                 self.still(delay)
             })
             .expect("the window never settles")
+    }
+
+    /// The rows of items that open and close, top to bottom: all that expands but "Details".
+    pub fn rows(&self) -> Vec<Widget> {
+        let details = [Lang::En, Lang::PtBr].map(|l| l.t(wdc_core::i18n::Msg::AppDetails));
+        let mut rows: Vec<Widget> = self.widgets.iter().filter(|w| w.expanded.is_some() && !details.contains(&w.text.as_str())).cloned().collect();
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        rows
+    }
+
+    /// Opens "Details", scrolling to it first.
+    pub fn open_details(&mut self, lang: Lang) {
+        self.key(egui::Key::End);
+        self.click(lang.t(wdc_core::i18n::Msg::AppDetails));
+        self.draw();
     }
 
     /// The widgets with exactly this text, top to bottom.

@@ -645,7 +645,7 @@ mod tests {
                 super::super::kit::install(&ctx);
                 let (mut list, mut rows) = (List::default(), Rows::new());
                 let of = Arc::new(rules);
-                list.prepare(Lang::En, 0, &of, || rules.iter().map(|r| entry(r)).collect());
+                list.prepare(Lang::En, 0, &of, || rules.iter().map(|r| Entry { waits: purge_now, ..entry(r) }).collect());
                 list.open = vec![opened; rules.len()];
                 let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 900.0));
                 let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
@@ -665,14 +665,18 @@ mod tests {
                     .collect();
                 out.drop_without_applying_deltas();
                 let drawn: Vec<(usize, usize)> = rows.iter().map(|&(n, row, _)| (n, row)).collect();
-                // All the rows of an item that is open, else its head.
-                let each = |rule: &str| if purge_now || opened { crate::core::rows_of(rule) } else { 1 };
+                // All the parts of a row that is open, as an item of no known rule is for good
+                // (it has two); else its head, in a deletion too.
+                let each = |rule: &str| match crate::core::rows_of(rule) {
+                    all if opened || all == 2 => all,
+                    _ => 1,
+                };
                 let wanted: Vec<(usize, usize)> = rules.iter().enumerate().flat_map(|(n, rule)| (0..each(rule)).map(move |row| (n, row))).collect();
                 assert_eq!(drawn, wanted, "{purge_now} {opened} {rules:?}");
                 assert!(rows.iter().all(|&(.., r)| r.height() > 0.0 && screen.contains_rect(r)), "{rows:?}");
                 // No row's rectangle lies over another's lines.
                 assert!(rows.windows(2).all(|w| w[0].2.bottom() <= w[1].2.top() + 0.5), "{rows:?}");
-                if !(purge_now || opened) {
+                if !opened {
                     continue;
                 }
                 // Each line under a head lies in the rectangle its row reports.
@@ -783,7 +787,9 @@ mod tests {
 
     fn entry(n: usize) -> Entry {
         let path = format!(r"C:\Users\demo\item-{n:02}");
-        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false, is_dir: Some(true), outcome: 0, deletes: false, waits: false }
+        // An outcome of its own, so that each is a row of its own.
+        let outcome = n as u8;
+        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false, is_dir: Some(true), outcome, deletes: false, waits: false }
     }
 
     impl Shown {
@@ -845,7 +851,7 @@ mod tests {
         super::super::kit::install(&ctx);
         let mut list = List::default();
         list.prepare(Lang::En, 0, &Arc::new(()), || {
-            paths.iter().map(|path| Entry { rule_id: "temp-old".into(), path: path.clone(), ..entry(0) }).collect()
+            paths.iter().enumerate().map(|(n, path)| Entry { rule_id: "temp-old".into(), path: path.clone(), ..entry(n) }).collect()
         });
         let mut names = Vec::new();
         for _ in 0..2 {
@@ -862,7 +868,7 @@ mod tests {
                 assert!(!t.galley.elided && !text.contains('\u{2026}'), "{d:?}: {text}");
                 if text.starts_with(name) {
                     row = Some(text.clone());
-                } else if text.starts_with(Lang::En.t(Msg::ItemLineTemp)) {
+                } else if text.starts_with(Lang::En.t(Msg::ItemLineTempMove)) {
                     names.extend(row.take());
                 } else if let Some(row) = row.as_mut() {
                     row.push_str(text);
@@ -871,6 +877,21 @@ mod tests {
             out.drop_without_applying_deltas();
         }
         names
+    }
+
+    /// A rule that can move and has no sentence would be shown as an item of no known rule.
+    #[test]
+    fn every_rule_that_can_move_has_a_name_and_a_sentence_in_both_languages() {
+        let rules = wdc_core::rules::RuleSet::built_in().rules;
+        let moving: Vec<_> = rules.iter().filter(|r| acts_on(&r.id)).collect();
+        assert!(moving.len() > 10);
+        for r in moving {
+            let [en, pt] = [Lang::En, Lang::PtBr].map(|lang| item_words(lang, &r.id).unwrap_or_else(|| panic!("no sentence for {}", r.id)));
+            for text in [&en.0, &en.1, &pt.0, &pt.1] {
+                assert!(!text.trim().is_empty() && !text.contains('{'), "{}: {text:?}", r.id);
+            }
+            assert_ne!(en.1, pt.1, "{}: one sentence for both languages", r.id);
+        }
     }
 
     #[test]
@@ -948,7 +969,7 @@ mod tests {
         });
         out.drop_without_applying_deltas();
         // Under the hairline and the row's padding.
-        assert_eq!(kept, [(top + 1.0 + 6.0, top + 1.0 + 6.0 + 28.0)]);
+        assert_eq!(kept, [(top + 1.0 + 7.0, top + 1.0 + 7.0 + 38.0)]);
     }
 
     #[test]

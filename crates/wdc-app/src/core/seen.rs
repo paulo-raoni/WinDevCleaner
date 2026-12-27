@@ -181,6 +181,19 @@ mod tests {
     }
 
     #[test]
+    fn one_row_alone_cut_sideways_is_not_seen() {
+        // Out at the right, then out at the left: whole in height both times.
+        for x in [60.0, -2.0] {
+            let mut s = Seen::new([1]);
+            s.report(0, 0, row(x, 0.0, 20.0), area());
+            assert_eq!(s.unseen(), 1, "{x}");
+        }
+        let mut s = Seen::new([1]);
+        s.report(0, 0, row(0.0, 0.0, 20.0), area());
+        assert_eq!(s.unseen(), 0);
+    }
+
+    #[test]
     fn a_row_cut_sideways_is_not_seen_and_every_row_of_an_item_is_needed() {
         let mut s = Seen::new([2, 1]);
         s.report(0, 0, row(60.0, 0.0, 20.0), area());

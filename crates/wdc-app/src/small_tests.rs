@@ -24,9 +24,13 @@ fn request(name: &str, state: &str, lang: Lang) -> (Fixture, Agent) {
     let items = match state {
         "one" => 1,
         "unknown" | "nothing" => 3,
-        _ => 48,
+        // As many rules as items: a row each, so that the list scrolls.
+        _ => 17,
     };
-    let plan = f.long_plan(items);
+    let plan = match items {
+        17 => f.mixed_plan(items),
+        _ => f.long_plan(items),
+    };
     let mut agent = Agent::connect(&f);
     agent.apply(&plan, state == "delete");
     f.open_id();
@@ -113,25 +117,20 @@ fn a_small_window_says_each_thing_once_and_whole_in_every_state() {
                 assert!((yes.width() - no.width()).abs() < 0.5 && (yes.height() - no.height()).abs() < 0.5, "{said}");
                 assert!((yes.top() - no.top()).abs() < 0.5, "{said}");
                 for button in [yes, no] {
-                    let label = window.painted.iter().find(|p| button.contains(p.ink.center()) && p.text.chars().count() > 2);
+                    // Drawn: what the list cuts away may lie where the bar is.
+                    let label = window.painted.iter().find(|p| p.clip.intersects(p.ink) && button.contains(p.ink.center()) && p.text.chars().count() > 2);
                     let label = label.unwrap_or_else(|| panic!("{said}: no words in {button:?}"));
                     assert!(label.ink.height() < 20.0 && !label.elided && button.contains_rect(label.ink), "{said}: {label:?}");
                 }
 
-                // Row 1, or the key line: whole, above the list.
-                let undo = match state {
-                    "delete" => Msg::AppRowUndoNone,
-                    "nothing" => Msg::AppUndoNothing,
-                    _ => Msg::AppRowRestorable,
-                };
-                let first = if tiny {
-                    match state {
-                        "delete" => lang.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(lang, 48_000_000))]),
-                        "nothing" => lang.t(Msg::AppUndoNothing).to_string(),
-                        _ => lang.t(Msg::AppKeyMove).to_string(),
-                    }
-                } else {
-                    lang.t(undo).to_string()
+                // The line under the title, whole, above the list: in few words in the smallest
+                // window. Where nothing can be done, how many stay.
+                let first = match (state, tiny) {
+                    ("delete", _) => lang.t(Msg::AppUndoNone).to_string(),
+                    ("nothing", true) => lang.t(Msg::AppUndoNothing).to_string(),
+                    ("nothing", false) => lang.fmt(Msg::AppPlanStay, &[("n", "3")]),
+                    (_, true) => lang.t(Msg::AppRowRestorable).to_string(),
+                    (_, false) => lang.t(Msg::AppLineMove).to_string(),
                 };
                 let row = painted(&window, &first).unwrap_or_else(|| panic!("{said}: {first}: {:#?}", window.painted));
                 assert!(!row.elided && screen.contains_rect(row.ink) && row.clip.expand(1.0).contains_rect(row.ink), "{said}: {row:?}");
@@ -224,6 +223,8 @@ fn what_left_the_first_view_is_found_by_scrolling_a_small_window() {
                 f.open_id();
                 let mut window = Window::new(&f, width, height);
                 window.draw();
+                window.open_details(lang);
+                window.key(Key::Home);
                 let read = read(&mut window, &said);
                 let size = wdc_core::fmt::bytes(lang, 2_000_000);
                 let act = f.card().unwrap().act.text(lang);
@@ -272,7 +273,7 @@ fn the_smallest_window_is_seen_to_the_end_by_wheel_page_and_bar_and_not_by_a_jum
     for how in ["wheel", "page", "bar", "end"] {
         let f = Fixture::new(&format!("small-seen-{how}"));
         f.hello(true);
-        let plan = f.long_plan(6);
+        let plan = f.mixed_plan(6);
         let mut agent = Agent::connect(&f);
         agent.apply(&plan, true);
         f.open_id();
@@ -339,11 +340,11 @@ fn that_it_cannot_be_undone_stays_on_screen_with_notices_and_an_error() {
         }
         let mut window = Window::new(&f, width, height);
         window.draw();
-        let undo = if height < 300.0 {
-            Lang::PtBr.fmt(Msg::AppKeyDelete, &[("size", &wdc_core::fmt::bytes(Lang::PtBr, 48_000_000))])
-        } else {
-            Lang::PtBr.t(Msg::AppRowUndoNone).to_string()
-        };
+        let undo = Lang::PtBr.t(Msg::AppUndoNone).to_string();
+        let title = Lang::PtBr.fmt(Msg::AppHeadDelete, &[("size", &wdc_core::fmt::bytes(Lang::PtBr, 17_000_000))]);
+        let head = painted(&window, &title).unwrap_or_else(|| panic!("{width}: {title}: {:#?}", window.painted));
+        assert!(!head.elided && head.clip.expand(1.0).contains_rect(head.ink), "{width}: {head:?}");
+        assert!(head.ink.bottom() <= window.app.request_visible().top() + 0.5, "{width}: {head:?}");
         let row = painted(&window, &undo).unwrap_or_else(|| panic!("{width}: {:#?}", window.painted));
         assert!(!row.elided && row.clip.expand(1.0).contains_rect(row.ink), "{width}: {row:?}");
         assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, window.size).contains_rect(row.ink), "{width}: {row:?}");
@@ -528,10 +529,10 @@ fn what_counts_as_seen_is_what_was_drawn() {
     guard_assert!("approval-drawn", undrawn.is_empty(), "seen but never drawn: {undrawn:?}");
 }
 
-/// Every built-in rule that acts, in one deletion: Approve stays off until the last line of the
-/// last item was on screen, and nothing of a reason is shortened.
+/// Every built-in rule that acts, in one deletion: Approve stays off until the sentence of the
+/// last row was on screen, and every row and, once opened, every reason is drawn whole.
 #[test]
-fn a_deletion_waits_for_the_last_line_and_shows_every_reason_whole() {
+fn a_deletion_waits_for_the_last_row_and_shows_every_sentence_and_reason_whole() {
     let rules = wdc_core::rules::RuleSet::built_in().rules;
     let acting: Vec<_> = rules.iter().filter(|r| crate::core::act::acts_on(&r.id)).collect();
     assert!(acting.len() > 10);
@@ -558,8 +559,8 @@ fn a_deletion_waits_for_the_last_line_and_shows_every_reason_whole() {
             window.draw();
             f.core.fake.advance(Duration::from_millis(500));
             window.draw();
-            let foot = |r: &wdc_core::rules::Rule| format!("{}  \u{b7}  {}", r.title(lang), r.class.text(lang));
-            let last = foot(acting.last().unwrap());
+            assert_eq!(window.rows().len(), acting.len(), "{said}");
+            let words: Vec<_> = acting.iter().map(|r| item_words(lang, &r.id).expect("the rule")).collect();
             let mut drawn = Drawn::default();
             let mut enabled = false;
             for _ in 0..2000 {
@@ -571,10 +572,35 @@ fn a_deletion_waits_for_the_last_line_and_shows_every_reason_whole() {
                 step(&mut window, Step::PageDown, &mut drawn);
             }
             assert!(enabled, "{said}: never enabled, {} unseen", f.card().unwrap().seen.unseen());
-            assert_eq!(drawn.missing(&last), None, "{said}: enabled before the last line");
+            assert_eq!(drawn.missing(&words.last().unwrap().1), None, "{said}: enabled before the last sentence");
+            for (_, line) in &words {
+                assert_eq!(drawn.missing(line), None, "{said}: enabled before a sentence was drawn: {line}");
+            }
+            // Every row opened, in a window high enough to click each, then read through.
+            window.size.y = 4000.0;
+            window.draw();
+            for row in window.rows() {
+                window.click(&row.text);
+                window.draw();
+            }
+            window.size.y = height;
+            window.draw();
+            window.key(Key::Home);
+            let mut drawn = Drawn::default();
+            drawn.collect(&window);
+            // Down to where a page no longer moves the list.
+            let at = |window: &Window| window.widgets.iter().find(|w| w.text == lang.t(Msg::AppDetails)).map(|w| w.rect.top());
+            for _ in 0..600 {
+                let before = at(&window);
+                step(&mut window, Step::PageDown, &mut drawn);
+                if at(&window) == before {
+                    break;
+                }
+            }
             for r in &acting {
                 let say = |msg: Msg, text: &str| lang.fmt(msg, &[("text", text)]).replace('`', "");
-                for text in [say(Msg::ExplainEvidence, r.evidence(lang)), say(Msg::ExplainCost, r.cost(lang)), foot(r)] {
+                let foot = format!("{}  \u{b7}  {}", r.title(lang), r.class.text(lang));
+                for text in [say(Msg::ExplainEvidence, r.evidence(lang)), say(Msg::ExplainCost, r.cost(lang)), foot] {
                     assert_eq!(drawn.missing(&text), None, "{said} {}: {text}", r.id);
                 }
             }
@@ -645,7 +671,7 @@ fn without_windows_hello_a_line_outside_the_list_says_that_the_click_approves() 
             let mut agent = Agent::connect(&f);
             agent.apply(&plan, false);
             f.open_id();
-            let detail = "the demo thread did not start ".repeat(8);
+            let detail = "the demo thread did not start ".repeat(24);
             {
                 let mut s = f.core.shared.lock().unwrap();
                 let card = s.approval.approval.as_mut().unwrap();
@@ -791,13 +817,13 @@ fn listed(window: &Window, text: &str) -> bool {
 }
 
 #[test]
-fn the_row_for_what_is_not_touched_and_the_rows_that_spill_are_drawn() {
+fn how_many_stay_is_said_and_details_holds_what_may_happen() {
     use crate::core::notice::{Asked, Who, Why};
     for (width, height) in SIZES {
         let (f, agent) = request(&format!("row-four-{width}"), "unknown", Lang::En);
         let mut window = Window::new(&f, width, height);
         window.draw();
-        let row = painted(&window, Lang::En.t(Msg::AppRowNotTouchedOne));
+        let row = painted(&window, Lang::En.t(Msg::AppPlanStayOne));
         assert!(row.is_some_and(|p| whole(&window, p)), "{width}: {:#?}", window.painted);
         end(f, agent);
     }
@@ -805,14 +831,13 @@ fn the_row_for_what_is_not_touched_and_the_rows_that_spill_are_drawn() {
     f.core.shared.lock().unwrap().notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
     let mut window = Window::new(&f, 480.0, 300.0);
     window.draw();
-    let happens = Lang::En.t(Msg::AppHappensCache);
-    let freed = Lang::En.t(Msg::AppRowFreedNone);
-    for row in [freed, happens] {
-        let below = painted(&window, row).is_some_and(|p| p.ink.top() >= window.app.request_visible().top() - 0.5);
-        assert!(below, "{row}: not in the list: {:#?}", window.painted);
-    }
+    window.open_details(Lang::En);
+    window.key(Key::Home);
     let read = read(&mut window, "rows spill");
-    assert!(read.iter().any(|t| t == freed) && read.iter().any(|t| t == happens), "{read:#?}");
+    let size = wdc_core::fmt::bytes(Lang::En, 17_000_000);
+    let freed = format!("{}: {}", Lang::En.t(Msg::AppCardSpace), Lang::En.fmt(Msg::AppFreedLater, &[("size", &size)]));
+    let happens = format!("{}: {}", Lang::En.t(Msg::AppCardHappens), Lang::En.t(Msg::AppCostInList));
+    assert!(read.contains(&freed) && read.contains(&happens), "{read:#?}");
     end(f, agent);
 }
 
@@ -868,13 +893,13 @@ fn an_error_the_signs_place_cuts_is_whole_in_the_smallest_windows_list() {
 }
 
 #[test]
-fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_row_sign_and_button() {
+fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_line_sign_and_button() {
     use crate::core::act::Act;
     for (width, height) in SIZES {
         for some in [true, false] {
             let f = Fixture::new(&format!("small-some-{width}-{some}"));
             f.hello(true);
-            let plan = f.long_plan(3);
+            let plan = f.mixed_plan(17);
             let mut agent = Agent::connect(&f);
             agent.apply(&plan, true);
             f.open_id();
@@ -882,43 +907,35 @@ fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_row_sign_and_butto
                 let mut s = f.core.shared.lock().unwrap();
                 let card = s.approval.approval.as_mut().unwrap();
                 card.act = if some {
-                    Act::DeleteSome { delete: 2, items: 3, hash: "0".into(), freed: 1 }
+                    Act::DeleteSome { delete: 2, items: 17, hash: "0".into(), freed: u64::MAX }
                 } else {
-                    Act::Move { items: 3, bytes: 1, hash: "0".into() }
+                    Act::Move { items: 17, bytes: 1, hash: "0".into() }
                 };
                 card.purge_now = true;
             }
             let mut window = Window::new(&f, width, height);
             window.draw();
             let tiny = height < 300.0;
-            let row = match (some, tiny) {
-                (true, _) => Lang::En.fmt(Msg::AppRowUndoSome, &[("d", "2"), ("n", "3")]),
-                (false, true) => Lang::En.t(Msg::AppKeyMove).to_string(),
-                (false, false) => Lang::En.t(Msg::AppRowRestorable).to_string(),
+            let line = match (some, tiny) {
+                (true, _) => Msg::AppLineSomeGone,
+                (false, true) => Msg::AppRowRestorable,
+                (false, false) => Msg::AppLineMove,
             };
-            assert!(painted(&window, &row).is_some_and(|p| whole(&window, p)), "{width} {some}: {:#?}", window.painted);
+            let line = Lang::En.t(line);
+            assert!(painted(&window, line).is_some_and(|p| whole(&window, p)), "{width} {some}: {:#?}", window.painted);
             let then = match some {
                 true => [Msg::AppSignThenDelete, Msg::AppSignThenDeleteTiny],
                 false => [Msg::AppSignThenApprove, Msg::AppSignThenApproveTiny],
             }[usize::from(tiny)];
             let sign = window.painted.iter().find(|p| p.text.ends_with(Lang::En.t(then)));
-            if !some {
-                // Deletion was asked and nothing may go: the rows are open, so the 7 days are
-                // said and nothing of what opening would change.
-                let text = window.widgets.iter().filter(|w| w.text.contains(Lang::En.t(Msg::AppDetailsSevenDays))).count();
-                assert_eq!(text, usize::from(height < 600.0), "{width}: {:#?}", window.widgets);
-                assert!(!window.shows(Lang::En.t(Msg::AppDetailsEarly)), "{width}");
-            }
             assert!(sign.is_some_and(|p| whole(&window, p)), "{width} {some}: {:#?}", window.painted);
             let approve = Lang::En.t(if some { Msg::AppDeleteHello } else { Msg::AppApproveHello });
             assert!(window.widget(approve).disabled, "{width} {some}");
             if !some {
-                // The rows are open: scrolling alone, with no click, turns Approve on.
-                let rules = wdc_core::rules::RuleSet::built_in().rules;
-                let rule = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule");
-                let evidence = Lang::En.fmt(Msg::ExplainEvidence, &[("text", rule.evidence(Lang::En))]).replace('`', "");
-                let open = window.widgets.iter().filter(|w| w.text == evidence).count();
-                assert_eq!(open, 3, "{width}: the evidence is in sight: {:#?}", window.widgets);
+                // Deletion was asked and nothing may go: the rows are closed, and scrolling alone,
+                // with no click, turns Approve on.
+                let why = Lang::En.fmt(Msg::ExplainEvidence, &[("text", "")]);
+                assert!(window.rows().iter().all(|r| r.expanded == Some(false)) && !window.shows(&why), "{width}: {:#?}", window.widgets);
                 for _ in 0..600 {
                     if f.card().unwrap().seen.unseen() == 0 {
                         break;
@@ -928,6 +945,10 @@ fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_row_sign_and_butto
                 f.core.fake.advance(std::time::Duration::from_millis(500));
                 window.draw();
                 assert!(!window.widget(approve).disabled, "{width}");
+                // The 7 days are said, and nothing of what reading everything would change.
+                window.open_details(Lang::En);
+                assert!(window.shows(Lang::En.t(Msg::AppDetailsSevenDays)), "{width}: {:#?}", window.widgets);
+                assert!(!window.shows(Lang::En.t(Msg::AppDetailsEarly)), "{width}");
             }
             end(f, agent);
         }
@@ -948,6 +969,8 @@ fn the_details_of_a_deletion_are_found_by_scrolling_a_small_window() {
             f.open_id();
             let mut window = Window::new(&f, width, height);
             window.draw();
+            window.open_details(lang);
+            window.key(Key::Home);
             let read = read(&mut window, &said);
             let size = wdc_core::fmt::bytes(lang, 2_000_000);
             let act = f.card().unwrap().act.text(lang);
@@ -969,11 +992,13 @@ fn the_details_of_a_deletion_are_found_by_scrolling_a_small_window() {
     }
 }
 
+/// Where an error leaves no room for the header over the list, the header moves into it: the list
+/// starts that much higher, and what is read stays where it is.
 #[test]
-fn the_list_does_not_jump_when_rows_two_and_three_move_into_it_and_back() {
+fn the_list_does_not_jump_when_the_header_moves_into_it_and_back() {
     let f = Fixture::new("small-rows-move");
     f.hello(true);
-    let plan = f.long_plan(6);
+    let plan = f.mixed_plan(6);
     let mut agent = Agent::connect(&f);
     agent.apply(&plan, false);
     f.open_id();
@@ -982,13 +1007,13 @@ fn the_list_does_not_jump_when_rows_two_and_three_move_into_it_and_back() {
     let at = window.app.request_visible().center();
     (0..4).for_each(|_| wheel(&mut window, at));
     window.draw();
-    let y = |window: &Window| window.painted.iter().find(|p| p.text.ends_with("-01")).expect("the second path").ink.top();
+    let y = |window: &Window| window.rows()[1].rect.top();
     let (top, before) = (window.app.request_visible().top(), y(&window));
-    // Rows two and three are 38 points high together: the list starts that much higher with them.
+    // The header is 65 points high here: the list starts that much higher with it.
     let moved = |window: &Window| top - window.app.request_visible().top();
     f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().not_started = Some("detail ".repeat(200));
     window.draw();
-    assert!((moved(&window) - 38.0).abs() < 1.0, "into the list: {}", moved(&window));
+    assert!((moved(&window) - 65.0).abs() < 1.0, "into the list: {}", moved(&window));
     assert!((y(&window) - before).abs() < 1.0, "into the list: {before} {}", y(&window));
     f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().not_started = None;
     window.draw();

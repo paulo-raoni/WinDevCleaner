@@ -73,14 +73,9 @@ fn both_acts_and_their_figures_are_in_the_window() {
             window.draw();
             let size = wdc_core::fmt::bytes(lang, 3_000_000);
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
-            // A small window's cards say one line each.
-            let (moves, deletes) = if height >= 600.0 {
-                (lang.t(Msg::AppPlanMoveDetail).to_string(), lang.fmt(Msg::AppPlanDeleteDetail, &[("size", &size)]))
-            } else {
-                (lang.t(Msg::AppPlanShortMove).to_string(), lang.fmt(Msg::AppPlanShortDelete, &[("size", &size)]))
-            };
-            let texts =
-                [lang.fmt(Msg::AppPlanCanFree, &[("size", &size)]), lang.fmt(Msg::AppPlanCount, &[("n", "3")]), moves, deletes];
+            // Each act says one line, at every size.
+            let (moves, deletes) = (lang.t(Msg::AppPlanShortMove).to_string(), lang.fmt(Msg::AppPlanShortDelete, &[("size", &size)]));
+            let texts = [lang.fmt(Msg::AppPlanCanFree, &[("size", &size)]), lang.t(Msg::AppPlanNothingYet).to_string(), moves, deletes];
             for text in texts {
                 let found = window.painted.iter().find(|p| p.text == text);
                 let found = found.unwrap_or_else(|| panic!("{width} {lang:?} {text}: {:#?}", window.painted));
@@ -93,6 +88,10 @@ fn both_acts_and_their_figures_are_in_the_window() {
             assert!(moves.rect.right() < deletes.rect.left(), "apart: {moves:?} {deletes:?}");
             assert!((moves.rect.top() - deletes.rect.top()).abs() < 0.5, "cards of one size: {moves:?} {deletes:?}");
             nothing_is_cut_at_a_side(&window, &format!("{width} {lang:?}"));
+            // How many items it holds is in "Details".
+            window.open_details(lang);
+            let count = lang.fmt(Msg::AppPlanCount, &[("n", "3")]);
+            assert!(read_through(&mut window).contains(&count), "{width} {lang:?}: {:#?}", window.painted);
         }
     }
 }
@@ -118,17 +117,25 @@ fn what_an_act_cannot_touch_is_said_and_nothing_to_move_offers_no_act() {
     items[0].rule_id = "demo-unknown-rule".into();
     let (moves, deletes, can) = says(Lang::En, &Plan::new(items.clone(), 0));
     assert!(can);
-    assert!(moves.ends_with("1 item stays where it is."), "{moves}");
-    assert!(deletes.contains("up to 1.91 MB") && deletes.ends_with("1 item stays where it is."), "{deletes}");
+    assert_eq!(moves, Lang::En.t(Msg::AppPlanShortMove));
+    assert_eq!(deletes, Lang::En.fmt(Msg::AppPlanShortDelete, &[("size", "1.91 MB")]));
+    // That one stays is said once, in a line of its own over both acts.
+    let shown = |items: &[wdc_core::plan::PlanItem]| {
+        let plan = Plan::new(items.to_vec(), 0);
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        window
+    };
+    let window = shown(&items);
+    assert_eq!(window.all("1 item stays where it is.").len(), 1, "{:#?}", window.widgets);
+    assert!(window.widget("1 item stays where it is.").rect.bottom() <= window.widget(Lang::En.t(Msg::AppApplyPlan)).rect.top());
 
     for i in &mut items {
         i.rule_id = "demo-unknown-rule".into();
     }
-    let plan = Plan::new(items, 0);
-    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
-    f.core.set_view(View::Plan);
-    let mut window = Window::new(&f, 1120.0, 720.0);
-    window.draw();
+    let window = shown(&items);
     assert!(window.find(Lang::En.t(Msg::AppTitleNothing)).is_some(), "{:#?}", window.widgets);
     assert!(window.find(Lang::En.t(Msg::AppApplyPlan)).is_none() && window.find(Lang::En.t(Msg::AppApplyPurgeNow)).is_none());
 }
@@ -140,6 +147,7 @@ fn every_item_left_out_can_be_read() {
             let f = drafted(&format!("plan-left-{width}-{items}"), items, 60, Lang::En);
             let mut window = Window::new(&f, width, height);
             window.draw();
+            window.open_details(Lang::En);
             let read = read_through(&mut window);
             for n in 0..60 {
                 let path = format!(r"C:\Users\demo\left-out-{n:02}");
@@ -290,8 +298,12 @@ fn what_stays_and_what_moves_are_counted_in_one_and_in_two() {
     for (stay, said) in [(1, "1 item stays where it is."), (2, "2 items stay where they are.")] {
         let mut items = f.long_plan(stay + 1).items;
         items.iter_mut().skip(1).for_each(|i| i.rule_id = "demo-unknown-rule".into());
-        let (moves, ..) = says(Lang::En, &Plan::new(items, 0));
-        assert!(moves.ends_with(said), "{moves}");
+        let plan = Plan::new(items, 0);
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.find(said).is_some(), "{stay}: {:#?}", window.widgets);
     }
 }
 
@@ -389,8 +401,8 @@ fn the_ring_is_an_image_named_with_what_it_shows() {
         window.click(lang.t(Msg::AppApplyPurgeNow));
         let id = f.open_id();
         window.draw();
-        let freed = lang.fmt(Msg::AppFreedUpTo, &[("size", &wdc_core::fmt::bytes(lang, 2_000_000))]);
-        let leaves = format!("{freed} {}.", lang.t(Msg::AppRingLeaves));
+        // The title's figure, the size on disk.
+        let leaves = format!("{} {}.", wdc_core::fmt::bytes(lang, 2_000_000), lang.t(Msg::AppRingLeaves));
         let ring = window.widgets.iter().find(|w| w.role == Role::Image).expect("the request's ring");
         assert!(ring.text.starts_with(&leaves), "{ring:?}");
         f.core.reject(id);
@@ -611,7 +623,7 @@ fn draft_another_stands_level_with_the_title_at_the_contents_right_edge_where_bo
         window.draw();
         let title = window.widgets.iter().find(|w| w.role == Role::Heading).expect("a title").rect;
         let button = window.widget(lang.t(Msg::AppDraftAnother)).rect;
-        let row = window.widgets.iter().find(|w| w.text.contains("long-name")).expect("a row").rect;
+        let row = window.rows().first().expect("a row").rect;
         let said = format!("{width} {lang:?}: {title:?} {button:?} {row:?}");
         if beside {
             assert!((button.center().y - title.center().y).abs() <= 1.0, "{said}");

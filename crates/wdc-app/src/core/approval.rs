@@ -814,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn every_row_of_an_item_is_needed_to_delete_and_to_explain_and_its_head_to_move() {
+    fn a_known_row_counts_by_its_head_and_every_part_of_it_is_needed_to_explain_a_move() {
         let item = wdc_core::plan::PlanItem {
             path: "demo".into(),
             file_id: "1".into(),
@@ -835,7 +835,7 @@ mod tests {
             for purge_now in [false, true] {
                 let mut seen = Approval::new(1, plan.clone(), purge_now, None, false).seen;
                 (0..4).filter(|&row| row != missing).for_each(|row| seen.report(0, row, at, at));
-                assert_eq!(seen.unseen(), usize::from(purge_now || missing == 0), "{missing} {purge_now}");
+                assert_eq!(seen.unseen(), usize::from(missing == 0), "{missing} {purge_now}");
                 assert!(!seen.all(), "{missing} {purge_now}");
             }
         }

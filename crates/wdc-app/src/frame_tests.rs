@@ -522,12 +522,12 @@ fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
                 nothing_is_lost(&window, &format!("{width} {lang:?} {view:?}"));
             }
             // The plan screen once more, with a draft on it.
-            let draft = Draft { plan: f.long_plan(12), not_included: vec![] };
+            let draft = Draft { plan: f.mixed_plan(12), not_included: vec![] };
             f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
             f.core.set_view(View::Plan);
             window.draw();
             heading(&window, &format!("{width} {lang:?} drafted"));
-            assert!(window.shows("long-name-00"), "{:#?}", window.widgets);
+            assert_eq!(window.rows().len(), 12, "{:#?}", window.widgets);
             nothing_is_lost(&window, &format!("{width} {lang:?} drafted"));
         }
     }
@@ -594,16 +594,15 @@ fn the_focus_ring_changes_nothing_of_what_counts_as_seen() {
     for (width, height) in SIZES {
         let f = Fixture::new(&format!("frame-ring-seen-{width}"));
         let mut agent = Agent::connect(&f);
-        agent.apply(&f.long_plan(48), false);
+        agent.apply(&f.mixed_plan(17), false);
         f.open_id();
         let mut window = Window::new(&f, width, height);
         window.draw();
         // The first row the list shows, and the last, which its foot cuts or nearly.
         for edge in [false, true] {
             let list = window.app.request_visible();
-            let mut rows: Vec<Widget> = window.widgets.iter().filter(|w| w.text.contains("long-name")).cloned().collect();
+            let mut rows = window.rows();
             rows.retain(|w| w.rect.intersect(list).is_positive());
-            rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
             let row = if edge { rows.last() } else { rows.first() }.expect("a row").rect.intersect(list);
             window.tab_to(row.center());
             window.draw();
