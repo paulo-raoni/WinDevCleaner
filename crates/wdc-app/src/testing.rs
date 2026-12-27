@@ -283,6 +283,8 @@ pub struct Window {
     pub minimised: bool,
     time: f64,
     pub widgets: Vec<Widget>,
+    /// The names of the accessibility tree, in the order it is read.
+    pub read: Vec<String>,
     pub painted: Vec<Painted>,
     /// The shapes of the latest frame, for what only colour and outline say.
     pub shapes: Vec<egui::epaint::ClippedShape>,
@@ -308,6 +310,7 @@ impl Window {
             minimised: false,
             time: 0.0,
             widgets: Vec::new(),
+            read: Vec::new(),
             painted: Vec::new(),
             shapes: Vec::new(),
             declared: Vec::new(),
@@ -357,6 +360,15 @@ impl Window {
                 Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), expanded: n.is_expanded() })
             })
             .collect();
+        self.read.clear();
+        if let Some(tree) = &update.tree {
+            let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+            let mut next = vec![tree.root];
+            while let Some(node) = next.pop().and_then(|id| nodes.get(&id)) {
+                self.read.extend(node.label().or_else(|| node.value()).map(str::to_string));
+                next.extend(node.children().iter().rev());
+            }
+        }
         self.shapes = out.shapes.clone();
         self.painted.clear();
         for clipped in &out.shapes {

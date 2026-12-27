@@ -128,10 +128,12 @@ fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, headin
         let width = ui.available_width();
         if text.x + BESIDE_TITLE + button.x <= width {
             let room = vec2(width, text.y.max(button.y));
-            ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // The title first, so that it is read before the button.
+            ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_size(room);
-                another(ui, lang, core, d, true);
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| title(ui, d, heading));
+                let left = vec2(width - BESIDE_TITLE - button.x, room.y);
+                ui.allocate_ui_with_layout(left, egui::Layout::left_to_right(egui::Align::Center), |ui| title(ui, d, heading));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| another(ui, lang, core, d, true));
             });
             return true;
         }

@@ -621,3 +621,17 @@ fn draft_another_stands_level_with_the_title_at_the_contents_right_edge_where_bo
         }
     }
 }
+
+/// The page says what it is before it offers another one. The heading is no Tab stop, so the
+/// order of the tree is the order it is read in.
+#[test]
+fn the_heading_is_read_before_draft_another_at_every_density() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        let f = drafted(&format!("plan-read-{width}"), 3, 0, Lang::En);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let heading = window.headings().remove(0);
+        let at = |name: &str| window.read.iter().position(|n| n == name).unwrap_or_else(|| panic!("{width}: {name} in {:#?}", window.read));
+        assert!(at(&heading) < at(Lang::En.t(Msg::AppDraftAnother)), "{width}: {:#?}", window.read);
+    }
+}
