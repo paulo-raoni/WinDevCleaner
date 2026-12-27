@@ -4,7 +4,7 @@
 //! button.
 //!
 //! What a request counts as seen is reported in up to four parts of each row: 0 its head; 1 its
-//! folders (or its path), with the line that says it is not touched; 2 why it is there; 3 what
+//! folders (or its path), with the line that says it cannot be acted on; 2 why it is there; 3 what
 //! removing it costs, with the rule's title and class. A closed row reports its head alone.
 //!
 //! A row is painted: no text of it can be selected or has a tooltip, so nothing lies over what
@@ -256,9 +256,6 @@ fn build(lang: Lang, entries: Vec<Entry>) -> Vec<Item> {
             if fixed {
                 open.push(Part::Path);
                 open.push(Part::Amber(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&e.rule_id))])));
-                if stays {
-                    open.push(Part::Amber(lang.t(Msg::AppItemNotTouched).into()));
-                }
             } else {
                 if !pinned {
                     open.extend(row.of.iter().map(|&k| Part::Folder(shown_path(&entries[k].path), entries[k].bytes.map(size))));
@@ -357,7 +354,7 @@ impl List {
         let gap: f32 = d.pick(12.0, 8.0, 6.0);
         // Kept beside a row that has none, so that all the sizes end at one edge.
         let chevron = d.pick(16.0, 14.0, 12.0);
-        let pad = d.pick(10.0, 3.0, 3.0);
+        let pad = d.pick(10.0, 7.0, 3.0);
         let under_part = 4.0;
         let text_x = if tile > 0.0 { tile } else { icon } + gap;
         let ink = match item.ink {
@@ -383,7 +380,7 @@ impl List {
         // The sentence may run under the size, which stands level with the name.
         let line = lay(ui, item.line.clone(), Text::Line, ink, (width - text_x - gap - chevron).max(40.0));
         let path = pinned.then(|| lay(ui, item.path.clone(), Text::OpenPath, p.text_2, width - text_x));
-        let between = d.pick(2.0, 0.0, 1.0);
+        let between = d.pick(5.0, 3.0, 1.0);
         let texts = names.iter().map(|g| g.size().y).sum::<f32>() + between + line.size().y;
         let head = texts.max(tile).ceil();
         // Where the texts are lower than the tile, they stand in its middle.
@@ -464,11 +461,13 @@ impl List {
         if open {
             for (k, part) in item.open.iter().enumerate() {
                 let wide = (width - text_x).max(1.0);
+                // A folder's size ends where the row's own does, left of the chevron's column.
+                let aside = chevron + gap;
                 let size = match part {
                     Part::Folder(_, Some(size)) => Some(ui.painter().layout_no_wrap(size.clone(), Text::OpenStrong.font(d), p.text)),
                     _ => None,
                 };
-                let beside = size.as_ref().map_or(0.0, |s| s.size().x + gap);
+                let beside = size.as_ref().map_or(0.0, |s| s.size().x + gap + aside);
                 let (text, job) = match part {
                     Part::Words(_, text) => (text.clone(), code(text, Text::Open.font(d), p.text_2)),
                     Part::Amber(text) => (text.clone(), code(text, Text::Open.font(d), p.amber)),
@@ -483,7 +482,7 @@ impl List {
                 let high = galley.size().y.max(size.as_ref().map_or(0.0, |s| s.size().y));
                 let (at, _) = ui.allocate_exact_size(vec2(width, high.ceil() + under_part), egui::Sense::hover());
                 let text_at = Rect::from_min_size(pos2(at.left() + text_x, at.top()), galley.size());
-                let size = size.map(|s| (Rect::from_min_size(pos2(at.right() - s.size().x, at.top()), s.size()), s));
+                let size = size.map(|s| (Rect::from_min_size(pos2(at.right() - aside - s.size().x, at.top()), s.size()), s));
                 let whole = size.as_ref().map_or(text_at, |(r, _)| text_at.union(*r));
                 let row = &mut drawn[part.row()];
                 *row = Some(row.map_or(whole, |r| r.union(whole)));

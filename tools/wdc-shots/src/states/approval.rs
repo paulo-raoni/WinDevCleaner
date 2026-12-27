@@ -69,6 +69,9 @@ pub fn states() -> Vec<State> {
         State::new("mixed-small", delete_mixed).size(640.0, 400.0),
         State::new("mixed-open", delete_mixed).open(Msg::ItemNamesPlaywright),
         State::new("mixed-open-small", delete_mixed).size(640.0, 400.0).open(Msg::ItemNamesPlaywright),
+        State::new("mixed-first-small", delete_mixed_first).size(640.0, 400.0),
+        State::new("delete-no-hello-small", delete_no_hello).size(640.0, 400.0),
+        State::new("delete-48-open", seen_delete).open(Msg::ItemNameEditorCaches),
         State::new("delete-some-small", delete_some).size(640.0, 400.0),
         State::new("delete-some-tiny", delete_some).scaled(2.0),
         State::new("notice-480", with_notice).size(480.0, 300.0),
@@ -161,6 +164,20 @@ fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn delete_mixed(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, demo::mixed_plan(), |a| {
         a.ask(a.plan.clone(), true);
+        all_seen(a);
+    })
+}
+
+/// The same mixed deletion as it first appears: only what the window draws counts as seen.
+fn delete_mixed_first(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::mixed_plan(), |a| a.ask(a.plan.clone(), true))
+}
+
+/// The deletion of three kinds without Windows Hello, all seen.
+fn delete_no_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, known_plan(), |a| {
+        a.ask(a.plan.clone(), true);
+        a.hello = false;
         all_seen(a);
     })
 }

@@ -100,7 +100,7 @@ pub(crate) struct Card {
 }
 
 /// How many rows an item of this rule has: 0 its name, line and size; 1 its path, with the line
-/// that says it is not touched; and for a rule this version has, 2 why it is there and 3 what
+/// that says why it is not acted on or that no rule has it; and for a rule this version has, 2 why it is there and 3 what
 /// removing it costs, with the rule's title and class.
 pub(crate) fn rows_of(rule_id: &str) -> usize {
     if built_in().rules.iter().any(|r| r.id == rule_id) {

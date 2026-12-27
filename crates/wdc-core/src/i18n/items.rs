@@ -7,7 +7,7 @@ messages! {
     ItemLinePip => "pip downloads or builds it again when needed.", "O pip baixa ou monta de novo quando precisar.";
     ItemLineUv => "uv downloads or builds it again when needed.", "O uv baixa ou monta de novo quando precisar.";
     ItemNamePlaywright => "Playwright download", "Download do Playwright";
-    ItemLinePlaywright => "Playwright downloads again what the next tests need.", "O Playwright baixa de novo o que os próximos testes precisarem.";
+    ItemLinePlaywright => "The next tests need it downloaded again.", "Os próximos testes precisam baixar de novo.";
     ItemNameTemp => "Old temporary item", "Item temporário antigo";
     ItemLineTemp => "Unchanged for over 7 days. The contents do not come back.", "Parado há mais de 7 dias. O conteúdo não volta.";
     ItemNameNvidiaOta => "NVIDIA download", "Download da NVIDIA";

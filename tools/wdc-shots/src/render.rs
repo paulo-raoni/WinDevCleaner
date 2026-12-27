@@ -107,7 +107,8 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
     harness.run_steps(STEPS);
     if let Some(name) = state.open {
         // By assistive technology's press: no pointer is over the image.
-        harness.query_all_by_label_contains(name.text(lang)).next().ok_or("nothing to open")?.click_accesskit();
+        // An editor's name is filled in as the demonstration's rows have it.
+        harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
         harness.run_steps(STEPS);
     }
     let mut img = harness.render()?;
