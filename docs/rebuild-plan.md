@@ -321,8 +321,7 @@ Items that changed, no longer match, or fail a condition are skipped and reporte
   items older than 7 days (owner decision, section 9).
 - Early purge (before 7 days) is allowed only for items of class `regenerable-cache` or
   `install-leftover` whose `explain` output was shown in the approval step (owner decision, section
-  9), by the same rule on every path: `apply --purge-now` and `purge --now` both enforce it. In the
-  app, what counts as shown is what section 11.3 says.
+  9), by the same rule on every path: `apply --purge-now` and `purge --now` both enforce it.
 - Every command prints the bytes currently held in quarantine, so the space it occupies on a tight
   disk is never hidden.
 - `restore` puts an item back only if its original path is free. If the app has recreated the
@@ -492,8 +491,8 @@ write). It becomes a permanent CI check, so the scanner can never quietly get he
 
 - `scan`, `diff`, `explain` and `plan` work freely for any agent, through MCP or the shell.
 - **The main path is the app:** the agent drafts the plan, the app shows it as an approval card with
-  each item's evidence one click away (11.3), and the human approves there with Windows Hello
-  (section 4.6).
+  each item's evidence (in a move, one click away: 11.3), and the human approves there with Windows
+  Hello (section 4.6).
 - `apply`, `purge` and `restore` show the plan summary (items, classes, expected bytes freed) and
   then require **proof that a person is present**, which an agent driving a terminal cannot produce:
   - a **Windows Hello** prompt (PIN, face or fingerprint) through `UserConsentVerifier`, when Hello is
@@ -568,7 +567,7 @@ watched in Task Manager for CPU and memory.
    deleted only after the full migration (see the definition of done, section 10).
 5. **Early purge on a full disk:** `regenerable-cache` and `install-leftover` items may be purged
    before the 7 days, once the human has seen their `explain` output in the approval step. Every
-   other class waits the full 7 days. In the app, section 11.3 says what counts as seen.
+   other class waits the full 7 days.
 6. **Legacy kept unrunnable:** the old files go to `legacy/` with a `.txt` suffix added (for example
    `legacy/cleaner.py.txt`), readable as reference but impossible to run by accident.
 7. **Three faces:** a headless command line, an installable desktop app, and an MCP server through
@@ -663,10 +662,17 @@ In this order, readable without scrolling at 1120x720:
      person deletes it: nothing is deleted by itself; from day 7 any item may be deleted, caches and
      install leftovers earlier;
 4. the items, one row each: an icon, what it is, what happens if it goes (or that it stays where
-   it is) and its size; a sign says how many have not been seen yet. A click on the row, or Enter or
-   Space on it, opens why it is there, what removing it costs, its path, and its rule's title and
-   class. In every case that reason is one click away. Where anything is deleted right away, each
-   row also has its whole path under it, from the first frame;
+   it is) and its size; a sign says how many have not been seen yet. Under it, in this order: its
+   whole path (with the line that says it is not touched), why it is there, what removing it costs,
+   what deleting it frees where that is not its size, and its rule's title and class.
+   - Where anything is deleted right away, all of that is open from the first frame, whole and
+     wrapped, and a row is not a button.
+   - Where things only move, a row is short and no path is in sight: a click on it, or Enter or
+     Space, opens the rest, one click away.
+   A name is never cut: what tells two items apart wraps. Beside the heading "Items", a move in a
+   window of at least 900x600 says that the answer covers the whole plan and that deleting before 7
+   days needs every reason opened here; where no item may go early, only the first sentence, and
+   also where the two would not fit on that line;
 5. what Windows Hello will show, then Reject and Approve, always in the window.
 
 Items 3 and 5 hold in full in a window of at least 900x600. Below that the owner found the request
@@ -689,12 +695,12 @@ unreadable, too much text, so it shows less first and keeps every fact on the sa
 Also:
 
 - The answer covers the whole plan: no check box suggests a partial approval.
-- Section 9, item 5 allows an early purge only once the person has seen the evidence, and in the
-  app the evidence is one click away from each row. So, when anything is deleted right away, Approve
-  is enabled only after the whole list has been on screen: each row and its path. When moving,
-  Approve is always enabled, and a list whose rows were all wholly on screen counts as seen and as
-  explained; otherwise the items wait the 7 days, and both the approval and the quarantine say so.
-  What opens under a row is never needed, and opening or closing it loses nothing that was seen.
+- Section 9, item 5 allows an early purge only once the person has seen the evidence. So, when
+  anything is deleted right away, Approve is enabled only after all of every item has been on screen.
+  When only moving, Approve is always enabled, and the evidence is one click away (the owner accepted
+  that for a move only). The items are recorded as explained only if every item's reason was wholly
+  on screen; otherwise they all wait the 7 days, and both the approval and the quarantine say so. It
+  is all or none because the engine has one flag for the whole plan.
 - A deletion from the quarantine asks first, names each item, and covers exactly the listed items:
   only their ids are passed to the engine.
 - An approval counts only for the plan it was shown for, and only while that request is open.
@@ -791,12 +797,18 @@ runs it.
   temporary file, an NVIDIA artifact and an extension or staging folder carry the last part of
   their path in the name; other items of one name carry the shortest end of the path that tells
   them apart.
-- **A row is one button, painted:** its text is not selectable and has no tooltip, and a screen
-  reader hears its name, line and size (and its path where that is drawn) and whether it is open.
-  Only rows on screen, or the one with the focus, take the Tab focus. Which rows are open belongs
-  to that request, plan or result; a new one starts closed.
-- **What counts as seen** is one function of whether anything is deleted right away
-  (`rows_per_item`): the row, and with a deletion its path.
+- **A row is one button, painted, where it opens:** its text is not selectable and has no tooltip,
+  and a screen reader hears its name, line and size (and its path where that is drawn) and whether
+  it is open. Only rows on screen, or the one with the focus, take the Tab focus. Which rows are
+  open belongs to that request, plan or result; a new one starts closed. In a request that deletes
+  anything a row is a label with a label for each line under it: no chevron, no click, no Tab stop.
+- **What counts as seen** is up to four rows of each item (`rows_of`): its head; its path and the
+  line that says it is not touched; why it is there; what removing it costs, with what it frees and
+  its rule's title and class. An item of no known rule has the first two. The sign counts, and a
+  deletion's Approve waits for, all rows of every item; a move's sign counts the heads alone. The
+  items are explained only when all rows of all items were wholly on screen, in a move too: a closed
+  row shows its head alone. What was seen stays seen after its row is closed; a row not yet seen
+  starts again when its size changes.
 - **Sizes are written in GB, MB and KB in steps of 1024,** as Windows Explorer writes them.
 - **The ring's inner arc is what the quarantine holds,** also after a restore or a deletion. A
   request draws the ring as asked; a result draws it as done, the slice travelling for the time of
@@ -817,7 +829,7 @@ runs it.
 - **The undo card says that the folder may have come back:** Restore puts an item back unless the
   program created that folder again.
 - **An unknown rule is said to be unknown,** never harmless; with several rules the card says to
-  open an item to see its cost.
+  open an item to see its cost or, in a deletion, that the cost of each item is in the list.
 - **The ring shows only data the app has:** the top folders of the last scan when it holds every
   item, less the quarantine, or else the plan alone. A scanned folder is known by the name it was
   asked by and by its real one. The engine counts a large file once across the folders of a scan,
@@ -892,7 +904,9 @@ Known limits:
   two. Below 480x300 and without Windows Hello it is not shortened and may take two lines.
 - **The answers have one line of text.** Where the whole text does not fit, both say the act
   alone, and the whole text is the accessible name.
-- **Details is not an item:** it never counts as seen.
+- **Details is not an item:** it never counts as seen. Where something moves, it says that the items
+  wait 7 days before they can be deleted and, where an item may go early and the rows can open, that
+  caches and leftovers go earlier only if every reason was on screen there.
 - **No line is half drawn** at an edge of the list, nor a button of a notice in it, no line fades,
   no rule is left with nothing under it, and only what is drawn can count as seen.
 - **The drafted plan's cards** say one line each, and below 480x300 "Draft another plan" comes
@@ -901,7 +915,7 @@ Known limits:
 
 Known limits of it:
 
-- A path that must be seen is drawn whole, however long.
+- An item's evidence stays whole in the list, however long, because it is what must be seen.
 - Where an edge would cut a line, the list leaves that room blank, so a low list shows somewhat
   less than its height.
 - At 320x200 the confirmation of a deletion from the quarantine keeps its present texts; they are
