@@ -1,7 +1,7 @@
 //! "Plan": the drafted plan, with what was left out.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wdc_core::explain::WhyNot;
 use wdc_core::i18n::{Lang, Msg};
@@ -115,8 +115,10 @@ fn applying(app: &Arc<AppCore>, lang: Lang) -> Keep {
     // What the request's card held when it was approved.
     let snapshot = Arc::new(Snapshot::of(&plan, None, Some(&demo::loaded()), &[]));
     let plan = Arc::new(plan);
-    app.shared.lock().unwrap().approval.running =
-        vec![Running { id: 1, act, since: Instant::now(), plan, purge_now: true, snapshot }];
+    // It starts later than any image is taken, so the seconds it says are always 0: a start that
+    // has passed would count the machine's own time.
+    let since = Instant::now() + Duration::from_secs(3600);
+    app.shared.lock().unwrap().approval.running = vec![Running { id: 1, act, since, plan, purge_now: true, snapshot }];
     None
 }
 

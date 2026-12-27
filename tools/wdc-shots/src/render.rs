@@ -152,11 +152,11 @@ fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) 
     harness.render()
 }
 
-/// How far past its widget's rect the smoothed edge of a text is painted, in points.
+/// How far past the right of its widget's rect the smoothed edge of a text is painted, in points.
 const BLEED: f32 = 2.0;
 
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
-/// moved still shows as a difference), and [`BLEED`] around it. Only the Agent screen shows
+/// moved still shows as a difference), and [`BLEED`] at its right. Only the Agent screen shows
 /// clocks, one label per entry; one scrolled out of the list is not painted over.
 fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
@@ -184,8 +184,8 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
         for node in harness.query_all_by_label(clock) {
             found += 1;
             let Some((top, bottom)) = list else { continue };
-            let r = node.rect().expand(BLEED);
-            let mask = egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y.max(top)), egui::pos2(r.max.x, r.max.y.min(bottom)));
+            let r = node.rect();
+            let mask = egui::Rect::from_min_max(egui::pos2(r.min.x, r.min.y.max(top)), egui::pos2(r.max.x + BLEED, r.max.y.min(bottom)));
             if !mask.is_positive() {
                 continue;
             }
