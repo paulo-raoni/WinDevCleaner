@@ -19,6 +19,7 @@ use super::kit::{motion, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, Ink, List, Says};
 use super::plan::{page, sentence, title, Beside};
 use crate::core::act::sum;
+use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
 use crate::core::{AppCore, Snapshot, View};
@@ -29,8 +30,8 @@ pub(super) struct Screen {
     around: Option<Around>,
     /// The rows of the latest result.
     rows: List,
-    /// How many of `rows` are in each group, in the order of the page.
-    counts: [usize; 5],
+    /// How many items are in each group, in the order of the page, and how many rows they make.
+    counts: [(usize, usize); 5],
 }
 
 struct Around {
@@ -58,6 +59,9 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
         expected: None,
         says,
         left: true,
+        is_dir: None,
+        outcome: 0,
+        deletes: false,
     };
     #[cfg(test)]
     BUILDS.with(|b| b.set(b.get() + 1));
@@ -82,16 +86,34 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
         out.push(entry(rule_of_id(&i.id), &i.original, Some(i.bytes_on_disk), Says::Reason(why.into(), Ink::Red)));
     }
     let attention = out.len();
+    let is_dir: HashMap<&str, bool> = moved.iter().map(|e| (e.original.as_str(), e.is_dir)).collect();
     let held_back: HashSet<&str> = o.refused.iter().map(|(i, _)| i.id.as_str()).chain(o.partly.iter().map(|(i, _)| i.id.as_str())).collect();
     for e in moved.iter().filter(|e| !deleted_ids.contains(e.id.as_str()) && !held_back.contains(e.id.as_str())) {
-        out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
+        out.push(Entry { outcome: 1, ..entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule) });
     }
     let kept = out.len() - attention;
     for e in moved.iter().filter(|e| deleted_ids.contains(e.id.as_str())) {
-        out.push(entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule));
+        out.push(Entry { outcome: 2, deletes: true, ..entry(&e.rule_id, &e.original, Some(e.bytes_on_disk), Says::Rule) });
     }
+    out.iter_mut().for_each(|e| e.is_dir = is_dir.get(e.path.as_str()).copied());
     let deleted = out.len() - attention - kept;
     (out, [skipped, o.refused.len(), o.partly.len(), kept, deleted])
+}
+
+/// How many rows the entries of one section make.
+fn rows_of_section(entries: &[Entry]) -> usize {
+    let items: Vec<Grouped<'_>> = entries
+        .iter()
+        .map(|e| Grouped {
+            rule_id: &e.rule_id,
+            is_dir: e.is_dir,
+            bytes: e.bytes,
+            expected: e.expected,
+            outcome: e.outcome,
+            reason: matches!(e.says, Says::Reason(..)),
+        })
+        .collect();
+    group::rows(&items).len()
 }
 
 /// What became of the items, from the report alone.
@@ -291,7 +313,12 @@ impl Screen {
         // Once for a result and a language, not on every frame.
         self.rows.prepare(lang, 0, &r, || {
             let (items, of_each) = entries(lang, &r, &o);
-            *counts = of_each;
+            let mut at = 0;
+            *counts = of_each.map(|n| {
+                let rows = rows_of_section(&items[at..at + n]);
+                at += n;
+                (n, rows)
+            });
             items
         });
         let [skipped, refused, partly, moved, deleted] = self.counts;
@@ -305,13 +332,14 @@ impl Screen {
             if unexplained > 0 {
                 let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
                 let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
-                ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.text_2)).wrap());
+                ui.add(egui::Label::new(Text::Lead.rich(d, text).color(p.text_2)).wrap());
             }
             // The smallest window has the buttons before the table where the table is all that
             // needs reading before the lists.
-            let first = d == Density::Tiny && skipped + refused + partly == 0;
+            let first = d == Density::Tiny && skipped.0 + refused.0 + partly.0 == 0;
             let buttons = |ui: &mut egui::Ui| {
-                ui.add_space(d.pick(12.0, 8.0, 4.0));
+                // Close in a small window: three rows of the list show under them.
+                ui.add_space(d.pick(12.0, 2.0, 2.0));
                 ui.horizontal_wrapped(|ui| {
                     let next = next(&r, &o);
                     let held = r.quarantine_held_bytes > 0;
@@ -336,7 +364,7 @@ impl Screen {
                             Next::Draft => (Icon::List, Msg::AppDraftAnother),
                         };
                         let kind = if way == next { Kind::Primary } else { Kind::Quiet };
-                        let mut button = Button::new(kind, icon, lang.t(msg), d);
+                        let mut button = Button { large: true, ..Button::new(kind, icon, lang.t(msg), d) };
                         // All as high as the primary one.
                         button.size = Some(vec2(button.measure(ui, f32::INFINITY).x, Button::base_height(d)));
                         if ui.add(button).clicked() {
@@ -350,7 +378,7 @@ impl Screen {
                             }
                         }
                     }
-                    if newer && ui.add(Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d)).clicked() {
+                    if newer && ui.add(Button { large: true, ..Button::new(Kind::Quiet, Icon::ArrowDown, lang.t(Msg::AppResultNewer), d) }).clicked() {
                         core.shared.lock().unwrap().approval.last_apply = None;
                         ui.ctx().request_repaint();
                     }
@@ -360,30 +388,43 @@ impl Screen {
                 buttons(ui);
             }
 
-            ui.add_space(d.pick(8.0, 4.0, 2.0));
-            for (label, value) in shown(lang, d, &r, &o) {
-                row(ui, d, &label, &value);
+            // What was freed stays in sight after a deletion; the rest of the table is in
+            // "Details".
+            let freed_label = lang.t(Msg::AppResultFreed);
+            let mut rest = shown(lang, d, &r, &o);
+            if !o.deleted.is_empty() || !o.partly.is_empty() {
+                ui.add_space(d.pick(8.0, 4.0, 2.0));
+                for (label, value) in rest.iter().filter(|(label, _)| label == freed_label) {
+                    row(ui, d, label, value);
+                }
+                rest.retain(|(label, _)| label != freed_label);
             }
 
-            let how = || Draw { d, open_all: false, seen: None, enter: Some(motion), whole: false };
+            let how = || Draw { d, seen: None, enter: Some(motion), whole: false };
             let attention = [
                 (skipped, Msg::AppResultSkippedOne, Msg::AppResultSkipped, p.amber),
                 (refused, Msg::AppResultRefusedOne, Msg::AppResultRefused, p.amber),
                 (partly, Msg::AppResultPartlyOne, Msg::AppResultPartly, p.red),
             ];
             let mut at = 0;
-            for (n, one, many, ink) in attention {
+            for ((n, rows), one, many, ink) in attention {
                 section(ui, d, lang, one_or(n, one, many), ink, n);
-                list.draw(ui, at..at + n, how());
-                at += n;
+                list.draw(ui, at..at + rows, how());
+                at += rows;
             }
             if !first {
                 buttons(ui);
             }
-            for (n, msg) in [(moved, Msg::AppResultListMoved), (deleted, Msg::AppResultListDeleted)] {
+            for ((n, rows), msg) in [(moved, Msg::AppResultListMoved), (deleted, Msg::AppResultListDeleted)] {
                 section(ui, d, lang, msg, p.text, n);
-                list.draw(ui, at..at + n, how());
-                at += n;
+                list.draw(ui, at..at + rows, how());
+                at += rows;
+            }
+            ui.add_space(d.pick(8.0, 4.0, 2.0));
+            if !rest.is_empty() && list.fold(ui, d, lang.t(Msg::AppDetails)) {
+                for (label, value) in &rest {
+                    row(ui, d, label, value);
+                }
             }
         });
     }
@@ -470,8 +511,8 @@ impl Screen {
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = Some(egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
         let secs = if o.deleted.is_empty() { motion::MOVE } else { motion::DELETE };
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Done, ..Default::default() };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: true, secs, counts })
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Done, large: true, ..Default::default() };
+        Some(Beside { ring, travels, wide: true, secs, counts })
     }
 }
 
@@ -484,8 +525,8 @@ fn row(ui: &mut egui::Ui, d: Density, label: &str, value: &str) {
     let width = ui.available_width();
     let (name, gap) = ((width * 0.34).floor(), ui.spacing().item_spacing.x);
     let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
-    let label = lay(label, Text::Body, p.text_2, name);
-    let value = lay(value, Text::Strong, p.text, width - name - gap);
+    let label = lay(label, Text::Bar, p.text_2, name);
+    let value = lay(value, Text::Bar, p.text, width - name - gap);
     let height = label.size().y.max(value.size().y) + d.pick(8.0, 4.0, 2.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height.ceil()), egui::Sense::hover());
     for (left, galley) in [(0.0, label), (name + gap, value)] {
@@ -499,8 +540,8 @@ fn section(ui: &mut egui::Ui, d: Density, lang: Lang, msg: Msg, ink: egui::Color
     if n == 0 {
         return;
     }
-    ui.add_space(d.pick(12.0, 8.0, 4.0));
-    ui.add(egui::Label::new(Text::Heading.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
+    ui.add_space(d.pick(12.0, 2.0, 2.0));
+    ui.add(egui::Label::new(Text::Section.rich(d, lang.fmt(msg, &[("n", &n.to_string())])).color(ink)).wrap());
 }
 
 #[cfg(test)]

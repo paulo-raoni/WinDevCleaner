@@ -61,6 +61,9 @@ pub struct Ring {
     /// The centre: a figure and what happens to it.
     pub centre: String,
     pub under: String,
+    /// The words under the centre's figure are no smaller than 14 points: a request's ring and
+    /// its plan's.
+    pub large: bool,
     /// The sentence that names the image for assistive technology.
     pub name: String,
     pub scene: Scene,
@@ -787,7 +790,7 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
         galley = painter.layout_no_wrap(data.centre.clone(), FontId::new(size, Weight::Bold.family()), p.text);
     }
     painter.galley(pos2(c.x - galley.size().x / 2.0, c.y - galley.size().y * 0.75), galley, p.text);
-    painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, &data.under, under_font(side), p.text_2);
+    painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, &data.under, under_font(side, data.large), p.text_2);
     response
 }
 
@@ -820,8 +823,8 @@ pub fn part_id(id: Id, place: usize) -> Id {
 }
 
 /// `under`, cut to the width of the core with an ellipsis where it is longer.
-fn fitted<'a>(ui: &Ui, side: f32, under: &'a str) -> Cow<'a, str> {
-    let font = under_font(side);
+fn fitted<'a>(ui: &Ui, side: f32, large: bool, under: &'a str) -> Cow<'a, str> {
+    let font = under_font(side, large);
     let room = radii(side).core * 1.8;
     let fits = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x <= room;
     if fits(under) {
@@ -837,8 +840,8 @@ fn fitted<'a>(ui: &Ui, side: f32, under: &'a str) -> Cow<'a, str> {
     }
 }
 
-fn under_font(side: f32) -> FontId {
-    FontId::new((side * 0.038).max(11.0), Weight::Regular.family())
+fn under_font(side: f32, large: bool) -> FontId {
+    FontId::new((side * 0.038).max(if large { 14.0 } else { 11.0 }), Weight::Regular.family())
 }
 
 /// [`ring`] with each part a thing of its own: a button with its name, chosen by pointer (by its
@@ -898,7 +901,7 @@ pub fn choose(ui: &mut Ui, id: Id, side: f32, data: &Ring, t: f32, choices: Choi
         ui.data_mut(|d| d.insert_temp(memory_id, place));
     }
 
-    let under = fitted(ui, side, &data.under);
+    let under = fitted(ui, side, data.large, &data.under);
     let response = match under {
         Cow::Borrowed(_) => ring(ui, side, data, t),
         Cow::Owned(under) => ring(ui, side, &Ring { under, ..data.clone() }, t),

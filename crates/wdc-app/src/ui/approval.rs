@@ -1,40 +1,36 @@
 //! The approval request, drawn by the plan screen, and what it shares with the drafted plan: the
 //! items, what was left out and the ring.
 //!
-//! The request, from the top: who asks and the time left; the act as the title; what leaves, what
-//! it frees, what may happen and how to undo it; the items, each with its evidence; and the bar
-//! with the two answers. Everything is in its place on the first frame: only the slice of the
-//! ring travels.
-//!
-//! A small window shows fewer things, not the same things smaller: a row for each answer instead
-//! of its card, what else the cards say under "Details" at the end of the list and, in the
-//! smallest, the title and one line about undoing above one list that holds everything else.
+//! The request, from the top: who asks and the time left; the act and its size as the title; one
+//! line about undoing it; one row for each kind of item, then "Details", which holds all that is
+//! said of the whole; and the bar with the two answers. Everything is in its place on the first
+//! frame: only the slice of the ring travels.
 
 use std::borrow::Borrow;
 use std::cell::Cell;
 use std::sync::Arc;
 
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{NotIncluded, Plan, PlanItem};
 use wdc_core::rules::{Class, Rule};
 
-use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Spill, Tone};
+use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Tone};
 use super::kit::disk::{self, Ring, Slice};
-use super::kit::palette::Tint;
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{self, motion, text::code, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, List, Says};
 use super::plan::Rows;
 use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
+use crate::core::group::goes_now;
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card, Snapshot};
 
 /// The width of the ring's column, and the least area that has one.
-pub(super) const RING: f32 = 340.0;
+pub(super) const RING: f32 = 372.0;
 pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
 /// The seconds the slice travels.
 pub(super) const TRAVEL: f64 = 0.5;
@@ -61,38 +57,31 @@ pub(super) fn request(
 
     // Whether the who line of a compact window cut its sentence.
     let cut = Cell::new(false);
-    // The strip names the client that asks: the smallest window says it once.
-    let named = a.agent.is_some() && core.control.state().client == a.agent;
     let header = header(ui, lang, d, &a, &act, column.width(), &cut);
     let wait = core.click_wait(a.id);
     let bar = bar(lang, d, &a, &act, wait);
     let mut rows: Rows = Vec::new();
-    list.prepare(lang, a.id, &a.plan, || entries(&a.plan));
+    // The strip names the client that asks: the smallest window says it once.
+    let named = a.agent.is_some() && core.control.state().client == a.agent;
+    list.prepare(lang, a.id, &a.plan, || entries(&a.plan, Some(a.purge_now)));
     let out = decide::screen(ui, ("request", a.id), column, scroll, bar, Some(header), |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 2.0);
-        match d {
-            Density::Regular => cards(ui, lang, d, &a, &act),
-            Density::Compact => {}
-            Density::Tiny => first_in_the_list(ui, lang, core, &a, &act, named),
+        if d == Density::Tiny {
+            first_in_the_list(ui, lang, core, &a, &act, named);
         }
         // All is in its place on the first frame: no row comes in.
-        let how = Draw {
-            d,
-            open_all: a.purge_now,
-            seen: Some(&mut rows),
-            enter: None,
-            whole: d != Density::Regular,
-        };
-        items(ui, lang, d, list, a.plan.items.len(), whole_plan(d, &a, &act), how);
-        left_out(ui, lang, d, &a.snapshot.left_out);
-        if d != Density::Regular {
-            let who = match d {
-                Density::Tiny => named,
-                _ => cut.get(),
-            };
-            details(ui, lang, d, &a, &act, who);
+        let how = Draw { d, seen: Some(&mut rows), enter: None, whole: d != Density::Regular };
+        items(ui, list, how);
+        if may_go_early(&a, &act) {
+            ui.add_space(d.pick(10.0, 6.0, 4.0));
+            let p = Palette::of(ui);
+            ui.add(egui::Label::new(Text::Lead.rich(d, lang.t(Msg::AppEarlyLine)).color(p.text)).wrap());
+            ui.add_space(d.pick(6.0, 4.0, 2.0));
         }
-        // Their whole texts are the last paragraphs of Details: nothing old stands above the items.
+        if list.fold(ui, d, lang.t(Msg::AppDetails)) {
+            details(ui, lang, d, &a, &act, cut.get());
+        }
+        // Their whole texts are the last paragraphs: nothing old stands above the items.
         super::notice::said_whole(ui, lang, core);
         ui.add_space(4.0);
     });
@@ -118,20 +107,10 @@ pub(super) fn request(
     }
 }
 
-/// Whether an item of this request may go before the 7 days once its reason was on screen here:
-/// its rows open, it moves, and the engine's own rule of early purge holds for it.
+/// Whether an item of this request may go before the 7 days once every row was read to its end
+/// here: it moves, and the engine's own rule of early purge holds for it.
 fn may_go_early(a: &Card, act: &Act) -> bool {
     !a.purge_now && matches!(act, Act::Move { .. }) && actable(&a.plan).any(|i| deletes_now(&a.plan, i))
-}
-
-/// What is said beside the heading of a request's items. A full-size window adds what an early
-/// deletion needs, where an item may go early: on a second line where one does not hold both.
-fn whole_plan(d: Density, a: &Card, act: &Act) -> Msg {
-    if d == Density::Regular && may_go_early(a, act) {
-        Msg::AppWholePlanEarly
-    } else {
-        Msg::AppWholePlan
-    }
 }
 
 /// The sign of a small window: its words, and today's whole sentence is its name. The smallest
@@ -139,8 +118,8 @@ fn whole_plan(d: Density, a: &Card, act: &Act) -> Msg {
 /// is what is written where the first, which says "in the plan", does not fit on one line.
 fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> (String, Option<String>) {
     let tiny = density == Density::Tiny;
-    // Where the title counts fewer than the plan holds, the sign says which it counts.
-    let of_the_plan = a.total > 1 && a.total != actable(&a.plan).count();
+    // Where some row is not acted on, the sign says that it counts the plan's.
+    let of_the_plan = a.total > 1 && actable(&a.plan).count() != a.plan.items.len();
     let count = match a.total {
         1 => lang.t(Msg::AppSignItem).to_string(),
         total => {
@@ -187,10 +166,15 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
             1 => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveOfOneLast, Msg::AppUnseenMoveOfOne],
             _ => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveLast, Msg::AppUnseenMove],
         };
+        // The only row of the plan may hold one item or several.
+        let moved = match (a.total, a.plan.items.len(), moved[0]) {
+            (1, 2.., _) => [Msg::AppUnseenMoveOneRow, moved[1], moved[2]],
+            _ => moved,
+        };
         let msg = match (a.purge_now, deletes) {
             (false, _) => moved,
             (true, false) => [Msg::AppUnseenDeleteOne, Msg::AppUnseenDeleteLast, Msg::AppUnseenDelete],
-            (true, true) => [Msg::AppUnseenDeleteForGoodOne, Msg::AppUnseenDeleteForGoodLast, Msg::AppUnseenDeleteForGood],
+            (true, true) => [Msg::AppUnseenRowsForGoodOne, Msg::AppUnseenRowsForGoodLast, Msg::AppUnseenRowsForGood],
         }[match (a.total, a.unseen) {
             (1, _) => 0,
             (_, 1) => 1,
@@ -227,11 +211,7 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         // The smallest window has one line for it.
         let msg = if density == Density::Tiny { Msg::AppHelloNow } else { Msg::PresenceHelloPrompt };
         notes.push(note(lang.t(msg).into(), Icon::Face, Tone::Strong));
-    } else if a.hello {
-        if !small {
-            notes.push(note(lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]), Icon::Face, Tone::Plain));
-        }
-    } else {
+    } else if !a.hello {
         let msg = match (small, deletes) {
             (false, false) => Msg::AppClickApproves,
             (false, true) => Msg::AppClickApprovesDelete,
@@ -267,6 +247,7 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     let short = a.hello.then(|| lang.t(if deletes { Msg::AppDeleteForGood } else { Msg::AppApproveClick }).to_string());
     Bar {
         density,
+        large: true,
         sign,
         sign_short,
         sign_name,
@@ -286,105 +267,104 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
     }
 }
 
-/// The act as the title, and what it needs said under it.
+/// What the items deleted right away take on disk, and what those that only move take.
+fn sizes(a: &Card) -> (u64, u64) {
+    let of = |now: bool| sum(actable(&a.plan).filter(|i| goes_now(&a.plan, a.purge_now, i) == now).map(|i| i.bytes_on_disk));
+    (of(true), of(false))
+}
+
+/// The act and its size as the title, and what a title with no act needs said under it.
 fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
     if a.plan.items.is_empty() {
         return (lang.t(Msg::AppTitleEmpty).into(), None);
     }
+    let size = |b: u64| fmt::bytes(lang, b);
     match act {
         Act::Move { items: 0, .. } => (lang.t(Msg::AppTitleNothing).into(), None),
-        Act::Delete { items: 1, .. } => (lang.t(Msg::AppTitleDeleteOne).into(), None),
-        Act::Delete { items, .. } => (lang.fmt(Msg::AppTitleDelete, &[("n", &items.to_string())]), None),
-        Act::DeleteSome { delete, items, .. } => (
-            lang.fmt(Msg::AppTitleDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())]),
-            Some(counted(lang, items - delete, Msg::AppRestMovesOne, Msg::AppRestMoves)),
-        ),
+        Act::Delete { bytes, .. } => (lang.fmt(Msg::AppHeadDelete, &[("size", &size(*bytes))]), None),
+        Act::DeleteSome { .. } => {
+            let (deleted, moved) = sizes(a);
+            (lang.fmt(Msg::AppHeadSome, &[("deleted", &size(deleted)), ("moved", &size(moved))]), None)
+        }
         _ => (
-            match actable(&a.plan).count() {
-                1 => lang.t(Msg::AppTitleMoveOne).into(),
-                n => lang.fmt(Msg::AppTitleMove, &[("n", &n.to_string())]),
-            },
+            lang.fmt(Msg::AppHeadMove, &[("size", &size(sum(actable(&a.plan).map(|i| i.bytes_on_disk))))]),
             a.purge_now.then(|| lang.t(Msg::AppNoneDeletableNow).to_string()),
         ),
     }
 }
 
-/// Where, from the left edge, the icons of the rows of a small window are centred and their
-/// words start.
-const ICON_AT: f32 = 8.0;
-const TEXT_AT: f32 = 22.0;
-/// The height of a row of a small window, and of the smallest one's key line.
-const ROW: f32 = 19.0;
-const KEY_LINE: f32 = 17.0;
-/// The least the list keeps under a small window's header with all its rows.
-const LEAST_UNDER_ROWS: f32 = 72.0;
+/// How many items stay where they are, and how many the draft left out: one line, if any.
+pub(super) fn stays_line(lang: Lang, plan: &Plan, left_out: usize) -> Option<String> {
+    let n = plan.items.len() - actable(plan).count() + left_out;
+    (n > 0).then(|| counted(lang, n, Msg::AppPlanStayOne, Msg::AppPlanStay))
+}
 
-/// What stands above the list. Regular: the who line, the title and what the title needs said
-/// under it. Compact: the who line, the title and the rows, of which the second and third go
-/// into the list where it would be too low. Tiny: the title and the key line alone.
+/// The lines under the title: whether it can be undone, with what deleting is expected to free
+/// where that is less than the title's size, and what stays.
+fn under_title(lang: Lang, p: &Palette, a: &Card, act: &Act, extra: Option<String>) -> Vec<(String, Color32)> {
+    let mut out: Vec<(String, Color32)> = extra.map(|e| (e, p.text_2)).into_iter().collect();
+    let gone = |line: Msg, freed: u64| {
+        let (deleted, _) = sizes(a);
+        let mut text = lang.t(line).to_string();
+        if freed < deleted {
+            text = format!("{text}. {}", lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))]));
+        }
+        (text, p.red)
+    };
+    if actable(&a.plan).next().is_some() {
+        out.push(match act {
+            Act::Delete { freed, .. } => gone(Msg::AppUndoNone, *freed),
+            Act::DeleteSome { freed, .. } => gone(Msg::AppLineSomeGone, *freed),
+            _ => (lang.t(Msg::AppLineMove).into(), p.text_2),
+        });
+    }
+    out.extend(stays_line(lang, &a.plan, a.snapshot.left_out.len()).map(|line| (line, p.amber)));
+    out
+}
+
+/// Whether the act can be undone, in the few words of the smallest window.
+fn few_words(lang: Lang, p: &Palette, a: &Card, act: &Act) -> (&'static str, Color32) {
+    match act {
+        _ if actable(&a.plan).next().is_none() => (lang.t(Msg::AppUndoNothing), p.text_2),
+        Act::Delete { .. } => (lang.t(Msg::AppUndoNone), p.red),
+        Act::DeleteSome { .. } => (lang.t(Msg::AppLineSomeGone), p.red),
+        _ => (lang.t(Msg::AppRowRestorable), p.text_2),
+    }
+}
+
+/// What stands above the list: who asks and the time left, the title and the lines under it.
 fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, width: f32, cut: &'a Cell<bool>) -> Header<'a> {
     let deletes = !matches!(act, Act::Move { .. });
-    let (mut title, mut extra) = title(lang, a, act);
-    if d != Density::Regular {
-        // The rows say what the sentence under the title would.
-        extra = None;
-        if title == lang.t(Msg::AppTitleNothing) {
-            title = lang.t(Msg::AppRowTitleNothing).into();
-        }
+    let (mut title, extra) = title(lang, a, act);
+    if d != Density::Regular && title == lang.t(Msg::AppTitleNothing) {
+        title = lang.t(Msg::AppRowTitleNothing).into();
     }
     let who_height = d.pick(28.0, 20.0, 16.0);
     let icon = d.pick(30.0, 22.0, 18.0);
-    // As wide as the cards and the answers: they share both edges.
+    // As wide as the answers: they share both edges.
     let inner = width;
     // The smallest window gives up the icon before it gives the title a second line.
     let one_line = ui.painter().layout_no_wrap(title.clone(), Text::Title.font(d), Color32::PLACEHOLDER).size().x;
     let marked = d != Density::Tiny || one_line <= inner - icon - 10.0;
     let beside = if marked { icon + 10.0 } else { 0.0 };
     let title_height = kit::text::title_height(ui, d, &title, inner - beside, Default::default()).max(if marked { icon } else { 0.0 });
-    let extra_height = extra.as_ref().map_or(0.0, |e| decide::height_of(ui, e, Text::Small.font(d), inner) + 2.0);
-    let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 4.0, 2.0));
     let p = Palette::of(ui);
-    let rows = (d == Density::Compact).then(|| rows(lang, &p, a, act));
-    let (undo, space, happens, exception) = match rows {
-        Some([undo, space, happens, exception]) => (undo, space, happens, exception),
-        None => (None, None, None, None),
-    };
-    let spilled = [&space, &happens].iter().filter(|r| r.is_some()).count() as f32 * ROW;
-    let kept = [&undo, &exception].iter().filter(|r| r.is_some()).count() as f32 * ROW;
-    let key = (d == Density::Tiny).then(|| key_line(lang, &p, a, act));
-    let top = if d == Density::Tiny { 0.0 } else { who_height };
-    let below = match d {
-        Density::Regular => 0.0,
-        Density::Compact => kept + spilled + 2.0,
-        Density::Tiny => KEY_LINE,
-    };
-    let height = top + before + title_height + extra_height + after + below;
-    let least = match d {
-        Density::Regular => 80.0,
-        Density::Compact => LEAST_UNDER_ROWS,
-        // Fixed, however low the list.
-        Density::Tiny => f32::MIN,
-    };
-    let spill = (d == Density::Compact).then(|| {
-        let (space, happens) = (space.clone(), happens.clone());
-        Spill {
-            height: spilled,
-            draw: Box::new(move |ui: &mut egui::Ui| {
-                for row in space.iter().chain(&happens) {
-                    short_row(ui, lang, d, row);
-                }
-            }),
-        }
-    });
+    // The smallest window has one line under the title, in few words, with the time left.
+    let small = d == Density::Tiny;
+    let lines = if small { Vec::new() } else { under_title(lang, &p, a, act, extra) };
+    let lines_height: f32 = lines.iter().map(|(text, _)| decide::height_of(ui, text, Text::Lead.font(d), inner)).sum();
+    let few = small.then(|| few_words(lang, &p, a, act));
+    let top = if small { 0.0 } else { who_height };
+    let below = if small { who_height + 2.0 } else { 0.0 };
+    let (before, after) = (d.pick(4.0, 0.0, 0.0), d.pick(12.0, 4.0, 0.0));
     Header {
-        height,
-        least,
-        spill,
-        draw: Box::new(move |ui, all| {
+        height: top + before + title_height + lines_height + below + after,
+        least: d.pick(80.0, 60.0, f32::MIN),
+        draw: Box::new(move |ui| {
             let p = Palette::of(ui);
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            if d != Density::Tiny {
-                let room = vec2(inner, who_height);
+            let room = vec2(inner, who_height);
+            if !small {
                 ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.set_min_size(room);
                     who(ui, lang, d, a, cut);
@@ -402,29 +382,32 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                 }
                 kit::text::title(ui, d, &title, Default::default());
             });
-            if let Some(e) = &extra {
-                ui.add_space(2.0);
-                ui.add(egui::Label::new(Text::Small.rich(d, e).color(p.text_2)).wrap());
+            for (text, colour) in &lines {
+                ui.add(egui::Label::new(Text::Lead.rich(d, text).color(*colour)).wrap());
+            }
+            if let Some((text, colour)) = few {
+                ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.set_min_size(room);
+                    let left = ui.label(Text::Figure.rich(d, clock_text(a.left_secs)).color(p.text));
+                    let said = time_left(lang, a.left_secs);
+                    left.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).truncate());
+                    });
+                });
             }
             ui.add_space(after);
-            for row in undo.iter().chain(space.iter().filter(|_| all)).chain(happens.iter().filter(|_| all)).chain(&exception) {
-                short_row(ui, lang, d, row);
-            }
-            if let Some(key) = &key {
-                draw_key_line(ui, lang, d, key, a.left_secs);
-            }
         }),
     }
 }
 
-/// Who asks, and on the right the time left; in a full-size window the plan too.
+/// Who asks, and on the right the time left.
 fn who(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, cut: &Cell<bool>) {
     let p = Palette::of(ui);
-    let time = |ui: &mut egui::Ui, text: Text, value: String, colour| ui.label(text.rich(d, value).color(colour));
     if d == Density::Regular {
-        time(ui, Text::Small, lang.t(Msg::AppTimeToDecide).into(), p.text_2);
+        ui.label(Text::Bar.rich(d, lang.t(Msg::AppTimeToDecide)).color(p.text_2));
     }
-    let left = time(ui, Text::Figure, clock_text(a.left_secs), p.text);
+    let left = ui.label(Text::Figure.rich(d, clock_text(a.left_secs)).color(p.text));
     if d != Density::Regular {
         let said = time_left(lang, a.left_secs);
         left.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
@@ -452,20 +435,16 @@ fn who_sentence(lang: Lang, a: &Card) -> (String, Option<String>) {
     }
 }
 
-/// Who asks: its icon and the sentence; in a full-size window the plan after it, where it fits.
-/// Returns whether the sentence was wider than the room for it.
+/// Who asks: its icon and the sentence, on one line. Returns whether the sentence was wider than
+/// the room for it.
 fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) -> bool {
     let p = Palette::of(ui);
-    // In a small window the words start where the rows' do.
-    if d != Density::Regular {
-        ui.spacing_mut().item_spacing.x = TEXT_AT - 16.0;
-    }
     let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
     let mark = if a.agent.is_some() { Icon::Plug } else { Icon::Person };
     let (text, name) = who_sentence(lang, a);
-    let size = Text::Heading.font(d).size;
+    let size = Text::Who.font(d).size;
     let format = |strong: bool| {
-        let weight = if strong { Text::Heading } else { Text::Body };
+        let weight = if strong { Text::Who } else { Text::Bar };
         let font = egui::FontId::new(size, weight.font(d).family);
         egui::TextFormat { font_id: font, color: if strong { p.text } else { p.text_2 }, valign: egui::Align::Center, ..Default::default() }
     };
@@ -479,161 +458,21 @@ fn who_asks(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card) -> bool {
         }
         None => job.append(&text, 0.0, format(false)),
     }
-    let hash = lang.fmt(Msg::AppPlanHash, &[("hash", a.plan.short_hash())]);
-    let font = Text::Small.font(d);
-    let hash_width = ui.painter().layout_no_wrap(hash.clone(), font, Color32::PLACEHOLDER).size().x;
-    // Where the sentence would be cut, the plan is left to what Windows Hello shows.
-    let whole = ui.painter().layout_job(job.clone()).size().x;
-    let show_hash = d == Density::Regular && whole + hash_width + 8.0 <= ui.available_width();
-    let wider = whole > ui.available_width();
-    let label = egui::Label::new(job);
-    // In the list it wraps; no tooltip may lie over the list of a small window.
-    let sentence = ui.add(match d {
-        Density::Regular => label.truncate(),
-        Density::Compact => label.truncate().show_tooltip_when_elided(false),
-        Density::Tiny => label.wrap(),
-    });
-    let level = sentence.rect.top() + cap_middle(ui.painter(), Text::Heading.font(d));
+    // Where it is cut, "Details" says it whole; no tooltip may lie over the list.
+    let wider = ui.painter().layout_job(job.clone()).size().x > ui.available_width();
+    let sentence = ui.add(egui::Label::new(job).truncate().show_tooltip_when_elided(d == Density::Regular));
+    let level = sentence.rect.top() + cap_middle(ui.painter(), Text::Who.font(d));
     mark.paint(ui.painter(), pos2(slot.center().x, level), 16.0, p.text_2);
-    if show_hash {
-        ui.label(Text::Small.rich(d, hash).color(p.text_3));
-    }
     wider
 }
 
-/// One line about the request in a small window: an icon, what counts in the weight of a figure
-/// and what may shorten after it.
-#[derive(Clone)]
-struct Row {
-    icon: Icon,
-    /// The colour of the icon and of the bold part.
-    ink: (Color32, Color32),
-    bold: String,
-    rest: Option<String>,
-    /// The label of the full-size card that says it at length.
-    label: Msg,
-}
+/// Where, from the left edge, the icon of a line of the smallest window's list is centred and its
+/// words start.
+const ICON_AT: f32 = 8.0;
+const TEXT_AT: f32 = 22.0;
 
-/// The rows: how to undo, the space, what may happen and, for an exception only, what is not
-/// done as asked.
-fn rows(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Option<Row>; 4] {
-    let items = actable(&a.plan).count();
-    let [_, _, happens, _] = facts(lang, p, a, act);
-    let row = |icon, ink, bold: String, rest: Option<String>, label| Some(Row { icon, ink, bold, rest, label });
-    let (plain, red) = ((p.text_2, p.text), (p.red, p.red));
-    let text = |msg: Msg| lang.t(msg).to_string();
-    let undo = match act {
-        _ if items == 0 => row(Icon::Undo, plain, text(Msg::AppUndoNothing), None, Msg::AppCardUndo),
-        Act::Delete { .. } => row(Icon::Warning, red, text(Msg::AppRowUndoNone), None, Msg::AppCardUndo),
-        Act::DeleteSome { delete, items, .. } => row(
-            Icon::Warning,
-            red,
-            lang.fmt(Msg::AppRowUndoSome, &[("d", &delete.to_string()), ("n", &items.to_string())]),
-            Some(text(if items - delete == 1 { Msg::AppRowUndoSomeRestOne } else { Msg::AppRowUndoSomeRest })),
-            Msg::AppCardUndo,
-        ),
-        _ => row(Icon::Undo, (p.teal, p.teal), text(Msg::AppRowRestorable), Some(text(Msg::AppRowRestorableHow)), Msg::AppCardUndo),
-    };
-    let space = match act {
-        _ if items == 0 => None,
-        Act::Delete { freed, .. } | Act::DeleteSome { freed, .. } => {
-            let bold = lang.fmt(Msg::AppRowFreedUpTo, &[("size", &fmt::bytes(lang, *freed))]);
-            row(Icon::Trash, (p.red, p.text), bold, None, Msg::AppCardSpace)
-        }
-        _ => {
-            let size = fmt::bytes(lang, sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
-            let rest = lang.fmt(Msg::AppRowFreedLater, &[("size", &size)]);
-            row(Icon::Disk, plain, text(Msg::AppRowFreedNone), Some(rest), Msg::AppCardSpace)
-        }
-    };
-    let happens = (items > 0).then_some(Row { icon: Icon::Info, ink: plain, bold: happens.answer, rest: None, label: Msg::AppCardHappens });
-    let amber = (p.amber, p.amber);
-    let kept = a.plan.items.len() - items;
-    let exception = if a.purge_now && items > 0 && matches!(act, Act::Move { .. }) {
-        row(Icon::Alert, amber, text(Msg::AppRowNoneNow), Some(text(Msg::AppRowAllMove)), Msg::AppCardLeaves)
-    } else {
-        match kept {
-            0 => None,
-            1 => row(Icon::Alert, amber, text(Msg::AppRowNotTouchedOne), Some(text(Msg::AppRowSeeListOne)), Msg::AppCardLeaves),
-            n => {
-                let bold = lang.fmt(Msg::AppRowNotTouched, &[("n", &n.to_string())]);
-                row(Icon::Alert, amber, bold, Some(text(Msg::AppRowSeeList)), Msg::AppCardLeaves)
-            }
-        }
-    };
-    [undo, space, happens, exception]
-}
-
-/// A row, one line without a box. It is one thing with one name; the part that may shorten has
-/// no tooltip, which would lie over the list.
-fn short_row(ui: &mut egui::Ui, lang: Lang, d: Density, row: &Row) {
-    let p = Palette::of(ui);
-    let width = ui.available_width();
-    let spacing = ui.spacing().item_spacing.y;
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), egui::Sense::hover());
-    ui.spacing_mut().item_spacing.y = spacing;
-    let bold = ui.painter().layout_no_wrap(row.bold.clone(), Text::Figure.font(d), row.ink.1);
-    let top = (rect.center().y - bold.size().y / 2.0).round();
-    let level = top + cap_middle(ui.painter(), Text::Figure.font(d));
-    row.icon.paint(ui.painter(), pos2(rect.left() + ICON_AT, level), 14.0, row.ink.0);
-    let left = rect.left() + TEXT_AT;
-    // The space before the dot is the one after it: both are of the regular part.
-    let after = left + bold.size().x;
-    ui.painter().galley(pos2(left, top), bold, row.ink.1);
-    if let Some(rest) = &row.rest {
-        let mut job = egui::text::LayoutJob::simple_singleline(format!(" \u{b7} {rest}"), Text::Small.font(d), p.text_2);
-        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - after).max(0.0));
-        let rest = ui.painter().layout_job(job);
-        ui.painter().galley(pos2(after, level - cap_middle(ui.painter(), Text::Small.font(d))), rest, p.text_2);
-    }
-    let rest = row.rest.as_ref().map_or_else(String::new, |r| format!(" \u{b7} {r}"));
-    let name = format!("{}: {}{rest}", lang.t(row.label), row.bold);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
-}
-
-/// The smallest window's one line about the request: the icon and colour of the undo row.
-struct Key {
-    icon: Icon,
-    ink: (Color32, Color32),
-    text: String,
-}
-
-fn key_line(lang: Lang, p: &Palette, a: &Card, act: &Act) -> Key {
-    let [undo, ..] = rows(lang, p, a, act);
-    let undo = undo.expect("the undo row is always there");
-    let items = actable(&a.plan).count();
-    let text = match act {
-        _ if items == 0 => undo.bold,
-        Act::Delete { freed, .. } => lang.fmt(Msg::AppKeyDelete, &[("size", &fmt::bytes(lang, *freed))]),
-        Act::DeleteSome { .. } => undo.bold,
-        _ => lang.t(Msg::AppKeyMove).into(),
-    };
-    Key { icon: undo.icon, ink: undo.ink, text }
-}
-
-/// The key line, never cut, and at its right the clock and the time left.
-fn draw_key_line(ui: &mut egui::Ui, lang: Lang, d: Density, key: &Key, secs: u64) {
-    let p = Palette::of(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), KEY_LINE), egui::Sense::hover());
-    let text = ui.painter().layout_no_wrap(key.text.clone(), Text::Strong.font(d), key.ink.1);
-    let top = (rect.center().y - text.size().y / 2.0).round();
-    let level = top + cap_middle(ui.painter(), Text::Strong.font(d));
-    key.icon.paint(ui.painter(), pos2(rect.left() + ICON_AT, level), 13.0, key.ink.0);
-    let at = egui::Rect::from_min_size(pos2(rect.left() + TEXT_AT, top), text.size());
-    ui.painter().galley(at.min, text, key.ink.1);
-    let time = ui.painter().layout_no_wrap(clock_text(secs), Text::Strong.font(d), p.text);
-    let clock = egui::Rect::from_min_size(pos2(rect.right() - time.size().x, top), time.size());
-    Icon::Clock.paint(ui.painter(), pos2(clock.left() - 9.0, level), 13.0, p.text_2);
-    ui.painter().galley(clock.min, time, p.text);
-    for (at, id, name) in [(at, "key-line", key.text.clone()), (clock, "time-left", time_left(lang, secs))] {
-        let response = ui.interact(at, ui.unique_id().with(id), egui::Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
-    }
-}
-
-/// What the smallest window's list begins with: what the notices say, an error that the sign's
-/// place cuts, who asks where the strip does not say it and the rows the key line does not say.
+/// What the smallest window's list begins with: what the notices say, and an error that the
+/// sign's place cuts.
 fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, named: bool) {
     let d = Density::Tiny;
     let p = Palette::of(ui);
@@ -644,7 +483,7 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     let bar = bar(lang, d, a, act, None);
     let failed = a.not_started.as_ref().map(|detail| lang.fmt(Msg::AppNotStarted, &[("detail", detail)]));
     for (n, error) in a.error.iter().map(|e| e.text(lang)).chain(failed).enumerate() {
-        if n == 0 && !decide::stand_in_cuts(ui, d, &bar.stand_in, ui.available_width()) {
+        if n == 0 && !decide::stand_in_cuts(ui, (d, true), &bar.stand_in, ui.available_width()) {
             continue;
         }
         ui.horizontal_top(|ui| {
@@ -657,59 +496,30 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
         });
     }
     if !named {
-        // As high as the rows under it, and as close.
-        let spacing = ui.spacing().item_spacing.y;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let room = vec2(ui.available_width(), ROW);
-        ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(room);
+        ui.horizontal(|ui| {
             who_asks(ui, lang, d, a);
         });
-        ui.spacing_mut().item_spacing.y = spacing;
     }
-    let [_, space, happens, exception] = rows(lang, &p, a, act);
-    // The key line says a deletion's space whole, and that a move frees nothing now.
-    let space = space.filter(|_| !matches!(act, Act::Delete { .. })).map(|row| match act {
-        Act::Move { .. } => {
-            let size = fmt::bytes(lang, sum(actable(&a.plan).map(|i| i.expected_freed_bytes)));
-            Row { bold: lang.fmt(Msg::AppRowFreedLaterAlone, &[("size", &size)]), rest: None, ..row }
-        }
-        _ => row,
-    });
-    for row in exception.iter().chain(&happens).chain(&space) {
-        short_row(ui, lang, d, row);
+    // The header holds the first in a few words: here each is whole, where it says more.
+    let (few, _) = few_words(lang, &p, a, act);
+    for (text, colour) in under_title(lang, &p, a, act, title(lang, a, act).1).into_iter().filter(|(text, _)| text != few) {
+        ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).wrap());
     }
 }
 
-/// What the first view of a small window does not say, in the full-size cards' own sentences,
-/// each led by its card's label; then what Windows Hello will show, or else the plan.
+/// What "Details" holds of a request: what leaves, the space, what may happen and how to undo
+/// it, each led by its name; then what else holds for the whole plan.
 fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: bool) {
-    let p = Palette::of(ui);
-    ui.add_space(8.0);
-    separator(ui, p.border);
     ui.add_space(4.0);
-    ui.label(Text::Heading.rich(d, lang.t(Msg::AppDetails)).color(p.text));
-    let paragraph = |ui: &mut egui::Ui, label: Option<Msg>, text: &str| {
-        let mut job = egui::text::LayoutJob::default();
-        if let Some(label) = label {
-            let lead = egui::TextFormat { font_id: Text::Strong.font(d), color: p.text, valign: egui::Align::Center, ..Default::default() };
-            job.append(&format!("{}: ", lang.t(label)), 0.0, lead);
-        }
-        let body = code(text, Text::Small.font(d), p.text_2);
-        for section in &body.sections {
-            job.append(&body.text[section.byte_range.start.0..section.byte_range.end.0], 0.0, section.format.clone());
-        }
-        ui.add(egui::Label::new(job).wrap());
-    };
-    // Where the first view does not say it whole.
+    // Where the header does not say it whole.
     if who {
-        paragraph(ui, None, &who_sentence(lang, a).0);
+        paragraph(ui, lang, d, None, &who_sentence(lang, a).0);
     }
-    for fact in facts(lang, &p, a, act) {
-        if !fact.detail.is_empty() {
-            paragraph(ui, Some(fact.label), &fact.detail);
-        }
+    for fact in facts(lang, a, act) {
+        let text = if fact.detail.is_empty() { &fact.answer } else { &fact.detail };
+        paragraph(ui, lang, d, Some(fact.label), text);
     }
+    paragraph(ui, lang, d, None, lang.t(Msg::AppWholePlan));
     let moved = match act {
         Act::Move { items, .. } => *items,
         _ => 0,
@@ -719,27 +529,36 @@ fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: 
         if may_go_early(a, act) {
             said = format!("{said} {}", lang.t(Msg::AppDetailsEarly));
         }
-        paragraph(ui, None, &said);
+        paragraph(ui, lang, d, None, &said);
     }
-    let asks = a.hello && actable(&a.plan).next().is_some();
-    let last = if asks {
-        lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))])
-    } else {
-        lang.fmt(Msg::AppDetailsPlan, &[("hash", a.plan.short_hash())])
-    };
-    paragraph(ui, None, &last);
+    if a.hello && actable(&a.plan).next().is_some() {
+        paragraph(ui, lang, d, None, &lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]));
+    }
+    paragraph(ui, lang, d, None, &lang.fmt(Msg::AppDetailsPlan, &[("hash", a.plan.short_hash())]));
+    left_out(ui, lang, d, &a.snapshot.left_out);
+}
+
+/// A paragraph of what a row opens, led by its name if it has one.
+pub(super) fn paragraph(ui: &mut egui::Ui, lang: Lang, d: Density, label: Option<Msg>, text: &str) {
+    let p = Palette::of(ui);
+    let mut job = egui::text::LayoutJob::default();
+    if let Some(label) = label {
+        let lead = egui::TextFormat { font_id: Text::OpenStrong.font(d), color: p.text, valign: egui::Align::Center, ..Default::default() };
+        job.append(&format!("{}: ", lang.t(label)), 0.0, lead);
+    }
+    let body = code(text, Text::Open.font(d), p.text_2);
+    for section in &body.sections {
+        job.append(&body.text[section.byte_range.start.0..section.byte_range.end.0], 0.0, section.format.clone());
+    }
+    ui.add(egui::Label::new(job).wrap());
+    ui.add_space(2.0);
 }
 
 /// One of the four answers about the request.
 struct Fact {
-    icon: Icon,
     label: Msg,
     answer: String,
     detail: String,
-    /// The most lines of the detail; the whole text is then elsewhere.
-    lines: usize,
-    tint: Option<(Tint, Color32)>,
-    edge: f32,
 }
 
 /// A sentence about `n` things: the singular one has no number to fill in.
@@ -807,7 +626,7 @@ fn happens<I: Borrow<PlanItem>>(lang: Lang, items: &[I], in_list: Msg) -> (Strin
     }
 }
 
-fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
+fn facts(lang: Lang, a: &Card, act: &Act) -> [Fact; 4] {
     let items: Vec<&PlanItem> = actable(&a.plan).collect();
     let how_many = match items.len() {
         1 => lang.t(Msg::AppCardItemOne).to_string(),
@@ -837,7 +656,7 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
         ),
         _ => (lang.t(Msg::AppFreedNow).into(), lang.fmt(Msg::AppFreedLater, &[("size", &size(sum(items.iter().map(|i| i.expected_freed_bytes))))])),
     };
-    let plain = |icon, label, answer: String, detail: String| Fact { icon, label, answer, detail, lines: usize::MAX, tint: None, edge: 1.0 };
+    let fact = |label, answer: String, detail: String| Fact { label, answer, detail };
     // Where nothing can be moved, nothing is freed, changes or has to be undone. A rule this
     // version does not know is still said to be unknown.
     if items.is_empty() {
@@ -846,18 +665,15 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
             n => counted(lang, n, Msg::AppRuleNotKnownOne, Msg::AppRuleNotKnown),
         };
         return [
-            plain(Icon::List, Msg::AppCardLeaves, how_many, leaves),
-            plain(Icon::Disk, Msg::AppCardSpace, lang.t(Msg::AppFreedNothing).into(), lang.t(Msg::AppFreedNothingDetail).into()),
-            plain(Icon::Info, Msg::AppCardHappens, lang.t(Msg::AppHappensNothing).into(), why),
-            plain(Icon::Undo, Msg::AppCardUndo, lang.t(Msg::AppUndoNothing).into(), String::new()),
+            fact(Msg::AppCardLeaves, how_many, leaves),
+            fact(Msg::AppCardSpace, lang.t(Msg::AppFreedNothing).into(), lang.t(Msg::AppFreedNothingDetail).into()),
+            fact(Msg::AppCardHappens, lang.t(Msg::AppHappensNothing).into(), why),
+            fact(Msg::AppCardUndo, lang.t(Msg::AppUndoNothing).into(), String::new()),
         ];
     }
-    // Where the request deletes, every row is open: nothing is left to open.
-    let in_list = if a.purge_now { Msg::AppCostShown } else { Msg::AppCostInList };
-    let (happens, cost, lines) = happens(lang, &items, in_list);
-    let red = Some((p.red_card, p.red));
-    let (undo, how, tint, edge) = match act {
-        Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string(), red, 2.0),
+    let (happens, cost, _) = happens(lang, &items, Msg::AppCostInList);
+    let (undo, how) = match act {
+        Act::Delete { .. } => (lang.t(Msg::AppUndoNone), lang.t(Msg::AppUndoNoneDetail).to_string()),
         Act::DeleteSome { delete, items, .. } => (
             lang.t(Msg::AppUndoNone),
             format!(
@@ -868,118 +684,42 @@ fn facts(lang: Lang, p: &Palette, a: &Card, act: &Act) -> [Fact; 4] {
                 },
                 counted(lang, items - delete, Msg::AppUndoRestOne, Msg::AppUndoRest)
             ),
-            red,
-            2.0,
         ),
-        _ => (lang.t(Msg::AppUndoMove), lang.t(Msg::AppUndoMoveDetail).to_string(), Some((p.teal_card, p.teal)), 1.0),
+        _ => (lang.t(Msg::AppUndoMove), lang.t(Msg::AppUndoMoveDetail).to_string()),
     };
-    let deletes = !matches!(act, Act::Move { .. });
     [
-        plain(Icon::List, Msg::AppCardLeaves, how_many, leaves),
-        Fact {
-            tint: red.filter(|_| deletes),
-            edge: if deletes { 2.0 } else { 1.0 },
-            ..plain(if deletes { Icon::Trash } else { Icon::Disk }, Msg::AppCardSpace, freed, when)
-        },
-        Fact { lines, ..plain(Icon::Info, Msg::AppCardHappens, happens, cost) },
-        Fact { tint, edge, ..plain(if deletes { Icon::Warning } else { Icon::Undo }, Msg::AppCardUndo, undo.into(), how) },
+        fact(Msg::AppCardLeaves, how_many, leaves),
+        fact(Msg::AppCardSpace, freed, when),
+        fact(Msg::AppCardHappens, happens, cost),
+        fact(Msg::AppCardUndo, undo.into(), how),
     ]
 }
 
-fn galley(ui: &egui::Ui, text: &str, font: egui::FontId, colour: Color32, width: f32, lines: usize) -> Arc<egui::Galley> {
-    let mut job = code(text, font, colour);
-    job.wrap.max_width = width;
-    job.wrap.max_rows = lines;
-    ui.painter().layout_job(job)
-}
-
-/// A label at the left edge of `rect`, leaving the cursor where it is; `Ui::put` would centre it.
-fn put_left(ui: &mut egui::Ui, rect: Rect, label: egui::Label) {
-    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min))).add(label);
-}
-
-/// The four answers, two by two.
-fn cards(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act) {
-    let p = Palette::of(ui);
-    let facts = facts(lang, &p, a, act);
-    let gap = d.pick(12.0, 6.0, 4.0);
-    let pad = d.pick(vec2(14.0, 10.0), vec2(8.0, 5.0), vec2(6.0, 4.0));
-    let across = if ui.available_width() >= 420.0 { 2 } else { 1 };
-    let width = ((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor();
-    let inner = width - 2.0 * pad.x;
-    let label_height = d.pick(18.0, 15.0, 14.0);
-    for row in facts.chunks(across) {
-        let laid: Vec<_> = row
-            .iter()
-            .map(|f| {
-                let answer = galley(ui, &f.answer, Text::Figure.font(d), p.text, inner, usize::MAX);
-                let detail = galley(ui, &f.detail, Text::Small.font(d), p.text_2, inner, f.lines);
-                (answer, detail)
-            })
-            .collect();
-        let height = laid.iter().map(|(a, t)| a.size().y + t.size().y).fold(0.0, f32::max) + label_height + 2.0 * pad.y + 4.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height.ceil()), egui::Sense::hover());
-        for (i, (f, (answer, detail))) in row.iter().zip(laid).enumerate() {
-            let mut card = Rect::from_min_size(pos2(rect.left() + i as f32 * (width + gap), rect.top()), vec2(width, height.ceil()));
-            // The last one of a row ends where the list does.
-            if i + 1 == across {
-                card.max.x = rect.right();
-            }
-            let (fill, edge) = f.tint.map_or((p.card, p.border), |(t, _)| (t.fill, t.edge));
-            let radius = d.pick(12.0, 8.0, 6.0);
-            ui.painter().rect(card, radius, fill, Stroke::new(f.edge, edge), StrokeKind::Inside);
-            let mut at = card.min + pad;
-            let own = f.tint.map_or(p.text_3, |(_, c)| c);
-            f.icon.paint(ui.painter(), pos2(at.x + 7.0, at.y + cap_middle(ui.painter(), Text::Small.font(d))), 14.0, own);
-            let label = Rect::from_min_size(pos2(at.x + 20.0, at.y), vec2(inner - 20.0, label_height));
-            put_left(ui, label, egui::Label::new(Text::Small.rich(d, lang.t(f.label)).color(p.text_3)).truncate());
-            at.y += label_height + 2.0;
-            for g in [answer, detail] {
-                let r = Rect::from_min_size(at, vec2(inner, g.size().y));
-                put_left(ui, r, egui::Label::new(g));
-                at.y = r.bottom() + 2.0;
-            }
-        }
-        ui.add_space(gap - ui.spacing().item_spacing.y);
-    }
-}
-
-/// The plan's items as the list takes them.
-pub(super) fn entries(plan: &Plan) -> Vec<Entry> {
+/// The plan's items as the list takes them: of a request, whether it deletes right away; none of
+/// a draft, which speaks of what deleting would do.
+pub(super) fn entries(plan: &Plan, purge_now: Option<bool>) -> Vec<Entry> {
     plan.items
         .iter()
-        .map(|i| Entry {
-            rule_id: i.rule_id.clone(),
-            path: i.path.clone(),
-            bytes: Some(i.bytes_on_disk),
-            expected: Some(i.expected_freed_bytes),
-            says: Says::Rule,
-            left: false,
+        .map(|i| {
+            let now = purge_now.is_some_and(|purge| goes_now(plan, purge, i));
+            Entry {
+                rule_id: i.rule_id.clone(),
+                path: i.path.clone(),
+                bytes: Some(i.bytes_on_disk),
+                expected: Some(i.expected_freed_bytes),
+                says: Says::Rule,
+                left: false,
+                is_dir: Some(i.is_dir),
+                outcome: u8::from(now),
+                deletes: now || purge_now.is_none(),
+            }
         })
         .collect()
 }
 
-/// Every item of the plan, each a row of `list`, under a heading with what `whole` says of the
-/// answer.
-pub(super) fn items(ui: &mut egui::Ui, lang: Lang, d: Density, list: &mut List, n: usize, whole: Msg, how: Draw<'_>) {
-    let p = Palette::of(ui);
-    // The smallest window's request has the heading alone, its name saying the rest, and close
-    // under the rows, so that the first item shows with it.
-    if d == Density::Tiny && whole == Msg::AppWholePlan {
-        ui.add_space(2.0);
-        let heading = ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
-        let name = format!("{}. {}", lang.t(Msg::AppItemsHeading), lang.t(whole));
-        heading.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &name));
-    } else {
-        ui.add_space(d.pick(4.0, 2.0, 1.0));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(Text::Heading.rich(d, lang.t(Msg::AppItemsHeading)).color(p.text));
-            ui.add_space(8.0);
-            ui.label(Text::Small.rich(d, lang.t(whole)).color(p.text_2));
-        });
-        ui.add_space(d.pick(4.0, 2.0, 1.0));
-    }
-    list.draw(ui, 0..n, how);
+/// Every row of `list`.
+pub(super) fn items(ui: &mut egui::Ui, list: &mut List, how: Draw<'_>) {
+    list.draw(ui, 0..list.len(), how);
 }
 
 pub(super) fn separator(ui: &mut egui::Ui, colour: Color32) {
@@ -994,23 +734,21 @@ pub(super) fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, left_out: &[No
     }
     let p = Palette::of(ui);
     ui.add_space(8.0);
-    separator(ui, p.border);
-    ui.add_space(4.0);
-    ui.label(Text::Heading.rich(d, lang.t(Msg::AppLeftOut)).color(p.text));
+    ui.label(Text::Section.rich(d, lang.t(Msg::AppLeftOut)).color(p.text));
     for n in left_out {
         let why: Vec<String> = n.why_not.iter().map(|w| w.text(lang)).collect();
         ui.add_space(2.0);
-        ui.label(Text::Mono.rich(d, shown_path(&n.path)).color(p.text_2));
-        ui.label(Text::Small.rich(d, shown_path(&why.join("; "))).color(p.text_3));
+        ui.label(Text::OpenPath.rich(d, shown_path(&n.path)).color(p.text_2));
+        ui.label(Text::Open.rich(d, shown_path(&why.join("; "))).color(p.text_3));
     }
 }
 
 /// The ring and its caption, in the middle of `stage`.
 fn ring(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Card, act: &Act, stage: Rect) {
-    let (data, caption, scope) = ring_of(lang, &a.plan, a.purge_now, &a.snapshot, act);
+    let (data, ..) = ring_of(lang, &a.plan, a.purge_now, &a.snapshot, act);
     let moves = !data.parts.is_empty();
     let travel = if moves { motion::progress(ui, egui::Id::unique(("ring", a.id)), core.platform.read().motion(), TRAVEL) } else { 0.0 };
-    self::stage(ui, &data, caption, scope, travel, stage);
+    self::stage(ui, &data, travel, stage);
 }
 
 /// The ring of a request, with its caption and the scan it is within: what it asks for, from
@@ -1025,13 +763,13 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
         Some(_) => [true, false].into_iter().filter(|d| deleted.contains(d)).map(|delete| Slice { bytes: bytes(delete), delete }).collect(),
         None => items.iter().zip(&deleted).map(|(i, &delete)| Slice { bytes: i.bytes_on_disk, delete }).collect(),
     };
-    // Deleting, the figure of the card: what is expected to be freed.
-    let up_to = |freed: u64| lang.fmt(Msg::AppFreedUpTo, &[("size", &fmt::bytes(lang, freed))]);
+    // The title's figure; of a deletion of some, what is deleted.
+    let size = |b: u64| fmt::bytes(lang, b);
     let (centre, under, what) = match act {
-        Act::Delete { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingDeleteCaption),
-        Act::DeleteSome { freed, .. } => (up_to(*freed), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
-        Act::Move { bytes, .. } => (fmt::bytes(lang, *bytes), Msg::AppRingChanges, Msg::AppRingMoveCaption),
-        _ => (fmt::bytes(lang, bytes(false)), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        Act::Delete { bytes, .. } => (size(*bytes), Msg::AppRingLeaves, Msg::AppRingDeleteCaption),
+        Act::DeleteSome { .. } => (size(bytes(true)), Msg::AppRingLeaves, Msg::AppRingSomeCaption),
+        Act::Move { bytes, .. } => (size(*bytes), Msg::AppRingChanges, Msg::AppRingMoveCaption),
+        _ => (size(bytes(false)), Msg::AppRingChanges, Msg::AppRingMoveCaption),
     };
     let (caption, scope) = match scanned {
         Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]))),
@@ -1039,29 +777,16 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     };
     let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
-    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, held: snapshot.held, centre, under, name, scene: disk::Scene::Asked, ..Default::default() };
+    let data = Ring { parts: scanned.map(|s| s.parts.clone()).unwrap_or_default(), slices, held: snapshot.held, centre, under, name, scene: disk::Scene::Asked, large: true, ..Default::default() };
     (data, caption, scope)
 }
 
-/// A ring and its caption, in the middle of `stage`.
-pub(super) fn stage(ui: &mut egui::Ui, data: &Ring, caption: &str, scope: Option<String>, travel: f32, stage: Rect) {
-    let p = Palette::of(ui);
-    let side = (stage.width() - 16.0).min(stage.height() - 100.0);
-    let room = stage.width() - 32.0;
-    let text = decide::height_of(ui, caption, Text::Body.font(Density::Regular), room);
-    let under = scope.as_ref().map_or(0.0, |s| decide::height_of(ui, s, Text::Small.font(Density::Regular), room) + 4.0);
-    let top = stage.top() + ((stage.height() - side - 16.0 - text - under) / 2.0).max(0.0);
+/// A ring in the middle of `stage`. What its caption says is in its name.
+pub(super) fn stage(ui: &mut egui::Ui, data: &Ring, travel: f32, stage: Rect) {
+    let side = (stage.width() - 16.0).min(stage.height() - 32.0);
+    let top = stage.top() + ((stage.height() - side) / 2.0).max(0.0);
     let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
     ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, data, travel));
-    let below = Rect::from_min_size(pos2(stage.left() + 16.0, at.bottom() + 16.0), vec2(room, text + under));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add(egui::Label::new(Text::Body.rich(Density::Regular, caption).color(p.text_2)).wrap());
-            if let Some(scope) = scope {
-                ui.add(egui::Label::new(Text::Small.rich(Density::Regular, scope).color(p.text_3)).wrap());
-            }
-        });
-    });
 }
 
 #[cfg(test)]
@@ -1139,7 +864,7 @@ mod tests {
         let plan = Arc::new(wdc_core::plan::Plan::new(items(&[CACHE, PIP]), 0));
         for (purge_now, said) in [(true, Msg::AppCostShown), (false, Msg::AppCostInList)] {
             let card = crate::core::Approval::new(1, plan.clone(), purge_now, None, false).card();
-            let [_, _, happens, _] = facts(Lang::En, &Palette::dark(), &card, &Act::for_plan(&card.plan, purge_now));
+            let [_, _, happens, _] = facts(Lang::En, &card, &Act::for_plan(&card.plan, purge_now));
             assert_eq!(happens.detail, Lang::En.t(said), "{purge_now}");
         }
     }
@@ -1155,12 +880,11 @@ mod tests {
         for (plan, not_known) in [(vec![], None), (items(&[LEFTOVER]), Some(Msg::AppRuleNotKnownOne))] {
             let card = crate::core::Approval::new(1, Arc::new(wdc_core::plan::Plan::new(plan, 0)), false, None, false).card();
             let act = Act::for_plan(&card.plan, false);
-            let [_, space, happens, undo] = facts(Lang::En, &Palette::dark(), &card, &act);
+            let [_, space, happens, undo] = facts(Lang::En, &card, &act);
             assert_eq!((space.answer.as_str(), space.detail.as_str()), ("0 GB", "Nothing leaves its place."));
             assert_eq!(happens.answer, "Nothing changes");
             assert_eq!(happens.detail, not_known.map_or("", |m| Lang::En.t(m)));
             assert_eq!(undo.answer, "Nothing to undo");
-            assert!(undo.tint.is_none() && undo.edge == 1.0, "not the card of Restore");
             // Only the title says that the plan is empty.
             let bar = bar(Lang::En, Density::Regular, &card, &act, None);
             assert!(!bar.notes.iter().any(|n| n.text.contains("empty")));
@@ -1216,42 +940,15 @@ mod tests {
         let card = deletion();
         let act = Act::DeleteSome { delete: 1, items: 2, hash: "0".into(), freed: 1 };
         assert_eq!(title(Lang::En, &card, &act).0, "Delete 1 of 2 items for good");
-        let [_, freed, _, undo] = facts(Lang::En, &Palette::dark(), &card, &act);
+        let [_, freed, _, undo] = facts(Lang::En, &card, &act);
         assert!(freed.detail.ends_with(Lang::En.t(Msg::AppFreedRestLater)));
         assert_eq!(
             undo.detail,
             "1 item is deleted for good. The other one waits in the quarantine, where Restore puts it back, unless the program has created that folder again."
         );
         let act = Act::DeleteSome { delete: 1, items: 3, hash: "0".into(), freed: 1 };
-        let [_, _, _, undo] = facts(Lang::PtBr, &Palette::dark(), &card, &act);
+        let [_, _, _, undo] = facts(Lang::PtBr, &card, &act);
         assert!(undo.detail.ends_with("a não ser que os programas já tenham criado as pastas de novo."), "{}", undo.detail);
-    }
-
-    /// The bold and the other part of each row.
-    fn said(lang: Lang, card: &Card, act: &Act) -> [Option<String>; 4] {
-        rows(lang, &Palette::dark(), card, act)
-            .map(|row| row.map(|r| r.rest.map_or(r.bold.clone(), |rest| format!("{} / {rest}", r.bold))))
-    }
-
-    #[test]
-    fn the_rows_say_a_deletion_of_some_and_a_deletion_asked_that_may_not_be_made() {
-        let card = deletion();
-        let act = Act::DeleteSome { delete: 1, items: 2, hash: "0".into(), freed: 1 };
-        let [undo, space, _, exception] = said(Lang::En, &card, &act);
-        assert_eq!(undo.as_deref(), Some("1 of 2 items cannot be undone / the other one goes to quarantine"));
-        assert_eq!(space.as_deref(), Some("Up to 1 B freed"));
-        assert_eq!(exception, None);
-        let act = Act::DeleteSome { delete: 1, items: 3, hash: "0".into(), freed: 1 };
-        assert_eq!(said(Lang::PtBr, &card, &act)[0].as_deref(), Some("Não dá para desfazer 1 de 3 itens / os outros vão para a quarentena"));
-
-        let [undo, _, _, exception] = said(Lang::En, &card, &move_of(2));
-        assert_eq!(undo.as_deref(), Some("Can be restored / nothing is deleted by itself"));
-        assert_eq!(exception.as_deref(), Some("None may be deleted now / they all go to quarantine"));
-        let small = bar(Lang::En, Density::Compact, &card, &move_of(2), None);
-        assert_eq!(small.sign.as_deref(), Some("2 of 2 items not seen yet. Scroll through them all to approve."));
-        let tiny = bar(Lang::PtBr, Density::Tiny, &card, &move_of(2), None);
-        assert_eq!(tiny.sign.as_deref(), Some("Falta ver 2 de 2. Role tudo para aprovar."));
-        assert_eq!(tiny.sign_name, bar(Lang::PtBr, Density::Regular, &card, &move_of(2), None).sign);
     }
 
     #[test]

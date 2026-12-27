@@ -59,11 +59,9 @@ pub(super) struct Screen {
 /// Where each row of each item was drawn: (item, row, rectangle).
 pub(super) type Rows = Vec<(usize, usize, egui::Rect)>;
 
-/// The ring beside a page, with what is written under it.
+/// The ring beside a page.
 pub(super) struct Beside {
     pub ring: Ring,
-    pub caption: String,
-    pub scope: Option<String>,
     /// Names the slice's one journey.
     pub travels: Option<egui::Id>,
     /// Beside a short text the ring takes more room.
@@ -103,7 +101,7 @@ pub(super) fn page(
         if let Some((from, to, lang)) = b.counts.filter(|_| travel < 1.0) {
             ring.centre = fmt::bytes(lang, motion::count(from, to, travel));
         }
-        approval::stage(ui, &ring, &b.caption, b.scope, travel, stage);
+        approval::stage(ui, &ring, travel, stage);
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
         scroll.list(ui, id, |ui| {
@@ -123,7 +121,7 @@ pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
 /// with it at the right edge of the content, where both fit side by side; returns whether it does.
 fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, heading: &str) -> bool {
     if d == Density::Regular {
-        let button = Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d).measure(ui, f32::INFINITY);
+        let button = Button { large: true, ..Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d) }.measure(ui, f32::INFINITY);
         let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Title.font(d), Color32::PLACEHOLDER).size();
         let width = ui.available_width();
         if text.x + BESIDE_TITLE + button.x <= width {
@@ -148,7 +146,7 @@ const BESIDE_TITLE: f32 = 12.0;
 /// A sentence under a title.
 pub(super) fn sentence(ui: &mut egui::Ui, d: Density, text: &str) {
     let p = Palette::of(ui);
-    ui.add(egui::Label::new(Text::Body.rich(d, text).color(p.text_2)).wrap());
+    ui.add(egui::Label::new(Text::Lead.rich(d, text).color(p.text_2)).wrap());
 }
 
 impl Screen {
@@ -227,10 +225,11 @@ impl Screen {
     fn drafted(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, draft: Arc<Draft>) {
         let beside = self.beside(lang, core, &draft);
         let id = Arc::as_ptr(&draft) as u64;
-        self.rows.prepare(lang, 0, &draft, || approval::entries(&draft.plan));
+        self.rows.prepare(lang, 0, &draft, || approval::entries(&draft.plan, None));
         let motion = core.platform.read().motion();
         let rows = &mut self.rows;
         page(ui, core, &mut self.list, id, beside, |ui, d| {
+            let p = Palette::of(ui);
             let plan = &draft.plan;
             if plan.items.is_empty() {
                 if !headed(ui, lang, core, d, lang.t(Msg::CliPlanEmpty)) {
@@ -242,17 +241,20 @@ impl Screen {
                     None => lang.t(Msg::AppPlanCanFreeNothing).into(),
                 };
                 let beside_title = headed(ui, lang, core, d, &heading);
-                let count = count_line(lang, d, plan);
+                let line = lang.t(Msg::AppPlanNothingYet);
                 if beside_title {
-                    sentence(ui, d, &count);
+                    sentence(ui, d, line);
                 } else {
                     ui.horizontal_wrapped(|ui| {
                         ui.set_row_height(d.pick(28.0, 24.0, 22.0));
-                        sentence(ui, d, &count);
+                        sentence(ui, d, line);
                         if d != Density::Tiny {
                             another(ui, lang, core, d, true);
                         }
                     });
+                }
+                if let Some(line) = approval::stays_line(lang, plan, draft.not_included.len()) {
+                    ui.add(egui::Label::new(Text::Lead.rich(d, line).color(p.amber)).wrap());
                 }
                 ui.add_space(d.pick(8.0, 4.0, 2.0));
                 acts(ui, lang, core, d, plan);
@@ -260,10 +262,17 @@ impl Screen {
                 if d == Density::Tiny {
                     another(ui, lang, core, d, true);
                 }
-                let how = list::Draw { d, open_all: false, seen: None, enter: Some(motion), whole: false };
-                approval::items(ui, lang, d, rows, plan.items.len(), Msg::AppPlanWhole, how);
+                ui.add_space(d.pick(8.0, 4.0, 2.0));
+                let how = list::Draw { d, seen: None, enter: Some(motion), whole: false };
+                approval::items(ui, rows, how);
             }
-            approval::left_out(ui, lang, d, &draft.not_included);
+            if (!plan.items.is_empty() || !draft.not_included.is_empty()) && rows.fold(ui, d, lang.t(Msg::AppDetails)) {
+                if !plan.items.is_empty() {
+                    approval::paragraph(ui, lang, d, None, &count_line(lang, plan));
+                    approval::paragraph(ui, lang, d, None, lang.t(Msg::AppPlanWhole));
+                }
+                approval::left_out(ui, lang, d, &draft.not_included);
+            }
         });
     }
 
@@ -282,8 +291,8 @@ impl Screen {
         let scanned = alone.scanned.clone().filter(|s| !s.parts.is_empty())?;
         let (centre, under) = (fmt::bytes(lang, scanned.bytes), lang.t(Msg::AppPlanRingScanned).to_string());
         let name = format!("{centre} {under}.");
-        let ring = Ring { parts: scanned.parts, slices: vec![], held, centre, under, name, scene: super::kit::disk::Scene::Asked, ..Default::default() };
-        Some(Beside { ring, caption: String::new(), scope: None, travels: None, wide: true, secs: TRAVEL, counts: None })
+        let ring = Ring { parts: scanned.parts, slices: vec![], held, centre, under, name, scene: super::kit::disk::Scene::Asked, large: true, ..Default::default() };
+        Some(Beside { ring, travels: None, wide: true, secs: TRAVEL, counts: None })
     }
 
     /// The ring of what the plan can move, within the last scan where that holds all of it.
@@ -326,8 +335,8 @@ impl Screen {
         let (centre, under) = (fmt::bytes(lang, can_free(&draft.plan)), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
-        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Asked, ..Default::default() };
-        Some(Beside { ring, caption: caption.to_string(), scope, travels, wide: false, secs: TRAVEL, counts: None })
+        let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Asked, large: true, ..Default::default() };
+        Some(Beside { ring, travels, wide: false, secs: TRAVEL, counts: None })
     }
 }
 
@@ -344,7 +353,7 @@ fn loaded(core: &AppCore) -> Option<Loaded> {
 
 fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, enabled: bool) {
     ui.add_space(8.0);
-    if ui.add_enabled(enabled, Button::new(Kind::Primary, Icon::List, lang.t(Msg::AppDraftPlan), d)).clicked() {
+    if ui.add_enabled(enabled, Button { large: true, ..Button::new(Kind::Primary, Icon::List, lang.t(Msg::AppDraftPlan), d) }).clicked() {
         core.start_draft();
     }
 }
@@ -353,14 +362,14 @@ fn draft_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, 
 /// says what is being done. A request with nothing to move had none.
 fn still(lang: Lang, run: &Running) -> Option<Beside> {
     actable(&run.plan).next()?;
-    let (mut ring, caption, scope) = approval::ring_of(lang, &run.plan, run.purge_now, &run.snapshot, &run.act);
+    let (mut ring, _, scope) = approval::ring_of(lang, &run.plan, run.purge_now, &run.snapshot, &run.act);
     let doing = lang.t(match run.act {
         Act::Move { .. } => Msg::AppRunningMove,
         _ => Msg::AppRunningDelete,
     });
     let name = [format!("{doing}. {} {}.", ring.centre, ring.under), scope.clone().unwrap_or_default()].join(" ");
     ring.name = name.trim_end().to_string();
-    Some(Beside { ring, caption: caption.to_string(), scope, travels: None, wide: true, secs: TRAVEL, counts: None })
+    Some(Beside { ring, travels: None, wide: true, secs: TRAVEL, counts: None })
 }
 
 /// The page while an approved act runs: what it does, to how much, and for how long so far.
@@ -391,7 +400,7 @@ fn running(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, act: 
 }
 
 fn another(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, enabled: bool) {
-    if ui.add_enabled(enabled, Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d)).clicked() {
+    if ui.add_enabled(enabled, Button { large: true, ..Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d) }).clicked() {
         core.start_draft();
     }
 }
@@ -402,45 +411,100 @@ struct Way {
     ink: Color32,
     tint: Tint,
     edge: f32,
-    title: Msg,
     says: String,
     /// Deleting is outlined, not filled: the two acts have one calm order.
     kind: Kind,
-    button: Msg,
     name: Msg,
+    short: Msg,
     enabled: bool,
     purge: bool,
 }
 
-/// What each act would do with this plan, in the words of its card: (move, delete).
-fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
-    let size = |b: u64| fmt::bytes(lang, b);
-    // What neither act touches.
-    let stay = match plan.items.len() - actable(plan).count() {
-        0 => String::new(),
-        1 => format!(" {}", lang.t(Msg::AppPlanStayOne)),
-        n => format!(" {}", lang.fmt(Msg::AppPlanStay, &[("n", &n.to_string())])),
+/// The two acts apart: two cards of the same size, each with one line and its button.
+fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &Plan) {
+    let p = Palette::of(ui);
+    if actable(plan).next().is_none() {
+        ui.add(egui::Label::new(Text::Lead.rich(d, lang.t(Msg::AppTitleNothing)).color(p.amber)).wrap());
+        return;
+    }
+    let (moves, deletes, can_delete) = says(lang, plan);
+    let ways = [
+        Way {
+            icon: Icon::Package,
+            ink: p.amber,
+            tint: p.amber_card,
+            edge: 1.0,
+            says: moves,
+            kind: Kind::Primary,
+            name: Msg::AppApplyPlan,
+            short: Msg::AppApplyMoveShort,
+            enabled: true,
+            purge: false,
+        },
+        Way {
+            icon: Icon::Trash,
+            ink: p.red,
+            tint: p.red_card,
+            edge: 2.0,
+            says: deletes,
+            kind: Kind::Outlined,
+            name: Msg::AppApplyPurgeNow,
+            short: Msg::AppApplyDeleteShort,
+            enabled: can_delete,
+            purge: true,
+        },
+    ];
+    let gap = d.pick(12.0, 8.0, 4.0);
+    let pad = d.pick(vec2(14.0, 10.0), vec2(8.0, 6.0), vec2(6.0, 4.0));
+    // A full-size window has the short word on the button, a small one the act's whole name.
+    let button = |w: &Way| {
+        let label = if d == Density::Regular { w.short } else { w.name };
+        Button { name: Some(lang.t(w.name)), large: true, ..Button::new(w.kind, w.icon, lang.t(label), d) }
     };
-    let moves = format!("{}{stay}", lang.t(Msg::AppPlanMoveDetail));
-    let (deletes, can) = match Act::for_plan(plan, true) {
-        Act::Delete { freed, .. } => (format!("{}{stay}", lang.fmt(Msg::AppPlanDeleteDetail, &[("size", &size(freed))])), true),
-        Act::DeleteSome { delete, items, freed, .. } => {
-            let numbers = [("d", delete.to_string()), ("n", items.to_string()), ("size", size(freed))];
-            let numbers: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            let msg = if items - delete == 1 { Msg::AppPlanDeleteSomeOneDetail } else { Msg::AppPlanDeleteSomeDetail };
-            (format!("{}{stay}", lang.fmt(msg, &numbers)), true)
+    // Side by side where both fit.
+    let fits = |w: &Way, inner: f32| {
+        let line = ui.painter().layout_no_wrap(w.says.clone(), Text::Bar.font(d), p.text).size().x + 22.0;
+        line.max(button(w).measure(ui, f32::INFINITY).x) <= inner
+    };
+    let half = ((ui.available_width() - gap) / 2.0).floor() - 2.0 * pad.x;
+    let across = if ways.iter().all(|w| fits(w, half)) { 2 } else { 1 };
+    let width = ((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor();
+    let inner = width - 2.0 * pad.x;
+    let button_height = Button::base_height(d);
+    let laid: Vec<_> = ways.iter().map(|w| ui.painter().layout(w.says.clone(), Text::Bar.font(d), p.text, inner - 22.0)).collect();
+    let between = d.pick(8.0, 4.0, 2.0);
+    let height = (laid.iter().map(|h| h.size().y).fold(0.0, f32::max) + button_height + between + 2.0 * pad.y).ceil();
+    let mut laid = laid.into_iter();
+    for (row, pair) in ways.chunks(across).enumerate() {
+        if row > 0 {
+            ui.add_space(gap - ui.spacing().item_spacing.y);
         }
-        _ => (lang.t(Msg::AppPlanDeleteNone).to_string(), false),
-    };
-    (moves, deletes, can)
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+        for (i, (w, line)) in pair.iter().zip(&mut laid).enumerate() {
+            let card = Rect::from_min_size(pos2(rect.left() + i as f32 * (width + gap), rect.top()), vec2(width, height));
+            ui.painter().rect(card, d.pick(12.0, 8.0, 6.0), w.tint.fill, Stroke::new(w.edge, w.tint.edge), StrokeKind::Inside);
+            let at = card.min + pad;
+            w.icon.paint(ui.painter(), pos2(at.x + 8.0, at.y + cap_middle(ui.painter(), Text::Bar.font(d))), 16.0, w.ink);
+            let line_rect = Rect::from_min_size(pos2(at.x + 22.0, at.y), line.size() + vec2(1.0, 0.0));
+            ui.new_child(egui::UiBuilder::new().max_rect(line_rect).layout(egui::Layout::top_down(egui::Align::Min))).add(egui::Label::new(line));
+            let mut button = button(w);
+            let size = button.measure(ui, inner);
+            button.size = Some(size);
+            let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
+            let response = child.add_enabled(w.enabled, button);
+            if response.clicked() {
+                core.start_human_apply(w.purge);
+            }
+        }
+    }
 }
 
-/// How many items the draft holds. A small window says here how many of them no act touches,
-/// which the cards of a full-size one say each.
-fn count_line(lang: Lang, d: Density, plan: &Plan) -> String {
+/// How many items the draft holds, and how many of them no act touches.
+fn count_line(lang: Lang, plan: &Plan) -> String {
     let n = plan.items.len();
     let stay = n - actable(plan).count();
-    if d == Density::Regular || stay == 0 {
+    if stay == 0 {
         return match n {
             1 => lang.t(Msg::AppPlanCountOne).to_string(),
             n => lang.fmt(Msg::AppPlanCount, &[("n", &n.to_string())]),
@@ -456,118 +520,17 @@ fn count_line(lang: Lang, d: Density, plan: &Plan) -> String {
     }
 }
 
-/// What each act would do with this plan, in the one line of a small window's card.
-fn short_says(lang: Lang, plan: &Plan) -> (String, String) {
-    let deletes = match Act::for_plan(plan, true) {
-        Act::Delete { freed, .. } => lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(lang, freed))]),
+/// What each act would do with this plan, in the one line of its card: (move, delete, whether it
+/// may delete at all).
+fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
+    let (deletes, can) = match Act::for_plan(plan, true) {
+        Act::Delete { freed, .. } => (lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(lang, freed))]), true),
         Act::DeleteSome { delete, items, .. } => {
-            lang.fmt(Msg::AppPlanShortDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())])
+            (lang.fmt(Msg::AppPlanShortDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())]), true)
         }
-        _ => lang.t(Msg::AppPlanDeleteNone).to_string(),
+        _ => (lang.t(Msg::AppPlanDeleteNone).to_string(), false),
     };
-    (lang.t(Msg::AppPlanShortMove).into(), deletes)
-}
-
-/// The two acts apart: two cards of the same size, each with its button.
-fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &Plan) {
-    let p = Palette::of(ui);
-    if actable(plan).next().is_none() {
-        ui.add(egui::Label::new(Text::Strong.rich(d, lang.t(Msg::AppTitleNothing)).color(p.amber)).wrap());
-        return;
-    }
-    let small = d != Density::Regular;
-    let (mut moves, mut deletes, can_delete) = says(lang, plan);
-    if small {
-        (moves, deletes) = short_says(lang, plan);
-    }
-    let ways = [
-        Way {
-            icon: Icon::Package,
-            ink: p.amber,
-            tint: p.amber_card,
-            edge: 1.0,
-            title: Msg::AppPlanMove,
-            says: moves,
-            kind: Kind::Primary,
-            button: Msg::AppApplyMoveShort,
-            name: Msg::AppApplyPlan,
-            enabled: true,
-            purge: false,
-        },
-        Way {
-            icon: Icon::Trash,
-            ink: p.red,
-            tint: p.red_card,
-            edge: 2.0,
-            title: Msg::AppPlanDelete,
-            says: deletes,
-            kind: Kind::Outlined,
-            button: Msg::AppApplyDeleteShort,
-            name: Msg::AppApplyPurgeNow,
-            enabled: can_delete,
-            purge: true,
-        },
-    ];
-    let gap = d.pick(12.0, 8.0, 4.0);
-    let pad = d.pick(vec2(14.0, 12.0), vec2(8.0, 6.0), vec2(6.0, 4.0));
-    // In a small window a card says one line, with its icon, over a button with the act's whole
-    // name: side by side where both fit.
-    let label = |w: &Way| lang.t(if small { w.name } else { w.button });
-    let fits = |w: &Way, inner: f32| {
-        let line = ui.painter().layout_no_wrap(w.says.clone(), Text::Strong.font(d), p.text).size().x + 22.0;
-        let button = Button::new(w.kind, w.icon, label(w), d).measure(ui, f32::INFINITY).x;
-        line.max(button) <= inner
-    };
-    let half = ((ui.available_width() - gap) / 2.0).floor() - 2.0 * pad.x;
-    let side_by_side = if small { ways.iter().all(|w| fits(w, half)) } else { ui.available_width() >= 420.0 };
-    let across = if side_by_side { 2 } else { 1 };
-    let width = ((ui.available_width() - gap * (across as f32 - 1.0)) / across as f32).floor();
-    let inner = width - 2.0 * pad.x;
-    let button_height = Button::base_height(d);
-    let laid: Vec<_> = ways
-        .iter()
-        .map(|w| {
-            // A small window's one line stands where the heading does.
-            let (heading, font) = if small { (w.says.as_str(), Text::Strong) } else { (lang.t(w.title), Text::Heading) };
-            let heading = ui.painter().layout(heading.to_string(), font.font(d), p.text, inner - 22.0);
-            let says = (!small).then(|| ui.painter().layout(w.says.clone(), Text::Small.font(d), p.text_2, inner));
-            (heading, says)
-        })
-        .collect();
-    let between = d.pick(8.0, 4.0, 2.0);
-    let says_height = |s: &Option<Arc<egui::Galley>>| s.as_ref().map_or(0.0, |s| s.size().y + between);
-    let height = laid.iter().map(|(h, s)| h.size().y + says_height(s)).fold(0.0, f32::max) + button_height + between + 2.0 * pad.y;
-    let height = height.ceil();
-    let mut laid = laid.into_iter();
-    for (row, pair) in ways.chunks(across).enumerate() {
-        if row > 0 {
-            ui.add_space(gap - ui.spacing().item_spacing.y);
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-        for (i, (w, (heading, says))) in pair.iter().zip(&mut laid).enumerate() {
-            let card = Rect::from_min_size(pos2(rect.left() + i as f32 * (width + gap), rect.top()), vec2(width, height));
-            ui.painter().rect(card, d.pick(12.0, 8.0, 6.0), w.tint.fill, Stroke::new(w.edge, w.tint.edge), StrokeKind::Inside);
-            let at = card.min + pad;
-            w.icon.paint(ui.painter(), pos2(at.x + 8.0, at.y + cap_middle(ui.painter(), Text::Heading.font(d))), 16.0, w.ink);
-            let mut put = |rect: Rect, galley: Arc<egui::Galley>| {
-                ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min))).add(egui::Label::new(galley));
-            };
-            let heading_rect = Rect::from_min_size(pos2(at.x + 22.0, at.y), heading.size() + vec2(1.0, 0.0));
-            put(heading_rect, heading);
-            if let Some(says) = says {
-                put(Rect::from_min_size(pos2(at.x, heading_rect.bottom() + between), vec2(inner, says.size().y)), says);
-            }
-            let mut button = Button { name: Some(lang.t(w.name)), ..Button::new(w.kind, w.icon, label(w), d) };
-            let size = button.measure(ui, inner);
-            button.size = Some(size);
-            let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
-            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
-            let response = child.add_enabled(w.enabled, button);
-            if response.clicked() {
-                core.start_human_apply(w.purge);
-            }
-        }
-    }
+    (lang.t(Msg::AppPlanShortMove).into(), deletes, can)
 }
 
 #[cfg(test)]

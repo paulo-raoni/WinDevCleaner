@@ -4,34 +4,35 @@
 messages! {
     ItemNamePip => "pip cache", "Cache do pip";
     ItemNameUv => "uv cache", "Cache do uv";
-    ItemLineRedownload => "The next install downloads or builds it again", "A próxima instalação baixa ou monta de novo";
+    ItemLinePip => "pip downloads or builds it again when needed.", "O pip baixa ou monta de novo quando precisar.";
+    ItemLineUv => "uv downloads or builds it again when needed.", "O uv baixa ou monta de novo quando precisar.";
     ItemNamePlaywright => "Playwright download", "Download do Playwright";
-    ItemLinePlaywright => "Downloaded again before the next test run", "Baixado de novo antes dos próximos testes";
+    ItemLinePlaywright => "Playwright downloads again what the next tests need.", "O Playwright baixa de novo o que os próximos testes precisarem.";
     ItemNameTemp => "Old temporary item", "Item temporário antigo";
-    ItemLineTemp => "Nothing changes for programs already closed", "Nada muda para programas já fechados";
+    ItemLineTemp => "Unchanged for over 7 days. The contents do not come back.", "Parado há mais de 7 dias. O conteúdo não volta.";
     ItemNameNvidiaOta => "NVIDIA download", "Download da NVIDIA";
     ItemLineNvidiaOta => "The NVIDIA app downloads again what it needs", "O app da NVIDIA baixa de novo o que precisar";
     ItemNameShaders => "NVIDIA shader cache", "Cache de shaders da NVIDIA";
-    ItemLineShaders => "Games and GPU apps stutter the first time they open", "Jogos e apps de GPU engasgam na primeira vez que abrem";
+    ItemLineShaders => "Rebuilt when needed; each game stutters on its first start.", "Recriado quando preciso; cada jogo engasga na primeira vez.";
     ItemNameSteam => "Steam cache", "Cache do Steam";
-    ItemLineSteam => "Store pages load slower once", "As páginas da loja abrem mais devagar uma vez";
+    ItemLineSteam => "Steam rebuilds it; store pages load slower once.", "O Steam recria; as páginas da loja abrem mais devagar uma vez.";
     ItemNameEdge => "Edge cache", "Cache do Edge";
-    ItemLineEdge => "Pages load a little slower once", "As páginas abrem um pouco mais devagar uma vez";
+    ItemLineEdge => "Edge rebuilds it; pages load slower once.", "O Edge recria; as páginas abrem mais devagar uma vez.";
     ItemNameClaude => "Claude app data", "Dados do app Claude";
     ItemLineClaude => "The app breaks or downloads everything again", "O app quebra ou baixa tudo de novo";
     ItemNameObsolete => "Old {app} extension", "Extensão antiga do {app}";
-    ItemLineObsolete => "{app} already replaced or removed it", "O {app} já a substituiu ou removeu";
+    ItemLineObsolete => "{app} no longer uses it. Nothing is lost.", "O {app} não usa mais. Nada se perde.";
     ItemNameStaging => "Unfinished {app} extension", "Extensão incompleta do {app}";
-    ItemLineStaging => "Left by an install that did not finish", "Sobrou de uma instalação que não terminou";
+    ItemLineStaging => "Left by an install that did not finish. Nothing is lost.", "Sobra de uma instalação que não terminou. Nada se perde.";
     ItemNameInstalled => "{app} extension", "Extensão do {app}";
     ItemLineInstalled => "Removing it by hand breaks the extension", "Remover à mão quebra a extensão";
     ItemNameEditorCaches => "{app} cache", "Cache do {app}";
-    ItemLineEditorCaches => "Starts slower once; extension packages download again if needed",
-        "Abre mais devagar uma vez; pacotes de extensões são baixados de novo se preciso";
+    ItemLineEditorCaches => "{app} rebuilds or downloads it again; it opens slower once.",
+        "O {app} monta ou baixa de novo; abre mais devagar uma vez.";
     ItemNameWorkspace => "{app} workspace data", "Dados de projetos do {app}";
     ItemLineWorkspace => "Open editors and local history are lost", "Editores abertos e histórico local se perdem";
     ItemNameCpptools => "C/C++ extension cache", "Cache da extensão C/C++";
-    ItemLineCpptools => "The first suggestions of each project come slower once", "As primeiras sugestões de cada projeto demoram mais uma vez";
+    ItemLineCpptools => "Rebuilt when a project opens; the first suggestions are slower once.", "Recriado ao abrir o projeto; as primeiras sugestões demoram mais uma vez.";
     ItemNameComponentStore => "Windows components", "Componentes do Windows";
     ItemLineComponentStore => "Breaks Windows updates and repairs", "Quebra atualizações e reparos do Windows";
     ItemNameWindowsOld => "Previous Windows", "Windows anterior";
@@ -49,4 +50,15 @@ messages! {
     AppPlanCanFreeNothing => "Nothing here can be cleaned up", "Nada aqui dá para limpar";
     AppResultListMoved => "Moved to quarantine: {n}", "Movidos para a quarentena: {n}";
     AppResultListDeleted => "Deleted for good: {n}", "Apagados de vez: {n}";
+    ItemLineTempMove => "Unchanged for over 7 days. Closed programs do not need it.",
+        "Parado há mais de 7 dias. Programas já fechados não precisam dele.";
+    ItemNamesTemp => "Old temporary items", "Itens temporários antigos";
+    ItemNamesPlaywright => "Playwright downloads", "Downloads do Playwright";
+    ItemNamesNvidiaOta => "NVIDIA downloads", "Downloads da NVIDIA";
+    ItemNamesObsolete => "Old {app} extensions", "Extensões antigas do {app}";
+    ItemNamesStaging => "Unfinished {app} extensions", "Extensões incompletas do {app}";
+    ItemNamesInstalled => "{app} extensions", "Extensões do {app}";
+    ItemsFolders => "{n} folders. ", "{n} pastas. ";
+    ItemsFiles => "{n} files. ", "{n} arquivos. ";
+    ItemsMixed => "{n} items. ", "{n} itens. ";
 }

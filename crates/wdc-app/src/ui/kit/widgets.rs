@@ -33,6 +33,8 @@ pub struct Button<'a> {
     pub density: Density,
     /// The size to take; none for the size of what it holds.
     pub size: Option<egui::Vec2>,
+    /// The words of a request's screens, no smaller than 14 points above the smallest window.
+    pub large: bool,
 }
 
 const ICON: f32 = 16.0;
@@ -40,7 +42,7 @@ const GAP: f32 = 8.0;
 
 impl<'a> Button<'a> {
     pub fn new(kind: Kind, icon: Icon, text: &'a str, density: Density) -> Button<'a> {
-        Button { kind, icon, text, name: None, density, size: None }
+        Button { kind, icon, text, name: None, density, size: None, large: false }
     }
 
     fn pad(&self) -> egui::Vec2 {
@@ -51,6 +53,9 @@ impl<'a> Button<'a> {
     }
 
     fn font(&self) -> egui::FontId {
+        if self.large && self.density != Density::Tiny {
+            return egui::FontId::new(14.0, Weight::Semibold.family());
+        }
         match self.kind {
             Kind::Quiet | Kind::Solid => Text::Strong.font(if self.density == Density::Regular { Density::Compact } else { self.density }),
             _ => Text::Strong.font(self.density),

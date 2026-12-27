@@ -24,8 +24,8 @@ struct Row {
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     items: Vec<Vec<Row>>,
-    /// How many rows of each item [`Seen::unseen`] counts: none set is all of them.
-    counted: Option<usize>,
+    /// How many rows of each item [`Seen::unseen`] counts: an item not named counts all.
+    counted: Vec<usize>,
     /// The language the rows were last drawn in.
     words: Option<Lang>,
 }
@@ -33,12 +33,18 @@ pub struct Seen {
 impl Seen {
     /// One entry per item: how many rows it has.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Seen {
-        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: None, words: None }
+        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: Vec::new(), words: None }
     }
 
     /// The same rows, of which [`Seen::unseen`] counts only the first `rows` of each item.
     pub fn counting(self, rows: usize) -> Seen {
-        Seen { counted: Some(rows), ..self }
+        let counted = vec![rows; self.items.len()];
+        Seen { counted, ..self }
+    }
+
+    /// The same rows, of which [`Seen::unseen`] counts the first `rows[i]` of item `i`.
+    pub fn counting_each(self, rows: Vec<usize>) -> Seen {
+        Seen { counted: rows, ..self }
     }
 
     pub fn len(&self) -> usize {
@@ -51,8 +57,8 @@ impl Seen {
 
     /// How many items have a counted row that was not shown whole yet.
     pub fn unseen(&self) -> usize {
-        let counted = self.counted.unwrap_or(usize::MAX);
-        self.items.iter().filter(|rows| !rows.iter().take(counted).all(|r| r.seen)).count()
+        let counted = |n: usize| self.counted.get(n).copied().unwrap_or(usize::MAX);
+        self.items.iter().enumerate().filter(|(n, rows)| !rows.iter().take(counted(*n)).all(|r| r.seen)).count()
     }
 
     /// Whether every row of every item was shown whole.

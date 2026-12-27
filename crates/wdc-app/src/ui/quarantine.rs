@@ -148,6 +148,7 @@ impl Screen {
         let window = ui.ctx().viewport_rect().size();
         let bar = Bar {
             density: Density::of(window.x, window.y),
+            large: false,
             sign,
             sign_short: None,
             sign_name: None,
@@ -162,9 +163,9 @@ impl Screen {
         let mut rows: Rows = Vec::new();
         // In the smallest windows the notices scroll with the list.
         let header = notice::in_the_list(ui.ctx()).then(|| {
-            let draw = Box::new(|ui: &mut egui::Ui, _| notice::listed(ui, lang, core));
+            let draw = Box::new(|ui: &mut egui::Ui| notice::listed(ui, lang, core));
             // As high as no window is: it always scrolls.
-            decide::Header { height: f32::INFINITY, least: 80.0, draw, spill: None }
+            decide::Header { height: f32::INFINITY, least: 80.0, draw }
         });
         let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
             let msg = if count == 1 { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };

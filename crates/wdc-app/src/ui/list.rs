@@ -1,10 +1,11 @@
-//! The list of items, in the request, the drafted plan and the result: for each, a row that says
-//! what it is, what happens if it goes and its size. The rest opens on a click, or stands open for
-//! good where the request deletes something right away: then a row is not a button.
+//! The list of items, in the request, the drafted plan and the result: one row for the items of
+//! each kind ([`group`]), which says what they are, what happens if they go and their size. The
+//! rest opens on a click. An item of no known rule stands open for good, and its row is no
+//! button.
 //!
-//! What a request counts as seen is reported in up to four rows of each item: 0 its head; 1 its
-//! path, with the line that says it is not touched; 2 why it is there; 3 what removing it costs,
-//! with the rule's title and class. A closed row reports its head alone.
+//! What a request counts as seen is reported in up to four parts of each row: 0 its head; 1 its
+//! folders (or its path), with the line that says it is not touched; 2 why it is there; 3 what
+//! removing it costs, with the rule's title and class. A closed row reports its head alone.
 //!
 //! A row is painted: no text of it can be selected or has a tooltip, so nothing lies over what
 //! is being read.
@@ -25,6 +26,7 @@ use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
 use super::shared::{editor_of, item_words, rule_of};
 use crate::core::act::acts_on;
+use crate::core::group::{self, Grouped, Noun};
 use crate::core::notice::shown_path;
 
 /// What a row says under its name.
@@ -52,11 +54,19 @@ pub(super) struct Entry {
     pub says: Says,
     /// It has left already: what opens is where it was, not what would happen.
     pub left: bool,
+    /// Unknown where a report holds no entry of the item.
+    pub is_dir: Option<bool>,
+    /// Items of different outcomes are not in one row.
+    pub outcome: u8,
+    /// It is deleted for good, or the draft speaks of that: which sentence says it.
+    pub deletes: bool,
 }
 
 /// A line of what opens under a row.
 enum Part {
-    /// A rule's words, which write commands between backticks, and the row they belong to.
+    /// One of the row's folders: its path and its size.
+    Folder(String, Option<String>),
+    /// A rule's words, which write commands between backticks, and the part they belong to.
     Words(usize, String),
     Amber(String),
     Path,
@@ -65,10 +75,10 @@ enum Part {
 }
 
 impl Part {
-    /// The row of its item that the line belongs to.
+    /// The part of its row that the line belongs to.
     fn row(&self) -> usize {
         match self {
-            Part::Amber(_) | Part::Path => 1,
+            Part::Folder(..) | Part::Amber(_) | Part::Path => 1,
             Part::Words(row, _) => *row,
             Part::Foot(_) => 3,
         }
@@ -79,17 +89,20 @@ impl Part {
 struct Item {
     icon: Icon,
     name: String,
-    /// The end of the path that tells it from the others of its name.
+    /// The end of the path that tells a single item from the others of its name.
     end: Option<String>,
     line: String,
     ink: Ink,
     size: Option<String>,
+    /// The engine leaves it in place: its size is said quietly.
+    stays: bool,
+    /// The path of a single item.
     path: String,
     /// The path is in sight, closed or open.
     pinned: bool,
+    /// Open for good: an item of no known rule.
+    fixed: bool,
     open: Vec<Part>,
-    /// The places of `open` as a request reads them: row by row, the path before its amber line.
-    by_row: Vec<usize>,
 }
 
 /// What a list was made from, kept so that its address cannot name another.
@@ -101,14 +114,13 @@ pub(super) struct List {
     of: Option<(Of, Lang)>,
     items: Vec<Item>,
     open: Vec<bool>,
+    /// The row under the list, "Details", is open.
+    details: bool,
 }
 
 /// How a list is drawn this frame.
 pub(super) struct Draw<'a> {
     pub d: Density,
-    /// Every row is open for good, from the first frame: the request deletes something right
-    /// away.
-    pub open_all: bool,
     /// Where a request's rows are reported as they are drawn, for what counts as seen.
     pub seen: Option<&'a mut Rows>,
     /// The rows come in, where motion is allowed. None on a request: all is there at once.
@@ -169,71 +181,115 @@ fn ends(items: &[(&str, &str, bool)]) -> Vec<Option<String>> {
     out
 }
 
+/// What the row of several items of this rule is called, where the singular would be wrong.
+fn several(lang: Lang, rule_id: &str) -> Option<String> {
+    let (app, rest) = editor_of(rule_id).unwrap_or(("", rule_id));
+    let msg = match (app.is_empty(), rest) {
+        (true, "temp-old") => Msg::ItemNamesTemp,
+        (true, "playwright-browsers") => Msg::ItemNamesPlaywright,
+        (true, "nvidia-ota-artifacts") => Msg::ItemNamesNvidiaOta,
+        (false, "obsolete-extension") => Msg::ItemNamesObsolete,
+        (false, "staging-folder") => Msg::ItemNamesStaging,
+        (false, "installed-extension") => Msg::ItemNamesInstalled,
+        _ => return None,
+    };
+    Some(lang.fmt(msg, &[("app", app)]))
+}
+
 fn build(lang: Lang, entries: Vec<Entry>) -> Vec<Item> {
     let words: Vec<(String, String)> = entries
         .iter()
         .map(|e| {
-            item_words(lang, &e.rule_id).unwrap_or_else(|| {
+            let (name, mut line) = item_words(lang, &e.rule_id).unwrap_or_else(|| {
                 // What has left was touched: only that no rule knows it is said of it.
                 let line = if e.left { Msg::ItemLineUnknownLeft } else { Msg::ItemLineUnknown };
                 (lang.t(Msg::ItemNameUnknown).into(), lang.t(line).into())
-            })
+            });
+            // What only moves keeps its contents.
+            if e.rule_id == "temp-old" && !e.deletes {
+                line = lang.t(Msg::ItemLineTempMove).into();
+            }
+            (name, line)
         })
         .collect();
     let named: Vec<(&str, &str, bool)> =
         entries.iter().zip(&words).map(|(e, (name, _))| (name.as_str(), e.path.as_str(), one_of_many(&e.rule_id))).collect();
     let ends = ends(&named);
-    entries
+    let grouped: Vec<Grouped<'_>> = entries
+        .iter()
+        .map(|e| Grouped {
+            rule_id: &e.rule_id,
+            is_dir: e.is_dir,
+            bytes: e.bytes,
+            expected: e.expected,
+            outcome: e.outcome,
+            reason: matches!(e.says, Says::Reason(..)),
+        })
+        .collect();
+    group::rows(&grouped)
         .into_iter()
-        .zip(words)
-        .zip(ends)
-        .map(|((e, (name, consequence)), end)| {
+        .map(|row| {
+            let n = row.of[0];
+            let e = &entries[n];
+            let (name, consequence) = &words[n];
+            let many = row.of.len() > 1;
             let rule = rule_of(&e.rule_id);
             let stays = !e.left && !acts_on(&e.rule_id);
-            let (line, ink, pinned) = match e.says {
-                Says::Reason(why, ink) => (shown_path(&why), ink, true),
+            let (mut line, ink, pinned) = match &e.says {
+                Says::Reason(why, ink) => (shown_path(why), *ink, true),
                 // An unknown item says so before it says that it stays.
-                Says::Rule if rule.is_none() => (consequence, Ink::Amber, false),
+                Says::Rule if rule.is_none() => (consequence.clone(), Ink::Amber, false),
                 Says::Rule if stays => (lang.t(Msg::ItemStays).into(), Ink::Amber, false),
-                Says::Rule => (consequence, Ink::Muted, false),
+                Says::Rule => (consequence.clone(), Ink::Muted, false),
             };
-            let mut open = Vec::new();
-            match rule {
-                Some(r) if !e.left => {
-                    open.push(Part::Words(2, lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])));
-                    open.push(Part::Words(3, lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])));
-                    if let Some(freed) = e.expected.filter(|&b| !stays && Some(b) != e.bytes) {
-                        open.push(Part::Words(3, lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))])));
-                    }
-                    if stays {
-                        open.push(Part::Amber(lang.t(Msg::AppItemCannotAct).into()));
-                    }
-                }
-                None => {
-                    open.push(Part::Amber(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&e.rule_id))])));
-                    if stays {
-                        open.push(Part::Amber(lang.t(Msg::AppItemNotTouched).into()));
-                    }
-                }
-                Some(_) => {}
+            if many {
+                let msg = match row.noun {
+                    Noun::Folders => Msg::ItemsFolders,
+                    Noun::Files => Msg::ItemsFiles,
+                    Noun::Items => Msg::ItemsMixed,
+                };
+                line = lang.fmt(msg, &[("n", &row.of.len().to_string())]) + &line;
             }
-            open.push(Part::Path);
+            let size = |b: u64| fmt::bytes(lang, b);
+            let fixed = rule.is_none();
+            let mut open = Vec::new();
+            if fixed {
+                open.push(Part::Path);
+                open.push(Part::Amber(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&e.rule_id))])));
+                if stays {
+                    open.push(Part::Amber(lang.t(Msg::AppItemNotTouched).into()));
+                }
+            } else {
+                if !pinned {
+                    open.extend(row.of.iter().map(|&k| Part::Folder(shown_path(&entries[k].path), entries[k].bytes.map(size))));
+                }
+                if stays {
+                    open.push(Part::Amber(lang.t(Msg::AppItemCannotAct).into()));
+                }
+            }
             // Nothing a plan's file says of a title or a class is shown.
             if let Some(r) = rule {
+                if !e.left {
+                    open.push(Part::Words(2, lang.fmt(Msg::ExplainEvidence, &[("text", r.evidence(lang))])));
+                    open.push(Part::Words(3, lang.fmt(Msg::ExplainCost, &[("text", r.cost(lang))])));
+                    if let Some(freed) = row.expected.filter(|&b| !stays && Some(b) != row.bytes) {
+                        open.push(Part::Words(3, lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &size(freed))])));
+                    }
+                }
                 open.push(Part::Foot(format!("{}  \u{b7}  {}", r.title(lang), r.class.text(lang))));
             }
-            let mut by_row: Vec<usize> = (0..open.len()).collect();
-            by_row.sort_by_key(|&k| (open[k].row(), !matches!(open[k], Part::Path)));
+            let name = many.then(|| several(lang, &e.rule_id)).flatten().unwrap_or_else(|| name.clone());
             Item {
-                by_row,
                 icon: icon_of(&e.rule_id),
                 name,
-                end: end.map(|end| shown_path(&end)),
+                end: ends[n].as_ref().filter(|_| !many).map(|end| shown_path(end)),
                 line,
                 ink,
-                size: e.bytes.map(|b| fmt::bytes(lang, b)),
+                size: row.bytes.map(size),
+                stays,
                 path: shown_path(&e.path),
                 pinned,
+                fixed,
                 open,
             }
         })
@@ -252,9 +308,15 @@ impl List {
         self.items = build(lang, entries());
         if same != Some(true) {
             self.open = vec![false; self.items.len()];
+            self.details = false;
         }
         self.open.resize(self.items.len(), false);
         self.of = Some(((tag, of.clone()), lang));
+    }
+
+    /// How many rows it has.
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
     }
 
     /// Names one showing of this list.
@@ -286,16 +348,17 @@ impl List {
         let of = self.id();
         let item = &self.items[n];
         // Open for good: no chevron, no click and no Tab stop.
-        let fixed = how.open_all;
+        let fixed = item.fixed;
         let open = fixed || self.open[n];
         let pinned = item.pinned;
         let width = ui.available_width();
-        let tile = d.pick(40.0, 28.0, 0.0);
-        let icon = d.pick(20.0, 16.0, 16.0);
+        let tile = d.pick(48.0, 38.0, 0.0);
+        let icon = d.pick(22.0, 19.0, 16.0);
         let gap: f32 = d.pick(12.0, 8.0, 6.0);
-        let chevron = if fixed { 0.0 } else { d.pick(16.0, 14.0, 12.0) };
-        let pad = if fixed { d.pick(6.0, 4.0, 2.0) } else { d.pick(10.0, 6.0, 3.0) };
-        let under_part = if fixed { 2.0 } else { 4.0 };
+        // Kept beside a row that has none, so that all the sizes end at one edge.
+        let chevron = d.pick(16.0, 14.0, 12.0);
+        let pad = d.pick(10.0, 3.0, 3.0);
+        let under_part = 4.0;
         let text_x = if tile > 0.0 { tile } else { icon } + gap;
         let ink = match item.ink {
             Ink::Muted => p.text_2,
@@ -303,10 +366,10 @@ impl List {
             Ink::Red => p.red,
         };
         let lay = |ui: &egui::Ui, text: String, font: Text, colour, width: f32| ui.painter().layout(text, font.font(d), colour, width.max(1.0));
-        let size = item.size.clone().map(|s| ui.painter().layout_no_wrap(s, Text::Size.font(d), p.text));
+        let (size_font, size_ink) = if item.stays { (Text::Line, p.text_2) } else { (Text::Size, p.text) };
+        let size = item.size.clone().map(|s| ui.painter().layout_no_wrap(s, size_font.font(d), size_ink));
         let size_width = size.as_ref().map_or(0.0, |s| s.size().x + gap);
-        let beside_size = if fixed { 0.0 } else { gap + chevron };
-        let text_width = (width - text_x - size_width - beside_size).max(40.0);
+        let text_width = (width - text_x - size_width - gap - chevron).max(40.0);
         // A name is never cut: what tells two items apart wraps whole.
         let mut names = Vec::new();
         match &item.end {
@@ -317,15 +380,16 @@ impl List {
             }
             None => names.push(lay(ui, item.name.clone(), Text::Name, p.text, text_width)),
         }
-        let line = lay(ui, item.line.clone(), Text::Line, ink, text_width);
-        let path = pinned.then(|| lay(ui, item.path.clone(), Text::Mono, p.text_2, width - text_x));
-        let between = 1.0;
+        // The sentence may run under the size, which stands level with the name.
+        let line = lay(ui, item.line.clone(), Text::Line, ink, (width - text_x - gap - chevron).max(40.0));
+        let path = pinned.then(|| lay(ui, item.path.clone(), Text::OpenPath, p.text_2, width - text_x));
+        let between = d.pick(2.0, 0.0, 1.0);
         let texts = names.iter().map(|g| g.size().y).sum::<f32>() + between + line.size().y;
         let head = texts.max(tile).ceil();
+        // Where the texts are lower than the tile, they stand in its middle.
+        let inset = ((head - texts) / 2.0).floor().max(0.0);
         let under = path.as_ref().map_or(0.0, |g| g.size().y.ceil() + 4.0);
-        // A row that is open for good has its room under its last line.
-        let below = if fixed { 0.0 } else { pad };
-        let (rect, _) = ui.allocate_exact_size(vec2(width, pad + head + under + below), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, pad + head + under + pad), egui::Sense::hover());
         let top = rect.top() + pad;
         let header = Rect::from_min_size(pos2(rect.left(), top), vec2(width, head));
         let path_rect = path.as_ref().map(|g| Rect::from_min_size(pos2(rect.left() + text_x, header.bottom() + 4.0), g.size()));
@@ -349,22 +413,15 @@ impl List {
             response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
             None
         } else {
-            // Only a row on screen, or the one that has the focus, takes the Tab focus.
-            let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
-            // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab
-            // stop).
-            let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &said));
-            ui.ctx().accesskit_node_builder(id, |node| node.set_expanded(open));
-            keep_focus(ui, &response);
-            Some(response)
+            Some(button(ui, id, rect, open, &said))
         };
         if ui.is_rect_visible(rect) {
             if response.as_ref().is_some_and(|r| r.hovered()) {
                 ui.painter().rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
             }
             let painter = ui.painter();
-            let level = top + cap_middle(painter, Text::Name.font(d));
+            let first = top + inset;
+            let level = first + cap_middle(painter, Text::Name.font(d));
             if tile > 0.0 {
                 let at = Rect::from_min_size(pos2(rect.left(), top), vec2(tile, tile));
                 painter.rect_filled(at, d.pick(10.0, 8.0, 6.0), p.raised);
@@ -381,58 +438,70 @@ impl List {
                     painter.galley(at, galley, colour);
                 }
             };
-            let mut y = top;
+            let mut y = first;
             for galley in names {
                 let height = galley.size().y;
                 put(pos2(rect.left() + text_x, y), galley, p.text);
                 y += height;
             }
             put(pos2(rect.left() + text_x, y + between), line, ink);
-            let right = rect.right() - if fixed { 0.0 } else { chevron + gap };
+            let right = rect.right() - chevron - gap;
             if let Some(size) = size {
-                let at = pos2(right - size.size().x, level - cap_middle(painter, Text::Size.font(d)));
-                put(at, size, p.text);
+                let at = pos2(right - size.size().x, level - cap_middle(painter, size_font.font(d)));
+                put(at, size, size_ink);
+            }
+            if let (Some(galley), Some(at)) = (path, path_rect) {
+                put(at.min, galley, p.text_2);
             }
             if let Some(response) = &response {
                 let mark = if open { Icon::ChevronDown } else { Icon::ChevronRight };
                 mark.paint(painter, pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
-                if let (Some(galley), Some(at)) = (path, path_rect) {
-                    put(at.min, galley, p.text_2);
-                }
                 focus_ring(ui, response);
-            } else if let (Some(galley), Some(at)) = (path, path_rect) {
-                put(at.min, galley, p.text_2);
             }
         }
-        // Where each row of the item is: one rectangle around all its lines.
+        // Where each part of the row is: one rectangle around all its lines.
         let mut drawn = [Some(header), None, None, None];
         if open {
-            let request = how.seen.is_some();
-            for k in 0..item.open.len() {
-                let k = if request { item.by_row[k] } else { k };
-                let part = &item.open[k];
+            for (k, part) in item.open.iter().enumerate() {
                 let wide = (width - text_x).max(1.0);
+                let size = match part {
+                    Part::Folder(_, Some(size)) => Some(ui.painter().layout_no_wrap(size.clone(), Text::OpenStrong.font(d), p.text)),
+                    _ => None,
+                };
+                let beside = size.as_ref().map_or(0.0, |s| s.size().x + gap);
                 let (text, job) = match part {
-                    Part::Words(_, text) => (text.clone(), code(text, Text::Small.font(d), p.text_2)),
-                    Part::Amber(text) => (text.clone(), code(text, Text::Small.font(d), p.amber)),
+                    Part::Words(_, text) => (text.clone(), code(text, Text::Open.font(d), p.text_2)),
+                    Part::Amber(text) => (text.clone(), code(text, Text::Open.font(d), p.amber)),
+                    Part::Folder(path, _) => (path.clone(), plain(path, Text::OpenPath.font(d), p.text_2)),
                     Part::Path if pinned => continue,
-                    Part::Path => (item.path.clone(), plain(&item.path, Text::Mono.font(d), p.text_2)),
-                    Part::Foot(text) => (text.clone(), plain(text, Text::Small.font(d), p.text_3)),
+                    Part::Path => (item.path.clone(), plain(&item.path, Text::OpenPath.font(d), p.text_2)),
+                    Part::Foot(text) => (text.clone(), plain(text, Text::Open.font(d), p.text_3)),
                 };
                 let mut job = job;
-                job.wrap.max_width = wide;
+                job.wrap.max_width = (wide - beside).max(1.0);
                 let galley = ui.painter().layout_job(job);
-                let (at, _) = ui.allocate_exact_size(vec2(width, galley.size().y.ceil() + under_part), egui::Sense::hover());
-                let at = Rect::from_min_size(pos2(at.left() + text_x, at.top()), galley.size());
+                let high = galley.size().y.max(size.as_ref().map_or(0.0, |s| s.size().y));
+                let (at, _) = ui.allocate_exact_size(vec2(width, high.ceil() + under_part), egui::Sense::hover());
+                let text_at = Rect::from_min_size(pos2(at.left() + text_x, at.top()), galley.size());
+                let size = size.map(|s| (Rect::from_min_size(pos2(at.right() - s.size().x, at.top()), s.size()), s));
+                let whole = size.as_ref().map_or(text_at, |(r, _)| text_at.union(*r));
                 let row = &mut drawn[part.row()];
-                *row = Some(row.map_or(at, |r| r.union(at)));
-                if ui.is_rect_visible(at) {
-                    ui.painter().galley(at.min, galley, p.text_2);
+                *row = Some(row.map_or(whole, |r| r.union(whole)));
+                if ui.is_rect_visible(text_at) {
+                    ui.painter().galley(text_at.min, galley, p.text_2);
                 }
-                let part = ui.interact(at, id.with(k), egui::Sense::hover());
                 // The name is what is written, without the backticks of a rule's words.
                 let said = text.replace('`', "");
-                part.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
+                let line = ui.interact(text_at, id.with(k), egui::Sense::hover());
+                line.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
+                if let Some((r, galley)) = size {
+                    let said = galley.job.text.clone();
+                    if ui.is_rect_visible(r) {
+                        ui.painter().galley(r.min, galley, p.text);
+                    }
+                    let line = ui.interact(r, id.with((k, "size")), egui::Sense::hover());
+                    line.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
+                }
             }
             ui.add_space(pad);
         }
@@ -440,22 +509,74 @@ impl List {
             rows.extend(drawn.iter().enumerate().filter_map(|(row, rect)| rect.map(|rect| (n, row, rect))));
         }
         let Some(response) = response else { return };
-        if response.clicked() {
-            let visible = ui.is_rect_visible(rect);
-            // A click asked by assistive technology is no key press.
-            let assisted = ui.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::Click));
-            // A held key toggles once, and a row nobody sees is not toggled by a key.
-            let by_key = !assisted && !response.clicked_by(egui::PointerButton::Primary);
-            if by_key && !(visible && pressed_anew(ui)) {
-                return;
-            }
-            if assisted && !visible {
-                ui.scroll_to_rect(rect, None);
-            }
+        if toggled(ui, &response, id, rect) {
             self.open[n] = !self.open[n];
             ui.ctx().request_repaint();
         }
     }
+
+    /// The row under the list, under a hairline, that opens what is said of the whole. Returns
+    /// whether it is open. It is never part of what counts as seen.
+    pub(super) fn fold(&mut self, ui: &mut egui::Ui, d: Density, label: &str) -> bool {
+        let p = Palette::of(ui);
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        super::approval::separator(ui, p.border);
+        let galley = ui.painter().layout_no_wrap(label.to_string(), Text::Section.font(d), p.text);
+        let height = (galley.size().y + 2.0 * d.pick(10.0, 6.0, 3.0)).ceil();
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+        ui.spacing_mut().item_spacing.y = spacing;
+        let id = egui::Id::unique(("details-row", self.id()));
+        let response = button(ui, id, rect, self.details, label);
+        if ui.is_rect_visible(rect) {
+            if response.hovered() {
+                ui.painter().rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
+            }
+            let top = (rect.center().y - galley.size().y / 2.0).round();
+            let level = top + cap_middle(ui.painter(), Text::Section.font(d));
+            ui.painter().galley(pos2(rect.left(), top), galley, p.text);
+            let chevron = d.pick(16.0, 14.0, 12.0);
+            let mark = if self.details { Icon::ChevronDown } else { Icon::ChevronRight };
+            mark.paint(ui.painter(), pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
+            focus_ring(ui, &response);
+        }
+        if toggled(ui, &response, id, rect) {
+            self.details = !self.details;
+            ui.ctx().request_repaint();
+        }
+        self.details
+    }
+}
+
+/// A row that is a button: its name, and whether it is open.
+fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> egui::Response {
+    // Only a row on screen, or the one that has the focus, takes the Tab focus.
+    let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
+    // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab stop).
+    let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, said));
+    ui.ctx().accesskit_node_builder(id, |node| node.set_expanded(open));
+    keep_focus(ui, &response);
+    response
+}
+
+/// Whether this frame toggles the row of this response.
+fn toggled(ui: &egui::Ui, response: &egui::Response, id: egui::Id, rect: Rect) -> bool {
+    if !response.clicked() {
+        return false;
+    }
+    let visible = ui.is_rect_visible(rect);
+    // A click asked by assistive technology is no key press.
+    let assisted = ui.input(|i| i.has_accesskit_action_request(id, egui::accesskit::Action::Click));
+    // A held key toggles once, and a row nobody sees is not toggled by a key.
+    let by_key = !assisted && !response.clicked_by(egui::PointerButton::Primary);
+    if by_key && !(visible && pressed_anew(ui)) {
+        return false;
+    }
+    if assisted && !visible {
+        ui.scroll_to_rect(rect, None);
+    }
+    true
 }
 
 /// Whether this frame has a press of Enter or Space that is not the repeat of a held key.
@@ -492,6 +613,9 @@ mod tests {
             expected: Some(2),
             says: Says::Rule,
             left: false,
+            is_dir: Some(true),
+            outcome: 0,
+            deletes: true,
         };
         // Moving with the rows closed, moving with them opened, and deleting.
         for (purge_now, opened) in [(false, false), (false, true), (true, false)] {
@@ -507,7 +631,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
                 let out = ctx.run_ui(input, |ui| {
                     rows.clear();
-                    let how = Draw { d: Density::Regular, open_all: purge_now, seen: Some(&mut rows), enter: None, whole: false };
+                    let how = Draw { d: Density::Regular, seen: Some(&mut rows), enter: None, whole: false };
                     list.draw(ui, 0..rules.len(), how);
                 });
                 // Every text and where it was painted.
@@ -539,6 +663,7 @@ mod tests {
                     for part in &item.open {
                         let text = match part {
                             Part::Words(_, text) | Part::Amber(text) | Part::Foot(text) => text.replace('`', ""),
+                            Part::Folder(path, _) => path.clone(),
                             Part::Path => item.path.clone(),
                         };
                         let line = painted.iter().find(|(said, at)| *said == text && at.top() >= top && at.top() < end);
@@ -555,7 +680,7 @@ mod tests {
     fn an_unknown_item_that_has_left_is_not_said_to_be_left_alone() {
         for lang in [Lang::En, Lang::PtBr] {
             for (left, line) in [(true, Msg::ItemLineUnknownLeft), (false, Msg::ItemLineUnknown)] {
-                let entry = Entry { rule_id: "demo".into(), path: "demo".into(), bytes: None, expected: None, says: Says::Rule, left };
+                let entry = Entry { rule_id: "demo".into(), path: "demo".into(), bytes: None, expected: None, says: Says::Rule, left, is_dir: None, outcome: 0, deletes: false };
                 let items = build(lang, vec![entry]);
                 assert_eq!(items[0].line, lang.t(line), "{left}");
             }
@@ -570,12 +695,12 @@ mod tests {
             let ctx = egui::Context::default();
             super::super::kit::install(&ctx);
             let mut list = List::default();
-            let entry = Entry { rule_id: "pip-cache".into(), path: "demo".into(), bytes: Some(1 << 30), expected: None, says: Says::Rule, left: false };
+            let entry = Entry { rule_id: "pip-cache".into(), path: "demo".into(), bytes: Some(1 << 30), expected: None, says: Says::Rule, left: false, is_dir: None, outcome: 0, deletes: false };
             list.prepare(Lang::En, 0, &Arc::new(()), || vec![entry]);
             let mut levels = Vec::new();
             for _ in 0..2 {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), ..Default::default() };
-                let out = ctx.run_ui(input, |ui| list.draw(ui, 0..1, Draw { d, open_all: false, seen: None, enter: None, whole: false }));
+                let out = ctx.run_ui(input, |ui| list.draw(ui, 0..1, Draw { d, seen: None, enter: None, whole: false }));
                 let chevron = Icon::ChevronRight.glyph().to_string();
                 // The middle of the capitals of a text where it was painted; a glyph's own middle.
                 let capitals = |start: &str, style: Text| {
@@ -632,14 +757,13 @@ mod tests {
     struct Shown {
         ctx: egui::Context,
         list: List,
-        paths: bool,
         offset: Option<f32>,
         time: f64,
     }
 
     fn entry(n: usize) -> Entry {
         let path = format!(r"C:\Users\demo\item-{n:02}");
-        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false }
+        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false, is_dir: Some(true), outcome: 0, deletes: false }
     }
 
     impl Shown {
@@ -649,7 +773,7 @@ mod tests {
             ctx.enable_accesskit();
             let mut list = List::default();
             list.prepare(Lang::En, 0, &Arc::new(()), || (0..n).map(entry).collect());
-            let mut shown = Shown { ctx, list, paths: false, offset: None, time: 0.0 };
+            let mut shown = Shown { ctx, list, offset: None, time: 0.0 };
             shown.frame(Vec::new());
             shown
         }
@@ -659,7 +783,7 @@ mod tests {
             self.time += 0.1;
             let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0));
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
-            let (list, paths, offset) = (&mut self.list, self.paths, self.offset.take());
+            let (list, offset) = (&mut self.list, self.offset.take());
             let out = self.ctx.run_ui(input, |ui| {
                 let mut area = egui::ScrollArea::vertical();
                 if let Some(offset) = offset {
@@ -667,7 +791,7 @@ mod tests {
                 }
                 area.show(ui, |ui| {
                     let n = list.items.len();
-                    list.draw(ui, 0..n, Draw { d: Density::Regular, open_all: paths, seen: None, enter: None, whole: false });
+                    list.draw(ui, 0..n, Draw { d: Density::Regular, seen: None, enter: None, whole: false });
                 });
             });
             let drawn = (out.shapes.clone(), out.platform_output.accesskit_update.clone());
@@ -707,7 +831,7 @@ mod tests {
         for _ in 0..2 {
             let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 4000.0));
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-            let out = ctx.run_ui(input, |ui| list.draw(ui, 0..paths.len(), Draw { d, open_all: false, seen: None, enter: None, whole: false }));
+            let out = ctx.run_ui(input, |ui| list.draw(ui, 0..paths.len(), Draw { d, seen: None, enter: None, whole: false }));
             let name = Lang::En.t(Msg::ItemNameTemp);
             names = Vec::new();
             // Row by row: a name, and in a small window the end under it, before the line.
@@ -773,12 +897,9 @@ mod tests {
 
     #[test]
     fn an_open_row_does_not_repeat_the_path_that_is_already_in_sight() {
-        for paths in [false, true] {
-            let mut shown = Shown::new(1);
-            shown.paths = paths;
-            shown.list.open[0] = true;
-            assert_eq!(shown.painted(r"C:\Users\demo\item-00"), 1, "{paths}");
-        }
+        let mut shown = Shown::new(1);
+        shown.list.open[0] = true;
+        assert_eq!(shown.painted(r"C:\Users\demo\item-00"), 1);
     }
 
     #[test]
@@ -802,7 +923,7 @@ mod tests {
         let (mut top, mut kept) = (0.0, Vec::new());
         let out = ctx.run_ui(egui::RawInput::default(), |ui| {
             top = ui.cursor().top();
-            list.draw(ui, 0..1, Draw { d: Density::Compact, open_all: false, seen: None, enter: None, whole: true });
+            list.draw(ui, 0..1, Draw { d: Density::Compact, seen: None, enter: None, whole: true });
             kept = super::super::decide::kept(ui);
         });
         out.drop_without_applying_deltas();

@@ -60,6 +60,41 @@ fn a_list_not_on_screen_is_not_recorded_as_explained() {
 }
 
 #[test]
+fn a_closed_row_explains_a_deletion_and_not_a_move() {
+    for (purge_now, open) in [(false, false), (false, true), (true, false)] {
+        let f = Fixture::new(&format!("app-row-explains-{purge_now}-{open}"));
+        let (one, two) = (f.cache("CachedData"), f.cache("GPUCache"));
+        let plan = f.plan(&[&one, &two]);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, purge_now);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 2400.0);
+        window.draw();
+        let rows: Vec<String> = window.widgets.iter().filter(|w| w.expanded.is_some() && w.text != Lang::En.t(Msg::AppDetails)).map(|w| w.text.clone()).collect();
+        assert_eq!(rows.len(), 1, "two folders of one rule are one row: {rows:?}");
+        assert_eq!(f.card().unwrap().seen.unseen(), 0, "the row is in sight");
+        assert!(!f.card().unwrap().seen.all(), "its folders are not");
+        if open {
+            window.click(&rows[0]);
+            window.draw();
+        }
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.approve(id);
+        let result = agent.result().expect("approved");
+        assert_eq!(result["status"], "approved");
+        if purge_now {
+            // The engine deletes early only what was explained.
+            assert_eq!(result["purged_bytes"], result["moved_bytes"], "{result}");
+            assert!(quarantine::list(&f.data).is_empty());
+        } else {
+            let held = quarantine::list(&f.data);
+            assert_eq!(held.len(), 2);
+            assert!(held.iter().all(|e| e.explained == open), "{open}: {:?}", held.iter().map(|e| e.explained).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
 fn a_click_before_the_request_was_drawn_long_enough_does_nothing() {
     let f = Fixture::new("app-settle");
     let plan = f.long_plan(1);

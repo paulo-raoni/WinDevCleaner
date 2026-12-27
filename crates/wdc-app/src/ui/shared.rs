@@ -27,8 +27,8 @@ pub(crate) fn item_words(lang: Lang, rule_id: &str) -> Option<(String, String)> 
     rule_of(rule_id)?;
     let (app, rest) = editor_of(rule_id).unwrap_or(("", rule_id));
     let (name, line) = match (app.is_empty(), rest) {
-        (true, "pip-cache") => (Msg::ItemNamePip, Msg::ItemLineRedownload),
-        (true, "uv-cache") => (Msg::ItemNameUv, Msg::ItemLineRedownload),
+        (true, "pip-cache") => (Msg::ItemNamePip, Msg::ItemLinePip),
+        (true, "uv-cache") => (Msg::ItemNameUv, Msg::ItemLineUv),
         (true, "playwright-browsers") => (Msg::ItemNamePlaywright, Msg::ItemLinePlaywright),
         (true, "temp-old") => (Msg::ItemNameTemp, Msg::ItemLineTemp),
         (true, "nvidia-ota-artifacts") => (Msg::ItemNameNvidiaOta, Msg::ItemLineNvidiaOta),

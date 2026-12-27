@@ -466,8 +466,24 @@ fn what_counts_as_seen_is_what_was_drawn() {
         let mut drawn = Drawn::default();
         let mut window = Window::new(&f, width, height);
         window.draw();
+        // Every row of a known rule is opened, in a window high enough and without the focus,
+        // so that nothing of it counts yet: then all of each row is what has to be drawn.
+        window.focused = false;
+        window.size.y = 2400.0;
+        window.draw();
+        let closed: Vec<String> = window.widgets.iter().filter(|w| w.expanded == Some(false)).map(|w| w.text.clone()).collect();
+        // The four known rows, and "Details".
+        assert_eq!(closed.len(), RULES.len(), "{:#?}", window.widgets);
+        for name in closed.iter().filter(|name| *name != Lang::En.t(Msg::AppDetails)) {
+            window.click(name);
+            window.draw();
+        }
+        window.size.y = height;
+        window.draw();
+        window.focused = true;
+        window.draw();
         drawn.collect(&window);
-        let unseen = || f.card().expect("a request").seen.unseen();
+        let unseen = || usize::from(!f.card().expect("a request").seen.all());
         for &next in steps.iter().cycle().take(600) {
             if unseen() == 0 {
                 break;
@@ -741,13 +757,22 @@ fn no_line_and_no_button_of_a_notice_or_of_the_bar_is_cut() {
 fn a_row_of_a_request_under_a_tooltip_does_not_count() {
     let f = Fixture::new("small-covered");
     f.hello(true);
-    let plan = f.long_plan(4);
+    // A rule of each kind: four rows.
+    const RULES: [&str; 4] = ["vscode-caches", "pip-cache", "temp-old", "playwright-browsers"];
+    let plan = f.long_plan(RULES.len());
     let mut window = Window::new(&f, 480.0, 300.0);
     window.cover = Some(egui::Rect::from_min_max(egui::pos2(0.0, 100.0), egui::pos2(480.0, 250.0)));
     window.draw();
     let mut agent = Agent::connect(&f);
     agent.apply(&plan, true);
     f.open_id();
+    {
+        let mut shared = f.core.shared.lock().unwrap();
+        let card = shared.approval.approval.as_mut().unwrap();
+        let mut items = card.plan.items.clone();
+        items.iter_mut().zip(RULES).for_each(|(item, rule)| item.rule_id = rule.into());
+        card.ask(Arc::new(Plan::new(items, 0)), true);
+    }
     window.draw();
     (0..20).for_each(|_| window.key(Key::PageDown));
     let unseen = || f.card().expect("a request").seen.unseen();

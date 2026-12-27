@@ -84,20 +84,20 @@ fn the_request_counts_only_what_apply_can_act_on_and_the_engine_agrees() {
         let id = f.open_id();
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        let title = lang.t(if purge_now { Msg::AppTitleDeleteOne } else { Msg::AppTitleMoveOne });
+        // The title has the size of what will move, and of nothing else.
+        let msg = if purge_now { Msg::AppHeadDelete } else { Msg::AppHeadMove };
+        let title = lang.fmt(msg, &[("size", &size(lang, known.bytes_on_disk))]);
         let said = format!("{purge_now} {lang:?}: {:#?}", texts(&window));
-        guard_assert!("act-actable", window.find(title).is_some(), "the title counts what will not move: {said}");
+        guard_assert!("act-actable", window.find(&title).is_some(), "the title counts what will not move: {said}");
+        assert!(window.shows(lang.t(Msg::AppPlanStayOne)), "{said}");
+        // The row that nothing knows stands open and says that it is not touched.
+        assert!(window.shows(lang.t(Msg::ItemLineUnknown)), "{said}");
+        assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
+        window.click(lang.t(Msg::AppDetails));
+        window.draw();
+        let said = format!("{purge_now} {lang:?}: {:#?}", texts(&window));
         assert!(window.shows(lang.t(Msg::AppCardItemOne)), "{said}");
         assert!(window.shows(lang.t(Msg::AppNotTouchedOne)), "{said}");
-        // The row says that nothing knows the item. Deleting, the sentence that says why is in
-        // sight; moving, it opens with the row.
-        if !purge_now {
-            let unknown = window.widgets.iter().find(|w| w.text.contains(lang.t(Msg::ItemLineUnknown))).expect("the row").text.clone();
-            assert!(!window.shows(lang.t(Msg::AppItemNotTouched)), "{said}");
-            window.click(&unknown);
-            window.draw();
-        }
-        assert!(window.shows(lang.t(Msg::AppItemNotTouched)), "{:#?}", texts(&window));
         let hash = plan.short_hash();
         let msg = if purge_now { Msg::AppActDeleteOne } else { Msg::AppActMoveOne };
         let act = lang.fmt(msg, &[("n", "1"), ("size", &size(lang, known.bytes_on_disk)), ("hash", hash)]);

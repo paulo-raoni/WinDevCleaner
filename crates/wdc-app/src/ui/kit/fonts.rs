@@ -107,6 +107,15 @@ pub enum Text {
     Name,
     Line,
     Size,
+    /// The screens of a request, a draft and a result: who asks, the line under the title, what
+    /// the bar and the buttons say, a heading of a list, and what a row opens.
+    Who,
+    Lead,
+    Bar,
+    Section,
+    Open,
+    OpenStrong,
+    OpenPath,
 }
 
 impl Text {
@@ -118,9 +127,16 @@ impl Text {
             Text::Strong => (d.pick(14.0, 13.0, 12.0), Weight::Semibold),
             Text::Body => (d.pick(14.0, 12.5, 12.0), Weight::Regular),
             Text::Small => (d.pick(13.0, 11.5, 11.0), Weight::Regular),
-            Text::Name => (d.pick(16.0, 14.0, 12.5), Weight::Semibold),
-            Text::Line => (d.pick(13.5, 12.0, 11.5), Weight::Regular),
-            Text::Size => (d.pick(17.0, 14.0, 13.0), Weight::Bold),
+            Text::Name => (d.pick(20.0, 17.0, 12.5), Weight::Semibold),
+            Text::Line => (d.pick(16.0, 14.0, 11.5), Weight::Regular),
+            Text::Size => (d.pick(20.0, 17.0, 13.0), Weight::Bold),
+            Text::Who => (d.pick(15.0, 14.0, 12.0), Weight::Semibold),
+            Text::Lead => (d.pick(16.0, 14.0, 11.5), Weight::Regular),
+            Text::Bar => (d.pick(14.0, 14.0, 11.0), Weight::Regular),
+            Text::Section => (d.pick(16.0, 14.0, 12.0), Weight::Semibold),
+            Text::Open => (d.pick(13.0, 13.0, 11.0), Weight::Regular),
+            Text::OpenStrong => (d.pick(13.0, 13.0, 11.0), Weight::Semibold),
+            Text::OpenPath => return FontId::new(d.pick(13.0, 13.0, 11.0), FontFamily::Monospace),
             Text::Mono => return FontId::new(d.pick(12.5, 11.5, 11.0), FontFamily::Monospace),
         };
         FontId::new(size, weight.family())

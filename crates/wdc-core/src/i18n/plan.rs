@@ -208,4 +208,7 @@ messages! {
     AppResultRingSome =>
         "Solid outline: freed, deleted for good. Dashed: now filled in the inner ring, in the quarantine.",
         "Contorno contínuo: liberado, apagado de vez. Tracejado: agora cheio no anel de dentro, na quarentena.";
+    AppPlanNothingYet =>
+        "Nothing has changed yet.",
+        "Nada mudou ainda.";
 }

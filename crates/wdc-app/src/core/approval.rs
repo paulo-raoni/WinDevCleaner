@@ -16,6 +16,7 @@ use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
 use super::act::{built_in, Act};
+use super::group;
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
 use super::snapshot::Snapshot;
@@ -70,7 +71,7 @@ pub struct Approval {
     pub not_started: Option<String>,
     /// Whole seconds left to answer, rounded up.
     pub left_secs: u64,
-    /// Which items have been on screen.
+    /// Which rows of the list have been on screen.
     pub seen: Seen,
     /// What the card shows besides the plan, as it was when the request opened.
     pub snapshot: Arc<Snapshot>,
@@ -109,11 +110,14 @@ pub(crate) fn rows_of(rule_id: &str) -> usize {
     }
 }
 
-/// Nothing of `plan` seen yet. Where anything is deleted right away every row counts, else the
-/// first one of each item.
+/// Nothing of `plan` seen yet: one entry per row of its list. A row counts by its head, whose
+/// sentence says what it is; where anything is deleted right away, a row that stands open, of an
+/// item of no known rule, counts whole.
 fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
-    let seen = Seen::new(plan.items.iter().map(|i| rows_of(&i.rule_id)));
-    seen.counting(if purge_now { usize::MAX } else { 1 })
+    let parts: Vec<usize> = group::of_plan(plan, purge_now).iter().map(|g| rows_of(&plan.items[g.of[0]].rule_id)).collect();
+    // Two parts is an item of no known rule.
+    let counted: Vec<usize> = parts.iter().map(|&n| if purge_now && n == 2 { n } else { 1 }).collect();
+    Seen::new(parts).counting_each(counted)
 }
 
 impl Approval {
@@ -426,8 +430,10 @@ impl AppCore {
             let mut s = self.shared.lock().unwrap();
             let Some(a) = Self::open_approval(&mut s, id) else { return };
             let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
-            // The engine has one flag for the whole plan: one reason not on screen holds all.
-            let every_reason = a.seen.all();
+            // The engine has one flag for the whole plan. Deleting, the short sentence of each row
+            // is the explanation, and no click approves before each was seen; moving, one reason
+            // not on screen holds all.
+            let every_reason = if purge_now { seen_all } else { a.seen.all() };
             let act = a.act.clone();
             let Some(open) = s.approval.open.as_mut() else { return };
             let settled = open.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
@@ -749,6 +755,43 @@ mod tests {
 
     fn proof() -> Proof {
         Proof::new(Method::WindowsHello)
+    }
+
+    #[test]
+    fn a_deletion_needs_the_head_of_each_row_and_an_unknown_item_whole() {
+        let item = |rule: &str| wdc_core::plan::PlanItem {
+            path: format!("demo-{rule}"),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: rule.into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        // Two rows of one item each and one of two, and an unknown item with its two parts.
+        let rules = ["pip-cache", "uv-cache", "pip-cache", "demo-unknown-rule"];
+        let plan = Arc::new(Plan::new(rules.into_iter().map(item).collect(), 0));
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        let needed = [(0, 0), (1, 0), (2, 0), (2, 1)];
+        for missing in needed {
+            let mut seen = Approval::new(1, plan.clone(), true, None, false).seen;
+            assert_eq!(seen.len(), 3, "the two pip items are one row");
+            needed.into_iter().filter(|&part| part != missing).for_each(|(row, part)| seen.report(row, part, at, at));
+            assert_eq!(seen.unseen(), 1, "{missing:?}");
+            seen.report(missing.0, missing.1, at, at);
+            // The folders, the reason and the cost of a known row were never shown.
+            assert_eq!(seen.unseen(), 0, "{missing:?}");
+            assert!(!seen.all());
+        }
+        // A move counts the heads alone, the unknown item's too.
+        let mut seen = Approval::new(1, plan, false, None, false).seen;
+        (0..3).for_each(|row| seen.report(row, 0, at, at));
+        assert_eq!(seen.unseen(), 0);
+        assert!(!seen.all());
     }
 
     #[test]
