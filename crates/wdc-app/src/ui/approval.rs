@@ -295,22 +295,32 @@ pub(super) fn stays_line(lang: Lang, plan: &Plan, left_out: usize) -> Option<Str
     (n > 0).then(|| counted(lang, n, Msg::AppPlanStayOne, Msg::AppPlanStay))
 }
 
+/// What deleting is expected to free, where that is less than the size deleted: the header then
+/// says "Frees up to", and the ring "to delete" rather than that so much leaves the disk.
+fn frees_less(plan: &Plan, purge_now: bool, act: &Act) -> Option<u64> {
+    let freed = match act {
+        Act::Delete { freed, .. } | Act::DeleteSome { freed, .. } => *freed,
+        _ => return None,
+    };
+    let deleted = sum(actable(plan).filter(|i| goes_now(plan, purge_now, i)).map(|i| i.bytes_on_disk));
+    (freed < deleted).then_some(freed)
+}
+
 /// The lines under the title: whether it can be undone, with what deleting is expected to free
 /// where that is less than the title's size, and what stays.
 fn under_title(lang: Lang, p: &Palette, a: &Card, act: &Act, extra: Option<String>) -> Vec<(String, Color32, Text)> {
     let mut out: Vec<(String, Color32, Text)> = extra.map(|e| (e, p.text_2, Text::Lead)).into_iter().collect();
-    let gone = |line: Msg, freed: u64| {
-        let (deleted, _) = sizes(a);
+    let gone = |line: Msg| {
         let mut text = lang.t(line).to_string();
-        if freed < deleted {
+        if let Some(freed) = frees_less(&a.plan, a.purge_now, act) {
             text = format!("{text}. {}", lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))]));
         }
         (text, p.red, Text::Undo)
     };
     if actable(&a.plan).next().is_some() {
         out.push(match act {
-            Act::Delete { freed, .. } => gone(Msg::AppUndoNone, *freed),
-            Act::DeleteSome { freed, .. } => gone(Msg::AppLineSomeGone, *freed),
+            Act::Delete { .. } => gone(Msg::AppUndoNone),
+            Act::DeleteSome { .. } => gone(Msg::AppLineSomeGone),
             _ => (lang.t(Msg::AppLineMove).into(), p.text_2, Text::Undo),
         });
     }
@@ -791,6 +801,10 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     let (caption, scope) = match scanned {
         Some(s) => (lang.t(what), Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]))),
         None => (lang.t(Msg::AppRingPlanOnly), None),
+    };
+    let under = match frees_less(plan, purge_now, act) {
+        Some(_) => Msg::AppRingToDelete,
+        None => under,
     };
     let under = lang.t(under).to_string();
     let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();

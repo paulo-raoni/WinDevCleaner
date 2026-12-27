@@ -46,24 +46,6 @@ messages! {
     AppPlanShortDeleteSome =>
         "{d} of {n} items cannot be undone",
         "Não dá para desfazer {d} de {n} itens";
-    AppPlanMove =>
-        "Move to quarantine",
-        "Mover para a quarentena";
-    AppPlanMoveDetail =>
-        "Can be restored. Frees 0 GB now.",
-        "Dá para restaurar. Libera 0 GB agora.";
-    AppPlanDelete =>
-        "Delete for good now",
-        "Apagar de vez agora";
-    AppPlanDeleteDetail =>
-        "No way back. Frees up to {size}.",
-        "Sem volta. Libera até {size}.";
-    AppPlanDeleteSomeDetail =>
-        "No way back. Deletes {d} of {n} items now and moves the others to quarantine. Frees up to {size}.",
-        "Sem volta. Apaga {d} de {n} itens agora e move os outros para a quarentena. Libera até {size}.";
-    AppPlanDeleteSomeOneDetail =>
-        "No way back. Deletes {d} of {n} items now and moves the other one to quarantine. Frees up to {size}.",
-        "Sem volta. Apaga {d} de {n} itens agora e move o outro para a quarentena. Libera até {size}.";
     AppPlanDeleteNone =>
         "None of these items may be deleted now.",
         "Nenhum destes itens pode ser apagado agora.";

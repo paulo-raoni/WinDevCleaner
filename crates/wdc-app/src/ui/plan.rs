@@ -282,10 +282,11 @@ impl Screen {
         let motion = core.platform.read().motion();
         let rows = &mut self.rows;
         page(ui, core, &mut self.list, id, beside, |ui, d| {
-            let p = Palette::of(ui);
             let plan = &draft.plan;
             if plan.items.is_empty() {
-                if !headed(ui, lang, core, d, lang.t(Msg::CliPlanEmpty)) {
+                let beside_title = headed(ui, lang, core, d, lang.t(Msg::CliPlanEmpty));
+                stays(ui, lang, d, plan, draft.not_included.len());
+                if !beside_title {
                     another(ui, lang, core, d, true);
                 }
             } else {
@@ -307,10 +308,7 @@ impl Screen {
                         }
                     });
                 }
-                if let Some(line) = approval::stays_line(lang, plan, draft.not_included.len()) {
-                    gap(ui, air(ui, d).between);
-                    ui.add(egui::Label::new(Text::Lead.rich(d, line).color(p.amber)).wrap());
-                }
+                stays(ui, lang, d, plan, draft.not_included.len());
                 match d {
                     Density::Tiny => ui.add_space(2.0),
                     _ => gap(ui, air(ui, d).after),
@@ -395,6 +393,15 @@ impl Screen {
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
         let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Asked, large: true, ..Default::default() };
         Some(Beside { ring, travels, wide: false, secs: TRAVEL, counts: None })
+    }
+}
+
+/// The line that says how many items stay where they are, under a drafted plan's title.
+fn stays(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, left_out: usize) {
+    if let Some(line) = approval::stays_line(lang, plan, left_out) {
+        let p = Palette::of(ui);
+        gap(ui, air(ui, d).between);
+        ui.add(egui::Label::new(Text::Lead.rich(d, line).color(p.amber)).wrap());
     }
 }
 

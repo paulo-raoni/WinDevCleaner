@@ -19,21 +19,9 @@ messages! {
     AppDeleteHello =>
         "Delete for good with Windows Hello",
         "Apagar de vez com o Windows Hello";
-    AppPlanHash =>
-        "plan {hash}",
-        "plano {hash}";
     AppTimeToDecide =>
         "to decide",
         "para decidir";
-    AppTitleMove =>
-        "Move {n} items to quarantine",
-        "Mover {n} itens para a quarentena";
-    AppTitleDelete =>
-        "Delete {n} items for good",
-        "Apagar de vez {n} itens";
-    AppTitleDeleteSome =>
-        "Delete {d} of {n} items for good",
-        "Apagar de vez {d} de {n} itens";
     AppRestMoves =>
         "The other {n} items go to quarantine.",
         "Os outros {n} itens vão para a quarentena.";
@@ -127,9 +115,6 @@ messages! {
     AppCostInList =>
         "Open a row to see its cost.",
         "Abra uma linha para ver o custo.";
-    AppCostShown =>
-        "The cost of each item is in the list.",
-        "O custo de cada item está na lista.";
     AppHappensUnknown =>
         "The cost of {n} items is unknown",
         "O custo de {n} itens é desconhecido";
@@ -172,9 +157,6 @@ messages! {
     AppNotTouchedOne =>
         "1 item is not touched: this version does not know its rule.",
         "1 item não é alterado: esta versão não conhece a regra dele.";
-    AppItemNotTouched =>
-        "Not touched: this version does not know its rule.",
-        "Não é alterado: esta versão não conhece a regra dele.";
     AppCannotAct =>
         "{n} items are not touched: this version does not move items of their rules.",
         "{n} itens não são alterados: esta versão não move itens das regras deles.";
@@ -208,15 +190,9 @@ messages! {
     AppUndoNothing =>
         "Nothing to undo",
         "Nada a desfazer";
-    AppItemsHeading =>
-        "Items",
-        "Itens";
     AppWholePlan =>
         "Your answer covers the whole plan",
         "Sua resposta vale para o plano inteiro";
-    AppWholePlanEarly =>
-        "Your answer covers the whole plan. Deleting before 7 days needs every reason opened here.",
-        "Sua resposta vale para o plano inteiro. Apagar antes de 7 dias exige abrir aqui todos os motivos.";
     AppRuleUnknown =>
         "Unknown rule: {rule}",
         "Regra desconhecida: {rule}";
@@ -226,6 +202,9 @@ messages! {
     AppRingLeaves =>
         "leaves the disk",
         "saem do disco";
+    AppRingToDelete =>
+        "to delete",
+        "para apagar";
     AppRingMoveCaption =>
         "The slice set apart moves to the quarantine ring. It stays on the disk and can return.",
         "A fatia destacada vai para o anel da quarentena. Ela continua no disco e pode voltar.";
@@ -241,12 +220,6 @@ messages! {
     AppRingPlanOnly =>
         "This plan, one part per item",
         "Este plano, uma parte por item";
-    AppTitleMoveOne =>
-        "Move 1 item to quarantine",
-        "Mover 1 item para a quarentena";
-    AppTitleDeleteOne =>
-        "Delete 1 item for good",
-        "Apagar de vez 1 item";
     AppCardItemOne =>
         "1 item",
         "1 item";
@@ -274,18 +247,12 @@ messages! {
     AppActDeleteHeldOne =>
         "Delete 1 item ({size}) from the WinDevCleaner quarantine for good",
         "Apagar de vez 1 item ({size}) da quarentena do WinDevCleaner";
-    AppUnseenDeleteForGood =>
-        "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
-        "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenDeleteForGoodLast =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
         "{n} de {m} itens ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
     AppUnseenDeleteForGoodOne =>
         "The item was not shown yet. Scroll through the whole list to enable Delete for good.",
         "O item ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
-    AppUnseenMove =>
-        "{n} of {m} lines not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
-        "{n} de {m} linhas ainda não apareceram. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppNotStarted =>
         "It could not start ({detail}). Nothing was changed.",
         "Não foi possível começar ({detail}). Nada foi alterado.";
@@ -310,54 +277,6 @@ messages! {
     AppRowRestorable =>
         "Can be restored",
         "Dá para restaurar";
-    AppRowRestorableHow =>
-        "nothing is deleted by itself",
-        "nada é apagado sozinho";
-    AppRowUndoNone =>
-        "Cannot be undone",
-        "Não dá para desfazer";
-    AppRowUndoSome =>
-        "{d} of {n} items cannot be undone",
-        "Não dá para desfazer {d} de {n} itens";
-    AppRowUndoSomeRest =>
-        "the others go to quarantine",
-        "os outros vão para a quarentena";
-    AppRowUndoSomeRestOne =>
-        "the other one goes to quarantine",
-        "o outro vai para a quarentena";
-    AppRowFreedNone =>
-        "0 GB freed now",
-        "0 GB liberados agora";
-    AppRowFreedLater =>
-        "up to {size} once the quarantine is deleted",
-        "até {size} ao apagar a quarentena";
-    AppRowFreedUpTo =>
-        "Up to {size} freed",
-        "Até {size} liberados";
-    AppRowNotTouched =>
-        "{n} items are not touched",
-        "{n} itens não são alterados";
-    AppRowNotTouchedOne =>
-        "1 item is not touched",
-        "1 item não é alterado";
-    AppRowSeeList =>
-        "the list says which",
-        "veja quais na lista";
-    AppRowSeeListOne =>
-        "the list says which",
-        "veja qual na lista";
-    AppRowNoneNow =>
-        "None may be deleted now",
-        "Nenhum pode ser apagado agora";
-    AppRowAllMove =>
-        "they all go to quarantine",
-        "todos vão para a quarentena";
-    AppKeyMove =>
-        "Can be restored · 0 GB now",
-        "Dá para restaurar · 0 GB agora";
-    AppKeyDelete =>
-        "Cannot be undone · up to {size}",
-        "Não dá para desfazer · até {size}";
     AppSignItems =>
         "{n} of {m} rows not seen yet.",
         "Falta ver {n} de {m} linhas.";
@@ -421,9 +340,6 @@ messages! {
     AppSignShortApprove =>
         "Scroll to approve.",
         "Role tudo para aprovar.";
-    AppRowFreedLaterAlone =>
-        "Up to {size} once the quarantine is deleted",
-        "Até {size} ao apagar a quarentena";
     AppApproveOff =>
         "Approve is off.",
         "O Aprovar está desligado.";
