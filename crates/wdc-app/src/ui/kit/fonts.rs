@@ -116,6 +116,9 @@ pub enum Text {
     Open,
     OpenStrong,
     OpenPath,
+    /// The title of a request, a draft and a result, and the line under it on undoing.
+    Head,
+    Undo,
 }
 
 impl Text {
@@ -137,6 +140,8 @@ impl Text {
             Text::Open => (d.pick(13.0, 13.0, 11.0), Weight::Regular),
             Text::OpenStrong => (d.pick(13.0, 13.0, 11.0), Weight::Semibold),
             Text::OpenPath => return FontId::new(d.pick(13.0, 13.0, 11.0), FontFamily::Monospace),
+            Text::Head => (d.pick(36.0, 24.0, 16.0), Weight::Bold),
+            Text::Undo => (d.pick(18.0, 15.0, 11.5), Weight::Semibold),
             Text::Mono => return FontId::new(d.pick(12.5, 11.5, 11.0), FontFamily::Monospace),
         };
         FontId::new(size, weight.family())

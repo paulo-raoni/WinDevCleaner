@@ -274,15 +274,6 @@ messages! {
     AppActDeleteHeldOne =>
         "Delete 1 item ({size}) from the WinDevCleaner quarantine for good",
         "Apagar de vez 1 item ({size}) da quarentena do WinDevCleaner";
-    AppUnseenDelete =>
-        "{n} of {m} lines not shown yet. Scroll through the whole list to enable Approve.",
-        "{n} de {m} linhas ainda não apareceram. Role a lista inteira para liberar o Aprovar.";
-    AppUnseenDeleteLast =>
-        "{n} of {m} lines not shown yet. Scroll through the whole list to enable Approve.",
-        "{n} de {m} linhas ainda não apareceu. Role a lista inteira para liberar o Aprovar.";
-    AppUnseenDeleteOne =>
-        "The line was not shown yet. Scroll through the whole list to enable Approve.",
-        "A linha ainda não apareceu. Role a lista inteira para liberar o Aprovar.";
     AppUnseenDeleteForGood =>
         "{n} of {m} items not shown yet. Scroll through the whole list to enable Delete for good.",
         "{n} de {m} itens ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
@@ -295,18 +286,6 @@ messages! {
     AppUnseenMove =>
         "{n} of {m} lines not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
         "{n} de {m} linhas ainda não apareceram. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
-    AppUnseenMoveLast =>
-        "{n} of {m} lines not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
-        "{n} de {m} linhas ainda não apareceu. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
-    AppUnseenMoveOne =>
-        "The line was not shown yet. The item moved waits 7 days in the quarantine before it can be deleted.",
-        "A linha ainda não apareceu. O item movido espera 7 dias na quarentena antes de poder ser apagado.";
-    AppUnseenMoveOfOne =>
-        "{n} of {m} lines not shown yet. The item moved waits 7 days in the quarantine before it can be deleted.",
-        "{n} de {m} linhas ainda não apareceram. O item movido espera 7 dias na quarentena antes de poder ser apagado.";
-    AppUnseenMoveOfOneLast =>
-        "{n} of {m} lines not shown yet. The item moved waits 7 days in the quarantine before it can be deleted.",
-        "{n} de {m} linhas ainda não apareceu. O item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppNotStarted =>
         "It could not start ({detail}). Nothing was changed.",
         "Não foi possível começar ({detail}). Nada foi alterado.";
@@ -380,13 +359,25 @@ messages! {
         "Cannot be undone · up to {size}",
         "Não dá para desfazer · até {size}";
     AppSignItems =>
-        "{n} of {m} lines not seen yet.",
+        "{n} of {m} rows not seen yet.",
         "Falta ver {n} de {m} linhas.";
+    AppSignOfItems =>
+        "{n} of {m} items not seen yet.",
+        "Falta ver {n} de {m} itens.";
+    AppSignTheItem =>
+        "Item not seen yet.",
+        "Falta ver o item.";
+    AppSignMoveWaits =>
+        "The items moved wait 7 days in the quarantine before they can be deleted.",
+        "Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
+    AppSignMoveWaitsOne =>
+        "The item moved waits 7 days in the quarantine before it can be deleted.",
+        "O item movido espera 7 dias na quarentena antes de poder ser apagado.";
     AppSignItemsTiny =>
         "{n} of {m} not seen.",
         "Falta ver {n} de {m}.";
     AppSignItem =>
-        "Line not seen yet.",
+        "Row not seen yet.",
         "Falta ver a linha.";
     AppSignThenMove =>
         "Deleting will wait 7 days.",
@@ -395,13 +386,13 @@ messages! {
         "Deleting will wait 7 days.",
         "Apagar, só após 7 dias.";
     AppSignThenDelete =>
-        "Scroll through them all to delete.",
+        "Scroll through the list to delete.",
         "Role a lista toda para poder apagar.";
     AppSignThenDeleteTiny =>
         "Scroll through all to delete.",
         "Role tudo para apagar.";
     AppSignThenApprove =>
-        "Scroll through them all to approve.",
+        "Scroll through the list to approve.",
         "Role a lista toda para poder aprovar.";
     AppSignThenApproveTiny =>
         "Scroll through all to approve.",
@@ -418,9 +409,6 @@ messages! {
     AppSignThenClick =>
         "This click approves.",
         "Este clique já aprova.";
-    AppSignItemsPlan =>
-        "{n} of {m} in the plan not seen yet.",
-        "Falta ver {n} de {m} do plano.";
     AppSignItemsPlanTiny =>
         "{n} of {m} in plan unseen.",
         "Falta ver {n} de {m} do plano.";
@@ -454,9 +442,6 @@ messages! {
     AppDetailsPlan =>
         "Plan {hash}",
         "Plano {hash}";
-    AppUnseenMoveOneRow =>
-        "The line was not shown yet. The items moved wait 7 days in the quarantine before they can be deleted.",
-        "A linha ainda não apareceu. Os itens movidos esperam 7 dias na quarentena antes de poderem ser apagados.";
     AppHeadDelete =>
         "Delete {size}",
         "Apagar {size}";
@@ -475,13 +460,4 @@ messages! {
     AppEarlyLine =>
         "To delete before 7 days, open every row and read it to the end.",
         "Para apagar antes de 7 dias, abra todas as linhas e veja até o fim.";
-    AppUnseenRowsForGood =>
-        "{n} of {m} lines not shown yet. Scroll through the whole list to enable Delete for good.",
-        "{n} de {m} linhas ainda não apareceram. Role a lista inteira para liberar o Apagar de vez.";
-    AppUnseenRowsForGoodLast =>
-        "{n} of {m} lines not shown yet. Scroll through the whole list to enable Delete for good.",
-        "{n} de {m} linhas ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
-    AppUnseenRowsForGoodOne =>
-        "The line was not shown yet. Scroll through the whole list to enable Delete for good.",
-        "A linha ainda não apareceu. Role a lista inteira para liberar o Apagar de vez.";
 }

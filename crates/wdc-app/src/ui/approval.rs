@@ -22,7 +22,7 @@ use super::kit::disk::{self, Ring, Slice};
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{self, motion, text::code, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, List, Says};
-use super::plan::Rows;
+use super::plan::{air, Air, Rows};
 use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::group::goes_now;
@@ -113,24 +113,33 @@ fn may_go_early(a: &Card, act: &Act) -> bool {
     !a.purge_now && matches!(act, Act::Move { .. }) && actable(&a.plan).any(|i| deletes_now(&a.plan, i))
 }
 
-/// The sign of a small window: its words, and today's whole sentence is its name. The smallest
-/// window without Windows Hello says here that the click approves, where it can. The second text
-/// is what is written where the first, which says "in the plan", does not fit on one line.
+/// How much of the list was not seen: the sign's first sentence. It counts rows, and calls them
+/// items only where each row is one item.
+fn count_sentence(lang: Lang, a: &Card) -> String {
+    let each_one = a.total >= a.plan.items.len();
+    let msg = match (a.total, each_one) {
+        (1, true) => return lang.t(Msg::AppSignTheItem).to_string(),
+        (1, false) => return lang.t(Msg::AppSignItem).to_string(),
+        (_, true) => Msg::AppSignOfItems,
+        (_, false) => Msg::AppSignItems,
+    };
+    lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
+}
+
+/// The sign of a small window: its words. The smallest window without Windows Hello says here
+/// that the click approves, where it can. The second text is what is written where the first
+/// does not fit on one line.
 fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> (String, Option<String>) {
     let tiny = density == Density::Tiny;
-    // Where some row is not acted on, the sign says that it counts the plan's.
+    // The smallest window counts in fewer words; where some row is not acted on, it says that it
+    // counts the plan's.
     let of_the_plan = a.total > 1 && actable(&a.plan).count() != a.plan.items.len();
     let count = match a.total {
-        1 => lang.t(Msg::AppSignItem).to_string(),
-        total => {
-            let msg = match (of_the_plan, tiny) {
-                (false, false) => Msg::AppSignItems,
-                (false, true) => Msg::AppSignItemsTiny,
-                (true, false) => Msg::AppSignItemsPlan,
-                (true, true) => Msg::AppSignItemsPlanTiny,
-            };
-            lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &total.to_string())])
+        2.. if tiny => {
+            let msg = if of_the_plan { Msg::AppSignItemsPlanTiny } else { Msg::AppSignItemsTiny };
+            lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
         }
+        _ => count_sentence(lang, a),
     };
     let then = match (a.purge_now, deletes) {
         (false, _) if tiny && !a.hello => [Msg::AppSignThenClick; 2],
@@ -147,7 +156,7 @@ fn short_sign(lang: Lang, density: Density, a: &Card, deletes: bool) -> (String,
         (true, false) => Some(Msg::AppSignShortApprove),
     };
     let say = |msg: Msg| format!("{count} {}", lang.t(msg));
-    (say(then), shorter.filter(|_| of_the_plan).map(say))
+    (say(then), shorter.filter(|_| of_the_plan || !tiny).map(say))
 }
 
 fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time::Duration>) -> Bar {
@@ -160,27 +169,14 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         None => Some(Msg::AppApproveNothing),
     };
     let sign = (a.unseen > 0 && nothing.is_none()).then(|| {
-        // The only item of the plan, the last one of several not yet shown, or several.
-        // With one item that can move among several, what follows speaks of that one.
-        let moved = match actable(&a.plan).count() {
-            1 => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveOfOneLast, Msg::AppUnseenMoveOfOne],
-            _ => [Msg::AppUnseenMoveOne, Msg::AppUnseenMoveLast, Msg::AppUnseenMove],
+        let then = match (a.purge_now, deletes) {
+            // With one item that can move, what follows speaks of that one.
+            (false, _) if actable(&a.plan).count() == 1 => Msg::AppSignMoveWaitsOne,
+            (false, _) => Msg::AppSignMoveWaits,
+            (true, true) => Msg::AppSignThenDelete,
+            (true, false) => Msg::AppSignThenApprove,
         };
-        // The only row of the plan may hold one item or several.
-        let moved = match (a.total, a.plan.items.len(), moved[0]) {
-            (1, 2.., _) => [Msg::AppUnseenMoveOneRow, moved[1], moved[2]],
-            _ => moved,
-        };
-        let msg = match (a.purge_now, deletes) {
-            (false, _) => moved,
-            (true, false) => [Msg::AppUnseenDeleteOne, Msg::AppUnseenDeleteLast, Msg::AppUnseenDelete],
-            (true, true) => [Msg::AppUnseenRowsForGoodOne, Msg::AppUnseenRowsForGoodLast, Msg::AppUnseenRowsForGood],
-        }[match (a.total, a.unseen) {
-            (1, _) => 0,
-            (_, 1) => 1,
-            _ => 2,
-        }];
-        lang.fmt(msg, &[("n", &a.unseen.to_string()), ("m", &a.total.to_string())])
+        format!("{} {}", count_sentence(lang, a), lang.t(then))
     });
     let (sign, sign_short, sign_name) = match sign {
         Some(whole) if small => {
@@ -301,24 +297,24 @@ pub(super) fn stays_line(lang: Lang, plan: &Plan, left_out: usize) -> Option<Str
 
 /// The lines under the title: whether it can be undone, with what deleting is expected to free
 /// where that is less than the title's size, and what stays.
-fn under_title(lang: Lang, p: &Palette, a: &Card, act: &Act, extra: Option<String>) -> Vec<(String, Color32)> {
-    let mut out: Vec<(String, Color32)> = extra.map(|e| (e, p.text_2)).into_iter().collect();
+fn under_title(lang: Lang, p: &Palette, a: &Card, act: &Act, extra: Option<String>) -> Vec<(String, Color32, Text)> {
+    let mut out: Vec<(String, Color32, Text)> = extra.map(|e| (e, p.text_2, Text::Lead)).into_iter().collect();
     let gone = |line: Msg, freed: u64| {
         let (deleted, _) = sizes(a);
         let mut text = lang.t(line).to_string();
         if freed < deleted {
             text = format!("{text}. {}", lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))]));
         }
-        (text, p.red)
+        (text, p.red, Text::Undo)
     };
     if actable(&a.plan).next().is_some() {
         out.push(match act {
             Act::Delete { freed, .. } => gone(Msg::AppUndoNone, *freed),
             Act::DeleteSome { freed, .. } => gone(Msg::AppLineSomeGone, *freed),
-            _ => (lang.t(Msg::AppLineMove).into(), p.text_2),
+            _ => (lang.t(Msg::AppLineMove).into(), p.text_2, Text::Undo),
         });
     }
-    out.extend(stays_line(lang, &a.plan, a.snapshot.left_out.len()).map(|line| (line, p.amber)));
+    out.extend(stays_line(lang, &a.plan, a.snapshot.left_out.len()).map(|line| (line, p.amber, Text::Lead)));
     out
 }
 
@@ -340,23 +336,34 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
         title = lang.t(Msg::AppRowTitleNothing).into();
     }
     let who_height = d.pick(28.0, 20.0, 16.0);
-    let icon = d.pick(30.0, 22.0, 18.0);
+    // Lower than the least window, the title and its line keep the smaller type and no air, so
+    // that they stay above the list.
+    let low = d == Density::Compact && ui.ctx().viewport_rect().height() < 400.0;
+    let icon = d.pick(34.0, if low { 22.0 } else { 24.0 }, 18.0);
+    let large = kit::text::TitleOptions { head: !low, ..Default::default() };
+    let (heading, undo) = (if low { Text::Title } else { Text::Head }, if low { Text::Lead } else { Text::Undo });
     // As wide as the answers: they share both edges.
     let inner = width;
     // The smallest window gives up the icon before it gives the title a second line.
-    let one_line = ui.painter().layout_no_wrap(title.clone(), Text::Title.font(d), Color32::PLACEHOLDER).size().x;
+    let one_line = ui.painter().layout_no_wrap(title.clone(), heading.font(d), Color32::PLACEHOLDER).size().x;
     let marked = d != Density::Tiny || one_line <= inner - icon - 10.0;
     let beside = if marked { icon + 10.0 } else { 0.0 };
-    let title_height = kit::text::title_height(ui, d, &title, inner - beside, Default::default()).max(if marked { icon } else { 0.0 });
+    let title_height = kit::text::title_height(ui, d, &title, inner - beside, large).max(if marked { icon } else { 0.0 });
     let p = Palette::of(ui);
     // The smallest window has one line under the title, in few words, with the time left.
     let small = d == Density::Tiny;
-    let lines = if small { Vec::new() } else { under_title(lang, &p, a, act, extra) };
-    let lines_height: f32 = lines.iter().map(|(text, _)| decide::height_of(ui, text, Text::Lead.font(d), inner)).sum();
+    let mut lines = if small { Vec::new() } else { under_title(lang, &p, a, act, extra) };
+    lines.iter_mut().filter(|line| line.2 == Text::Undo).for_each(|line| line.2 = undo);
+    // The lines start where the title's words do.
+    let column = inner - beside;
+    let air = if low { Air { above: 0.0, under: 0.0, between: 0.0, after: 4.0 } } else { air(ui, d) };
+    let spaces = |n: usize| if n == 0 { 0.0 } else { air.under + air.between * (n - 1) as f32 };
+    let lines_height: f32 =
+        lines.iter().map(|(text, _, style)| decide::height_of(ui, text, style.font(d), column)).sum::<f32>() + spaces(lines.len());
     let few = small.then(|| few_words(lang, &p, a, act));
     let top = if small { 0.0 } else { who_height };
     let below = if small { who_height + 2.0 } else { 0.0 };
-    let (before, after) = (d.pick(4.0, 0.0, 0.0), d.pick(12.0, 4.0, 0.0));
+    let (before, after) = (air.above, air.after);
     Header {
         height: top + before + title_height + lines_height + below + after,
         least: d.pick(80.0, 60.0, f32::MIN),
@@ -376,14 +383,18 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                     let (r, _) = ui.allocate_exact_size(vec2(icon, title_height.min(icon * 1.3)), egui::Sense::hover());
                     let (mark, colour) = if deletes { (Icon::Trash, p.red) } else { (Icon::Package, p.amber) };
                     // Level with the capitals of the title's first line.
-                    let level = r.top() + cap_middle(ui.painter(), Text::Title.font(d));
+                    let level = r.top() + cap_middle(ui.painter(), heading.font(d));
                     mark.paint(ui.painter(), pos2(r.center().x, level), icon, colour);
                     ui.add_space(2.0);
                 }
-                kit::text::title(ui, d, &title, Default::default());
+                kit::text::title(ui, d, &title, large);
             });
-            for (text, colour) in &lines {
-                ui.add(egui::Label::new(Text::Lead.rich(d, text).color(*colour)).wrap());
+            for (n, (text, colour, style)) in lines.iter().enumerate() {
+                ui.add_space(if n == 0 { air.under } else { air.between });
+                let high = decide::height_of(ui, text, style.font(d), column);
+                let (r, _) = ui.allocate_exact_size(vec2(inner, high), egui::Sense::hover());
+                let at = egui::UiBuilder::new().max_rect(r.with_min_x(r.left() + beside)).layout(egui::Layout::top_down(egui::Align::Min));
+                ui.new_child(at).add(egui::Label::new(style.rich(d, text).color(*colour)).wrap());
             }
             if let Some((text, colour)) = few {
                 ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -392,6 +403,11 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
                     let said = time_left(lang, a.left_secs);
                     left.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &said));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        // Under the title's words, where that cuts nothing.
+                        let wide = ui.painter().layout_no_wrap(text.to_string(), Text::Lead.font(d), colour).size().x;
+                        if wide + beside <= ui.available_width() {
+                            ui.add_space(beside);
+                        }
                         ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).truncate());
                     });
                 });
@@ -502,7 +518,7 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     }
     // The header holds the first in a few words: here each is whole, where it says more.
     let (few, _) = few_words(lang, &p, a, act);
-    for (text, colour) in under_title(lang, &p, a, act, title(lang, a, act).1).into_iter().filter(|(text, _)| text != few) {
+    for (text, colour, _) in under_title(lang, &p, a, act, title(lang, a, act).1).into_iter().filter(|(text, ..)| text != few) {
         ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).wrap());
     }
 }
@@ -712,6 +728,7 @@ pub(super) fn entries(plan: &Plan, purge_now: Option<bool>) -> Vec<Entry> {
                 is_dir: Some(i.is_dir),
                 outcome: u8::from(now),
                 deletes: now || purge_now.is_none(),
+                waits: purge_now == Some(true),
             }
         })
         .collect()

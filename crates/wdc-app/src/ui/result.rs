@@ -17,7 +17,7 @@ use super::kit::disk::{Ring, Slice};
 use super::kit::widgets::{Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, Ink, List, Says};
-use super::plan::{page, sentence, title, Beside};
+use super::plan::{air, gap, head, page, sentence, under_head, Beside};
 use crate::core::act::sum;
 use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
@@ -62,6 +62,7 @@ fn entries(lang: Lang, r: &ApplyReport, o: &Outcome) -> (Vec<Entry>, [usize; 5])
         is_dir: None,
         outcome: 0,
         deletes: false,
+        waits: false,
     };
     #[cfg(test)]
     BUILDS.with(|b| b.set(b.get() + 1));
@@ -326,20 +327,40 @@ impl Screen {
         let list = &mut self.rows;
         page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
             let p = Palette::of(ui);
-            title(ui, d, &heading(lang, &r, &o));
-            sentence(ui, d, &detail(lang, &r, &o));
+            head(ui, d, &heading(lang, &r, &o));
             let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
-            if unexplained > 0 {
+            // Why they wait, in the words of the whole sentence.
+            let why = (unexplained > 0).then(|| {
                 let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
-                let text = lang.fmt(msg, &[("n", &unexplained.to_string())]);
-                ui.add(egui::Label::new(Text::Lead.rich(d, text).color(p.text_2)).wrap());
+                lang.fmt(msg, &[("n", &unexplained.to_string())])
+            });
+            // A move alone says what can be undone, and no more: why is in "Details".
+            let moved_alone = r.moved > 0 && o.deleted.is_empty() && o.partly.is_empty();
+            let lead = |ui: &mut egui::Ui, text: &str| {
+                gap(ui, air(ui, d).between);
+                sentence(ui, d, text);
+            };
+            if moved_alone {
+                under_head(ui, d, lang.t(Msg::AppLineMove));
+                if why.is_some() {
+                    lead(ui, lang.t(Msg::AppResultWaits));
+                }
+                if r.moved < r.items.len() {
+                    let (n, m) = (r.moved.to_string(), r.items.len().to_string());
+                    lead(ui, &lang.fmt(Msg::AppResultSomeMoved, &[("n", &n), ("m", &m)]));
+                }
+            } else {
+                under_head(ui, d, &detail(lang, &r, &o));
+                if let Some(why) = &why {
+                    lead(ui, why);
+                }
             }
             // The smallest window has the buttons before the table where the table is all that
             // needs reading before the lists.
             let first = d == Density::Tiny && skipped.0 + refused.0 + partly.0 == 0;
             let buttons = |ui: &mut egui::Ui| {
                 // Close in a small window: three rows of the list show under them.
-                ui.add_space(d.pick(12.0, 2.0, 2.0));
+                ui.add_space(d.pick(air(ui, d).after - 4.0, 2.0, 2.0));
                 ui.horizontal_wrapped(|ui| {
                     let next = next(&r, &o);
                     let held = r.quarantine_held_bytes > 0;
@@ -393,7 +414,7 @@ impl Screen {
             let freed_label = lang.t(Msg::AppResultFreed);
             let mut rest = shown(lang, d, &r, &o);
             if !o.deleted.is_empty() || !o.partly.is_empty() {
-                ui.add_space(d.pick(8.0, 4.0, 2.0));
+                ui.add_space(d.pick(8.0, 0.0, 2.0));
                 for (label, value) in rest.iter().filter(|(label, _)| label == freed_label) {
                     row(ui, d, label, value);
                 }
@@ -421,7 +442,11 @@ impl Screen {
                 at += rows;
             }
             ui.add_space(d.pick(8.0, 4.0, 2.0));
-            if !rest.is_empty() && list.fold(ui, d, lang.t(Msg::AppDetails)) {
+            let why = why.filter(|_| moved_alone);
+            if (!rest.is_empty() || why.is_some()) && list.fold(ui, d, lang.t(Msg::AppDetails)) {
+                if let Some(why) = &why {
+                    super::approval::paragraph(ui, lang, d, None, why);
+                }
                 for (label, value) in &rest {
                     row(ui, d, label, value);
                 }
@@ -527,10 +552,10 @@ fn row(ui: &mut egui::Ui, d: Density, label: &str, value: &str) {
     let lay = |text: &str, font: Text, colour, width: f32| ui.painter().layout(text.to_string(), font.font(d), colour, width.max(1.0));
     let label = lay(label, Text::Bar, p.text_2, name);
     let value = lay(value, Text::Bar, p.text, width - name - gap);
-    let height = label.size().y.max(value.size().y) + d.pick(8.0, 4.0, 2.0);
+    let height = label.size().y.max(value.size().y) + d.pick(8.0, 0.0, 2.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height.ceil()), egui::Sense::hover());
     for (left, galley) in [(0.0, label), (name + gap, value)] {
-        let at = egui::Rect::from_min_size(rect.min + vec2(left, d.pick(4.0, 2.0, 1.0)), galley.size() + vec2(1.0, 0.0));
+        let at = egui::Rect::from_min_size(rect.min + vec2(left, d.pick(4.0, 0.0, 1.0)), galley.size() + vec2(1.0, 0.0));
         ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min))).add(egui::Label::new(galley));
     }
 }

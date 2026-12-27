@@ -22,6 +22,7 @@ pub mod system;
 
 pub(crate) use agent::start_agent_link;
 pub(crate) use approval::Card;
+pub(crate) use approval::counted_parts;
 #[cfg(test)]
 pub(crate) use approval::rows_of;
 pub use approval::{Approval, Decision, Running};

@@ -117,12 +117,60 @@ pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
     kit::text::title(ui, d, text, Default::default());
 }
 
+/// The air of the top of a request, a draft and a result: over the title, under it, between the
+/// lines that follow and before the list.
+#[derive(Clone, Copy)]
+pub(super) struct Air {
+    pub above: f32,
+    pub under: f32,
+    pub between: f32,
+    pub after: f32,
+}
+
+pub(super) fn air(ui: &egui::Ui, d: Density) -> Air {
+    // A full-size window lower than the least one of 1120x720 takes less.
+    let full = ui.ctx().viewport_rect().height() >= 720.0;
+    let (above, under, between, after) = match d {
+        Density::Regular if full => (16.0, 8.0, 4.0, 24.0),
+        Density::Regular => (8.0, 4.0, 2.0, 12.0),
+        Density::Compact => (4.0, 4.0, 3.0, 4.0),
+        Density::Tiny => (0.0, 0.0, 0.0, 0.0),
+    };
+    Air { above, under, between, after }
+}
+
+/// Adds what is missing for `space` between the last thing drawn and the next.
+pub(super) fn gap(ui: &mut egui::Ui, space: f32) {
+    ui.add_space((space - ui.spacing().item_spacing.y).max(0.0));
+}
+
+/// The title of a drafted plan or of a result, with its air.
+pub(super) fn head(ui: &mut egui::Ui, d: Density, text: &str) {
+    // A small window's page has nothing over its title to stand off from, and three rows to show.
+    if d == Density::Regular {
+        ui.add_space(air(ui, d).above);
+    }
+    kit::text::title(ui, d, text, kit::text::TitleOptions { head: true, ..Default::default() });
+}
+
+/// The line under such a title, which says what can be undone.
+pub(super) fn under_head(ui: &mut egui::Ui, d: Density, text: &str) {
+    if d == Density::Tiny {
+        sentence(ui, d, text);
+        return;
+    }
+    let p = Palette::of(ui);
+    gap(ui, air(ui, d).under);
+    ui.add(egui::Label::new(Text::Undo.rich(d, text).color(p.text_2)).wrap());
+}
+
 /// The title of a drafted plan's page. In a full-size window "Draft another plan" stands level
 /// with it at the right edge of the content, where both fit side by side; returns whether it does.
 fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, heading: &str) -> bool {
     if d == Density::Regular {
+        ui.add_space(air(ui, d).above);
         let button = Button { large: true, ..Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d) }.measure(ui, f32::INFINITY);
-        let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Title.font(d), Color32::PLACEHOLDER).size();
+        let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Head.font(d), Color32::PLACEHOLDER).size();
         let width = ui.available_width();
         if text.x + BESIDE_TITLE + button.x <= width {
             let room = vec2(width, text.y.max(button.y));
@@ -130,13 +178,18 @@ fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, headin
             ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_size(room);
                 let left = vec2(width - BESIDE_TITLE - button.x, room.y);
-                ui.allocate_ui_with_layout(left, egui::Layout::left_to_right(egui::Align::Center), |ui| title(ui, d, heading));
+                let large = kit::text::TitleOptions { head: true, ..Default::default() };
+                ui.allocate_ui_with_layout(left, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    kit::text::title(ui, d, heading, large);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| another(ui, lang, core, d, true));
             });
             return true;
         }
+        kit::text::title(ui, d, heading, kit::text::TitleOptions { head: true, ..Default::default() });
+        return false;
     }
-    title(ui, d, heading);
+    head(ui, d, heading);
     false
 }
 
@@ -243,20 +296,25 @@ impl Screen {
                 let beside_title = headed(ui, lang, core, d, &heading);
                 let line = lang.t(Msg::AppPlanNothingYet);
                 if beside_title {
-                    sentence(ui, d, line);
+                    under_head(ui, d, line);
                 } else {
+                    gap(ui, air(ui, d).under);
                     ui.horizontal_wrapped(|ui| {
                         ui.set_row_height(d.pick(28.0, 24.0, 22.0));
-                        sentence(ui, d, line);
+                        under_head(ui, d, line);
                         if d != Density::Tiny {
                             another(ui, lang, core, d, true);
                         }
                     });
                 }
                 if let Some(line) = approval::stays_line(lang, plan, draft.not_included.len()) {
+                    gap(ui, air(ui, d).between);
                     ui.add(egui::Label::new(Text::Lead.rich(d, line).color(p.amber)).wrap());
                 }
-                ui.add_space(d.pick(8.0, 4.0, 2.0));
+                match d {
+                    Density::Tiny => ui.add_space(2.0),
+                    _ => gap(ui, air(ui, d).after),
+                }
                 acts(ui, lang, core, d, plan);
                 // The smallest window has the two acts first.
                 if d == Density::Tiny {

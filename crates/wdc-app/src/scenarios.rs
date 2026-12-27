@@ -94,6 +94,55 @@ fn a_closed_row_explains_a_deletion_and_not_a_move() {
     }
 }
 
+/// A request to delete `n` old temporary items, open.
+fn temporary(name: &str, n: usize, purge_now: bool) -> (Fixture, Agent, u64) {
+    let f = Fixture::new(name);
+    let plan = f.long_plan(n);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, purge_now);
+    let id = f.open_id();
+    let mut items = plan.items.clone();
+    items.iter_mut().for_each(|i| i.rule_id = "temp-old".into());
+    f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().ask(Arc::new(Plan::new(items, 0)), purge_now);
+    (f, agent, id)
+}
+
+#[test]
+fn a_deletion_of_temporary_items_waits_for_every_name() {
+    let (f, mut agent, id) = temporary("app-temp-names", 2, true);
+    let at = |y: f32| eframe::egui::Rect::from_min_size(eframe::egui::pos2(0.0, y), eframe::egui::vec2(100.0, 40.0));
+    let window = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(200.0, 100.0));
+    // The head whole, the names half under the edge.
+    f.core.rows_shown(id, Lang::En, &[(0, 0, at(0.0)), (0, 1, at(80.0))], window);
+    f.core.request_drawn(id);
+    f.core.fake.advance(Duration::from_millis(500));
+    f.core.approve(id);
+    let still_open = f.card().is_some_and(|c| c.id == id && !c.busy);
+    guard_assert!("approval-temp-names", still_open, "a deletion was approved with a name off screen");
+    f.core.rows_shown(id, Lang::En, &[(0, 1, at(40.0))], window);
+    f.core.approve(id);
+    until("the answer", || f.card().is_none());
+    assert_eq!(status(&mut agent), "approved");
+}
+
+/// The list draws what the request waits for.
+#[test]
+fn the_names_of_temporary_items_stand_open_in_a_deletion_alone() {
+    for purge_now in [true, false] {
+        let (f, agent, _) = temporary(&format!("app-temp-open-{purge_now}"), 48, purge_now);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let closed = window.widgets.iter().any(|w| w.expanded == Some(false) && w.text.starts_with("Old temporary items"));
+        assert!(closed, "{:#?}", window.widgets);
+        assert_eq!(window.widgets.iter().any(|w| w.text.ends_with("-47")), purge_now, "{:#?}", window.widgets);
+        assert_eq!(f.card().unwrap().seen.unseen(), usize::from(purge_now), "the last name is below the edge");
+        (0..60).for_each(|_| window.key(eframe::egui::Key::PageDown));
+        assert_eq!(f.card().unwrap().seen.unseen(), 0, "all names were on screen");
+        f.core.disconnect_agent();
+        drop(agent);
+    }
+}
+
 #[test]
 fn a_click_before_the_request_was_drawn_long_enough_does_nothing() {
     let f = Fixture::new("app-settle");

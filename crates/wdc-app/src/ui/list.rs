@@ -26,6 +26,7 @@ use super::kit::{motion, text::code, Density, Icon, Palette, Text};
 use super::plan::Rows;
 use super::shared::{editor_of, item_words, rule_of};
 use crate::core::act::acts_on;
+use crate::core::counted_parts;
 use crate::core::group::{self, Grouped, Noun};
 use crate::core::notice::shown_path;
 
@@ -60,11 +61,15 @@ pub(super) struct Entry {
     pub outcome: u8,
     /// It is deleted for good, or the draft speaks of that: which sentence says it.
     pub deletes: bool,
+    /// It is in a request that deletes right away, which may wait for more of its row.
+    pub waits: bool,
 }
 
 /// A line of what opens under a row.
 enum Part {
-    /// One of the row's folders: its path and its size.
+    /// The folder that all of the row's folders are under, said once.
+    Shared(String),
+    /// One of the row's folders: its path, or the rest of it under the shared one, and its size.
     Folder(String, Option<String>),
     /// A rule's words, which write commands between backticks, and the part they belong to.
     Words(usize, String),
@@ -78,7 +83,7 @@ impl Part {
     /// The part of its row that the line belongs to.
     fn row(&self) -> usize {
         match self {
-            Part::Folder(..) | Part::Amber(_) | Part::Path => 1,
+            Part::Shared(_) | Part::Folder(..) | Part::Amber(_) | Part::Path => 1,
             Part::Words(row, _) => *row,
             Part::Foot(_) => 3,
         }
@@ -102,6 +107,8 @@ struct Item {
     pinned: bool,
     /// Open for good: an item of no known rule.
     fixed: bool,
+    /// Its folders are in sight while the row is closed: what a deletion waits for.
+    stands: bool,
     open: Vec<Part>,
 }
 
@@ -258,7 +265,15 @@ fn build(lang: Lang, entries: Vec<Entry>) -> Vec<Item> {
                 open.push(Part::Amber(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&e.rule_id))])));
             } else {
                 if !pinned {
-                    open.extend(row.of.iter().map(|&k| Part::Folder(shown_path(&entries[k].path), entries[k].bytes.map(size))));
+                    let paths: Vec<&str> = row.of.iter().map(|&k| entries[k].path.as_str()).collect();
+                    let paths = match group::shared_folder(&paths) {
+                        Some((folder, rest)) => {
+                            open.push(Part::Shared(shown_path(folder)));
+                            rest
+                        }
+                        None => paths,
+                    };
+                    open.extend(paths.iter().zip(&row.of).map(|(path, &k)| Part::Folder(shown_path(path), entries[k].bytes.map(size))));
                 }
                 if stays {
                     open.push(Part::Amber(lang.t(Msg::AppItemCannotAct).into()));
@@ -287,6 +302,7 @@ fn build(lang: Lang, entries: Vec<Entry>) -> Vec<Item> {
                 path: shown_path(&e.path),
                 pinned,
                 fixed,
+                stands: !fixed && !pinned && counted_parts(&e.rule_id, row.of.len(), e.waits) > 1,
                 open,
             }
         })
@@ -458,9 +474,13 @@ impl List {
         }
         // Where each part of the row is: one rectangle around all its lines.
         let mut drawn = [Some(header), None, None, None];
-        if open {
-            for (k, part) in item.open.iter().enumerate() {
-                let wide = (width - text_x).max(1.0);
+        if open || item.stands {
+            // Under the shared folder, the rest of each path stands in from it.
+            let shared = item.open.iter().any(|p| matches!(p, Part::Shared(_)));
+            // Closed, a row that stands shows its folders alone.
+            for (k, part) in item.open.iter().enumerate().filter(|(_, p)| open || p.row() == 1) {
+                let step = if shared && matches!(part, Part::Folder(..)) { d.pick(16.0, 12.0, 8.0) } else { 0.0 };
+                let wide = (width - text_x - step).max(1.0);
                 // A folder's size ends where the row's own does, left of the chevron's column.
                 let aside = chevron + gap;
                 let size = match part {
@@ -471,7 +491,7 @@ impl List {
                 let (text, job) = match part {
                     Part::Words(_, text) => (text.clone(), code(text, Text::Open.font(d), p.text_2)),
                     Part::Amber(text) => (text.clone(), code(text, Text::Open.font(d), p.amber)),
-                    Part::Folder(path, _) => (path.clone(), plain(path, Text::OpenPath.font(d), p.text_2)),
+                    Part::Shared(path) | Part::Folder(path, _) => (path.clone(), plain(path, Text::OpenPath.font(d), p.text_2)),
                     Part::Path if pinned => continue,
                     Part::Path => (item.path.clone(), plain(&item.path, Text::OpenPath.font(d), p.text_2)),
                     Part::Foot(text) => (text.clone(), plain(text, Text::Open.font(d), p.text_3)),
@@ -481,7 +501,7 @@ impl List {
                 let galley = ui.painter().layout_job(job);
                 let high = galley.size().y.max(size.as_ref().map_or(0.0, |s| s.size().y));
                 let (at, _) = ui.allocate_exact_size(vec2(width, high.ceil() + under_part), egui::Sense::hover());
-                let text_at = Rect::from_min_size(pos2(at.left() + text_x, at.top()), galley.size());
+                let text_at = Rect::from_min_size(pos2(at.left() + text_x + step, at.top()), galley.size());
                 let size = size.map(|s| (Rect::from_min_size(pos2(at.right() - aside - s.size().x, at.top()), s.size()), s));
                 let whole = size.as_ref().map_or(text_at, |(r, _)| text_at.union(*r));
                 let row = &mut drawn[part.row()];
@@ -615,6 +635,7 @@ mod tests {
             is_dir: Some(true),
             outcome: 0,
             deletes: true,
+            waits: false,
         };
         // Moving with the rows closed, moving with them opened, and deleting.
         for (purge_now, opened) in [(false, false), (false, true), (true, false)] {
@@ -662,7 +683,7 @@ mod tests {
                     for part in &item.open {
                         let text = match part {
                             Part::Words(_, text) | Part::Amber(text) | Part::Foot(text) => text.replace('`', ""),
-                            Part::Folder(path, _) => path.clone(),
+                            Part::Shared(path) | Part::Folder(path, _) => path.clone(),
                             Part::Path => item.path.clone(),
                         };
                         let line = painted.iter().find(|(said, at)| *said == text && at.top() >= top && at.top() < end);
@@ -679,7 +700,7 @@ mod tests {
     fn an_unknown_item_that_has_left_is_not_said_to_be_left_alone() {
         for lang in [Lang::En, Lang::PtBr] {
             for (left, line) in [(true, Msg::ItemLineUnknownLeft), (false, Msg::ItemLineUnknown)] {
-                let entry = Entry { rule_id: "demo".into(), path: "demo".into(), bytes: None, expected: None, says: Says::Rule, left, is_dir: None, outcome: 0, deletes: false };
+                let entry = Entry { rule_id: "demo".into(), path: "demo".into(), bytes: None, expected: None, says: Says::Rule, left, is_dir: None, outcome: 0, deletes: false, waits: false };
                 let items = build(lang, vec![entry]);
                 assert_eq!(items[0].line, lang.t(line), "{left}");
             }
@@ -694,7 +715,7 @@ mod tests {
             let ctx = egui::Context::default();
             super::super::kit::install(&ctx);
             let mut list = List::default();
-            let entry = Entry { rule_id: "pip-cache".into(), path: "demo".into(), bytes: Some(1 << 30), expected: None, says: Says::Rule, left: false, is_dir: None, outcome: 0, deletes: false };
+            let entry = Entry { rule_id: "pip-cache".into(), path: "demo".into(), bytes: Some(1 << 30), expected: None, says: Says::Rule, left: false, is_dir: None, outcome: 0, deletes: false, waits: false };
             list.prepare(Lang::En, 0, &Arc::new(()), || vec![entry]);
             let mut levels = Vec::new();
             for _ in 0..2 {
@@ -762,7 +783,7 @@ mod tests {
 
     fn entry(n: usize) -> Entry {
         let path = format!(r"C:\Users\demo\item-{n:02}");
-        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false, is_dir: Some(true), outcome: 0, deletes: false }
+        Entry { rule_id: "pip-cache".into(), path, bytes: Some(1), expected: Some(1), says: Says::Rule, left: false, is_dir: Some(true), outcome: 0, deletes: false, waits: false }
     }
 
     impl Shown {

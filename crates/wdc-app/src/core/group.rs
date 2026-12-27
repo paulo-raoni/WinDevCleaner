@@ -74,6 +74,42 @@ pub(crate) fn rows(items: &[Grouped<'_>]) -> Vec<Group> {
     out
 }
 
+/// The deepest folder that all these paths lie under, as the first of them writes it, and the
+/// rest of each path under it. Paths are compared part by part, exactly. None for a single path,
+/// or where they share no more than the drive (of a network path, the server and the share).
+pub(crate) fn shared_folder<'a>(paths: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
+    // Where each part of a path begins and ends.
+    let parts = |path: &str| {
+        let mut at = 0;
+        let mut out = Vec::new();
+        for part in path.split(['\\', '/']) {
+            if !part.is_empty() {
+                out.push((at, at + part.len()));
+            }
+            at += part.len() + 1;
+        }
+        out
+    };
+    let (first, others) = paths.split_first().filter(|(_, others)| !others.is_empty())?;
+    let ours = parts(first);
+    let network = |path: &str| path.starts_with(r"\\");
+    // Each path keeps at least its own name under the folder.
+    let mut common = ours.len().saturating_sub(1);
+    for path in others {
+        if network(path) != network(first) {
+            return None;
+        }
+        let theirs = parts(path);
+        let same = ours.iter().zip(&theirs).take_while(|((a, b), (c, d))| first[*a..*b] == path[*c..*d]).count();
+        common = common.min(same).min(theirs.len().saturating_sub(1));
+    }
+    if common <= if network(first) { 2 } else { 1 } {
+        return None;
+    }
+    let rest = paths.iter().map(|path| &path[parts(path)[common].0..]).collect();
+    Some((&first[..ours[common - 1].1], rest))
+}
+
 /// Whether the request deletes this item right after moving it.
 pub(crate) fn goes_now(plan: &Plan, purge_now: bool, i: &PlanItem) -> bool {
     purge_now && acts_on(&i.rule_id) && deletes_now(plan, i)
@@ -121,6 +157,23 @@ mod tests {
         let reason = Grouped { reason: true, ..item("pip-cache", 1) };
         let other = Grouped { outcome: 1, ..item("pip-cache", 1) };
         assert_eq!(members(&[item("pip-cache", 1), reason, reason, other, item("pip-cache", 1)]), [vec![0, 4], vec![1], vec![2], vec![3]]);
+    }
+
+    #[test]
+    fn folders_share_the_deepest_folder_of_all_and_no_less_than_one_under_the_drive() {
+        let of = |paths: &[&'static str]| shared_folder(paths);
+        assert_eq!(of(&[r"C:\u\ms\chromium-1", r"C:\u\ms\firefox-2"]), Some((r"C:\u\ms", vec!["chromium-1", "firefox-2"])));
+        assert_eq!(of(&[r"C:\u\a\x\Cache", r"C:\u\b\Cache"]), Some((r"C:\u", vec![r"a\x\Cache", r"b\Cache"])));
+        // One inside another keeps its own name.
+        assert_eq!(of(&[r"C:\u\a", r"C:\u\a\b"]), Some((r"C:\u", vec!["a", r"a\b"])));
+        // Exactly: another case is another part.
+        assert_eq!(of(&[r"C:\U\a", r"C:\u\b"]), None);
+        // No more than the drive, the share of a network path, or one path alone.
+        assert_eq!(of(&[r"C:\a\x", r"C:\b\x"]), None);
+        assert_eq!(of(&[r"C:\a\x", r"D:\a\y"]), None);
+        assert_eq!(of(&[r"\\srv\share\a", r"\\srv\share\b"]), None);
+        assert_eq!(of(&[r"\\srv\share\d\a", r"\\srv\share\d\b"]), Some((r"\\srv\share\d", vec!["a", "b"])));
+        assert_eq!(of(&[r"C:\u\ms\a"]), None);
     }
 
     #[test]

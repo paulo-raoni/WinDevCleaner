@@ -110,13 +110,32 @@ pub(crate) fn rows_of(rule_id: &str) -> usize {
     }
 }
 
-/// Nothing of `plan` seen yet: one entry per row of its list. A row counts by its head, whose
-/// sentence says what it is; where anything is deleted right away, a row that stands open, of an
-/// item of no known rule, counts whole.
-fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
-    let parts: Vec<usize> = group::of_plan(plan, purge_now).iter().map(|g| rows_of(&plan.items[g.of[0]].rule_id)).collect();
+/// What counts as seen of a row of `items` items of this rule, from its first part on: the one
+/// place that says it, which the list draws by. A row counts by its head, whose sentence says
+/// what it is. In a request that deletes right away, a row that stands open counts whole (an item
+/// of no known rule), and old temporary items, of which only the names say what goes, count their
+/// head and their folders, which then stand open.
+#[allow(unused_variables)]
+pub(crate) fn counted_parts(rule_id: &str, items: usize, purge_now: bool) -> usize {
+    let mut parts = 1;
     // Two parts is an item of no known rule.
-    let counted: Vec<usize> = parts.iter().map(|&n| if purge_now && n == 2 { n } else { 1 }).collect();
+    if purge_now && rows_of(rule_id) == 2 {
+        parts = 2;
+    }
+    // GUARD-BEGIN(approval-temp-names)
+    if purge_now && rule_id == "temp-old" && items > 1 {
+        parts = 2;
+    }
+    // GUARD-END(approval-temp-names)
+    parts
+}
+
+/// Nothing of `plan` seen yet: one entry per row of its list.
+fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
+    let groups = group::of_plan(plan, purge_now);
+    let rule = |g: &group::Group| plan.items[g.of[0]].rule_id.as_str();
+    let parts: Vec<usize> = groups.iter().map(|g| rows_of(rule(g))).collect();
+    let counted = groups.iter().map(|g| counted_parts(rule(g), g.of.len(), purge_now)).collect();
     Seen::new(parts).counting_each(counted)
 }
 
@@ -819,6 +838,32 @@ mod tests {
                 assert_eq!(seen.unseen(), usize::from(purge_now || missing == 0), "{missing} {purge_now}");
                 assert!(!seen.all(), "{missing} {purge_now}");
             }
+        }
+    }
+
+    #[test]
+    fn only_two_or_more_temporary_items_in_a_deletion_wait_for_their_names() {
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "temp-old".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        for (items, purge_now, unseen) in [(1, true, 0), (2, true, 1), (12, true, 1), (2, false, 0)] {
+            let plan = Arc::new(Plan::new(vec![item.clone(); items], 0));
+            let mut seen = Approval::new(1, plan, purge_now, None, false).seen;
+            seen.report(0, 0, at, at);
+            assert_eq!(seen.unseen(), unseen, "{items} {purge_now}");
+            seen.report(0, 1, at, at);
+            assert_eq!(seen.unseen(), 0, "{items} {purge_now}");
         }
     }
 

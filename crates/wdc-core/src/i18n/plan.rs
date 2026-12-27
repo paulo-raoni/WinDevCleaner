@@ -139,6 +139,12 @@ messages! {
     AppResultMixedDetail =>
         "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}. What stays in quarantine still takes up the disk.",
         "Itens movidos para a quarentena: {n} de {m}. Desses, apagados de vez: {d}. O que fica na quarentena ainda ocupa o disco.";
+    AppResultWaits =>
+        "Can be deleted after 7 days.",
+        "Dá para apagar a partir de 7 dias.";
+    AppResultSomeMoved =>
+        "Moved to quarantine: {n} of {m}.",
+        "Movidos para a quarentena: {n} de {m}.";
     AppResultMoved =>
         "Moved",
         "Movido";

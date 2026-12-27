@@ -40,12 +40,14 @@ pub struct TitleOptions<'a> {
     pub max_rows: Option<usize>,
     /// The text as it is, backticks and all: a name, not a rule's text.
     pub plain: bool,
+    /// The larger title of a request, a draft and a result.
+    pub head: bool,
 }
 
 /// A title as it is laid out `width` wide: what [`title`] draws and [`title_height`] measures. A
 /// word wider than that breaks.
 fn title_job(density: Density, text: &str, colour: Color32, width: f32, options: TitleOptions<'_>) -> LayoutJob {
-    let font = Text::Title.font(density);
+    let font = if options.head { Text::Head } else { Text::Title }.font(density);
     let mut job = if options.plain {
         LayoutJob::single_section(text.to_string(), TextFormat { font_id: font, color: colour, valign: Align::Center, ..Default::default() })
     } else {
