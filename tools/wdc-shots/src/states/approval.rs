@@ -65,6 +65,10 @@ pub fn states() -> Vec<State> {
         State::new("move-tiny", move_items).scaled(2.0),
         State::new("delete-tiny", delete_items).scaled(2.0),
         State::new("click-approves-tiny", click_approves).scaled(2.0),
+        State::new("mixed", delete_mixed),
+        State::new("mixed-small", delete_mixed).size(640.0, 400.0),
+        State::new("mixed-open", delete_mixed).open(Msg::ItemNamesPlaywright),
+        State::new("mixed-open-small", delete_mixed).size(640.0, 400.0).open(Msg::ItemNamesPlaywright),
         State::new("delete-some-small", delete_some).size(640.0, 400.0),
         State::new("delete-some-tiny", delete_some).scaled(2.0),
         State::new("notice-480", with_notice).size(480.0, 300.0),
@@ -148,6 +152,14 @@ fn all_seen(a: &mut Approval) {
 
 fn delete_items(app: &Arc<AppCore>, _: Lang) -> Keep {
     request(app, known_plan(), |a| {
+        a.ask(a.plan.clone(), true);
+        all_seen(a);
+    })
+}
+
+/// A deletion of a group, single items, an old temporary folder and an unknown item.
+fn delete_mixed(app: &Arc<AppCore>, _: Lang) -> Keep {
+    request(app, demo::mixed_plan(), |a| {
         a.ask(a.plan.clone(), true);
         all_seen(a);
     })

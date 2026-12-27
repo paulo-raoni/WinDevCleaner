@@ -128,6 +128,21 @@ pub fn many_plan() -> Plan {
     )
 }
 
+/// A group of two folders, single items, an old temporary folder and an item of an unknown rule.
+pub fn mixed_plan() -> Plan {
+    let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    Plan::new(
+        vec![
+            item(r"AppData\Local\ms-playwright\chromium-1148", "playwright-browsers", 540 * MIB),
+            item(r"AppData\Local\pip\Cache", "pip-cache", 2 * GIB + 310 * MIB),
+            item(r"AppData\Local\ms-playwright\firefox-1466", "playwright-browsers", 310 * MIB),
+            item(r"AppData\Local\Temp\demo-installer-7f3a9c2e", "temp-old", 95 * MIB),
+            item(r"demo-projects\build-output", "demo-unknown-rule", 412 * MIB),
+        ],
+        T0,
+    )
+}
+
 /// An item no act touches, one of a rule this version does not have and one that moves.
 pub fn untouched_plan() -> Plan {
     let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
