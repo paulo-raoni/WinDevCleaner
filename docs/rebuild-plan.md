@@ -848,8 +848,9 @@ runs it.
   distance of the click that opened or left a request or a confirmation does not approve, confirm,
   reject, cancel, put off, pause or disconnect, and neither does a press that follows such an ignored one as closely. A press after
   that time, or elsewhere, counts. The keyboard is not affected.
-- **In the quarantine's confirmation the title gives way** in a window under 280 points high, as
-  the notices do, so that the list has room.
+- **In the quarantine's confirmation the title gives way** in a window below 480x300, as
+  the notices do, so that the list has room. The confirmation's own title, in the list, is then the
+  page's heading.
 - **A row under an open menu or a tooltip does not count as seen.**
 - **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
   under the head); its redesign is slice 13's.
@@ -935,20 +936,28 @@ What the shared files give a screen, without editing them:
 
 - **Its own title:** `impl Screen { pub(in crate::ui) const OWNS_TITLE: bool = true; }` in the
   screen's file; `ui/mod.rs` then draws neither the page's title nor the space under it. A page has
-  exactly one heading, drawn with `kit::text::title` (`title_height` measures it). A confirmation
-  keeps the generic title above it.
+  exactly one heading, drawn with `kit::text::title` (`title_height` measures it; both take
+  `TitleOptions`, where `plain` keeps the backticks of a name).
+- **A confirmation's heading:** where `notice::in_the_list` is false, the generic title stays above
+  the confirmation and is the heading. Where it is true the generic title is not drawn and the
+  confirmation's own title is the heading; `ui/quarantine.rs` gives it that role.
 - **A column without a ring:** `kit::widgets::centred`.
 - **Buttons:** `Kind::Outlined` asks before deleting (a filled `Danger` deletes); `Kind::Secondary`
   stands beside a primary one.
 - **Drawings:** `kit::widgets::trend` and `share_bar`; the icons `Refresh`, `Lock`, `Memory`, `Bug`.
 - **A shortened text:** `kit::text::shortened(ui, short, whole)` where one widget there says the
-  whole.
+  whole. `title` with `spoken` declares its own.
+- **Two rows on purpose:** `ui/list.rs` is part of a decision (it never cuts and reports what was
+  seen); `ui/rows.rs` (slice 14) is a report's row of fixed height. Slice 14 uses the kit's
+  chevrons, `share_bar`, `title` and the list's tile size.
 
 What keeps each slice inside its files, and what it needs from outside:
 
 - **12.** The ring (`ui/kit/disk.rs`) is one image with one name; `disk::choose` adds each part as
   a button reached by keyboard, pointer and assistive technology, and the held arc's name. The
-  screen passes the quarantine's bytes in `held`, at the ring's scale. The
+  screen passes the quarantine's bytes in `held`, at the ring's scale. `disk::choose` cuts the
+  words under the figure where they do not fit the core: "em quarentena" is cut at a side below 222
+  points, so the caller uses a shorter word or a larger ring. The
   share of the scan that each folder holds, with the quarantine taken out, is computed in
   `core/space.rs`: the one in `core/snapshot.rs` is for a plan. `ui/notice.rs` calls
   `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
@@ -958,7 +967,9 @@ What keeps each slice inside its files, and what it needs from outside:
   quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
   button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
   title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
-  the coordinating session for any change to them, saying what the confirmation is to show. The
+  the coordinating session for any change to them, saying what the confirmation is to show. When it
+  redraws the confirmation, its own title stays the one heading where `notice::in_the_list` is true,
+  tested at 320x200. The
   ring is the kit's with `lit`: `held` is what stays, `slices` what a purge or restore takes.
 - **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
