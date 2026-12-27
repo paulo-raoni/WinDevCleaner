@@ -581,7 +581,7 @@ fn the_ring_holds_what_quarantine_holds_also_after_a_purge() {
         };
         let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
         let seen: Vec<_> = (0..items).flat_map(|i| [(i, 0, area), (i, 1, area)]).collect();
-        f.core.confirm_rows_shown(id, &seen, area);
+        f.core.confirm_rows_shown(id, Lang::En, &seen, area);
         f.core.confirm_drawn(id);
         f.core.fake.advance(Duration::from_millis(500));
         f.core.confirm_delete(id);

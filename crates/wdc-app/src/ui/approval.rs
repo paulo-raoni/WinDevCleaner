@@ -83,7 +83,7 @@ pub(super) fn request(
             enter: None,
             whole: d != Density::Regular,
         };
-        items(ui, lang, d, list, a.plan.items.len(), whole_plan(lang, ui, d, &a, &act), how);
+        items(ui, lang, d, list, a.plan.items.len(), whole_plan(d, &a, &act), how);
         left_out(ui, lang, d, &a.snapshot.left_out);
         if d != Density::Regular {
             let who = match d {
@@ -111,7 +111,7 @@ pub(super) fn request(
         // GUARD-BEGIN(approval-covered)
         clear = super::shared::uncovered(ui.ctx(), out.visible);
         // GUARD-END(approval-covered)
-        if clear && core.rows_shown(a.id, &rows, out.visible) {
+        if clear && core.rows_shown(a.id, lang, &rows, out.visible) {
             // The bar is laid out before the list: one more frame for the new count.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
         }
@@ -125,14 +125,9 @@ fn may_go_early(a: &Card, act: &Act) -> bool {
 }
 
 /// What is said beside the heading of a request's items. A full-size window adds what an early
-/// deletion needs, where an item may go early and the line holds it without a second line.
-fn whole_plan(lang: Lang, ui: &egui::Ui, d: Density, a: &Card, act: &Act) -> Msg {
-    if d != Density::Regular || !may_go_early(a, act) {
-        return Msg::AppWholePlan;
-    }
-    let width = |text: Text, msg: Msg| ui.painter().layout_no_wrap(lang.t(msg).to_string(), text.font(d), Color32::PLACEHOLDER).size().x;
-    let beside = width(Text::Heading, Msg::AppItemsHeading) + 8.0 + 2.0 * ui.spacing().item_spacing.x;
-    if beside + width(Text::Small, Msg::AppWholePlanEarly) <= ui.available_width() {
+/// deletion needs, where an item may go early: on a second line where one does not hold both.
+fn whole_plan(d: Density, a: &Card, act: &Act) -> Msg {
+    if d == Density::Regular && may_go_early(a, act) {
         Msg::AppWholePlanEarly
     } else {
         Msg::AppWholePlan
@@ -715,9 +710,12 @@ fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: 
             paragraph(ui, Some(fact.label), &fact.detail);
         }
     }
-    let moves = matches!(act, Act::Move { items, .. } if *items > 0);
-    if moves {
-        let mut said = lang.t(Msg::AppDetailsSevenDays).to_string();
+    let moved = match act {
+        Act::Move { items, .. } => *items,
+        _ => 0,
+    };
+    if moved > 0 {
+        let mut said = counted(lang, moved, Msg::AppDetailsSevenDaysOne, Msg::AppDetailsSevenDays);
         if may_go_early(a, act) {
             said = format!("{said} {}", lang.t(Msg::AppDetailsEarly));
         }
@@ -1134,6 +1132,16 @@ mod tests {
         assert_eq!(happens(Lang::En, &several, Msg::AppCostInList).0, "It depends on each item");
         assert_eq!(happens(Lang::En, &items(&[LEFTOVER]), Msg::AppCostInList).0, "The cost of 1 item is unknown");
         assert_eq!(happens(Lang::PtBr, &items(&[LEFTOVER, LEFTOVER]), Msg::AppCostInList).0, "O custo de 2 itens é desconhecido");
+    }
+
+    #[test]
+    fn the_cost_of_several_rules_is_in_the_list_of_a_deletion_and_one_click_away_in_a_move() {
+        let plan = Arc::new(wdc_core::plan::Plan::new(items(&[CACHE, PIP]), 0));
+        for (purge_now, said) in [(true, Msg::AppCostShown), (false, Msg::AppCostInList)] {
+            let card = crate::core::Approval::new(1, plan.clone(), purge_now, None, false).card();
+            let [_, _, happens, _] = facts(Lang::En, &Palette::dark(), &card, &Act::for_plan(&card.plan, purge_now));
+            assert_eq!(happens.detail, Lang::En.t(said), "{purge_now}");
+        }
     }
 
     /// A request of two caches, to be deleted, of which nothing was shown.

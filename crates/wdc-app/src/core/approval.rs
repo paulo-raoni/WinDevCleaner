@@ -8,6 +8,7 @@ use eframe::egui;
 use serde_json::Value;
 
 use wdc_core::apply::ApplyReport;
+use wdc_core::i18n::Lang;
 use wdc_core::plan::{Plan, PlanRefusal};
 use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine;
@@ -402,12 +403,13 @@ impl AppCore {
         self.set_view(back);
     }
 
-    /// The interface drew these rows (item, row, rectangle) of the request `id`, of which
-    /// `visible` was on screen. True when the count of unseen items changed.
-    pub(crate) fn rows_shown(&self, id: u64, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
+    /// The interface drew these rows (item, row, rectangle) of the request `id` in `lang`, of
+    /// which `visible` was on screen. True when the count of unseen items changed.
+    pub(crate) fn rows_shown(&self, id: u64, lang: Lang, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
         let mut s = self.shared.lock().unwrap();
         let Some(a) = Self::open_approval(&mut s, id) else { return false };
         let before = a.seen.unseen();
+        a.seen.drawn_in(lang);
         for &(item, row, rect) in rows {
             a.seen.report(item, row, rect, visible);
         }
@@ -681,7 +683,6 @@ mod tests {
     use std::thread::JoinHandle;
 
     use eframe::egui;
-    use wdc_core::i18n::Lang;
     use wdc_core::presence::Method;
     use wdc_testkit::{fresh_dir, guard_assert, remove_tree};
 
@@ -776,6 +777,37 @@ mod tests {
                 assert!(!seen.all(), "{missing} {purge_now}");
             }
         }
+    }
+
+    #[test]
+    fn a_change_of_language_on_a_request_starts_a_row_shown_in_part_again() {
+        let (core, dir) = app("approval-language");
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "pip-cache".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let w = core.open_request(Arc::new(Plan::new(vec![item], 0)), false, None).expect("opens");
+        let rect = |y: f32| egui::Rect::from_min_size(egui::pos2(0.0, y), egui::vec2(100.0, 40.0));
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let unseen = || core.shared.lock().unwrap().approval.approval.as_ref().map(|a| a.seen.unseen());
+        // The top half in one language, the bottom half in the other.
+        core.rows_shown(w.id, Lang::En, &[(0, 0, rect(80.0))], window);
+        core.rows_shown(w.id, Lang::PtBr, &[(0, 0, rect(-20.0))], window);
+        let halves = unseen();
+        core.rows_shown(w.id, Lang::PtBr, &[(0, 0, rect(80.0))], window);
+        let whole = unseen();
+        remove_tree(&dir);
+        assert_eq!(halves, Some(1), "half of each text was taken for the row");
+        assert_eq!(whole, Some(0));
     }
 
     #[test]

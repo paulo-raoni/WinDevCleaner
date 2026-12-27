@@ -3,6 +3,8 @@
 
 use eframe::egui::{Rect, Vec2};
 
+use wdc_core::i18n::Lang;
+
 /// How far a row may stick out sideways and still count as inside the visible rectangle.
 const SIDE: f32 = 1.0;
 /// Rounding allowed between two shown parts of a row, and at its ends.
@@ -24,12 +26,14 @@ pub struct Seen {
     items: Vec<Vec<Row>>,
     /// How many rows of each item [`Seen::unseen`] counts: none set is all of them.
     counted: Option<usize>,
+    /// The language the rows were last drawn in.
+    words: Option<Lang>,
 }
 
 impl Seen {
     /// One entry per item: how many rows it has.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Seen {
-        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: None }
+        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: None, words: None }
     }
 
     /// The same rows, of which [`Seen::unseen`] counts only the first `rows` of each item.
@@ -54,6 +58,14 @@ impl Seen {
     /// Whether every row of every item was shown whole.
     pub fn all(&self) -> bool {
         self.items.iter().flatten().all(|r| r.seen)
+    }
+
+    /// The rows reported from now on are written in `lang`. In a new language a row is other
+    /// text: what was shown of it in part is forgotten. A seen row stays seen.
+    pub fn drawn_in(&mut self, lang: Lang) {
+        if self.words.replace(lang).is_some_and(|before| before != lang) {
+            self.items.iter_mut().flatten().filter(|r| !r.seen).for_each(|r| *r = Row::default());
+        }
     }
 
     /// Row `row` of item `item` was drawn at `rect`, with `visible` the part of the window that
@@ -140,6 +152,26 @@ mod tests {
         s.report(0, 0, row(0.0, 0.0, 150.0), area());
         s.report(0, 0, row(0.0, -90.0, 180.0), area());
         assert_eq!(s.unseen(), 1);
+    }
+
+    #[test]
+    fn a_change_of_language_forgets_what_was_shown_in_part() {
+        let mut s = Seen::new([1, 1]);
+        s.drawn_in(Lang::En);
+        // One row whole, and the top of another.
+        s.report(0, 0, row(0.0, 0.0, 20.0), area());
+        s.report(1, 0, row(0.0, 0.0, 150.0), area());
+        // The same language again: what was shown is kept.
+        s.drawn_in(Lang::En);
+        let mut kept = s.clone();
+        kept.report(1, 0, row(0.0, -50.0, 150.0), area());
+        assert_eq!(kept.unseen(), 0);
+        // Another one: the bottom alone does not complete the row, at the same size.
+        s.drawn_in(Lang::PtBr);
+        s.report(1, 0, row(0.0, -50.0, 150.0), area());
+        assert_eq!(s.unseen(), 1, "the part shown in the other language counts");
+        s.report(1, 0, row(0.0, 0.0, 150.0), area());
+        assert_eq!(s.unseen(), 0, "and the row seen whole stayed seen");
     }
 
     #[test]

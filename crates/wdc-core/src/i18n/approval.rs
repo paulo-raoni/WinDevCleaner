@@ -442,6 +442,9 @@ messages! {
     AppDetails =>
         "Details",
         "Detalhes";
+    AppDetailsSevenDaysOne =>
+        "The item waits 7 days before it can be deleted.",
+        "O item espera 7 dias antes de poder ser apagado.";
     AppDetailsSevenDays =>
         "The items wait 7 days before they can be deleted.",
         "Os itens esperam 7 dias antes de poderem ser apagados.";

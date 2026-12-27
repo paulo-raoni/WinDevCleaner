@@ -1620,6 +1620,55 @@ fn a_move_says_beside_the_items_what_deleting_early_needs() {
     }
 }
 
+/// Where one line does not hold both sentences they wrap: the second is never dropped.
+#[test]
+fn a_move_says_both_sentences_at_every_full_size_width() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let said = lang.t(Msg::AppWholePlanEarly);
+        let mut wrapped = 0;
+        for width in [900.0, 960.0, 1000.0, 1050.0, 1070.0, 1120.0] {
+            let (f, agent) = open_request(&format!("screen-both-{width}-{}", lang.tag()), 2, false, lang);
+            let mut window = Window::new(&f, width, 720.0);
+            window.draw();
+            let line = window.painted.iter().find(|p| p.text == said);
+            let line = line.unwrap_or_else(|| panic!("{width} {lang:?}: not said, {:#?}", window.widgets));
+            assert!(!line.elided && line.clip.expand(1.0).contains_rect(line.ink), "{width} {lang:?}: whole, {line:?}");
+            wrapped += usize::from(line.ink.height() > 20.0);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+            for answer in [lang.t(Msg::AppApproveClick), lang.t(Msg::AppReject)] {
+                assert!(screen.contains_rect(window.widget(answer).rect), "{width} {lang:?}: {answer}");
+            }
+            end(f, agent);
+        }
+        assert!(wrapped > 0, "{lang:?}: no width here needs a second line");
+    }
+}
+
+#[test]
+fn details_say_how_many_wait_by_what_the_act_moves() {
+    for lang in [Lang::En, Lang::PtBr] {
+        for (items, moved) in [(1, 1), (2, 1), (2, 2)] {
+            let (f, agent) = open_request(&format!("screen-wait-{items}-{moved}-{}", lang.tag()), items, false, lang);
+            if moved < items {
+                // The act is made again from the items that can move.
+                let mut s = f.core.shared.lock().unwrap();
+                let card = s.approval.approval.as_mut().unwrap();
+                let mut plan = (*card.plan).clone();
+                plan.items[0].rule_id = "demo-unknown-rule".into();
+                card.ask(Arc::new(plan), false);
+            }
+            let mut window = Window::new(&f, 640.0, 400.0);
+            window.draw();
+            let (said, other) = match moved {
+                1 => (Msg::AppDetailsSevenDaysOne, Msg::AppDetailsSevenDays),
+                _ => (Msg::AppDetailsSevenDays, Msg::AppDetailsSevenDaysOne),
+            };
+            assert!(window.shows(lang.t(said)) && !window.shows(lang.t(other)), "{items} {moved} {lang:?}: {:#?}", window.widgets);
+            end(f, agent);
+        }
+    }
+}
+
 /// In a window of 1120x720, three items of three rules show all their rows and both answers.
 #[test]
 fn a_move_of_three_items_of_three_rules_needs_no_scrolling() {

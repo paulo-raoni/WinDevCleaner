@@ -417,12 +417,13 @@ impl AppCore {
         }
     }
 
-    /// The interface drew these rows (item, row, rectangle) of the confirmation `id`, of which
-    /// `visible` was on screen. True when the count of unseen items changed.
-    pub(crate) fn confirm_rows_shown(&self, id: u64, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
+    /// The interface drew these rows (item, row, rectangle) of the confirmation `id` in `lang`,
+    /// of which `visible` was on screen. True when the count of unseen items changed.
+    pub(crate) fn confirm_rows_shown(&self, id: u64, lang: Lang, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
         let mut s = self.shared.lock().unwrap();
         let Some(c) = s.quarantine.confirm.as_mut().filter(|c| c.id == id) else { return false };
         let before = c.seen.unseen();
+        c.seen.drawn_in(lang);
         for &(item, row, rect) in rows {
             c.seen.report(item, row, rect, visible);
         }

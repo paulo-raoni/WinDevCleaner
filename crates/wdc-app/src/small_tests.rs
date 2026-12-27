@@ -885,8 +885,25 @@ fn a_deletion_of_some_and_one_that_may_not_be_made_keep_their_row_sign_and_butto
                 assert!(!window.shows(Lang::En.t(Msg::AppDetailsEarly)), "{width}");
             }
             assert!(sign.is_some_and(|p| whole(&window, p)), "{width} {some}: {:#?}", window.painted);
-            let button = window.widget(Lang::En.t(if some { Msg::AppDeleteHello } else { Msg::AppApproveHello }));
-            assert!(button.disabled, "{width} {some}");
+            let approve = Lang::En.t(if some { Msg::AppDeleteHello } else { Msg::AppApproveHello });
+            assert!(window.widget(approve).disabled, "{width} {some}");
+            if !some {
+                // The rows are open: scrolling alone, with no click, turns Approve on.
+                let rules = wdc_core::rules::RuleSet::built_in().rules;
+                let rule = rules.iter().find(|r| r.id == "vscode-caches").expect("the rule");
+                let evidence = Lang::En.fmt(Msg::ExplainEvidence, &[("text", rule.evidence(Lang::En))]).replace('`', "");
+                let open = window.widgets.iter().filter(|w| w.text == evidence).count();
+                assert_eq!(open, 3, "{width}: the evidence is in sight: {:#?}", window.widgets);
+                for _ in 0..600 {
+                    if f.card().unwrap().seen.unseen() == 0 {
+                        break;
+                    }
+                    window.key(Key::ArrowDown);
+                }
+                f.core.fake.advance(std::time::Duration::from_millis(500));
+                window.draw();
+                assert!(!window.widget(approve).disabled, "{width}");
+            }
             end(f, agent);
         }
     }

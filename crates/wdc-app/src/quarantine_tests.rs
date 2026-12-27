@@ -105,7 +105,7 @@ fn see_all(f: &Fixture, id: u64) {
     let items = confirm(f).filter(|c| c.id == id).expect("the confirmation").seen.len();
     let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
     let rows: Vec<_> = (0..items).flat_map(|i| [(i, 0, area), (i, 1, area)]).collect();
-    f.core.confirm_rows_shown(id, &rows, area);
+    f.core.confirm_rows_shown(id, Lang::En, &rows, area);
 }
 
 /// Lets the whole confirmation be on screen long enough for a click to count.
@@ -1305,12 +1305,12 @@ fn a_deletion_needs_its_whole_list_seen_also_past_the_button() {
     f.core.confirm_drawn(c.id);
     f.core.fake.advance(Duration::from_millis(500));
     let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    f.core.confirm_rows_shown(c.id, &[(0, 0, area), (0, 1, area), (1, 0, area)], area);
+    f.core.confirm_rows_shown(c.id, Lang::En, &[(0, 0, area), (0, 1, area), (1, 0, area)], area);
     f.core.confirm_delete(c.id);
     let refused = confirm(&f).is_some_and(|x| x.id == c.id) && !busy(&f);
     // An accepted click has a question open that nothing answers yet: not waited for.
     guard_assert!("purge-seen", refused && held_ids(&f).len() == 2, "a deletion was accepted with its list not seen");
-    f.core.confirm_rows_shown(c.id, &[(1, 1, area)], area);
+    f.core.confirm_rows_shown(c.id, Lang::En, &[(1, 1, area)], area);
     f.core.confirm_delete(c.id);
     until("the question", || !f.core.fake.messages().is_empty());
     f.core.fake.answer(0, true);
@@ -1328,7 +1328,7 @@ fn rows_of_a_cancelled_confirmation_leave_the_open_one_unseen() {
     let open = ask_to_delete(&f, false);
     assert_ne!(old.id, open.id);
     let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let changed = f.core.confirm_rows_shown(old.id, &[(0, 0, area), (0, 1, area)], area);
+    let changed = f.core.confirm_rows_shown(old.id, Lang::En, &[(0, 0, area), (0, 1, area)], area);
     assert!(!changed && unseen(&f) == 1, "rows of a cancelled confirmation counted");
 }
 

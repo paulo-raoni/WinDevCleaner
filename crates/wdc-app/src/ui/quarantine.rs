@@ -197,7 +197,7 @@ impl Screen {
         if Out::reached_the_person(ui) {
             core.confirm_drawn(c.id);
             // Nothing under an open menu or a tooltip counts as shown.
-            if uncovered(ui.ctx(), out.visible) && core.confirm_rows_shown(c.id, &rows, out.visible) {
+            if uncovered(ui.ctx(), out.visible) && core.confirm_rows_shown(c.id, lang, &rows, out.visible) {
                 // The bar is laid out before the list: one more frame for the new count.
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(1));
             }
@@ -268,7 +268,7 @@ fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held) {
         let stored = shown_path(&e.stored);
         ui.label(RichText::new(lang.fmt(Msg::AppHeldLine, &[("rule", &rule), ("days", &days.to_string()), ("stored", &stored)])).weak());
         if waits_unseen(e, now) {
-            ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).color(orange(ui)));
+            ui.label(RichText::new(lang.t(Msg::AppWaitsUnseen)).weak());
         }
     }
 }
