@@ -670,6 +670,8 @@ fn a_cut_text_is_reachable_by_its_name_or_by_the_whole_it_was_declared_for() {
     assert!(!says(vec![widget(whole, here)], &[("another short form".into(), whole.into())]), "another one declared");
     assert!(!says(vec![widget(r"Explained, C:\Users\demo\pip, Cache", here)], &declared), "only its pieces");
     assert!(!says(vec![widget(whole, elsewhere)], &declared), "the whole is elsewhere");
+    let half = here.translate(egui::vec2(here.width() / 2.0, 0.0));
+    assert!(!says(vec![widget(whole, half)], &declared), "half of the ink is outside it");
 }
 
 /// A declaration holds for the frame it was made in and no longer.
@@ -677,14 +679,63 @@ fn a_cut_text_is_reachable_by_its_name_or_by_the_whole_it_was_declared_for() {
 fn a_short_form_is_declared_for_one_frame() {
     let ctx = egui::Context::default();
     let mut seen = Vec::new();
-    for declare in [true, false] {
+    for declare in [Some("short"), Some("another"), None] {
         let out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            if declare {
-                crate::ui::kit::text::shortened(ui, "short", "the whole");
+            if let Some(short) = declare {
+                crate::ui::kit::text::shortened(ui, short, "the whole");
             }
             seen.push(crate::ui::kit::text::declared(ui));
         });
         out.drop_without_applying_deltas();
     }
-    assert_eq!(seen, [vec![("short".to_string(), "the whole".to_string())], vec![]]);
+    let said = |short: &str| vec![(short.to_string(), "the whole".to_string())];
+    assert_eq!(seen, [said("short"), said("another"), vec![]]);
+}
+
+/// A title cut at its rows, or drawn as a short form, is read whole where it stands.
+#[test]
+fn a_title_declares_its_short_form_itself() {
+    use crate::ui::kit::text::{declared, title, TitleOptions};
+
+    let f = Fixture::new("frame-title-short");
+    let mut window = Window::new(&f, 640.0, 400.0);
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::ui::kit::fonts::definitions());
+    ctx.enable_accesskit();
+    let long = "Explained `C:\\Users\\demo\\pip\\Cache` with all of what stands under it";
+    let short = r"Explained pip\Cache";
+    let full = r"Explained C:\Users\demo\pip\Cache";
+    for (text, spoken, max_rows, width) in [(long, full, Some(1), 200.0), (short, full, Some(1), 600.0)] {
+        let mut said = Vec::new();
+        let mut id = egui::Id::unique("none");
+        let mut ink = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(whole(&window)), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                ui.set_width(width);
+                let options = TitleOptions { spoken: Some(spoken), max_rows, ..Default::default() };
+                id = title(ui, crate::ui::kit::Density::Regular, text, options).id;
+                said = declared(ui);
+            });
+            let update = out.platform_output.accesskit_update.as_ref().expect("accesskit");
+            let node = &update.nodes.iter().find(|n| n.0 == id.accesskit_id()).expect("the node").1;
+            let b = node.bounds().expect("bounds");
+            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            let name = node.label().expect("a name").to_string();
+            window.widgets = vec![Widget { text: name, rect, disabled: false, role: Role::Heading, selected: None, expanded: None }];
+            window.painted = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    ink = t.visual_bounding_rect();
+                    Some(Painted { text: t.galley.job.text.clone(), ink, clip: s.clip_rect, elided: t.galley.elided })
+                }
+                _ => None,
+            }).collect();
+            out.drop_without_applying_deltas();
+        }
+        window.declared = said;
+        let drawn = window.painted[0].clone();
+        assert_eq!(drawn.elided, width < 600.0, "{text}: {drawn:?}");
+        assert!(!drawn.text.contains('`'), "{drawn:?}");
+        assert!(window.reachable(&drawn), "{text}: {drawn:?} {:?}", window.declared);
+    }
 }

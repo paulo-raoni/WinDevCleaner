@@ -324,7 +324,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     let one_line = ui.painter().layout_no_wrap(title.clone(), Text::Title.font(d), Color32::PLACEHOLDER).size().x;
     let marked = d != Density::Tiny || one_line <= inner - icon - 10.0;
     let beside = if marked { icon + 10.0 } else { 0.0 };
-    let title_height = kit::text::title_height(ui, d, &title, inner - beside, None).max(if marked { icon } else { 0.0 });
+    let title_height = kit::text::title_height(ui, d, &title, inner - beside, Default::default()).max(if marked { icon } else { 0.0 });
     let extra_height = extra.as_ref().map_or(0.0, |e| decide::height_of(ui, e, Text::Small.font(d), inner) + 2.0);
     let (before, after) = (d.pick(4.0, 2.0, 1.0), d.pick(12.0, 4.0, 2.0));
     let p = Palette::of(ui);

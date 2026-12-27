@@ -38,14 +38,21 @@ pub struct TitleOptions<'a> {
     pub spoken: Option<&'a str>,
     /// Capped with an ellipsis.
     pub max_rows: Option<usize>,
+    /// The text as it is, backticks and all: a name, not a rule's text.
+    pub plain: bool,
 }
 
 /// A title as it is laid out `width` wide: what [`title`] draws and [`title_height`] measures. A
 /// word wider than that breaks.
-fn title_job(density: Density, text: &str, colour: Color32, width: f32, max_rows: Option<usize>) -> LayoutJob {
-    let mut job = code(text, Text::Title.font(density), colour);
+fn title_job(density: Density, text: &str, colour: Color32, width: f32, options: TitleOptions<'_>) -> LayoutJob {
+    let font = Text::Title.font(density);
+    let mut job = if options.plain {
+        LayoutJob::single_section(text.to_string(), TextFormat { font_id: font, color: colour, valign: Align::Center, ..Default::default() })
+    } else {
+        code(text, font, colour)
+    };
     job.wrap.max_width = width.max(1.0);
-    if let Some(rows) = max_rows {
+    if let Some(rows) = options.max_rows {
         job.wrap.max_rows = rows;
     }
     job
@@ -54,9 +61,13 @@ fn title_job(density: Density, text: &str, colour: Color32, width: f32, max_rows
 /// The title of a page or of a request: one heading, named by the whole of its text.
 pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_>) -> Response {
     let colour = options.colour.unwrap_or_else(|| Palette::of(ui).text);
-    let job = title_job(density, text, colour, ui.available_width(), options.max_rows);
+    let job = title_job(density, text, colour, ui.available_width(), options);
     let whole = options.spoken.map_or_else(|| job.text.clone(), str::to_string);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
+    // What is drawn is a short form of `spoken`: cut, or another text.
+    if let Some(spoken) = options.spoken.filter(|spoken| galley.elided || galley.job.text != *spoken) {
+        shortened(ui, &galley.job.text, spoken);
+    }
     let response = ui.add(egui::Label::new(galley).show_tooltip_when_elided(false));
     // Not a second `widget_info`: it leaves the label's value, and on the frame of a click it is
     // passed over.
@@ -69,8 +80,8 @@ pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_
 }
 
 /// The height [`title`] takes `width` wide.
-pub fn title_height(ui: &Ui, density: Density, text: &str, width: f32, max_rows: Option<usize>) -> f32 {
-    let job = title_job(density, text, Color32::PLACEHOLDER, width, max_rows);
+pub fn title_height(ui: &Ui, density: Density, text: &str, width: f32, options: TitleOptions<'_>) -> f32 {
+    let job = title_job(density, text, Color32::PLACEHOLDER, width, options);
     ui.fonts_mut(|f| f.layout_job(job)).size().y
 }
 
@@ -147,7 +158,7 @@ mod tests {
         let (mut rect, mut height, mut id) = (egui::Rect::NOTHING, 0.0, egui::Id::unique("none"));
         let out = ctx.run_ui(input, |ui| {
             ui.set_width(width);
-            height = title_height(ui, Density::Regular, text, width, options.max_rows);
+            height = title_height(ui, Density::Regular, text, width, options);
             let response = title(ui, Density::Regular, text, options);
             (rect, id) = (response.rect, response.id);
         });
@@ -191,9 +202,48 @@ mod tests {
         assert!(rect.width() <= 200.5 && rows > 2 && !elided, "{rect:?} {rows}");
         assert_eq!(rect.height(), height);
         let words = "one two three four five six seven eight nine ten eleven twelve";
-        let options = TitleOptions { max_rows: Some(1), spoken: Some("the whole of it"), colour: None };
+        let options = TitleOptions { max_rows: Some(1), spoken: Some("the whole of it"), ..Default::default() };
         let (rect, height, node, rows, elided) = drawn(&ctx, words, 200.0, options, vec![]);
         assert!(rows == 1 && elided && rect.height() == height, "{rect:?} {height} {rows}");
         assert_eq!(node.label(), Some("the whole of it"));
+    }
+
+    /// The texts a frame paints.
+    fn painted(ctx: &egui::Context, text: &str, width: f32, options: TitleOptions<'_>) -> Vec<String> {
+        let mut measured = 0.0;
+        let mut taken = 0.0;
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            measured = title_height(ui, Density::Regular, text, width, options);
+            taken = title(ui, Density::Regular, text, options).rect.height();
+        });
+        assert_eq!(taken, measured, "{text}");
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+            _ => None,
+        });
+        let texts = texts.collect();
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    #[test]
+    fn a_plain_title_keeps_its_backticks_drawn_spoken_and_measured() {
+        let ctx = context();
+        let name = "demo `x` folder";
+        let plain = TitleOptions { plain: true, ..Default::default() };
+        assert_eq!(painted(&ctx, name, 400.0, plain), [name]);
+        let (.., node, _, _) = drawn(&ctx, name, 400.0, plain, vec![]);
+        assert_eq!(node.label(), Some(name));
+        // A width where the two backticks take one more row.
+        let name = "`demo` `demo` `demo` `demo`";
+        let (marked, height) = (0..400).find_map(|w| {
+            let width = 100.0 + w as f32;
+            let (_, marked, ..) = drawn(&ctx, name, width, TitleOptions::default(), vec![]);
+            let (rect, height, ..) = drawn(&ctx, name, width, plain, vec![]);
+            assert_eq!(rect.height(), height, "{width}");
+            (height > marked).then_some((marked, height))
+        }).expect("a width where they differ");
+        assert!(height > marked);
     }
 }
