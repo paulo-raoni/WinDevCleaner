@@ -1,5 +1,5 @@
 //! The list of items, in the request, the drafted plan and the result: for each, a row that says
-//! what it is, what happens if it goes and its size. The rest opens on a click. or stands open for
+//! what it is, what happens if it goes and its size. The rest opens on a click, or stands open for
 //! good where the request deletes something right away: then a row is not a button.
 //!
 //! What a request counts as seen is reported in up to four rows of each item: 0 its head; 1 its
@@ -486,9 +486,10 @@ mod tests {
     fn the_rows_drawn_are_the_rows_a_request_waits_for() {
         let entry = |rule: &str| Entry {
             rule_id: rule.into(),
-            path: r"C:\Users\demo\demo".into(),
+            path: format!(r"C:\Users\demo\{rule}"),
             bytes: Some(1),
-            expected: Some(1),
+            // Not the size: what deleting frees has its own line.
+            expected: Some(2),
             says: Says::Rule,
             left: false,
         };
@@ -509,6 +510,15 @@ mod tests {
                     let how = Draw { d: Density::Regular, open_all: purge_now, seen: Some(&mut rows), enter: None, whole: false };
                     list.draw(ui, 0..rules.len(), how);
                 });
+                // Every text and where it was painted.
+                let painted: Vec<(String, Rect)> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some((t.galley.job.text.clone(), Rect::from_min_size(t.pos, t.galley.size()))),
+                        _ => None,
+                    })
+                    .collect();
                 out.drop_without_applying_deltas();
                 let drawn: Vec<(usize, usize)> = rows.iter().map(|&(n, row, _)| (n, row)).collect();
                 // All the rows of an item that is open, else its head.
@@ -518,6 +528,25 @@ mod tests {
                 assert!(rows.iter().all(|&(.., r)| r.height() > 0.0 && screen.contains_rect(r)), "{rows:?}");
                 // No row's rectangle lies over another's lines.
                 assert!(rows.windows(2).all(|w| w[0].2.bottom() <= w[1].2.top() + 0.5), "{rows:?}");
+                if !(purge_now || opened) {
+                    continue;
+                }
+                // Each line under a head lies in the rectangle its row reports.
+                let reported = |n: usize, row: usize| rows.iter().find(|r| (r.0, r.1) == (n, row)).map(|r| r.2);
+                for (n, item) in list.items.iter().enumerate() {
+                    let top = reported(n, 0).expect("a head").top();
+                    let end = reported(n + 1, 0).map_or(f32::INFINITY, |r| r.top());
+                    for part in &item.open {
+                        let text = match part {
+                            Part::Words(_, text) | Part::Amber(text) | Part::Foot(text) => text.replace('`', ""),
+                            Part::Path => item.path.clone(),
+                        };
+                        let line = painted.iter().find(|(said, at)| *said == text && at.top() >= top && at.top() < end);
+                        let at = line.unwrap_or_else(|| panic!("not painted: {text}")).1;
+                        let row = reported(n, part.row());
+                        assert!(row.is_some_and(|r| r.expand(0.5).contains_rect(at)), "{n} {purge_now} {text}: {at:?} not in {row:?}");
+                    }
+                }
             }
         }
     }
