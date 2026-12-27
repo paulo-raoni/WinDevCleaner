@@ -103,7 +103,7 @@ impl Widget for Button<'_> {
         let (fill, ink) = match self.kind {
             // In high contrast only Windows' colours, and these two have no fill to darken.
             Kind::Outlined | Kind::Secondary if pressed && p.high_contrast => (p.primary, p.on_primary),
-            Kind::Outlined if pressed => (p.red.gamma_multiply(0.18), ink),
+            Kind::Outlined if pressed => (p.red.gamma_multiply(0.10), ink),
             _ if pressed && !p.high_contrast => (fill.lerp_to_gamma(Color32::BLACK, if outlined { 0.1 } else { 0.2 }), ink),
             _ => (fill, ink),
         };
@@ -286,7 +286,8 @@ const SHARE_LEAST: f32 = 4.0;
 
 /// A share of a whole: the track `rect` and on it the share from its left, filled, or `outlined`
 /// for what is not certain. A share that is not a number draws the track alone. In high contrast
-/// the track has a border.
+/// the track has a border, and an outline stands 2 points inside it: a full one is not the
+/// track's own border.
 pub fn share_bar(painter: &egui::Painter, p: &Palette, rect: egui::Rect, share: f32, colour: Color32, outlined: bool) {
     let radius = rect.height() / 2.0;
     let edge = if p.high_contrast { Stroke::new(1.0, p.border) } else { Stroke::NONE };
@@ -294,8 +295,15 @@ pub fn share_bar(painter: &egui::Painter, p: &Palette, rect: egui::Rect, share: 
     if share.is_nan() {
         return;
     }
-    let width = (rect.width() * share.clamp(0.0, 1.0)).max(SHARE_LEAST).min(rect.width());
-    let filled = egui::Rect::from_min_size(rect.min, vec2(width, rect.height()));
+    let room = if outlined && p.high_contrast {
+        // Less of an inset where the track has no room for it.
+        rect.shrink2(vec2(2.0_f32.min(rect.width() / 4.0), 2.0_f32.min(rect.height() / 3.0)))
+    } else {
+        rect
+    };
+    let radius = room.height() / 2.0;
+    let width = (room.width() * share.clamp(0.0, 1.0)).max(SHARE_LEAST).min(room.width());
+    let filled = egui::Rect::from_min_size(room.min, vec2(width, room.height()));
     if outlined {
         painter.rect_stroke(filled, radius, Stroke::new(1.5, colour), StrokeKind::Inside);
     } else {
@@ -462,9 +470,49 @@ mod tests {
                 assert_eq!(hovered.stroke, Stroke::new(2.0, p.focus), "{said}");
                 let (pressed, on, ..) = button(kind, theme, system, (true, true));
                 assert_ne!(pressed.fill, rest.fill, "{said}");
-                let under = if pressed.fill.is_opaque() { pressed.fill } else { p.bg.blend(pressed.fill) };
-                assert!(contrast(on, under) >= 4.5 || system.is_none() && kind == Kind::Outlined, "{said}: {on:?} on {under:?}");
+                for ground in [p.bg, p.card, p.red_card.fill] {
+                    let under = ground.blend(pressed.fill);
+                    assert!(contrast(on, under) >= 4.5, "{said}: {on:?} on {under:?}");
+                    // The press is seen on the ground it is on.
+                    if kind == Kind::Outlined && system.is_none() {
+                        assert!(contrast(ground, under) >= 1.05, "{said}: {under:?} is as {ground:?}");
+                    }
+                }
             }
+        }
+    }
+
+    /// The shapes of a button that is off, with the pointer away, over it, or held down on it.
+    fn off(kind: Kind, pointer: (bool, bool)) -> Vec<Shape> {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        let mut at = Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for frame in 0..4 {
+            let mut events = Vec::new();
+            if pointer.0 && frame >= 1 {
+                events.push(egui::Event::PointerMoved(at.center()));
+            }
+            if pointer.1 && frame == 2 {
+                let pos = at.center();
+                events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))), events, ..Default::default() };
+            let drawn = ctx.run_ui(input, |ui| {
+                at = ui.add_enabled(false, Button::new(kind, Icon::Trash, "Demo", Density::Regular)).rect;
+            });
+            shapes = drawn.shapes.iter().map(|s| s.shape.clone()).filter(|s| *s != Shape::Noop).collect();
+            drawn.drop_without_applying_deltas();
+        }
+        shapes
+    }
+
+    #[test]
+    fn a_button_that_is_off_shows_no_hover_or_press() {
+        for kind in [Kind::Primary, Kind::Danger, Kind::Neutral, Kind::Quiet, Kind::Solid, Kind::Outlined, Kind::Secondary] {
+            let rest = off(kind, (false, false));
+            assert_eq!(off(kind, (true, false)), rest, "{kind:?} hovered");
+            assert_eq!(off(kind, (true, true)), rest, "{kind:?} pressed");
         }
     }
 
@@ -505,9 +553,43 @@ mod tests {
                         continue;
                     };
                     let part = &rects[1];
-                    assert_eq!(part.rect, Rect::from_min_size(track.min, vec2(width, 12.0)), "{said}");
+                    // In high contrast an outline stands inside the track's border, apart from it.
+                    let inset = if system.is_some() && outlined { 2.0 } else { 0.0 };
+                    let room = track.shrink(inset);
+                    let width = match share {
+                        s if s >= 1.0 => room.width(),
+                        0.5 => room.width() / 2.0,
+                        _ => width,
+                    };
+                    assert_eq!(part.rect, Rect::from_min_size(room.min, vec2(width, room.height())), "{said}");
                     let (fill, stroke) = if outlined { (Color32::TRANSPARENT, Stroke::new(1.5, Color32::RED)) } else { (Color32::RED, Stroke::NONE) };
                     assert_eq!((part.fill, part.stroke), (fill, stroke), "{said}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_rows_outline_in_high_contrast_is_inset_by_two_points_too() {
+        let (.., system) = themes()[2];
+        let track = Rect::from_min_size(pos2(10.0, 10.0), vec2(200.0, 6.0));
+        for (share, width) in [(1.0, 196.0), (0.001, 4.0)] {
+            let shapes = painted(|painter, p| share_bar(painter, p, track, share, Color32::RED, true), system);
+            let Shape::Rect(part) = &shapes[1] else { panic!("{shapes:?}") };
+            assert_eq!(part.rect, Rect::from_min_size(pos2(12.0, 12.0), vec2(width, 2.0)), "{share}");
+        }
+    }
+
+    #[test]
+    fn nothing_of_a_share_bar_is_outside_a_track_narrower_than_the_least_share() {
+        for (name, _, system) in themes() {
+            for size in [vec2(3.0, 12.0), vec2(1.0, 6.0), vec2(0.0, 6.0)] {
+                let track = Rect::from_min_size(pos2(10.0, 10.0), size);
+                for (share, outlined) in [(0.001, false), (0.001, true), (1.0, false), (1.0, true)] {
+                    for shape in painted(|painter, p| share_bar(painter, p, track, share, Color32::RED, outlined), system) {
+                        let Shape::Rect(r) = shape else { panic!("{shape:?}") };
+                        assert!(track.contains_rect(r.rect) && r.rect.width() >= 0.0 && r.rect.height() >= 0.0, "{name} {size:?} {share} {outlined}: {:?}", r.rect);
+                    }
                 }
             }
         }
