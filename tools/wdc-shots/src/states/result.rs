@@ -68,7 +68,8 @@ fn report(moved: usize) -> ApplyReport {
                 bytes_on_disk: i.bytes_on_disk,
                 expected_freed_bytes: i.expected_freed_bytes,
                 moved_at: T0 + 60,
-                explained: true,
+                // What a move records when the rows were left closed.
+                explained: false,
             }),
             skipped: (n >= moved).then(|| match n {
                 0 => Skip::Missing,
@@ -99,6 +100,8 @@ fn report(moved: usize) -> ApplyReport {
 
 /// The deletion of what was moved: each item with why it was not deleted, if it was not.
 fn purged(mut r: ApplyReport, why: impl Fn(usize) -> Option<PurgeRefusal>) -> ApplyReport {
+    // A deletion is approved with every reason on screen.
+    r.items.iter_mut().filter_map(|i| i.moved.as_mut()).for_each(|e| e.explained = true);
     let items: Vec<PurgeOutcome> = r
         .items
         .iter()

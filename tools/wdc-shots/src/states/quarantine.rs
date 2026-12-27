@@ -26,7 +26,7 @@ pub fn states() -> Vec<State> {
         State::new("confirm-small", confirm_small).size(640.0, 400.0),
         State::new("confirm-unseen-small", confirm_unseen_small).size(640.0, 400.0),
         State::new("confirm-notice-320", confirm_notice).size(320.0, 200.0),
-        State::new("not-explained", not_explained),
+        State::new("explained", explained),
         State::new("nothing-to-delete", nothing_to_delete),
         State::new("no-hello", no_hello),
         State::new("no-hello-small", no_hello).size(640.0, 400.0),
@@ -81,9 +81,10 @@ fn confirm_notice(app: &Arc<AppCore>, lang: Lang) -> Keep {
     None
 }
 
-fn not_explained(app: &Arc<AppCore>, _: Lang) -> Keep {
+/// Approved with every reason on screen.
+fn explained(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut items = entries();
-    items[0].explained = false;
+    items.iter_mut().for_each(|e| e.explained = true);
     show(app, items, None, false);
     None
 }
@@ -123,7 +124,8 @@ fn entry(n: u32, path: &str, rule: &str, bytes: u64) -> Entry {
         bytes_on_disk: bytes,
         expected_freed_bytes: bytes,
         moved_at: wdc_core::time::now_unix_ms() / 1000 - 3600,
-        explained: true,
+        // What a move records when the rows were left closed.
+        explained: false,
     }
 }
 
