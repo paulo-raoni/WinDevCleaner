@@ -662,7 +662,8 @@ In this order, readable without scrolling at 1120x720 for a handful of kinds:
 1. who asks (the agent's name, or you), and the time left to answer;
 2. one large line with the act and its size: "Delete 3.79 GB" or "Move 3.79 GB to quarantine"
    ("Delete 2 GB, move 1 GB" where some of it only moves). The size is what the items the act covers
-   take on disk, so it is the sum of the rows that go and what Windows Hello says;
+   take on disk, so it is the sum of the rows that go, and what Windows Hello says except where only
+   some items are deleted, whose text has counts;
 3. one line under it: that a deletion cannot be undone, in red, with "Frees up to" where deleting is
    expected to free less; or that a move can be restored and frees no space until the quarantine is
    deleted. Where some items stay where they are, or the draft left some out, one more line says how
@@ -687,7 +688,7 @@ rule's title and class. Rows are closed at first, in a deletion too. An item of 
 open for good, with its whole path and the line that says it is not touched. Two or more old
 temporary items stand with their names open in a deletion, because only the names say what goes.
 A name or a sentence is never cut: it wraps. No text of the closed screen is under 14 points from
-480x300 up.
+480x300 up, except paths and names, what opens, and the frame's strip.
 
 Also:
 
@@ -794,7 +795,8 @@ runs it.
   nothing the person is reading.
 - **The title and buttons follow what the engine will do,** not the flag asked for: move, delete for
   good, or delete some and move the rest. Where nothing may be deleted now, the title says move and
-  a line says so. When deleting right away was asked, the whole list must be seen in every case.
+  a line says so. When deleting right away was asked, Approve waits, whatever the act, for what
+  "What counts as seen" below names.
 - **A row says what its items are in words of their rule** (`ui/shared.rs`, `item_words`): a name
   and one sentence on why they can go and what is lost or done again, for every built-in rule, in
   both languages. An item of no known rule is "Unknown item" and says it is not touched. The rows are

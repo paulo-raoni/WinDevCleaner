@@ -13,12 +13,13 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - A deletion from the quarantine asks first: it names each item and deletes only those, still as listed.
 - "Delete for good" is enabled only after the whole list of the confirmation has been on screen.
 - Where Windows Hello is not set up, the approval, the deletion and the restore screens say that the click itself approves.
-- The quarantine says which items wait the 7 days because their list was not all on screen when they were approved.
+- The quarantine says which items wait the 7 days because their reasons were not all on screen when they were approved.
 
 ### Changed
 
 - While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
-- When a request deletes right away, Approve is enabled only after the whole list has been on screen. Items are recorded as explained only if it was.
+- When a request deletes right away, Approve is enabled only after every row was wholly on screen in a focused window, two or more old temporary items with all their names, and an item of no known rule whole. Paths, long reasons and costs need not be opened.
+- When a request only moves, the items wait the 7 days unless all of every row (every folder, reason and cost) was on screen when you approved; then caches and install leftovers can go earlier.
 - Windows Hello's text names the act: move, delete for good, or restore.
 - Where the card says that the click approves, Windows Hello is looked for again at the click and asked if it is set up by then.
 - An item left in the quarantine because its id is held more than once is reported as that.
