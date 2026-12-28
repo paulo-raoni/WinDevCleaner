@@ -189,7 +189,7 @@ fn ends(items: &[(&str, &str, bool)]) -> Vec<Option<String>> {
 }
 
 /// What the row of several items of this rule is called, where the singular would be wrong.
-fn several(lang: Lang, rule_id: &str) -> Option<String> {
+pub(super) fn several(lang: Lang, rule_id: &str) -> Option<String> {
     let (app, rest) = editor_of(rule_id).unwrap_or(("", rule_id));
     let msg = match (app.is_empty(), rest) {
         (true, "temp-old") => Msg::ItemNamesTemp,
@@ -537,38 +537,44 @@ impl List {
     /// The row under the list, under a hairline, that opens what is said of the whole. Returns
     /// whether it is open. It is never part of what counts as seen.
     pub(super) fn fold(&mut self, ui: &mut egui::Ui, d: Density, label: &str) -> bool {
-        let p = Palette::of(ui);
-        let spacing = ui.spacing().item_spacing.y;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        super::approval::separator(ui, p.border);
-        let galley = ui.painter().layout_no_wrap(label.to_string(), Text::Section.font(d), p.text);
-        let height = (galley.size().y + 2.0 * d.pick(10.0, 6.0, 3.0)).ceil();
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-        ui.spacing_mut().item_spacing.y = spacing;
         let id = egui::Id::unique(("details-row", self.id()));
-        let response = button(ui, id, rect, self.details, label);
-        if ui.is_rect_visible(rect) {
-            if response.hovered() {
-                ui.painter().rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
-            }
-            let top = (rect.center().y - galley.size().y / 2.0).round();
-            let level = top + cap_middle(ui.painter(), Text::Section.font(d));
-            ui.painter().galley(pos2(rect.left(), top), galley, p.text);
-            let chevron = d.pick(16.0, 14.0, 12.0);
-            let mark = if self.details { Icon::ChevronDown } else { Icon::ChevronRight };
-            mark.paint(ui.painter(), pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
-            focus_ring(ui, &response);
-        }
-        if toggled(ui, &response, id, rect) {
-            self.details = !self.details;
-            ui.ctx().request_repaint();
-        }
-        self.details
+        opener(ui, d, id, label, &mut self.details)
     }
 }
 
+/// A line under a hairline that opens in place what `open` says is shown. Returns whether it is
+/// open.
+pub(super) fn opener(ui: &mut egui::Ui, d: Density, id: egui::Id, label: &str, open: &mut bool) -> bool {
+    let p = Palette::of(ui);
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    super::approval::separator(ui, p.border);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), Text::Section.font(d), p.text);
+    let height = (galley.size().y + 2.0 * d.pick(10.0, 6.0, 3.0)).ceil();
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing;
+    let response = button(ui, id, rect, *open, label);
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
+        }
+        let top = (rect.center().y - galley.size().y / 2.0).round();
+        let level = top + cap_middle(ui.painter(), Text::Section.font(d));
+        ui.painter().galley(pos2(rect.left(), top), galley, p.text);
+        let chevron = d.pick(16.0, 14.0, 12.0);
+        let mark = if *open { Icon::ChevronDown } else { Icon::ChevronRight };
+        mark.paint(ui.painter(), pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
+        focus_ring(ui, &response);
+    }
+    if toggled(ui, &response, id, rect) {
+        *open = !*open;
+        ui.ctx().request_repaint();
+    }
+    *open
+}
+
 /// A row that is a button: its name, and whether it is open.
-fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> egui::Response {
+pub(super) fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> egui::Response {
     // Only a row on screen, or the one that has the focus, takes the Tab focus.
     let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
     // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab stop).
@@ -580,7 +586,7 @@ fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> eg
 }
 
 /// Whether this frame toggles the row of this response.
-fn toggled(ui: &egui::Ui, response: &egui::Response, id: egui::Id, rect: Rect) -> bool {
+pub(super) fn toggled(ui: &egui::Ui, response: &egui::Response, id: egui::Id, rect: Rect) -> bool {
     if !response.clicked() {
         return false;
     }
