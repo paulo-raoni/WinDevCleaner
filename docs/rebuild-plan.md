@@ -1042,7 +1042,9 @@ What keeps each slice inside its files, and what it needs from outside:
   changes something, whole, to a temporary file renamed over it, and a change alters only its own
   field. A missing, broken or unknown file gives the defaults, field by field where it can, and is
   never an error. A write that fails keeps the choice while the app is open, and the screen says so.
-  `--lang` wins over the file for that run and is not saved.
+  `--lang` wins over the file for that run and is not saved. A file of a later version gives the
+  defaults and stays as it is until something is changed: the first change made by this version
+  rewrites it as version 1.
 - **Settings is a screen, not a destination:** no agent tool switches to it, the navigation shows no
   destination selected, and Back, the gear and Esc return to the screen it was opened from. A request
   takes the screen at once, and "Decide later" returns to Settings.
