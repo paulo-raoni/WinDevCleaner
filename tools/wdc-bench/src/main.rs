@@ -4,11 +4,15 @@
 //! It creates a fresh 4 GiB VHDX, generates the fixture on it with the expected values read
 //! from Windows through other APIs than the scanner's, runs 5 warm and 3 cold scans
 //! (detaching and re-attaching the VHDX before each cold one), measures start-up, executable
-//! size and the desktop app (idle CPU and memory), compares everything with the budgets and
+//! size and the desktop app (idle CPU and memory; with `--app-before`, also its CPU during a scan
+//! against that of an earlier version), compares everything with the budgets and
 //! writes `budget.json` and `budget.md`. It exits non-zero when a result or a budget fails.
 
 #[cfg(windows)]
 mod cloud;
+// Not tied to Windows, so that its tests run everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod compare;
 #[cfg(windows)]
 mod fixture;
 #[cfg(windows)]

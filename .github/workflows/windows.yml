@@ -103,10 +103,28 @@ jobs:
           $sw = [Diagnostics.Stopwatch]::StartNew()
           cargo build --release --locked --workspace --bins
           "BUILD_SECONDS=$([int]$sw.Elapsed.TotalSeconds)" >> $env:GITHUB_ENV
+      - name: Download 1.0.0, to compare the app's CPU during a scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = 'WinDevCleaner-1.0.0-x64.zip'
+          $pinned = '9ebe6801c6b61df9af107eaa92390b3684898f9fe243df75dc3e212a117e5add'
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.0.0"
+          $dir = "$env:RUNNER_TEMP\wdc-1.0.0"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Invoke-WebRequest "$url/$zip" -OutFile "$dir\$zip"
+          Invoke-WebRequest "$url/SHA256SUMS.txt" -OutFile "$dir\SHA256SUMS.txt"
+          $hash = (Get-FileHash "$dir\$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $listed = Select-String -Path "$dir\SHA256SUMS.txt" -Pattern "^([0-9a-f]{64})\s+\*?$([regex]::Escape($zip))\s*$"
+          if (-not $listed -or $listed.Matches[0].Groups[1].Value -ne $hash) { throw "$zip does not match SHA256SUMS.txt" }
+          if ($hash -ne $pinned) { throw "$zip is not the pinned 1.0.0 (SHA-256 $hash)" }
+          Expand-Archive "$dir\$zip" -DestinationPath $dir -Force
       - name: Run the budget check
         shell: pwsh
         run: |
           target\release\wdc-bench.exe --wdc target\release\wdc.exe --app target\release\WinDevCleaner.exe `
+            --app-before "$env:RUNNER_TEMP\wdc-1.0.0\WinDevCleaner.exe" `
             --vhd "$env:RUNNER_TEMP\wdc-bench.vhdx" --letter W --out ci-out --build-seconds $env:BUILD_SECONDS
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Summary

@@ -590,6 +590,7 @@ impl AppCore {
             s.approval.running.retain(|running| running.id != id);
             if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
+                s.space.moved(rep);
             }
             s.quarantine.changed(held);
         }
