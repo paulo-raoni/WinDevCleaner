@@ -1062,7 +1062,9 @@ What keeps each slice inside its files, and what it needs from outside:
   window, or where the height does not hold it, without the drawing. It comes after the pointer
   rests a quarter of a second, or with the focus that Tab or the arrows bring, never with a focus
   the program moves; a click, a held button, touch or an open menu show none, and Esc closes it and
-  does nothing else. There is one at most.
+  does nothing else, however long the key is held. A window without the focus has none, since behind
+  another one a tip would only be in the way, and coming back opens none by itself. There is one at
+  most.
 - **No tip on a decision:** a request, a quarantine confirmation, an act running or its result. It
   is on the layer tooltips are on, so what lies under it does not count as seen.
 - **A tip leaves when the pointer goes to it** and takes no pointer input. This gives up the

@@ -470,11 +470,9 @@ fn no_tip_on_a_confirmation() {
     }
 }
 
-#[test]
-fn no_tip_on_a_result_nor_while_an_act_runs() {
-    let f = fixture("tips-result", Lang::En);
-    f.core.set_view(View::Plan);
-    let report = ApplyReport {
+/// The result of an act that moved nothing.
+fn report() -> Arc<ApplyReport> {
+    Arc::new(ApplyReport {
         plan_hash: "d3m0".into(),
         moved: 0,
         items: vec![],
@@ -487,8 +485,14 @@ fn no_tip_on_a_result_nor_while_an_act_runs() {
         purge: None,
         quarantine_held_bytes: 0,
         proof: wdc_core::presence::Proof::new(wdc_core::presence::Method::AppApproval),
-    };
-    f.core.shared.lock().unwrap().approval.last_apply = Some(Arc::new(report));
+    })
+}
+
+#[test]
+fn no_tip_on_a_result_nor_while_an_act_runs() {
+    let f = fixture("tips-result", Lang::En);
+    f.core.set_view(View::Plan);
+    f.core.shared.lock().unwrap().approval.last_apply = Some(report());
     let mut window = open(&f, 1120.0, 720.0);
     rest(&mut window, Lang::En, 1);
     assert_eq!(up(&window), None);
@@ -521,6 +525,138 @@ fn no_tip_on_a_result_nor_while_an_act_runs() {
     agent.result().expect("done");
 }
 
+/// The focus stands on the Plan destination; Right is pressed, and that frame alone is drawn.
+fn right_from_plan(f: &Fixture, window: &mut Window) {
+    let id = egui::Id::unique(("destination", View::Plan as u8));
+    f.core.context().memory_mut(|m| m.request_focus(id));
+    window.frame(Vec::new());
+    assert!(focused(window, Lang::En, 3));
+    assert_eq!(up(window), None);
+    let press = egui::Event::Key { key: Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    window.frame(vec![press]);
+    assert!(f.core.shared.lock().unwrap().view == View::Quarantine);
+}
+
+#[test]
+fn no_tip_in_the_press_that_leaves_a_result() {
+    let f = fixture("tips-leave-result", Lang::En);
+    f.core.set_view(View::Plan);
+    f.core.shared.lock().unwrap().approval.last_apply = Some(report());
+    let mut window = open(&f, 1120.0, 720.0);
+    right_from_plan(&f, &mut window);
+    guard_assert!("tip-decision", up(&window).is_none() && !says(&window, Lang::En, 4), "a tip over the result");
+    // The next frame draws the screen the keyboard brought, with its tip.
+    window.frame(Vec::new());
+    assert_eq!(up(&window), Some(4));
+}
+
+#[test]
+fn no_tip_in_the_press_that_leaves_a_running_act() {
+    let f = fixture("tips-leave-running", Lang::En);
+    let lock = f.core.hold_changes();
+    let cache = f.cache("CachedData");
+    let mut agent = Agent::connect(&f);
+    f.hello(false);
+    agent.apply(&f.plan(&[&cache]), false);
+    f.core.approve(f.settle());
+    until("the act", || f.core.running().is_some());
+    f.core.set_view(View::Plan);
+    let mut window = open(&f, 1120.0, 720.0);
+    right_from_plan(&f, &mut window);
+    guard_assert!("tip-decision", up(&window).is_none() && !says(&window, Lang::En, 4), "a tip over the running act");
+    drop(lock);
+    agent.result().expect("done");
+}
+
+#[test]
+fn a_held_escape_closes_the_tip_and_nothing_else() {
+    let f = fixture("tips-escape-held", Lang::En);
+    f.core.set_view(View::Settings);
+    let mut window = open(&f, 1120.0, 720.0);
+    let back = window.tab_to_named(Lang::En.t(Msg::SettingsBack));
+    rest(&mut window, Lang::En, 1);
+    assert_eq!(up(&window), Some(1));
+    let escape = |pressed| egui::Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    // The key's repeats arrive as presses with no release between; egui marks them.
+    for _ in 0..4 {
+        window.frame(vec![escape(true)]);
+        assert_eq!(up(&window), None);
+        assert!(f.core.shared.lock().unwrap().view == View::Settings, "a repeat went back");
+        assert_eq!(window.focused(), Some(back), "a repeat took the focus");
+    }
+    // Also a frame with no repeat in it, and one with a repeat and the release.
+    window.frame(Vec::new());
+    window.frame(vec![escape(true), escape(false)]);
+    assert!(f.core.shared.lock().unwrap().view == View::Settings);
+    assert_eq!(window.focused(), Some(back));
+    window.frame(vec![escape(true)]);
+    assert!(f.core.shared.lock().unwrap().view != View::Settings, "the next press goes back");
+}
+
+#[test]
+fn a_window_without_the_focus_has_no_tip_and_coming_back_opens_none() {
+    let f = fixture("tips-away", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    let settle = |window: &mut Window| {
+        for _ in 0..6 {
+            window.frame(Vec::new());
+        }
+    };
+    rest(&mut window, Lang::En, 1);
+    assert_eq!(up(&window), Some(1));
+    window.focused = false;
+    window.frame(Vec::new());
+    assert_eq!(up(&window), None, "gone with the window's focus");
+    window.focused = true;
+    settle(&mut window);
+    assert_eq!(up(&window), None, "not back by itself");
+
+    // Behind another window the pointer raises none, nor does coming back to it.
+    window.focused = false;
+    moved(&mut window, pos2(1.0, 1.0));
+    window.wait(1.0);
+    rest(&mut window, Lang::En, 2);
+    assert_eq!(up(&window), None, "none while away");
+    window.focused = true;
+    settle(&mut window);
+    assert_eq!(up(&window), None, "none on coming back");
+    moved(&mut window, pos2(1.0, 1.0));
+    rest(&mut window, Lang::En, 2);
+    assert_eq!(up(&window), Some(2), "back once the pointer left");
+
+    // The keyboard's.
+    moved(&mut window, pos2(1.0, 1.0));
+    tab_to(&mut window, Lang::En, 0, Modifiers::NONE);
+    assert_eq!(up(&window), Some(0));
+    window.focused = false;
+    window.frame(Vec::new());
+    assert_eq!(up(&window), None);
+    window.focused = true;
+    settle(&mut window);
+    assert_eq!(up(&window), None, "not back by itself");
+}
+
+#[test]
+fn a_focus_tip_leaves_the_resting_pointer_silent() {
+    let f = fixture("tips-focus-mutes", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    rest(&mut window, Lang::En, 2);
+    tab_to(&mut window, Lang::En, 0, Modifiers::NONE);
+    assert_eq!(up(&window), Some(0));
+    // A menu that opens and closes under a still pointer: without the focus having had the last
+    // word, the pointer's rest would start over.
+    window.open_menu();
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(window.find(MENU_ENTRY).is_some());
+    window.key(Key::Escape);
+    for _ in 0..6 {
+        window.frame(Vec::new());
+    }
+    assert!(window.find(MENU_ENTRY).is_none());
+    assert_eq!(up(&window), None);
+}
+
 #[test]
 fn none_while_a_menu_is_open() {
     let f = fixture("tips-menu", Lang::En);
@@ -548,7 +684,7 @@ fn what_lies_under_a_tip_is_not_seen_and_counts_once_it_has_gone() {
     assert!(!crate::ui::uncovered(&ctx, tip));
     let clear = Rect::from_min_size(Pos2::ZERO, vec2(10.0, 10.0));
     assert!(crate::ui::uncovered(&ctx, clear));
-    // The frame that removes it asks for one more, after which nothing lies there.
+    // The pointer's own frame asks for one more, after which nothing lies there.
     let delay = moved(&mut window, pos2(1.0, 1.0));
     assert_eq!(delay, Duration::ZERO);
     window.frames_until_still();
@@ -657,8 +793,8 @@ fn a_change_of_either_switch_while_it_plays_ends_it_at_the_final_drawing() {
         // Turned on again, it does not start over.
         f.core.set_animate_tips(true);
         machine(&f, true, false);
+        // The first frame already: a drawing that started over would not be at its end yet.
         window.frame(Vec::new());
-        window.frames_until_still();
         assert_eq!(plate_shapes(&window), ended, "{name}");
     }
 }

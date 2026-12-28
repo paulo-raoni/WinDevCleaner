@@ -200,6 +200,8 @@ impl WdcApp {
             (s.view, request, confirm, s.entered)
         };
         let on_request = request.is_some();
+        // Asked before the navigation can change the view: the tips are told what this frame draws.
+        let decided = tips::decision(&core);
         // The decision on screen, of either kind: their ids are counted apart.
         shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
 
@@ -225,7 +227,7 @@ impl WdcApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.plan.show(ui, lang, &core, area));
             });
             // No navigation: a tip that was up goes.
-            self.tips.show(ui.ctx(), lang, &core);
+            self.tips.show(ui.ctx(), lang, &core, decided);
             return;
         }
 
@@ -257,7 +259,7 @@ impl WdcApp {
             });
         });
         // Last: it knows what this frame shows.
-        self.tips.show(ui.ctx(), lang, &core);
+        self.tips.show(ui.ctx(), lang, &core, decided);
     }
 }
 

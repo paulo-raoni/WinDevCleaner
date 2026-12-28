@@ -123,6 +123,8 @@ CASES=(
   "restore-once|wdc-app|lib|quarantine_tests::an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button"
   "restore-still|wdc-app|lib|ui::quarantine::tests::a_restore_button_that_came_or_moved_under_the_pointer_waits_again"
   "tip-decision|wdc-app|lib|tips_tests::no_tip_on_a_confirmation"
+  "tip-decision|wdc-app|lib|tips_tests::no_tip_in_the_press_that_leaves_a_result"
+  "tip-decision|wdc-app|lib|tips_tests::no_tip_in_the_press_that_leaves_a_running_act"
 )
 
 run_test() { # package target name log

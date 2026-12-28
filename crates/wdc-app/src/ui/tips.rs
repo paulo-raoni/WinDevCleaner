@@ -94,8 +94,8 @@ pub(super) struct Tips {
     frame: u64,
     key_frame: Option<u64>,
     touch: bool,
-    /// The last frame painted a tip.
-    painted: bool,
+    /// Escape closed a tip and is still held: its repeats are nobody's.
+    held_escape: bool,
     /// What had the focus while the tip was up: Escape takes it away before anything is drawn.
     kept_focus: Option<egui::Id>,
     #[cfg(test)]
@@ -115,7 +115,7 @@ impl Default for Tips {
             frame: 0,
             key_frame: None,
             touch: false,
-            painted: false,
+            held_escape: false,
             kept_focus: None,
             #[cfg(test)]
             last: None,
@@ -124,7 +124,7 @@ impl Default for Tips {
 }
 
 /// Whether the person is deciding, or reading what a decision did.
-fn decision(core: &AppCore) -> bool {
+pub(super) fn decision(core: &AppCore) -> bool {
     {
         let s = core.shared.lock().unwrap();
         match s.view {
@@ -143,16 +143,40 @@ impl Tips {
     }
 
     /// Takes Escape while a tip is up: it closes the tip and does nothing else, and the focus
-    /// stays where it was. Before any screen reads the key.
+    /// stays where it was, for as long as the key is held. Before any screen reads the key.
     pub(super) fn escape(&mut self, ctx: &egui::Context) {
-        if self.up.is_none() || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            return;
+        let repeated = self.take_repeats(ctx);
+        let closed = self.up.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if closed {
+            self.close(ctx.input(|i| i.time));
+            self.mute = self.mute.or(self.over);
+            self.held_escape = true;
         }
-        self.close(ctx.input(|i| i.time));
-        self.mute = self.mute.or(self.over);
-        if let Some(id) = self.kept_focus {
+        // egui lets the focus go at each press, a repeat too.
+        if let Some(id) = self.kept_focus.filter(|_| closed || repeated) {
             ctx.memory_mut(|m| m.request_focus(id));
         }
+    }
+
+    /// Removes the repeats of the Escape that closed a tip, and says whether there were any.
+    fn take_repeats(&mut self, ctx: &egui::Context) -> bool {
+        if !self.held_escape {
+            return false;
+        }
+        ctx.input_mut(|i| {
+            let mut repeated = false;
+            i.events.retain(|e| match e {
+                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } => {
+                    // A release or a new press ends it, also inside one frame. A release that
+                    // never arrived is covered: the next press is a new one, not a repeat.
+                    self.held_escape &= *pressed && *repeat;
+                    repeated |= self.held_escape;
+                    !self.held_escape
+                }
+                _ => true,
+            });
+            repeated
+        })
     }
 
     fn hide(&mut self, now: f64) {
@@ -175,15 +199,16 @@ impl Tips {
         }
     }
 
-    /// Follows the pointer and the focus, and paints the tip that is up.
-    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>) {
+    /// Follows the pointer and the focus, and paints the tip that is up. `decided` is whether
+    /// what this frame drew is a decision: the navigation may have changed the view since.
+    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, decided: bool) {
         self.frame += 1;
         #[cfg(test)]
         {
             self.last = None;
         }
         let items = std::mem::take(&mut self.items);
-        self.follow(ctx, core, &items);
+        self.follow(ctx, core, &items, decided);
         let up = self.up.and_then(|up| items[up.item].map(|item| (up, item)));
         match up {
             Some((up, item)) => {
@@ -192,15 +217,9 @@ impl Tips {
             }
             None => self.up = None,
         }
-        // A layer stays visible to `uncovered` for one frame after it is painted: what lay under
-        // the tip counts from the frame after this one.
-        if self.painted && self.up.is_none() {
-            ctx.request_repaint();
-        }
-        self.painted = self.up.is_some();
     }
 
-    fn follow(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, items: &[Option<Item>; 8]) {
+    fn follow(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, items: &[Option<Item>; 8], decided: bool) {
         let (now, down, keyed, touched, moved) = ctx.input(|i| {
             // The raw events: the navigation consumes its arrows before this.
             let events = &i.raw.events;
@@ -221,8 +240,11 @@ impl Tips {
             self.touch = false;
         }
         let mut quiet = ctx.any_popup_open() || egui::Popup::is_any_open(ctx);
+        // A window without the focus, so maybe behind another, has no tip.
+        let away = !ctx.input(|i| i.focused);
+        quiet |= away;
         // GUARD-BEGIN(tip-decision)
-        quiet |= decision(core);
+        quiet |= decided || decision(core);
         // GUARD-END(tip-decision)
 
         let focused = ctx.memory(|m| m.focused());
@@ -230,11 +252,15 @@ impl Tips {
         // Shift+Tab and a Tab that wraps arrive a frame after the press.
         let by_keys = self.key_frame.is_some_and(|k| self.frame - k <= 1);
         let gained = focus.filter(|_| focus != self.focus && by_keys);
-        self.focus = focus;
+        // Where only what was drawn was a decision, the focus counts as gained in the next
+        // frame, which draws the screen it brought.
+        if !decided || decision(core) {
+            self.focus = focus;
+        }
 
         let pointed = (0..8).find(|&n| !self.touch && items[n].is_some_and(|i| i.pointed));
         let clicked = (0..8).find(|&n| items[n].is_some_and(|i| i.clicked));
-        if pointed.is_some() && (clicked == pointed || down) {
+        if pointed.is_some() && (clicked == pointed || down || away) {
             self.mute = pointed;
         }
         if self.mute != pointed {
