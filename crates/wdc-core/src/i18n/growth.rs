@@ -23,14 +23,8 @@ messages! {
         "Almost the same as last time",
         "Quase igual à última vez";
     AppGrowthSince =>
-        "Since the scan of {from}.",
-        "Desde a análise de {from}.";
-    AppGrowthMost =>
-        "{name} grew the most.",
-        "{name} foi o que mais cresceu.";
-    AppGrowthIn =>
-        "in {name}",
-        "em {name}";
+        "Since {date}",
+        "Desde {date}";
     AppGrowthNested =>
         "Part of this is in folders also listed here.",
         "Parte disso está em pastas que também aparecem aqui.";
@@ -59,8 +53,8 @@ messages! {
         "removed",
         "removida";
     AppGrowthNewFile =>
-        "now among the largest",
-        "agora entre os maiores";
+        "Now among the largest",
+        "Agora entre os maiores";
     AppGrowthQuarantine =>
         "Quarantine",
         "Quarentena";
@@ -77,6 +71,93 @@ messages! {
         "{n} more folders changed and are not shown.",
         "Mais {n} pastas mudaram e não aparecem aqui.";
     AppGrowthFiles =>
-        "Large files, new or larger",
-        "Arquivos grandes, novos ou maiores";
+        "Large files",
+        "Arquivos grandes";
+    AppGrowthDate =>
+        "{day} {month}, {time}",
+        "{day} de {month}, {time}";
+    AppGrowthDateYear =>
+        "{day} {month} {year}, {time}",
+        "{day} de {month} de {year}, {time}";
+    AppGrowthFirstDay =>
+        "1",
+        "1º";
+    AppGrowthJanuary =>
+        "January",
+        "janeiro";
+    AppGrowthFebruary =>
+        "February",
+        "fevereiro";
+    AppGrowthMarch =>
+        "March",
+        "março";
+    AppGrowthApril =>
+        "April",
+        "abril";
+    AppGrowthMay =>
+        "May",
+        "maio";
+    AppGrowthJune =>
+        "June",
+        "junho";
+    AppGrowthJuly =>
+        "July",
+        "julho";
+    AppGrowthAugust =>
+        "August",
+        "agosto";
+    AppGrowthSeptember =>
+        "September",
+        "setembro";
+    AppGrowthOctober =>
+        "October",
+        "outubro";
+    AppGrowthNovember =>
+        "November",
+        "novembro";
+    AppGrowthDecember =>
+        "December",
+        "dezembro";
+    AppGrowthInParent =>
+        "In {parent}",
+        "Em {parent}";
+    AppGrowthNewIn =>
+        "New, in {parent}",
+        "Nova, em {parent}";
+    AppGrowthRemovedFrom =>
+        "Removed from {parent}",
+        "Removida de {parent}";
+    AppGrowthNewAlone =>
+        "New",
+        "Nova";
+    AppGrowthRemovedAlone =>
+        "Removed",
+        "Removida";
+    AppGrowthRuleIn =>
+        "{folder}, in {parent}",
+        "{folder}, em {parent}";
+    AppGrowthRuleNewIn =>
+        "New: {folder}, in {parent}",
+        "Nova: {folder}, em {parent}";
+    AppGrowthRuleRemovedFrom =>
+        "Removed: {folder}, from {parent}",
+        "Removida: {folder}, de {parent}";
+    AppGrowthFolders =>
+        "{n} folders",
+        "{n} pastas";
+    AppGrowthNewFolders =>
+        "{n} new folders",
+        "{n} pastas novas";
+    AppGrowthRemovedFolders =>
+        "{n} removed folders",
+        "{n} pastas removidas";
+    AppGrowthMovedThere =>
+        "What you moved there",
+        "O que você moveu para lá";
+    AppGrowthLeft =>
+        "What left it",
+        "O que saiu dela";
+    AppGrowthInside =>
+        "inside the one above",
+        "dentro da pasta acima";
 }

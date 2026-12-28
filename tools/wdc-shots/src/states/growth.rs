@@ -6,6 +6,7 @@ use wdc_core::diff::{Change, Diff, DirChange, FileChange, Side};
 use wdc_core::i18n::Lang;
 
 use super::{Keep, State};
+use crate::core::growth::Clock;
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
@@ -20,7 +21,13 @@ pub fn states() -> Vec<State> {
         State::new("nothing-above-minimum", nothing),
         State::new("all-shrank", all_shrank),
         State::new("detail-open", detail_open),
+        State::new("detail-open-small", detail_open).size(640.0, 400.0),
+        State::new("several-open", several_open),
+        State::new("several-open-small", several_open).size(640.0, 400.0),
+        State::new("files-open", files_open),
+        State::new("error", error),
         State::new("many", many),
+        State::new("many-small", many).size(640.0, 400.0),
     ]
 }
 
@@ -50,6 +57,8 @@ fn show(app: &AppCore, delta_bytes: i64, dirs: Vec<DirChange>, files: Vec<FileCh
     let mut s = app.shared.lock().unwrap();
     s.space.loaded = Some(demo::loaded());
     s.growth.diff = Some(Ok(Arc::new(diff)));
+    // The year of the demonstration's dates, so that a picture is the same in any year.
+    s.growth.clock = Some(Clock { year: 2030, offset_minutes: 0 });
     s.view = View::Growth;
 }
 
@@ -67,6 +76,11 @@ fn dir(path: &str, change: Change, old: u64, new: u64) -> DirChange {
     }
 }
 
+/// A change of a folder that a built-in rule knows.
+fn known(rule: &str, path: &str, change: Change, old: u64, new: u64) -> DirChange {
+    DirChange { rule: Some(rule.into()), ..dir(path, change, old, new) }
+}
+
 fn file(path: &str, change: Change, old: u64, new: u64) -> FileChange {
     FileChange { path: format!(r"{}\{path}", demo::HOME), change, old_bytes: old, new_bytes: new, delta_bytes: new as i64 - old as i64 }
 }
@@ -75,7 +89,9 @@ fn some_dirs() -> Vec<DirChange> {
     vec![
         dir("demo-projects", Change::Grown, 2 * GIB, 5 * GIB + 512 * MIB),
         dir(r"demo-projects\demo-build", Change::New, 0, 3 * GIB),
-        dir(r"AppData\Local\pip\Cache", Change::Grown, GIB, 3 * GIB + 120 * MIB),
+        known("pip-cache", r"AppData\Local\pip\Cache", Change::Grown, GIB, 3 * GIB + 120 * MIB),
+        known("playwright-browsers", r"AppData\Local\ms-playwright\chromium-demo", Change::New, 0, 700 * MIB),
+        known("playwright-browsers", r"AppData\Local\ms-playwright\firefox-demo", Change::New, 0, 300 * MIB),
         dir(r"AppData\Local\Yarn\Cache", Change::Grown, 200 * MIB, 1100 * MIB),
         dir(r".cargo\registry", Change::Shrunk, 2 * GIB, 2 * GIB - 640 * MIB),
         dir(r"demo-projects\demo-old", Change::Removed, 300 * MIB, 0),
@@ -110,6 +126,26 @@ fn detail_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
     changes(app, lang);
     // The folder that holds another listed one: its detail says so.
     app.shared.lock().unwrap().growth.show = Some(format!(r"{}\demo-projects", demo::HOME));
+    None
+}
+
+fn several_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    changes(app, lang);
+    app.shared.lock().unwrap().growth.show = Some(format!(r"{}\AppData\Local\ms-playwright\chromium-demo", demo::HOME));
+    None
+}
+
+fn files_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    changes(app, lang);
+    app.shared.lock().unwrap().growth.show = Some(format!(r"{}\demo-projects\demo-build\demo.bin", demo::HOME));
+    None
+}
+
+fn error(app: &Arc<AppCore>, _: Lang) -> Keep {
+    demo::mark(app);
+    let mut s = app.shared.lock().unwrap();
+    s.growth.diff = Some(Err("demonstration: the snapshot could not be read".into()));
+    s.view = View::Growth;
     None
 }
 

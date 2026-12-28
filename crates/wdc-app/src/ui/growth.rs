@@ -1,26 +1,27 @@
-//! "What grew?": the difference with the scan before, as a finding and the folders that grew and
-//! shrank, one short line each. `core/growth.rs` computes what is listed; this file draws it, in
-//! the language of the Space screen.
+//! "What grew?": the difference with the scan before, as a finding and one row for each kind of
+//! thing that grew or shrank. `core/growth.rs` computes what is listed; this file draws it, in the
+//! language of the request's screens.
 
 use std::sync::Arc;
 
-use eframe::egui::{
-    self, accesskit::Role, epaint, pos2, vec2, Color32, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo,
-};
+use eframe::egui::{self, accesskit::Role, pos2, vec2, Color32, Rect, Ui, WidgetInfo};
 
 use wdc_core::diff::{Change, Diff, DiffOptions};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
-use super::kit::widgets::{focus_ring, Button, Kind};
-use super::kit::{Density, Icon, Palette, Text};
-use super::space::{chevron, line, short, words};
-use crate::core::growth::{listed, not_enough, Item, Listed};
+use super::kit::text::{title, TitleOptions};
+use super::kit::widgets::{cap_middle, centred, focus_ring, share_bar, trend, Button, Kind};
+use super::kit::{motion, Density, Icon, Palette, Text};
+use super::list::{button, opener, several, toggled};
+use super::shared::item_words;
+use super::space::short;
+use crate::core::growth::{date, listed, not_enough, Clock, Item, Listed};
 use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
 /// The widest the column gets.
-const WIDEST: f32 = 860.0;
+const WIDEST: f32 = 760.0;
 
 /// Under this height the whole page scrolls.
 const SHORT: f32 = 220.0;
@@ -28,20 +29,11 @@ const SHORT: f32 = 220.0;
 /// Rows of a group before "{n} more".
 const SHOWN: usize = 6;
 
-/// How far a row's highlight reaches left of what is in it.
-const REACH: f32 = 6.0;
+/// The width of a row's bar.
+const BAR: f32 = 160.0;
 
-/// The least room in which there is a bar outside the Regular density.
-const BAR_FROM: f32 = 460.0;
-
-/// Under this room for a name, its tag goes below it.
-const NAME_LEAST: f32 = 90.0;
-
-/// The least of a row's parent folder that reads.
-const PLACE_LEAST: f32 = 60.0;
-
-/// The width of a row's mark.
-const MARK: f32 = 14.0;
+/// How far a folder inside another of its row stands in.
+const STEP: f32 = 16.0;
 
 /// The groups of the list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,102 +47,105 @@ enum Group {
 pub(super) struct Screen {
     /// The comparison the state below is about, and what is listed of it.
     known: Option<(Arc<Diff>, Arc<Listed>)>,
+    /// What its date is told by.
+    clock: Clock,
+    /// Which comparison this is, for the clocks of its motion.
+    showing: u64,
     /// The row whose detail is open.
     open: Option<(Group, usize)>,
     /// The groups whose rows past the first ones are shown.
     more_grew: bool,
     more_shrank: bool,
     files: bool,
+    /// The error whose details are open or closed, and whether they are open.
+    error: Option<String>,
+    details: bool,
+    /// A scan was running in the last frame without a comparison.
+    scanning: bool,
     /// The detail has just been opened: scroll to it.
     reveal: bool,
     /// The list starts at its top again.
     to_top: bool,
+    /// The line of the list that has been brought into sight for its focus.
+    followed: Option<egui::Id>,
 }
 
 /// What one frame says.
 enum Page {
-    /// There is nothing to compare: a title, perhaps why, and the button that scans.
+    /// There is nothing to compare: a title, a line and the button that scans.
     None { title: Msg, error: Option<String>, scanning: bool },
     Changes { diff: Arc<Diff>, listed: Arc<Listed> },
 }
 
-/// What a click on a line that opens something does.
-#[derive(Clone, Copy)]
-enum Act {
-    Detail(Group, usize),
-    More(Group),
-    Files,
+/// What the rows of one frame are drawn by.
+struct Entry {
+    d: Density,
+    moving: bool,
+    /// The width of the sizes.
+    column: f32,
+    /// How far the bars have grown.
+    grown: f32,
+    /// The clock the rows come in by.
+    came: egui::Id,
+    /// The next row's place among them.
+    place: usize,
 }
 
-/// One line of the list.
-struct Row {
-    id: egui::Id,
+/// What a row says.
+struct Said {
     name: String,
-    tag: Option<&'static str>,
-    /// The folder it is in, as the row says it.
-    place: Option<String>,
-    /// Empty on a line that only opens more.
+    sentence: String,
     size: String,
-    /// The mark points up; none for a line that only opens more.
-    up: Option<bool>,
+    /// The trend points up.
+    up: bool,
     /// The bar's share of its track, and whether it is only an outline.
     bar: Option<(f32, bool)>,
-    open: bool,
-    indent: bool,
-    act: Act,
     /// Its accessible name.
     label: String,
 }
 
 impl Screen {
+    pub(in crate::ui) const OWNS_TITLE: bool = true;
+
     pub(super) fn show(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>) {
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
         let page = self.page(core);
-
-        let area = ui.available_rect_before_wrap();
-        let width = area.width().min(WIDEST);
-        let column = Rect::from_min_size(pos2(area.left() + (area.width() - width) / 2.0, area.top()), vec2(width, area.height()));
-        // Beside the scroll bar, shown or not, so that the sizes stay where they are.
-        let inner = (width - super::kit::gutter()).max(1.0);
-        let whole = d == Density::Tiny || area.height() < SHORT;
-        let mut body = ui.new_child(UiBuilder::new().max_rect(column));
-        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("growth");
-        if std::mem::take(&mut self.to_top) {
-            scroll = scroll.vertical_scroll_offset(0.0);
-        }
-        if whole {
-            super::kit::scroll(&mut body, scroll, |ui| {
+        let moving = core.platform.read().motion();
+        centred(ui, WIDEST, |ui| {
+            // Beside the scroll bar, shown or not, so that the sizes stay where they are.
+            let inner = (ui.available_width() - super::kit::gutter()).max(1.0);
+            let whole = d == Density::Tiny || ui.available_height() < SHORT;
+            let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("growth");
+            if std::mem::take(&mut self.to_top) {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            if !whole {
+                ui.scope(|ui| {
+                    ui.set_max_width(inner);
+                    self.head(ui, lang, core, d, &page);
+                });
+                ui.add_space(d.pick(14.0, 8.0, 4.0));
+            }
+            super::kit::scroll(ui, scroll, |ui| {
                 ui.set_max_width(inner);
-                self.head(ui, lang, core, d, &page);
+                if whole {
+                    self.head(ui, lang, core, d, &page);
+                    ui.add_space(d.pick(14.0, 8.0, 4.0));
+                }
                 if let Page::Changes { diff, listed } = &page {
-                    ui.add_space(4.0);
-                    self.list(ui, lang, core, d, 0.0, diff, listed);
+                    self.list(ui, lang, core, d, moving, diff, listed);
                 }
                 ui.add_space(4.0);
             });
-        } else {
-            let mut head = body.new_child(UiBuilder::new().max_rect(Rect::from_min_size(column.min, vec2(inner, column.height()))));
-            self.head(&mut head, lang, core, d, &page);
-            if let Page::Changes { diff, listed } = &page {
-                let top = head.min_rect().bottom() + d.pick(10.0, 6.0, 6.0);
-                let rect = Rect::from_min_max(pos2(column.left() - REACH, top), pos2(column.right(), (column.bottom() - 4.0).max(top)));
-                let mut ui = body.new_child(UiBuilder::new().max_rect(rect));
-                ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-                super::kit::scroll(&mut ui, scroll, |ui| {
-                    ui.set_max_width((rect.width() - super::kit::gutter()).max(1.0));
-                    self.list(ui, lang, core, d, REACH, diff, listed);
-                });
-            }
-        }
-        ui.advance_cursor_after_rect(area);
+        });
     }
 
     /// Reads the shared state and says what this frame shows.
     fn page(&mut self, core: &Arc<AppCore>) -> Page {
-        let (diff, show, scanning) = {
+        let (diff, show, clock, scanning) = {
             let mut s = core.shared.lock().unwrap();
-            (s.growth.diff.clone(), s.growth.show.take(), s.space.scanning.is_some())
+            (s.growth.diff.clone(), s.growth.show.take(), s.growth.clock, s.space.scanning.is_some())
         };
         let diff = match diff {
             Some(Ok(diff)) => diff,
@@ -161,17 +156,24 @@ impl Screen {
                     Some(Err(e)) => (Msg::AppGrowthTitleError, Some(e)),
                     _ => (Msg::AppGrowthTitleScan, None),
                 };
+                // Closed for another error, and by a new scan.
+                let started = scanning && !std::mem::replace(&mut self.scanning, scanning);
+                self.scanning = scanning;
+                if self.error != error || started {
+                    (self.error, self.details) = (error.clone(), false);
+                }
                 return Page::None { title, error, scanning };
             }
         };
         if !self.known.as_ref().is_some_and(|(k, _)| Arc::ptr_eq(k, &diff)) {
             let made = Arc::new(listed(&diff, core.data_dir()));
-            *self = Screen { known: Some((diff.clone(), made)), to_top: true, ..Default::default() };
+            let clock = clock.unwrap_or_else(|| Clock::at(&diff.from.created));
+            *self = Screen { known: Some((diff.clone(), made)), clock, showing: self.showing + 1, to_top: true, ..Default::default() };
         }
         let listed = self.known.as_ref().map(|k| k.1.clone()).unwrap_or_default();
         if let Some(path) = show {
             for (group, items) in [(Group::Grew, &listed.grew), (Group::Shrank, &listed.shrank), (Group::Files, &listed.files)] {
-                if let Some(i) = items.iter().position(|item| item.path.as_ref() == Some(&path)) {
+                if let Some(i) = items.iter().position(|item| item.folders.iter().any(|f| f.path == path)) {
                     self.open = Some((group, i));
                     self.files |= group == Group::Files;
                     self.more_grew |= group == Group::Grew && i >= SHOWN;
@@ -187,68 +189,94 @@ impl Screen {
     /// The finding and the line under it; without a comparison, the button that scans too.
     fn head(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, page: &Page) {
         let p = Palette::of(ui);
-        ui.spacing_mut().item_spacing.y = d.pick(6.0, 3.0, 3.0);
+        ui.spacing_mut().item_spacing.y = d.pick(6.0, 3.0, 2.0);
+        let options = TitleOptions { head: true, ..Default::default() };
         match page {
-            Page::None { title, error, scanning } => {
-                words(ui, Text::Title.font(d), p.text, lang.t(*title), 2, false);
-                words(ui, Text::Body.font(d), p.text_2, lang.t(Msg::AppGrowthNone), 3, false);
-                if let Some(error) = error {
-                    words(ui, Text::Small.font(d), p.text_2, &shown_path(error), 4, false);
-                }
-                ui.add_space(d.pick(10.0, 6.0, 4.0));
+            Page::None { title: said, error, scanning } => {
+                title(ui, d, lang.t(*said), options);
+                line(ui, d, Text::Undo, p.text_2, lang.t(Msg::AppGrowthNone));
+                ui.add_space(d.pick(14.0, 8.0, 4.0));
                 let mut button = Button::new(Kind::Primary, Icon::Disk, lang.t(Msg::AppScan), d);
+                button.large = true;
                 let size = button.measure(ui, ui.available_width());
                 button.size = Some(vec2(size.x.min(ui.available_width()), size.y));
                 if ui.add_enabled(!scanning, button).clicked() {
                     core.start_human_scan(false);
                 }
+                if let Some(error) = error {
+                    ui.add_space(d.pick(14.0, 8.0, 4.0));
+                    let id = egui::Id::unique("growth-details");
+                    if opener(ui, d, id, lang.t(Msg::AppDetails), &mut self.details) {
+                        line(ui, d, Text::Open, p.text_2, &shown_path(error));
+                    }
+                }
             }
             Page::Changes { diff, listed } => {
-                words(ui, Text::Title.font(d), p.text, &title(lang, diff.delta_bytes), 2, false);
-                words(ui, Text::Body.font(d), p.text_2, &lead(lang, diff, listed), 2, false);
+                title(ui, d, &finding(lang, diff.delta_bytes), options);
+                let under = if listed.grew.is_empty() && listed.shrank.is_empty() {
+                    lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, diff.min_bytes))])
+                } else {
+                    let from = date(lang, &diff.from.created, self.clock.offset_minutes, self.clock.year);
+                    lang.fmt(Msg::AppGrowthSince, &[("date", &shown_path(&from))])
+                };
+                line(ui, d, Text::Undo, p.text_2, &under);
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn list(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, pad: f32, diff: &Diff, listed: &Listed) {
+    fn list(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, moving: bool, diff: &Diff, listed: &Listed) {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         // One width for every size, so that they and the bars line up.
-        let sizes = listed.grew.iter().chain(&listed.shrank).chain(&listed.files).map(|item| size_of(lang, item));
-        let column = sizes.fold(d.pick(84.0, 72.0, 72.0), |widest: f32, size| {
-            widest.max(ui.painter().layout_no_wrap(size, Text::Strong.font(d), p.text).size().x.ceil())
+        let all = listed.grew.iter().chain(&listed.shrank).chain(&listed.files);
+        let column = all.fold(0.0_f32, |widest, item| {
+            widest.max(ui.painter().layout_no_wrap(size_of(lang, item), Text::Size.font(d), p.text).size().x.ceil())
         });
-        let heading = |ui: &mut Ui, text: &str| {
-            ui.add_space(d.pick(12.0, 6.0, 6.0));
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| words(ui, Text::Strong.font(d), p.text, text, 1, false));
-            });
-            ui.add_space(2.0);
-        };
+        let grown = motion::progress(ui, egui::Id::unique(("growth-grow", self.showing)), moving, motion::GROW);
+        let came = egui::Id::unique(("growth-enter", self.showing));
+        let both = !listed.grew.is_empty() && !listed.shrank.is_empty();
+        let mut entry = Entry { d, moving, column, grown, came, place: 0 };
         for (group, items, text) in
             [(Group::Grew, &listed.grew, Msg::AppGrowthUp), (Group::Shrank, &listed.shrank, Msg::AppGrowthDown)]
         {
             if items.is_empty() {
                 continue;
             }
-            heading(ui, lang.t(text));
-            let all = if group == Group::Grew { self.more_grew } else { self.more_shrank };
+            if both {
+                ui.add_space(d.pick(14.0, 8.0, 4.0));
+                line(ui, d, Text::Section, p.text, lang.t(text));
+                ui.add_space(2.0);
+            }
             for (i, item) in items.iter().enumerate() {
                 if i == SHOWN {
-                    let name = if all {
+                    let mut open = if group == Group::Grew { self.more_grew } else { self.more_shrank };
+                    let name = if open {
                         lang.t(Msg::AppGrowthFewer).to_string()
                     } else {
                         lang.fmt(Msg::AppGrowthHidden, &[("n", &fmt::count(lang, (items.len() - SHOWN) as u64))])
                     };
-                    let id = egui::Id::unique(("growth-more", group as u8));
-                    self.row(ui, d, pad, column, opener(id, name, all, Act::More(group)));
-                    if !all {
+                    self.fold(ui, d, egui::Id::unique(("growth-more", group as u8)), &name, &mut open);
+                    match group {
+                        Group::Grew => self.more_grew = open,
+                        _ => self.more_shrank = open,
+                    }
+                    if !open {
                         break;
                     }
                 }
-                self.item(ui, lang, core, d, pad, column, listed.scale, group, i, item);
+                self.entry(ui, lang, core, &mut entry, group, i, listed.scale, item);
+            }
+        }
+        if !listed.files.is_empty() {
+            let id = egui::Id::unique("growth-files");
+            let mut open = self.files;
+            self.fold(ui, d, id, lang.t(Msg::AppGrowthFiles), &mut open);
+            self.files = open;
+            if open {
+                for (i, item) in listed.files.iter().enumerate() {
+                    self.entry(ui, lang, core, &mut entry, Group::Files, i, listed.scale, item);
+                }
             }
         }
         if diff.more > 0 {
@@ -256,238 +284,219 @@ impl Screen {
                 1 => lang.t(Msg::AppGrowthMoreOne).to_string(),
                 n => lang.fmt(Msg::AppGrowthMore, &[("n", &fmt::count(lang, n as u64))]),
             };
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| words(ui, Text::Small.font(d), p.text_2, &more, 3, false));
-            });
-        }
-        if !listed.files.is_empty() {
-            ui.add_space(d.pick(12.0, 6.0, 6.0));
-            let id = egui::Id::unique("growth-files");
-            let name = lang.t(Msg::AppGrowthFiles).to_string();
-            self.row(ui, d, pad, column, opener(id, name, self.files, Act::Files));
-            if self.files {
-                for (i, item) in listed.files.iter().enumerate() {
-                    self.item(ui, lang, core, d, pad, column, listed.scale, Group::Files, i, item);
-                }
-            }
+            super::approval::separator(ui, p.border);
+            ui.add_space(d.pick(10.0, 6.0, 3.0));
+            line(ui, d, Text::Line, p.text_2, &more);
         }
     }
 
-    /// One change, and under it its detail when it is open.
+    /// A row that comes in, and under it its detail when it is open.
     #[allow(clippy::too_many_arguments)]
-    fn item(
-        &mut self,
-        ui: &mut Ui,
-        lang: Lang,
-        core: &Arc<AppCore>,
-        d: Density,
-        pad: f32,
-        column: f32,
-        scale: u64,
-        group: Group,
-        i: usize,
-        item: &Item,
-    ) {
-        let p = Palette::of(ui);
-        let file = item.file;
-        let new_file = file && item.change == Change::New;
-        let name = match &item.path {
-            Some(path) => shown_path(short(path)),
-            None => lang.t(Msg::AppGrowthQuarantine).to_string(),
-        };
-        let (tag, what) = match item.change {
-            Change::New if file => (Some(lang.t(Msg::AppGrowthNewFile)), Msg::AppGrowthNewFile),
-            Change::New => (Some(lang.t(Msg::AppGrowthNew)), Msg::AppGrowthNew),
-            Change::Grown => (None, Msg::AppGrowthGrown),
-            Change::Shrunk => (None, Msg::AppGrowthShrunk),
-            Change::Removed => (Some(lang.t(Msg::AppGrowthRemoved)), Msg::AppGrowthRemoved),
-        };
-        let size = size_of(lang, item);
-        let place = item.path.as_deref().and_then(|path| place(lang, path));
-        let called = match &place {
-            Some(place) => format!("{name}, {place}"),
-            None => name.clone(),
-        };
-        let open = self.open == Some((group, i));
-        let row = Row {
-            id: egui::Id::unique(("growth-row", group as u8, i)),
-            label: format!("{called}, {}, {size}", lang.t(what)),
-            name,
-            tag,
-            place,
-            size,
-            up: Some(group != Group::Shrank),
-            bar: (!new_file).then(|| ((item.delta.unsigned_abs() as f64 / scale.max(1) as f64) as f32, item.change == Change::Removed)),
-            open,
-            indent: file,
-            act: Act::Detail(group, i),
-        };
-        self.row(ui, d, pad, column, row);
-        if !open {
+    fn entry(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, how: &mut Entry, group: Group, i: usize, scale: u64, item: &Item) {
+        let said = said(lang, item, scale);
+        motion::enter(ui, how.came, how.place, how.moving, |ui| self.row(ui, how.d, how.column, how.grown, group, i, &said));
+        how.place += 1;
+        if self.open == Some((group, i)) {
+            self.detail(ui, lang, core, how.d, item);
+        }
+    }
+
+    /// Keeps what has just taken the focus in sight with a row's height on each side, so that
+    /// Tab goes on to its neighbours: only what is in sight takes it.
+    fn follow(&mut self, ui: &Ui, id: egui::Id, rect: Rect) {
+        if !ui.memory(|m| m.has_focus(id)) {
             return;
         }
-        let shown = ui
-            .horizontal(|ui| {
-                ui.add_space(pad + MARK + d.pick(14.0, 10.0, 8.0) + if file { MARK } else { 0.0 });
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.add_space(6.0);
-                    if let Some(path) = &item.path {
-                        words(ui, Text::Mono.font(d), p.text, &shown_path(path), usize::MAX, false);
-                    }
-                    if !new_file && (item.old > 0 || item.new > 0) {
-                        let figures = [("old", fmt::bytes(lang, item.old)), ("new", fmt::bytes(lang, item.new))];
-                        let text = lang.fmt(Msg::AppGrowthBeforeNow, &[(figures[0].0, &figures[0].1), (figures[1].0, &figures[1].1)]);
-                        words(ui, Text::Body.font(d), p.text_2, &text, 2, false);
-                    }
-                    if item.holds {
-                        words(ui, Text::Small.font(d), p.text_2, lang.t(Msg::AppGrowthNested), 3, false);
-                    }
-                    // A file is not a folder, and what was removed is not there to be explained.
-                    if let Some(path) = item.path.as_ref().filter(|_| !file && item.change != Change::Removed) {
-                        let mut button = Button::new(Kind::Quiet, Icon::Help, lang.t(Msg::AppSpaceWhat), d);
-                        let size = button.measure(ui, ui.available_width());
-                        button.size = Some(vec2(size.x.min(ui.available_width()), size.y.max(Button::base_height(d))));
-                        if ui.add(button).clicked() {
-                            core.start_explain(path.clone());
-                        }
-                    }
-                    ui.add_space(8.0);
-                });
-            })
-            .response;
-        if std::mem::take(&mut self.reveal) {
-            shown.scroll_to_me(None);
+        // Once, so that the wheel stays free to move the list away from it.
+        if self.followed != Some(id) {
+            self.followed = Some(id);
+            ui.scroll_to_rect(rect.expand2(vec2(0.0, rect.height())), None);
+            ui.ctx().request_repaint();
         }
     }
 
-    /// A line of the list: allocates it, draws it and does what a click on it asks.
-    fn row(&mut self, ui: &mut Ui, d: Density, pad: f32, column: f32, row: Row) {
+    /// A line that opens in place, followed like a row.
+    fn fold(&mut self, ui: &mut Ui, d: Density, id: egui::Id, label: &str, open: &mut bool) {
+        let top = ui.cursor().top();
+        opener(ui, d, id, label, open);
+        let across = ui.max_rect().x_range();
+        self.follow(ui, id, Rect::from_x_y_ranges(across, top..=ui.cursor().top()));
+    }
+
+    /// A row under a hairline: trend, name over its sentence, bar, size and chevron.
+    #[allow(clippy::too_many_arguments)]
+    fn row(&mut self, ui: &mut Ui, d: Density, column: f32, grown: f32, group: Group, i: usize, said: &Said) {
+        let p = Palette::of(ui);
+        super::approval::separator(ui, p.border);
+        let width = ui.available_width();
+        let tile = d.pick(48.0_f32, 38.0, 0.0);
+        let gap = d.pick(12.0_f32, 8.0, 6.0);
+        let chevron = d.pick(16.0_f32, 14.0, 12.0);
+        let pad = d.pick(10.0_f32, 7.0, 3.0);
+        let between = d.pick(5.0_f32, 3.0, 1.0);
+        let text_x = if tile > 0.0 { tile + gap } else { 0.0 };
+        let size_right = width - chevron - gap;
+        let bar = if d == Density::Regular { BAR } else { 0.0 };
+        let bar_x = size_right - column - gap - bar;
+        let room = if bar > 0.0 { bar_x - gap - text_x } else { bar_x - text_x };
+        let name = one(ui, &said.name, Text::Name.font(d), p.text, room);
+        // The sentence may run under the bar and the size, which stand level with the name.
+        let sentence = one(ui, &said.sentence, Text::Line.font(d), p.text_2, width - text_x - gap - chevron);
+        let texts = name.size().y + between + sentence.size().y;
+        let head = texts.max(tile).ceil();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, pad + head + pad), egui::Sense::hover());
+        let id = egui::Id::unique(("growth-row", group as u8, i));
+        let open = self.open == Some((group, i));
+        let response = button(ui, id, rect, open, &said.label);
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            if response.hovered() {
+                painter.rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let top = rect.top() + pad;
+            let first = top + ((head - texts) / 2.0).floor().max(0.0);
+            let level = first + cap_middle(painter, Text::Name.font(d));
+            let colour = if said.up { p.blue } else { p.teal };
+            if tile > 0.0 {
+                let at = Rect::from_min_size(pos2(rect.left(), top), vec2(tile, tile));
+                painter.rect_filled(at, d.pick(10.0, 8.0, 6.0), p.raised);
+                trend(painter, at.center(), said.up, colour);
+            }
+            let x = rect.left() + text_x;
+            let under = first + name.size().y + between;
+            painter.galley(pos2(x, first), name, p.text);
+            painter.galley(pos2(x, under), sentence, p.text_2);
+            let size = painter.layout_no_wrap(said.size.clone(), Text::Size.font(d), p.text);
+            let at = pos2(rect.left() + size_right - size.size().x, level - cap_middle(painter, Text::Size.font(d)));
+            painter.galley(at, size, p.text);
+            if let Some((share, outlined)) = said.bar.filter(|_| bar > 0.0) {
+                let track = Rect::from_min_size(pos2(rect.left() + bar_x, level - 6.0), vec2(bar, 12.0));
+                share_bar(painter, &p, track, share * grown, colour, outlined);
+            }
+            let mark = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+            mark.paint(painter, pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
+            focus_ring(ui, &response);
+        }
+        self.follow(ui, id, rect);
+        if toggled(ui, &response, id, rect) {
+            self.open = (!open).then_some((group, i));
+            self.reveal = !open;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// What is under the open row: where its folders are, and for one folder what it held and
+    /// the button that explains it.
+    fn detail(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, item: &Item) {
         let p = Palette::of(ui);
         let width = ui.available_width();
-        let gap = d.pick(14.0, 10.0, 8.0);
-        let chevron_width = d.pick(20.0, 16.0, 16.0);
-        let strong = Text::Strong.font(d);
-        let small = Text::Small.font(d);
-        // The columns, from the row's left: the name's starts after the mark.
-        let name_from = pad + MARK + gap;
-        let size_right = width - chevron_width - d.pick(8.0, 4.0, 4.0);
-        let with_bar = d == Density::Regular || width - pad >= BAR_FROM;
-        let name_end = if row.size.is_empty() {
-            size_right
-        } else if with_bar && row.bar.is_some() {
-            name_from + (width * 0.3).clamp(150.0, 260.0)
-        } else {
-            size_right - column - gap
-        };
-        let indent = if row.indent { MARK } else { 0.0 };
-        let room = (name_end - name_from - indent).max(1.0);
-        // The parent goes where the tag does, after it, and never takes from the name.
-        let lead = row.tag.map_or(0.0, |t| line(ui, &format!("{t} \u{b7} "), small.clone(), p.text_2, f32::INFINITY).size().x);
-        let placed = row.place.as_deref().filter(|_| room >= lead + PLACE_LEAST).map(|place| match row.tag {
-            Some(tag) => format!("{tag} \u{b7} {place}"),
-            None => place.to_string(),
+        let tile = d.pick(48.0_f32, 38.0, 0.0);
+        let gap = d.pick(12.0_f32, 8.0, 6.0);
+        let text_x = if tile > 0.0 { tile + gap } else { 0.0 };
+        // Where the row's own size ends.
+        let aside = d.pick(16.0_f32, 14.0, 12.0) + gap;
+        let base = egui::Id::unique(("growth-detail", self.showing));
+        let shown = ui.scope(|ui| {
+            let several = item.folders.len() > 1;
+            let mut n = 0;
+            let mut put = |ui: &mut Ui, step: f32, text: &str, font: egui::FontId, colour: Color32, figures: &[(String, Text)]| {
+                let figures: Vec<_> = figures
+                    .iter()
+                    .map(|(t, style)| {
+                        let colour = if *style == Text::OpenStrong { p.text } else { p.text_2 };
+                        ui.painter().layout_no_wrap(t.clone(), style.font(d), colour)
+                    })
+                    .collect();
+                let beside: f32 = figures.iter().map(|g| g.size().x + gap).sum();
+                let beside = if figures.is_empty() { 0.0 } else { beside + aside };
+                let wide = (width - text_x - step - beside).max(1.0);
+                let galley = ui.painter().layout(text.to_string(), font, colour, wide);
+                let high = figures.iter().fold(galley.size().y, |high, g| high.max(g.size().y));
+                let (at, _) = ui.allocate_exact_size(vec2(width, high.ceil() + 4.0), egui::Sense::hover());
+                n += 1;
+                say(ui, base.with(n), pos2(at.left() + text_x + step, at.top()), galley);
+                let mut right = at.right() - aside;
+                for (k, figure) in figures.into_iter().enumerate().rev() {
+                    right -= figure.size().x;
+                    say(ui, base.with((n, k)), pos2(right, at.top()), figure);
+                    right -= gap;
+                }
+            };
+            for folder in &item.folders {
+                let step = folder.depth as f32 * d.pick(STEP, STEP, STEP / 2.0);
+                let mut figures = Vec::new();
+                if several {
+                    match folder.change {
+                        Change::New => figures.push((lang.t(Msg::AppGrowthNew).to_string(), Text::Open)),
+                        Change::Removed => figures.push((lang.t(Msg::AppGrowthRemoved).to_string(), Text::Open)),
+                        Change::Grown | Change::Shrunk => {}
+                    }
+                    figures.push((fmt::signed(lang, folder.delta), Text::OpenStrong));
+                }
+                put(ui, step, &shown_path(&folder.path), Text::OpenPath.font(d), p.text, &figures);
+                if folder.depth > 0 {
+                    put(ui, step, lang.t(Msg::AppGrowthInside), Text::Open.font(d), p.text_2, &[]);
+                }
+            }
+            let new_file = item.file && item.change == Change::New;
+            if !new_file && (item.old > 0 || item.new > 0) {
+                let [old, new] = [item.old, item.new].map(|b| fmt::bytes(lang, b));
+                let text = lang.fmt(Msg::AppGrowthBeforeNow, &[("old", &old), ("new", &new)]);
+                put(ui, 0.0, &text, Text::Open.font(d), p.text_2, &[]);
+            }
+            if item.holds {
+                put(ui, 0.0, lang.t(Msg::AppGrowthNested), Text::Open.font(d), p.text_2, &[]);
+            }
+            // Of several folders none is the one; a file is no folder, and what was removed is
+            // not there to be explained.
+            let one = item.path().filter(|_| !several && !item.file && item.change != Change::Removed);
+            if let Some(path) = one {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(text_x);
+                    let mut button = Button::new(Kind::Secondary, Icon::Help, lang.t(Msg::AppSpaceWhat), d);
+                    button.large = true;
+                    let size = button.measure(ui, ui.available_width());
+                    button.size = Some(vec2(size.x.min(ui.available_width()), size.y));
+                    if ui.add(button).clicked() {
+                        core.start_explain(path.to_string());
+                    }
+                });
+            }
+            ui.add_space(d.pick(10.0, 7.0, 3.0));
         });
-        let (name, tag, below) = match placed {
-            Some(text) => {
-                let name = line(ui, &row.name, strong.clone(), p.text, room);
-                let left = room - name.size().x - 6.0;
-                let full = line(ui, &text, small.clone(), p.text_2, f32::INFINITY).size().x;
-                let below = left < full.min(lead + PLACE_LEAST);
-                let tag = line(ui, &text, small, p.text_2, if below { room } else { left });
-                (name, Some(tag), below)
-            }
-            None => {
-                let tag = row.tag.map(|t| line(ui, t, small, p.text_2, room));
-                let beside = tag.as_ref().map_or(0.0, |t| t.size().x + 6.0);
-                let below = tag.is_some() && room - beside < NAME_LEAST;
-                let name = line(ui, &row.name, strong.clone(), p.text, if below { room } else { room - beside });
-                (name, tag, below)
-            }
-        };
-        let stacked = if below { name.size().y + tag.as_ref().map_or(0.0, |t| t.size().y) + 6.0 } else { 0.0 };
-        let height = d.pick(48.0_f32, 30.0, 28.0).max(stacked);
-
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let response = ui.interact(rect, row.id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.label));
-        ui.ctx().accesskit_node_builder(row.id, |n| n.set_expanded(row.open));
-        let painter = ui.painter();
-        if response.hovered() {
-            painter.add(epaint::RectShape::filled(rect, 6.0, p.card));
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        painter.hline(rect.left() + pad..=rect.right(), rect.bottom() - 0.5, Stroke::new(1.0, p.border));
-        let mid = rect.center().y;
-        let put = |galley: Arc<egui::Galley>, x: f32, mid: f32| {
-            painter.galley(pos2(x, mid - galley.size().y / 2.0), galley, p.text);
-        };
-        if let Some(up) = row.up {
-            mark(painter, pos2(rect.left() + pad + indent + MARK / 2.0, mid), up, if up { p.blue } else { p.teal });
-        }
-        let x = rect.left() + name_from + indent;
-        match tag {
-            Some(tag) if below => {
-                let top = mid - (name.size().y + tag.size().y) / 2.0;
-                let under = top + name.size().y;
-                painter.galley(pos2(x, top), name, p.text);
-                painter.galley(pos2(x, under), tag, p.text_2);
-            }
-            tag => {
-                let after = x + name.size().x + 6.0;
-                put(name, x, mid);
-                if let Some(tag) = tag {
-                    put(tag, after, mid);
-                }
-            }
-        }
-        if !row.size.is_empty() {
-            let size = line(ui, &row.size, strong, p.text, column);
-            let at = rect.left() + size_right - size.size().x;
-            put(size, at, mid);
-        }
-        chevron(painter, pos2(rect.right() - chevron_width / 2.0, mid), row.open, p.text_2);
-        if let (Some((share, outlined)), true, Some(up)) = (row.bar, with_bar, row.up) {
-            let from = rect.left() + name_end + 12.0;
-            let to = rect.left() + size_right - column - 12.0;
-            if to > from {
-                let track = Rect::from_min_max(pos2(from, mid - 6.0), pos2(to, mid + 6.0));
-                painter.rect_filled(track, 6.0, p.track);
-                let mut filled = track;
-                filled.set_width((track.width() * share.min(1.0)).max(4.0));
-                let colour = if up { p.blue } else { p.teal };
-                if outlined {
-                    painter.rect_stroke(filled, 6.0, Stroke::new(1.5, colour), StrokeKind::Inside);
-                } else {
-                    painter.rect_filled(filled, 6.0, colour);
-                }
-            }
-        }
-        focus_ring(ui, &response);
-        // Once, so that the wheel stays free to move the list away from it.
-        if response.gained_focus() {
-            response.scroll_to_me(None);
-        }
-        if response.clicked() {
-            match row.act {
-                Act::Detail(group, i) => {
-                    self.open = (self.open != Some((group, i))).then_some((group, i));
-                    self.reveal = self.open.is_some();
-                }
-                Act::More(Group::Grew) => self.more_grew = !self.more_grew,
-                Act::More(_) => self.more_shrank = !self.more_shrank,
-                Act::Files => self.files = !self.files,
-            }
-            ui.ctx().request_repaint();
+        if std::mem::take(&mut self.reveal) {
+            ui.scroll_to_rect(shown.response.rect, None);
         }
     }
 }
 
-/// The folder a path is in, as a row says it: its parent's last part, or the drive. None for a
-/// path of one part.
-fn place(lang: Lang, path: &str) -> Option<String> {
+/// A line of its own that wraps.
+fn line(ui: &mut Ui, d: Density, style: Text, colour: Color32, text: &str) {
+    ui.add(egui::Label::new(style.rich(d, text).color(colour)).wrap().selectable(false));
+}
+
+/// `text` on one line `width` wide, cut with an ellipsis: the row's name holds it whole.
+fn one(ui: &Ui, text: &str, font: egui::FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, colour);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    ui.painter().layout_job(job)
+}
+
+/// Paints a text at `at` and tells assistive technology of it.
+fn say(ui: &Ui, id: egui::Id, at: egui::Pos2, galley: Arc<egui::Galley>) {
+    let rect = Rect::from_min_size(at, galley.size());
+    let said = galley.job.text.clone();
+    let response = ui.interact(rect, id, egui::Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(at, galley, Color32::PLACEHOLDER);
+    }
+}
+
+/// The last part of the path's parent, or the drive. None for a path of one part.
+fn parent(path: &str) -> Option<String> {
     let (above, _) = path.trim_end_matches(['\\', '/']).rsplit_once(['\\', '/'])?;
     let above = above.trim_end_matches(['\\', '/']);
     let parent = match above.rsplit_once(['\\', '/']) {
@@ -495,19 +504,69 @@ fn place(lang: Lang, path: &str) -> Option<String> {
         None if above.ends_with(':') => format!("{above}\\"),
         None => above.to_string(),
     };
-    (!parent.is_empty()).then(|| lang.fmt(Msg::AppGrowthIn, &[("name", &shown_path(&parent))]))
+    (!parent.is_empty()).then(|| shown_path(&parent))
 }
 
-/// A line that only opens more lines.
-fn opener(id: egui::Id, name: String, open: bool, act: Act) -> Row {
-    Row { id, label: name.clone(), name, tag: None, place: None, size: String::new(), up: None, bar: None, open, indent: false, act }
-}
-
-/// The triangle that says which way a row went.
-fn mark(painter: &egui::Painter, centre: egui::Pos2, up: bool, colour: Color32) {
-    let tip = if up { -4.0 } else { 4.0 };
-    let points = vec![centre + vec2(0.0, tip), centre + vec2(5.0, -tip), centre + vec2(-5.0, -tip)];
-    painter.add(Shape::convex_polygon(points, colour, Stroke::NONE));
+/// What the row of a change says, its bar against the largest change `scale`.
+fn said(lang: Lang, item: &Item, scale: u64) -> Said {
+    let up = matches!(item.change, Change::New | Change::Grown);
+    let last = item.path().map(|path| shown_path(short(path)));
+    let above = item.path().and_then(parent);
+    let new_file = item.file && item.change == Change::New;
+    let words = item.rule.as_deref().and_then(|id| item_words(lang, id).map(|(name, _)| (id, name)));
+    // A message about the folder it is in, or `alone` for a path of one part.
+    let within = |msg: Msg, alone: &str| match &above {
+        Some(above) => lang.fmt(msg, &[("parent", above), ("folder", last.as_deref().unwrap_or_default())]),
+        None => alone.to_string(),
+    };
+    let (name, sentence) = match (&last, words) {
+        (None, _) => {
+            let what = if up { Msg::AppGrowthMovedThere } else { Msg::AppGrowthLeft };
+            (lang.t(Msg::AppGrowthQuarantine).to_string(), lang.t(what).to_string())
+        }
+        (Some(_), Some((id, name))) if item.folders.len() > 1 => {
+            let msg = match item.change {
+                Change::New => Msg::AppGrowthNewFolders,
+                Change::Removed => Msg::AppGrowthRemovedFolders,
+                Change::Grown | Change::Shrunk => Msg::AppGrowthFolders,
+            };
+            let n = fmt::count(lang, item.folders.len() as u64);
+            (several(lang, id).unwrap_or(name), lang.fmt(msg, &[("n", &n)]))
+        }
+        (Some(last), Some((_, name))) => {
+            let sentence = match item.change {
+                Change::New => within(Msg::AppGrowthRuleNewIn, &format!("{}: {last}", lang.t(Msg::AppGrowthNewAlone))),
+                Change::Removed => within(Msg::AppGrowthRuleRemovedFrom, &format!("{}: {last}", lang.t(Msg::AppGrowthRemovedAlone))),
+                Change::Grown | Change::Shrunk => within(Msg::AppGrowthRuleIn, last),
+            };
+            (name, sentence)
+        }
+        (Some(last), None) => {
+            let sentence = match item.change {
+                _ if new_file => lang.t(Msg::AppGrowthNewFile).to_string(),
+                Change::New => within(Msg::AppGrowthNewIn, lang.t(Msg::AppGrowthNewAlone)),
+                Change::Removed => within(Msg::AppGrowthRemovedFrom, lang.t(Msg::AppGrowthRemovedAlone)),
+                Change::Grown | Change::Shrunk => within(Msg::AppGrowthInParent, ""),
+            };
+            (last.clone(), sentence)
+        }
+    };
+    let size = size_of(lang, item);
+    let mut label = vec![name.clone()];
+    // Of a new large file the sentence does not say where it is.
+    if new_file {
+        label.extend(above.as_ref().map(|_| within(Msg::AppGrowthInParent, "")));
+    }
+    label.push(sentence.clone());
+    match item.change {
+        Change::Grown => label.push(lang.t(Msg::AppGrowthGrown).to_string()),
+        Change::Shrunk => label.push(lang.t(Msg::AppGrowthShrunk).to_string()),
+        Change::New | Change::Removed => {}
+    }
+    label.push(size.clone());
+    label.retain(|part| !part.is_empty());
+    let share = (item.delta.unsigned_abs() as f64 / scale.max(1) as f64) as f32;
+    Said { name, sentence, size, up, bar: (!new_file).then_some((share, item.change == Change::Removed)), label: label.join(", ") }
 }
 
 /// The size a row says: signed, but for a file that is new among the largest, of which only its
@@ -520,37 +579,13 @@ fn size_of(lang: Lang, item: &Item) -> String {
     }
 }
 
-fn title(lang: Lang, delta: i64) -> String {
+/// The title: by how much the whole grew or shrank since the last scan.
+fn finding(lang: Lang, delta: i64) -> String {
     if delta.unsigned_abs() < DiffOptions::default().min_bytes {
         return lang.t(Msg::AppGrowthTitleSame).into();
     }
     let msg = if delta > 0 { Msg::AppGrowthTitleMore } else { Msg::AppGrowthTitleLess };
     lang.fmt(msg, &[("size", &fmt::bytes(lang, delta.unsigned_abs()))])
-}
-
-fn lead(lang: Lang, diff: &Diff, listed: &Listed) -> String {
-    if listed.grew.is_empty() && listed.shrank.is_empty() {
-        return lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, diff.min_bytes))]);
-    }
-    let since = lang.fmt(Msg::AppGrowthSince, &[("from", &when(&diff.from.created))]);
-    match listed.grew.iter().find_map(|i| i.path.as_deref()) {
-        Some(path) => {
-            let mut name = shown_path(short(path));
-            if let Some(place) = place(lang, path) {
-                name = format!("{name}, {place},");
-            }
-            format!("{since} {}", lang.fmt(Msg::AppGrowthMost, &[("name", &name)]))
-        }
-        None => since,
-    }
-}
-
-/// A snapshot's time, `2030-01-02T03:04:05Z`, as `2030-01-02 03:04 UTC`.
-fn when(created: &str) -> String {
-    match (created.get(..10), created.get(11..16)) {
-        (Some(day), Some(time)) if created.ends_with('Z') => format!("{day} {time} UTC"),
-        _ => created.to_string(),
-    }
 }
 
 #[cfg(test)]
