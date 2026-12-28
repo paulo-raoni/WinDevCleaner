@@ -563,8 +563,8 @@ fn a_plan_being_drafted_or_that_failed_has_one_heading() {
     }
 }
 
-/// The confirmation's own title is the heading and scrolls with its list; the room above it keeps
-/// the list clear of the strip's tooltips.
+/// The confirmation's own title is the heading; with the red line under it, it keeps the list
+/// clear of the strip's tooltips.
 #[test]
 fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
     for (width, height) in SIZES {
@@ -585,7 +585,7 @@ fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
         let list = window.app.confirm_visible();
         assert!(list.is_positive() && !tip.intersects(list), "{width}: {tip:?} over {list:?}");
         let found = heading(&window, "confirmation").text;
-        assert!(found != Lang::En.t(Msg::AppTabQuarantine) && found.contains('('), "{width}: {found}");
+        assert!(found.starts_with("Delete ") && found.ends_with(" for good"), "{width}: {found}");
     }
 }
 
@@ -753,8 +753,7 @@ fn a_confirmation_has_one_heading_at_every_size() {
         let mut window = Window::new(&f, width, height);
         window.draw();
         let found = heading(&window, &format!("{width}")).text;
-        let generic = Lang::En.t(Msg::AppTabQuarantine);
-        assert!(found != generic && found.contains('('), "{width}: {found}");
+        assert!(found.starts_with("Delete ") && found.ends_with(" for good"), "{width}: {found}");
         let id = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
         f.core.cancel_delete(id);
     }

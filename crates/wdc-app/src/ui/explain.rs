@@ -1,9 +1,9 @@
-//! "Explain": first whether this can go, in plain words; then its size, what happens if it goes
-//! and how to undo; the rest on one click.
+//! "Explain": first whether this can go, in plain words; then one row with the item, what
+//! happens if it goes and its size; the rest on one click.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, accesskit::Role, pos2, text::LayoutJob, vec2, Color32, Rect, Sense, Stroke, StrokeKind, WidgetInfo};
+use eframe::egui::{self, accesskit::Role, pos2, vec2, Color32, Rect, Sense, WidgetInfo};
 
 use wdc_core::act::Forbid;
 use wdc_core::explain::{Explanation, ManualSteps, WhyNot};
@@ -14,14 +14,17 @@ use wdc_core::plan::left_out_for_size;
 use wdc_core::rules::{Class, CondResult, Found, Origin};
 
 use super::decide::Scroll;
-use super::kit::widgets::{cap_middle, column, focus_ring, Button, Kind};
-use super::kit::{Density, Icon, Palette, Text};
-use super::plan::{sentence, title};
+use super::item::{self, Head, Measures};
+use super::kit::widgets::{cap_middle, centred, column};
+use super::kit::{self, Density, Icon, Palette, Text};
+use super::list::icon_of;
+use super::plan::{air, under_head};
+use super::shared::item_words;
 use crate::core::notice::shown_path;
 use crate::core::{AppCore, View};
 
 /// The widest the page's column grows.
-const WIDEST: f32 = 860.0;
+const WIDEST: f32 = 720.0;
 
 /// What the screen says first about an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,28 +166,22 @@ fn cost_withheld(v: Verdict, e: &Explanation) -> bool {
     failed && (v == Verdict::NotNow || matches!(e.manual, Some(ManualSteps::Keep { .. })))
 }
 
-/// What stands open under the cards.
+/// What stands open under the row.
 #[derive(Clone, Copy, Default)]
 struct Open {
     steps: bool,
-    instructions: bool,
 }
 
 fn open_parts(v: Verdict, e: &Explanation) -> Open {
-    // Where there are manual steps, or the reason to keep it, the rule's prose says nothing more.
-    let instructions = e.manual.is_none() && e.rule.as_ref().is_some_and(|r| r.full.instructions(Lang::En).is_some());
     let keep = matches!(e.manual, Some(ManualSteps::Keep { .. }));
-    match v {
-        Verdict::Yourself => Open { steps: true, instructions: false },
-        Verdict::Leave if keep => Open { steps: true, instructions: false },
-        Verdict::Leave | Verdict::Program => Open { steps: false, instructions },
-        _ => Open::default(),
-    }
+    Open { steps: v == Verdict::Yourself || (v == Verdict::Leave && keep) }
 }
 
 #[derive(Default)]
 pub(super) struct Screen {
     scroll: Scroll,
+    /// The height the empty page was last drawn with.
+    empty: f32,
 }
 
 impl Screen {
@@ -199,71 +196,76 @@ impl Screen {
         };
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
+        let area = ui.available_rect_before_wrap();
         // Another explanation starts at its top.
         let at = e.as_ref().map_or(0, |e| Arc::as_ptr(e) as usize as u64);
+        let height = &mut self.empty;
         self.scroll.list(ui, at, |ui| {
-            let room = ui.available_width();
-            let width = if d == Density::Regular { room.min(WIDEST) } else { room };
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(((room - width) / 2.0).floor());
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-                    match &e {
-                        None => nothing(ui, lang, core, d),
-                        Some(e) => {
-                            let open = opened.as_ref().is_some_and(|o| Arc::ptr_eq(o, e));
-                            page(ui, lang, core, d, e, open);
-                        }
-                    }
+            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            match &e {
+                None => nothing(ui, lang, core, d, area, height),
+                Some(e) => {
+                    let open = opened.as_ref().is_some_and(|o| Arc::ptr_eq(o, e));
+                    centred(ui, WIDEST, |ui| page(ui, lang, core, d, e, open));
                     ui.add_space(8.0);
-                });
-            });
+                }
+            }
         });
     }
 }
 
-fn nothing(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
-    title(ui, d, lang.t(Msg::AppExplainNoneTitle));
-    sentence(ui, d, lang.t(Msg::AppExplainNone));
-    ui.add_space(8.0);
-    if ui.add(Button::new(Kind::Primary, Icon::Pie, lang.t(Msg::AppExplainSeeFolders), d)).clicked() {
+fn nothing(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, area: Rect, height: &mut f32) {
+    let says = item::Empty {
+        icon: Icon::Help,
+        title: lang.t(Msg::AppExplainNoneTitle),
+        line: lang.t(Msg::AppExplainNone),
+        button: (Icon::Pie, lang.t(Msg::AppExplainSeeFolders)),
+    };
+    // The page's own width, which the scroll bar may have narrowed.
+    let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), area.height()));
+    if item::empty(ui, d, area, height, says, |_| {}) {
         core.set_view(View::Space);
     }
 }
 
 fn page(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, e: &Arc<Explanation>, open: bool) {
+    let p = Palette::of(ui);
     let v = verdict(e);
     let gap = d.pick(14.0, 6.0, 4.0);
     heading(ui, d, v, lang.t(headline(v)));
     if let Some(said) = says(lang, v, e) {
-        sentence(ui, d, &said);
+        under_head(ui, d, &said);
     }
     ui.add_space(gap);
-    about(ui, lang, d, e);
+    row(ui, lang, d, v, e);
     if !matches!(v, Verdict::Gone | Verdict::Link) {
-        ui.add_space(gap);
-        cards(ui, lang, d, v, e);
+        let m = Measures::of(d);
+        let mut lines = Vec::new();
+        if let Some(partial) = e.partial_line(lang) {
+            lines.push(partial);
+        }
+        if e.expected_freed_bytes < e.bytes_on_disk {
+            lines.push(lang.fmt(Msg::AppExplainFreed, &[("size", &fmt::bytes(lang, e.expected_freed_bytes))]));
+        }
+        for line in lines {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(m.text_x);
+                ui.vertical(|ui| ui.add(egui::Label::new(Text::Line.rich(d, line).color(p.amber)).wrap()));
+            });
+        }
     }
-    let shown = open_parts(v, e);
-    if shown.steps {
+    if open_parts(v, e).steps {
         ui.add_space(gap);
         let keep = v == Verdict::Leave;
         section(ui, d, lang.t(if keep { Msg::AppExplainHow } else { Msg::AppExplainManual }));
         steps(ui, lang, d, e);
     }
-    if shown.instructions {
-        if let Some(how) = e.rule.as_ref().and_then(|r| r.full.instructions(lang)) {
-            ui.add_space(gap);
-            section(ui, d, lang.t(Msg::AppExplainHow));
-            words(ui, d, how, Palette::of(ui).text);
-        }
-    }
+    ui.add_space(gap);
     details(ui, lang, core, d, v, e, open);
 }
 
-/// The verdict, with a tint and an icon that only repeat it.
+/// The verdict, with an icon that only repeats it.
 fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str) {
     let p = Palette::of(ui);
     let (icon, ink) = match v {
@@ -271,135 +273,76 @@ fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str) {
         Verdict::NotNow | Verdict::Yourself => (Icon::Alert, p.amber),
         _ => (Icon::Info, p.text_2),
     };
-    let size = d.pick(26.0, 18.0, 15.0);
+    let size = d.pick(34.0, 24.0, 16.0);
+    if d == Density::Regular {
+        ui.add_space(air(ui, d).above);
+    }
+    let large = kit::text::TitleOptions { head: true, ..Default::default() };
     ui.horizontal_top(|ui| {
-        let font = Text::Title.font(d);
+        let font = Text::Head.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;
         let (slot, _) = ui.allocate_exact_size(vec2(size, line), Sense::hover());
         icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + cap_middle(ui.painter(), font)), size, ink);
-        ui.vertical(|ui| title(ui, d, text));
+        ui.vertical(|ui| kit::text::title(ui, d, text, large));
     });
 }
 
-/// What the answer is about: the rule's name for it, what it is and its whole path.
-fn about(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
+/// What the answer is about, as one row: the item's name, what happens if it goes, its size and,
+/// under it, its whole path.
+fn row(ui: &mut egui::Ui, lang: Lang, d: Density, v: Verdict, e: &Explanation) {
     let p = Palette::of(ui);
-    if let Some(r) = &e.rule {
-        ui.add(egui::Label::new(Text::Heading.rich(d, shown_path(r.full.title(lang))).color(p.text)).wrap());
-    }
-    let kind = match e.kind {
-        "folder" => Some(Msg::AppExplainFolder),
-        "file" => Some(Msg::AppExplainFile),
-        "link" => Some(Msg::AppExplainLink),
-        _ => None,
+    let gone = matches!(v, Verdict::Gone | Verdict::Link);
+    // A rule from the person's file speaks in its own words.
+    let local = e.rule.as_ref().filter(|r| matches!(r.origin, Origin::Local(_)));
+    let words = e.rule.as_ref().and_then(|r| item_words(lang, &r.id));
+    let name = match (local, &words) {
+        (Some(r), _) => shown_path(r.full.title(lang)),
+        (None, Some((name, _))) => name.clone(),
+        (None, None) => lang.t(Msg::ItemNameUnknown).to_string(),
     };
-    if let Some(kind) = kind {
-        ui.label(Text::Small.rich(d, lang.t(kind)).color(p.text_2));
-    }
-    ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(&e.item)).color(p.text)).wrap());
+    let line = match (&e.rule, words) {
+        _ if gone => None,
+        (None, _) => Some(lang.t(Msg::AppExplainNotKnown).to_string()),
+        _ if cost_withheld(v, e) => Some(lang.t(Msg::AppExplainNotSafe).to_string()),
+        (Some(r), words) => Some(match words.filter(|_| local.is_none()) {
+            // What only moves keeps its contents.
+            Some(_) if r.id == "temp-old" && v == Verdict::Cleanable => lang.t(Msg::ItemLineTempMove).to_string(),
+            Some((_, line)) => line,
+            None => shown_path(r.full.cost(lang)),
+        }),
+    };
+    let head = Head {
+        icon: icon_of(e.rule.as_ref().map_or("", |r| r.id.as_str())),
+        name,
+        end: None,
+        line,
+        size: (!gone).then(|| fmt::bytes(lang, e.bytes_on_disk)),
+        steps: None,
+        path: Some(shown_path(&e.item)),
+        chevron: None,
+        column: false,
+        aside: 0.0,
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        super::approval::separator(ui, p.border);
+        let laid = item::lay(ui, d, head, ui.available_width());
+        let (rect, what) = ui.allocate_exact_size(vec2(ui.available_width(), laid.height), Sense::hover());
+        let said = laid.said.clone();
+        what.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        laid.paint(ui, rect, None);
+    });
 }
 
 /// A rule's text, its commands and paths in monospace.
-fn words(ui: &mut egui::Ui, d: Density, text: &str, colour: Color32) {
+fn words(ui: &mut egui::Ui, d: Density, style: Text, text: &str, colour: Color32) {
     // A rule of the person's own is text from outside.
-    ui.add(egui::Label::new(super::kit::text::code(&shown_path(text), Text::Body.font(d), colour)).wrap());
+    ui.add(egui::Label::new(kit::text::code(&shown_path(text), style.font(d), colour)).wrap());
 }
 
 fn section(ui: &mut egui::Ui, d: Density, text: &str) {
     let p = Palette::of(ui);
-    ui.add(egui::Label::new(Text::Heading.rich(d, text).color(p.text)).wrap());
-}
-
-/// One of the three answers: its label and what it says, a line under a line.
-struct Card {
-    icon: Icon,
-    label: Msg,
-    lines: Vec<LayoutJob>,
-}
-
-fn answers(ui: &egui::Ui, lang: Lang, d: Density, v: Verdict, e: &Explanation) -> [Card; 3] {
-    let p = Palette::of(ui);
-    let line = |text: String, style: Text, colour: Color32| LayoutJob::simple(text, style.font(d), colour, f32::INFINITY);
-    let mut size = vec![line(fmt::bytes(lang, e.bytes_on_disk), Text::Figure, p.text)];
-    let files = match e.files {
-        1 => lang.t(Msg::AppExplainInFile).to_string(),
-        n => lang.fmt(Msg::AppExplainInFiles, &[("n", &fmt::count(lang, n))]),
-    };
-    size.push(line(files, Text::Small, p.text_2));
-    if e.expected_freed_bytes != e.bytes_on_disk {
-        let freed = lang.fmt(Msg::AppExplainFreed, &[("size", &fmt::bytes(lang, e.expected_freed_bytes))]);
-        size.push(line(freed, Text::Body, p.amber));
-    }
-    if let Some(partial) = e.partial_line(lang) {
-        size.push(line(partial, Text::Body, p.amber));
-    }
-    let goes = match &e.rule {
-        None => line(lang.t(Msg::AppExplainNotKnown).into(), Text::Body, p.text),
-        Some(_) if cost_withheld(v, e) => line(lang.t(Msg::AppExplainNotSafe).into(), Text::Body, p.text),
-        Some(r) => super::kit::text::code(&shown_path(r.full.cost(lang)), Text::Body.font(d), p.text),
-    };
-    let undo = match v {
-        Verdict::Cleanable => Msg::AppExplainRestore,
-        Verdict::Yourself => Msg::AppExplainNoUndo,
-        _ => Msg::AppExplainUntouched,
-    };
-    [
-        Card { icon: Icon::Disk, label: Msg::AppExplainSize, lines: size },
-        Card { icon: Icon::Info, label: Msg::AppExplainGoes, lines: vec![goes] },
-        Card { icon: Icon::Undo, label: Msg::AppExplainUndo, lines: vec![line(lang.t(undo).into(), Text::Body, p.text)] },
-    ]
-}
-
-/// The three cards: side by side and equal, or in a small window three rows of a label column and
-/// the answer.
-fn cards(ui: &mut egui::Ui, lang: Lang, d: Density, v: Verdict, e: &Explanation) {
-    let p = Palette::of(ui);
-    let row = d != Density::Regular;
-    let cards = answers(ui, lang, d, v, e);
-    let pad = d.pick(vec2(14.0, 12.0), vec2(10.0, 4.0), vec2(6.0, 4.0));
-    let (gap, radius) = (d.pick(12.0, 4.0, 2.0), d.pick(12.0, 8.0, 6.0));
-    let label_width = d.pick(0.0, 128.0, 106.0);
-    let full = ui.available_width();
-    let width = if row { full } else { ((full - 2.0 * gap) / 3.0).floor() };
-    let inner = width - 2.0 * pad.x - label_width;
-    let head = ui.painter().layout_no_wrap("H".into(), Text::Small.font(d), p.text_2).size().y;
-    let above = if row { 0.0 } else { head + 8.0 };
-    let tall = |lines: &[LayoutJob]| {
-        let heights = lines.iter().map(|job| {
-            let mut job = job.clone();
-            job.wrap.max_width = inner;
-            ui.painter().layout_job(job).size().y
-        });
-        heights.sum::<f32>() + 2.0 * (lines.len() as f32 - 1.0)
-    };
-    let heights: Vec<f32> = cards.iter().map(|c| (tall(&c.lines).max(head) + above + 2.0 * pad.y).ceil()).collect();
-    let even = heights.iter().copied().fold(0.0, f32::max);
-    let beside = (!row).then(|| ui.allocate_exact_size(vec2(full, even), Sense::hover()).0);
-    for (n, (card, height)) in cards.into_iter().zip(heights).enumerate() {
-        let rect = match beside {
-            Some(all) => Rect::from_min_size(pos2(all.left() + n as f32 * (width + gap), all.top()), vec2(width, even)),
-            None => {
-                if n > 0 {
-                    ui.add_space(gap - ui.spacing().item_spacing.y);
-                }
-                ui.allocate_exact_size(vec2(full, height), Sense::hover()).0
-            }
-        };
-        ui.painter().rect(rect, radius, p.card, Stroke::new(1.0, p.border), StrokeKind::Inside);
-        let at = rect.min + pad;
-        card.icon.paint(ui.painter(), pos2(at.x + 7.0, at.y + cap_middle(ui.painter(), Text::Small.font(d))), 14.0, p.text_2);
-        let label_room = if row { label_width - 22.0 } else { inner - 22.0 };
-        let label = Rect::from_min_size(pos2(at.x + 22.0, at.y), vec2(label_room, head));
-        let top_down = egui::Layout::top_down(egui::Align::Min);
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("card-label", n)).max_rect(label).layout(top_down));
-        child.add(egui::Label::new(Text::Small.rich(d, lang.t(card.label)).color(p.text_2)));
-        let body = Rect::from_min_size(at + vec2(label_width, above), vec2(inner, rect.bottom() - at.y - above));
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("card", n)).max_rect(body).layout(top_down));
-        child.spacing_mut().item_spacing.y = 2.0;
-        for job in card.lines {
-            child.add(egui::Label::new(job).wrap());
-        }
-    }
+    ui.add(egui::Label::new(Text::Section.rich(d, text).color(p.text)).wrap());
 }
 
 /// The numbered steps of an item only the person removes, or why to keep it.
@@ -409,13 +352,13 @@ fn steps(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
     for (n, step) in m.steps(lang).iter().enumerate() {
         ui.horizontal_top(|ui| {
             column(ui, 20.0, egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                ui.label(Text::Body.rich(d, format!("{}.", n + 1)).color(p.text));
+                ui.label(Text::Line.rich(d, format!("{}.", n + 1)).color(p.text));
             });
             ui.vertical(|ui| {
-                words(ui, d, &step.text, p.text);
+                words(ui, d, Text::Line, &step.text, p.text);
                 if let Some(command) = &step.command {
                     // The command to copy: monospace, selectable, never translated or run.
-                    ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(command)).color(p.text)).selectable(true).wrap());
+                    ui.add(egui::Label::new(Text::OpenPath.rich(d, shown_path(command)).color(p.text)).selectable(true).wrap());
                 }
             });
         });
@@ -426,7 +369,7 @@ fn steps(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
 /// the smallest window.
 fn entry(ui: &mut egui::Ui, lang: Lang, d: Density, label: Msg, inside: impl FnOnce(&mut egui::Ui)) {
     let p = Palette::of(ui);
-    let label = Text::Small.rich(d, lang.t(label)).color(p.text_2);
+    let label = Text::OpenStrong.rich(d, lang.t(label)).color(p.text);
     ui.add_space(d.pick(8.0, 6.0, 4.0));
     if d == Density::Tiny {
         ui.add(egui::Label::new(label).wrap());
@@ -445,33 +388,8 @@ fn entry(ui: &mut egui::Ui, lang: Lang, d: Density, label: Msg, inside: impl FnO
     });
 }
 
-/// The row that opens and closes the details: one Tab stop, a button that says whether it is open.
-fn toggle(ui: &mut egui::Ui, lang: Lang, d: Density, open: bool) -> egui::Response {
-    let p = Palette::of(ui);
-    let text = ui.painter().layout_no_wrap(lang.t(Msg::AppExplainDetails).into(), Text::Strong.font(d), p.text);
-    let (rect, response) = ui.allocate_exact_size(vec2(22.0 + text.size().x + 6.0, d.pick(28.0, 24.0, 22.0)), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), lang.t(Msg::AppExplainDetails)));
-    ui.ctx().accesskit_node_builder(response.id, |n| n.set_expanded(open));
-    let mut triangle = response.clone();
-    triangle.rect = Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), vec2(12.0, 12.0));
-    egui::collapsing_header::paint_default_icon(ui, if open { 1.0 } else { 0.0 }, &triangle);
-    ui.painter().galley(pos2(rect.left() + 22.0, rect.center().y - text.size().y / 2.0), text, p.text);
-    // Reached with the keyboard, it comes into view whole.
-    if response.gained_focus() {
-        ui.scroll_to_rect(rect.expand(4.0), None);
-    }
-    // Up and Down scroll the page: they never take the focus off this row. Tab does.
-    if response.has_focus() {
-        let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
-        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-    }
-    focus_ring(ui, &response);
-    response
-}
-
 fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Verdict, e: &Arc<Explanation>, open: bool) {
-    ui.add_space(d.pick(14.0, 6.0, 4.0));
-    if toggle(ui, lang, d, open).clicked() {
+    if item::fold(ui, d, egui::Id::unique("explain-details"), lang.t(Msg::AppExplainDetails), open, true) {
         core.shared.lock().unwrap().explain.opened = (!open).then(|| e.clone());
         core.context().request_repaint();
     }
@@ -479,26 +397,47 @@ fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Ve
         return;
     }
     let p = Palette::of(ui);
-    let shown = open_parts(v, e);
+    let gone = matches!(v, Verdict::Gone | Verdict::Link);
+    let body = |ui: &mut egui::Ui, text: &str| words(ui, d, Text::Open, text, p.text);
     if let Some(r) = &e.rule {
         let full = &r.full;
-        entry(ui, lang, d, Msg::AppExplainWhy, |ui| words(ui, d, full.evidence(lang), p.text));
-        if cost_withheld(v, e) {
-            entry(ui, lang, d, Msg::AppExplainCostWhenMet, |ui| words(ui, d, full.cost(lang), p.text));
+        entry(ui, lang, d, Msg::AppExplainWhy, |ui| body(ui, full.evidence(lang)));
+        if !gone {
+            let label = if cost_withheld(v, e) { Msg::AppExplainCostWhenMet } else { Msg::AppExplainGoes };
+            entry(ui, lang, d, label, |ui| body(ui, full.cost(lang)));
         }
-        if let Some(how) = full.instructions(lang).filter(|_| !shown.instructions && e.manual.is_none()) {
-            entry(ui, lang, d, Msg::AppExplainHow, |ui| words(ui, d, how, p.text));
+        // Where there are manual steps, or the reason to keep it, the rule's prose says no more.
+        if let Some(how) = full.instructions(lang).filter(|_| e.manual.is_none()) {
+            entry(ui, lang, d, Msg::AppExplainHow, |ui| body(ui, how));
         }
     }
+    if !gone {
+        let undo = match v {
+            Verdict::Cleanable => Msg::AppExplainRestore,
+            Verdict::Yourself => Msg::AppExplainNoUndo,
+            _ => Msg::AppExplainUntouched,
+        };
+        entry(ui, lang, d, Msg::AppExplainUndo, |ui| body(ui, lang.t(undo)));
+    }
+    let kind = match e.kind {
+        "folder" => Some(Msg::AppExplainFolder),
+        "file" => Some(Msg::AppExplainFile),
+        "link" => Some(Msg::AppExplainLink),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        let files = match e.files {
+            1 => lang.t(Msg::AppExplainInFile).to_string(),
+            n => lang.fmt(Msg::AppExplainInFiles, &[("n", &fmt::count(lang, n))]),
+        };
+        let what = if gone { lang.t(kind).to_string() } else { format!("{}, {files}", lang.t(kind)) };
+        entry(ui, lang, d, Msg::AppExplainWhat, |ui| body(ui, &what));
+    }
     if let Some(r) = &e.rule {
-        entry(ui, lang, d, Msg::AppExplainSource, |ui| words(ui, d, r.full.source(lang), p.text_2));
-        entry(ui, lang, d, Msg::AppExplainClass, |ui| {
-            words(ui, d, &format!("{} \u{b7} {}", r.class.text(lang), r.action.text(lang)), p.text);
-        });
+        entry(ui, lang, d, Msg::AppExplainSource, |ui| words(ui, d, Text::Open, r.full.source(lang), p.text_2));
+        entry(ui, lang, d, Msg::AppExplainClass, |ui| body(ui, &format!("{} \u{b7} {}", r.class.text(lang), r.action.text(lang))));
         if let Origin::Local(file) = &r.origin {
-            entry(ui, lang, d, Msg::AppExplainRuleFile, |ui| {
-                words(ui, d, &lang.fmt(Msg::AppExplainLocalRule, &[("file", &shown_path(file))]), p.text);
-            });
+            entry(ui, lang, d, Msg::AppExplainRuleFile, |ui| body(ui, &lang.fmt(Msg::AppExplainLocalRule, &[("file", &shown_path(file))])));
         }
     }
     let all: Vec<&CondResult> = e.match_conditions.iter().chain(&e.require_conditions).collect();
@@ -512,7 +451,7 @@ fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Ve
     if !e.why_not.is_empty() {
         entry(ui, lang, d, Msg::AppExplainReasons, |ui| {
             for w in &e.why_not {
-                ui.add(egui::Label::new(Text::Body.rich(d, shown_path(&w.text(lang))).color(p.text)).wrap());
+                ui.add(egui::Label::new(Text::Open.rich(d, shown_path(&w.text(lang))).color(p.text)).wrap());
             }
         });
     }
@@ -527,15 +466,15 @@ fn condition(ui: &mut egui::Ui, lang: Lang, d: Density, c: &CondResult) {
     let (icon, word, colour) =
         if c.passed { (Icon::Check, Msg::AppExplainMet, p.teal) } else { (Icon::Close, Msg::AppExplainNotMet, p.red) };
     let found = |ui: &mut egui::Ui| {
-        ui.add(egui::Label::new(Text::Body.rich(d, shown_path(&c.found.text(lang))).color(p.text)).wrap());
+        ui.add(egui::Label::new(Text::Open.rich(d, shown_path(&c.found.text(lang))).color(p.text)).wrap());
     };
     ui.horizontal_top(|ui| {
-        let font = Text::Strong.font(d);
+        let font = Text::OpenStrong.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), colour).size().y;
         let (slot, _) = ui.allocate_exact_size(vec2(16.0, line), Sense::hover());
         icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + cap_middle(ui.painter(), font)), 14.0, colour);
         let said = |ui: &mut egui::Ui| {
-            ui.label(Text::Strong.rich(d, lang.t(word)).color(colour));
+            ui.label(Text::OpenStrong.rich(d, lang.t(word)).color(colour));
         };
         if d == Density::Tiny {
             ui.vertical(|ui| {
@@ -554,11 +493,11 @@ fn hard_links(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
     let p = Palette::of(ui);
     for h in &e.hard_links {
         let said = lang.fmt(Msg::AppExplainLinked, &[("size", &fmt::bytes(lang, h.bytes_on_disk)), ("n", &h.links.to_string())]);
-        ui.add(egui::Label::new(Text::Body.rich(d, said).color(p.text)).wrap());
+        ui.add(egui::Label::new(Text::Open.rich(d, said).color(p.text)).wrap());
         for name in &h.names {
-            ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(name)).color(p.text)).wrap());
+            ui.add(egui::Label::new(Text::OpenPath.rich(d, shown_path(name)).color(p.text)).wrap());
             if h.names_outside.contains(name) {
-                ui.label(Text::Small.rich(d, lang.t(Msg::AppExplainOutside)).color(p.amber));
+                ui.label(Text::Open.rich(d, lang.t(Msg::AppExplainOutside)).color(p.amber));
             }
         }
     }

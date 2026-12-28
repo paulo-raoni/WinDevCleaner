@@ -11,7 +11,8 @@ use wdc_core::rules::Class;
 use wdc_testkit::guard_assert;
 
 use super::super::kit::Icon;
-use super::{arrange, days_here, days_left, path_names, short_name, Row};
+use super::super::shared::item_words;
+use super::{arrange, days_here, days_left, rows_of, sentence_of, Section};
 use crate::core::quarantine::{Change, Left};
 use crate::core::View;
 use crate::testing::{until, Fixture, Widget, Window};
@@ -25,11 +26,13 @@ fn open(f: &Fixture, n: usize) {
         stored: format!(r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine\demo-{i:02}"),
         file_id: "0:0".into(),
         is_dir: true,
-        rule_id: "vscode-caches".into(),
+        // Of no known rule: each item is a row of its own.
+        rule_id: "demo-unknown".into(),
         class: Class::RegenerableCache,
         bytes_on_disk: 1_000_000,
         expected_freed_bytes: 1_000_000,
-        moved_at: wdc_core::time::now_unix_ms() / 1000,
+        // Past the 7 days: it may be deleted.
+        moved_at: now() - 8 * DAY,
         explained: true,
     };
     quarantine::record(&f.data, &(0..n).map(entry).collect::<Vec<_>>()).unwrap();
@@ -39,7 +42,7 @@ fn open(f: &Fixture, n: usize) {
 }
 
 #[test]
-fn the_held_list_scrolls_alone_in_the_small_window_with_a_bar() {
+fn the_held_list_scrolls_with_its_title_in_the_small_window_with_a_bar() {
     for lang in [Lang::En, Lang::PtBr] {
         let f = Fixture::new(&format!("quarantine-own-scroll-{}", lang.tag()));
         *f.core.lang.lock().unwrap() = lang;
@@ -51,29 +54,41 @@ fn the_held_list_scrolls_alone_in_the_small_window_with_a_bar() {
         assert!(bar > 0.0, "{lang:?}: no scroll bar took room");
         let may = lang.fmt(Msg::AppDeleteReady, &[("n", "12")]);
         let delete = window.widget(&may).rect;
-        assert!(delete.bottom() <= list.top(), "{lang:?}: {delete:?} {list:?}");
+        assert!(list.contains_rect(delete), "{lang:?}: {delete:?} {list:?}");
         // Each button, reached with the keyboard, is whole inside the list.
         let buttons = window.all(lang.t(Msg::AppRestore));
         let first = window.tab_to(buttons[0].rect.center());
         for n in 1..buttons.len() {
+            // A row, then its button.
+            window.key(egui::Key::Tab);
             window.key(egui::Key::Tab);
             let at = window.rect_of(window.focused().expect("the next button"));
             let (list, _) = window.app.quarantine.held.expect("still its own area");
             assert!(list.expand(0.5).contains_rect(at), "{lang:?} {n}: {at:?} outside {list:?}");
         }
         assert_ne!(window.focused(), Some(first));
-        assert_eq!(window.widget(&may).rect, delete, "{lang:?}: the head moved with the list");
+        assert!(window.find(&may).is_none_or(|w| w.rect.top() < delete.top() - 100.0), "{lang:?}: the head did not move with the list");
     }
 }
 
 #[test]
-fn a_window_with_no_room_under_the_head_scrolls_the_whole_screen() {
+fn the_smallest_window_scrolls_the_title_with_the_list() {
     let f = Fixture::new("quarantine-whole-scroll");
     f.hello(true);
     open(&f, 3);
     let mut window = Window::new(&f, 320.0, 200.0);
     window.draw();
-    assert_eq!(window.app.quarantine.held.map(|h| h.0), None);
+    let title = Lang::En.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(Lang::En, 3_000_000))]);
+    let before = window.painted.iter().find(|p| p.text == title).expect("the title").ink;
+    let at = window.app.quarantine.held.expect("the list").0.center();
+    window.frame(vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -40.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel },
+    ]);
+    window.draw();
+    // Gone from the window, or higher.
+    let after = window.painted.iter().find(|p| p.text == title).map(|p| p.ink.top());
+    assert!(after.is_none_or(|top| top < before.top() - 1.0), "{after:?} {before:?}");
 }
 
 #[test]
@@ -134,6 +149,11 @@ fn two_rules(a: usize, b: usize) -> Vec<Entry> {
     one.chain(other).collect()
 }
 
+/// What the list calls an item of this rule.
+fn named(lang: Lang, rule: &str) -> String {
+    item_words(lang, rule).expect("a known rule").0
+}
+
 /// The row of the list whose name starts with `name`.
 fn row_of(window: &Window, name: &str) -> Widget {
     // The highest of them: the tree's nodes come in no order of their own.
@@ -151,6 +171,11 @@ fn open_keys(f: &Fixture) -> Vec<(String, bool)> {
     f.core.shared.lock().unwrap().quarantine.open.clone().into_iter().collect()
 }
 
+/// The items of a section, row after row.
+fn of<'a>(section: &Section<'a>) -> Vec<&'a Entry> {
+    section.rows.iter().flat_map(|r| r.items.iter().copied()).collect()
+}
+
 #[test]
 fn the_sections_go_by_what_may_be_deleted_now_the_largest_first() {
     let week = quarantine::PURGE_AFTER_SECS;
@@ -165,10 +190,11 @@ fn the_sections_go_by_what_may_be_deleted_now_the_largest_first() {
     let at = now();
     let [may, waiting] = arrange(&items, Lang::En, at);
     assert!(may.now && !waiting.now);
-    assert_eq!(ids(&may.items), ["demo-2", "demo-1", "demo-3"], "equal sizes keep the index's order");
-    assert_eq!(ids(&waiting.items), ["demo-4", "demo-5", "demo-0"]);
+    // The row of the two caches is 10 MiB, more than the 9 of the single item.
+    assert_eq!(ids(&of(&may)), ["demo-1", "demo-3", "demo-2"], "equal sizes keep the index's order");
+    assert_eq!(ids(&of(&waiting)), ["demo-4", "demo-5", "demo-0"]);
     assert_eq!((may.bytes, waiting.bytes), (19 * MIB, 6 * MIB));
-    assert!(may.rows.iter().chain(&waiting.rows).all(|r| matches!(r, Row::Item(_))), "six items have no groups");
+    assert_eq!((may.rows.len(), waiting.rows.len()), (2, 3), "only items of one known rule are joined");
     let left = |n: usize| days_left(&items[n], at);
     assert_eq!((left(0), left(4), left(5), left(2)), (7, 1, 1, 0));
     assert_eq!((days_here(&items[2], at), days_here(&items[0], at)), (7, 0));
@@ -178,37 +204,58 @@ fn the_sections_go_by_what_may_be_deleted_now_the_largest_first() {
 }
 
 #[test]
-fn from_the_ninth_item_the_rows_are_groups_by_rule_and_an_unknown_rule_is_its_own() {
-    let mut items: Vec<Entry> = (0..4).map(|n| entry(n, "vscode-caches", 10, DAY)).collect();
-    items.extend((4..7).map(|n| entry(n, "demo-unknown", 30, 8 * DAY)));
-    items.push(entry(7, "uv-cache", 45, DAY));
-    assert!(arrange(&items, Lang::En, now()).iter().all(|s| s.rows.iter().all(|r| matches!(r, Row::Item(_)))));
-    items.push(entry(8, "pip-cache", 41, DAY));
+fn a_list_of_any_length_is_rows_by_kind_and_an_unknown_rule_is_its_own() {
+    let mut items: Vec<Entry> = (0..2).map(|n| entry(n, "vscode-caches", 10, DAY)).collect();
+    items.extend((2..4).map(|n| entry(n, "demo-unknown", 30, 8 * DAY)));
+    items.push(entry(4, "uv-cache", 45, DAY));
     let [may, waiting] = arrange(&items, Lang::En, now());
     assert!(waiting.rows.is_empty());
-    let said: Vec<(String, u64, usize)> = may
-        .rows
-        .iter()
-        .map(|r| match r {
-            Row::Group(g) => (g.title.clone(), g.bytes / MIB, g.items.len()),
-            Row::Item(e) => (e.rule_id.clone(), e.bytes_on_disk / MIB, 1),
-        })
-        .collect();
-    let vscode = short_name(&items[0], Lang::En);
-    let unknown = "demo-unknown".to_string();
-    assert_eq!(said, [(unknown, 90, 3), ("uv-cache".into(), 45, 1), ("pip-cache".into(), 41, 1), (vscode, 40, 4)]);
+    let said: Vec<(String, u64, usize)> = may.rows.iter().map(|r| (r.name.clone(), r.bytes / MIB, r.items.len())).collect();
+    let unknown = Lang::En.t(Msg::ItemNameUnknown).to_string();
+    let expected =
+        [(named(Lang::En, "uv-cache"), 45, 1), (unknown.clone(), 30, 1), (unknown, 30, 1), (named(Lang::En, "vscode-caches"), 20, 2)];
+    assert_eq!(said, expected);
+    let ends: Vec<Option<&str>> = may.rows.iter().map(|r| r.end.as_deref()).collect();
+    assert_eq!(ends, [None, Some("demo-demo-unknown-02"), Some("demo-demo-unknown-03"), None]);
+}
+
+#[test]
+fn the_one_sentence_of_a_row_says_how_long() {
+    let at = now();
+    let week = quarantine::PURGE_AFTER_SECS;
+    let item = |n, age| entry(n, "vscode-caches", 1, age);
+    let said = |items: &[Entry], may| sentence_of(Lang::En, &items.iter().collect::<Vec<_>>(), may, at);
+    let pt = |items: &[Entry], may| sentence_of(Lang::PtBr, &items.iter().collect::<Vec<_>>(), may, at);
+    assert_eq!(said(&[item(0, 0)], true), "Arrived today");
+    assert_eq!(said(&[item(0, week)], true), "7 days here");
+    assert_eq!(said(&[item(0, week), item(1, week)], true), "2 folders");
+    assert_eq!(said(&[item(0, DAY + 60)], false), "6 days left");
+    assert_eq!(said(&[item(0, week - 60)], false), "1 day left");
+    assert_eq!(said(&[item(0, DAY + 60), item(1, DAY + 60)], false), "2 folders. 6 days left.");
+    assert_eq!(said(&[item(0, week - 60), item(1, week - 60)], false), "2 folders. 1 day left.");
+    assert_eq!(said(&[item(0, week - 60), item(1, DAY + 60)], false), "2 folders. Up to 6 days left.");
+    assert_eq!(pt(&[item(0, week - 60), item(1, DAY + 60)], false), "2 pastas. Faltam até 6 dias.");
+    let file = Entry { is_dir: false, ..item(2, week) };
+    assert_eq!(said(&[file.clone(), file.clone()], true), "2 files");
+    assert_eq!(said(&[file, item(0, week)], true), "2 items");
+}
+
+/// The rows of one known rule have no end; the others are told apart by theirs.
+fn ends_of(items: &[Entry]) -> Vec<String> {
+    let all: Vec<&Entry> = items.iter().collect();
+    let rows = rows_of(&all, Lang::En);
+    items.iter().map(|e| rows.iter().find(|r| std::ptr::eq(r.items[0], e)).unwrap().end.clone().unwrap()).collect()
 }
 
 #[test]
 fn rows_of_the_same_name_are_called_by_as_much_of_their_path_as_differs() {
-    let at = |path: &str| Entry { original: path.into(), ..entry(0, "vscode-caches", 1, 1) };
+    let at = |path: &str| Entry { original: path.into(), ..entry(0, "demo-unknown", 1, 1) };
     let items = [
         at(r"C:\Users\demo\Browser\Default\Cache"),
         at(r"C:\Users\demo\Browser\Profile 1\Cache"),
         at(r"C:\Users\demo\Browser\Profile 1\GPUCache"),
     ];
-    let items: Vec<&Entry> = items.iter().collect();
-    assert_eq!(path_names(&items), [r"Default\Cache", r"Profile 1\Cache", "GPUCache"]);
+    assert_eq!(ends_of(&items), [r"Default\Cache", r"Profile 1\Cache", "GPUCache"]);
 }
 
 #[test]
@@ -228,7 +275,7 @@ fn the_confirmation_lists_what_the_section_of_now_holds() {
     window.click(&Lang::En.fmt(Msg::AppDeleteReady, &[("n", "3")]));
     until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
     let mut listed: Vec<String> = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().unwrap().items.iter().map(|e| e.id.clone()).collect();
-    let mut may = ids(&arrange(&items, Lang::En, now())[0].items);
+    let mut may = ids(&of(&arrange(&items, Lang::En, now())[0]));
     listed.sort();
     may.sort();
     assert_eq!(listed, may);
@@ -238,7 +285,7 @@ fn the_confirmation_lists_what_the_section_of_now_holds() {
 #[test]
 fn a_click_on_a_disabled_restore_opens_nothing_and_moves_nothing() {
     let f = Fixture::new("quarantine-disabled");
-    show(&f, &[entry(0, "vscode-caches", 1, DAY), entry(1, "vscode-caches", 2, DAY)], true);
+    show(&f, &[entry(0, "vscode-caches", 1, DAY), entry(1, "pip-cache", 2, DAY)], true);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     for unknown in [false, true] {
@@ -264,8 +311,7 @@ fn another_group_that_comes_or_goes_leaves_what_the_person_chose() {
     let f = Fixture::new("quarantine-chosen");
     let all = two_rules(5, 5);
     show(&f, &all, true);
-    let group = |lang: Lang, rule: &str| short_name(&entry(0, rule, 1, 1), lang);
-    let (vscode, pip) = (group(Lang::En, "vscode-caches"), group(Lang::En, "pip-cache"));
+    let (vscode, pip) = (named(Lang::En, "vscode-caches"), named(Lang::En, "pip-cache"));
     let mut window = Window::new(&f, 1120.0, 1400.0);
     window.draw();
     assert!(window.all("Restore").is_empty(), "two groups start closed");
@@ -276,12 +322,12 @@ fn another_group_that_comes_or_goes_leaves_what_the_person_chose() {
         std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(items).unwrap()).unwrap();
         f.core.refresh_quarantine();
     };
-    // The other group empties: nine items stay grouped.
+    // The other row empties.
     let one: Vec<Entry> = two_rules(9, 0);
     keep(&one);
     window.draw();
     assert_eq!(window.all("Restore").len(), 9, "still open");
-    // The only group starts open; closed by the person, it stays closed when another arrives.
+    // Closed by the person, it stays closed when another arrives.
     window.click_at(row_of(&window, &vscode).rect.center());
     window.draw();
     assert!(window.all("Restore").is_empty());
@@ -308,7 +354,7 @@ fn a_restore_button_that_came_or_moved_under_the_pointer_waits_again() {
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
     let before = frame_of(&window);
-    let pip = short_name(&entry(0, "pip-cache", 1, 1), Lang::En);
+    let pip = named(Lang::En, "pip-cache");
     window.click_at(row_of(&window, &pip).rect.center());
     window.draw();
     assert_eq!(frame_of(&window), before, "only the buttons differ");
@@ -321,12 +367,12 @@ fn a_restore_button_that_came_or_moved_under_the_pointer_waits_again() {
 
     // An item's detail opens, and pushes the next row's button down.
     let f = Fixture::new("quarantine-still-detail");
-    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "vscode-caches", 1, DAY)], false);
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], false);
     let mut window = Window::new(&f, 1120.0, 1400.0);
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
     let (before, second) = (frame_of(&window), window.all("Restore")[1].rect);
-    window.click_at(row_of(&window, "demo-vscode-caches-00").rect.center());
+    window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
     window.draw();
     assert_eq!(frame_of(&window), before, "only the buttons differ");
     let moved = window.all("Restore")[1].rect;
@@ -340,21 +386,17 @@ fn a_restore_button_that_came_or_moved_under_the_pointer_waits_again() {
 }
 
 #[test]
-fn forty_items_of_six_rules_are_six_groups_closed_the_largest_first() {
+fn forty_items_of_six_rules_are_six_rows_closed_the_largest_first() {
     let f = Fixture::new("quarantine-forty");
-    let rules = ["vscode-caches", "pip-cache", "uv-cache", "demo-a", "demo-b", "demo-c"];
+    let rules = ["vscode-caches", "pip-cache", "uv-cache", "edge-cache", "steam-htmlcache", "package-cache"];
     let items: Vec<Entry> = (0..40).map(|n| entry(n, rules[n % 6], 10 * (6 - (n % 6) as u64), 9 * DAY)).collect();
     show(&f, &items, true);
     let mut window = Window::new(&f, 1120.0, 1000.0);
     window.draw();
     assert!(window.all("Restore").is_empty(), "closed at first");
-    assert!(window.find(&Lang::En.fmt(Msg::AppHeldLeadGrouped, &[("n", "40")])).is_some());
+    assert!(window.find(Lang::En.t(Msg::AppHeldLead)).is_some());
     let [may, _] = arrange(&items, Lang::En, now());
-    let titles: Vec<String> = may.rows.iter().map(|r| match r {
-        Row::Group(g) => g.title.clone(),
-        Row::Item(e) => short_name(e, Lang::En),
-    })
-    .collect();
+    let titles: Vec<String> = may.rows.iter().map(|r| r.name.clone()).collect();
     assert_eq!(titles.len(), 6);
     let tops: Vec<f32> = titles.iter().map(|t| row_of(&window, t).rect.top()).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
@@ -363,9 +405,9 @@ fn forty_items_of_six_rules_are_six_groups_closed_the_largest_first() {
     assert_eq!(window.all("Restore").len(), 7);
 }
 
-/// The right edges of the sizes and totals painted, which must be one.
+/// The right edges of the sizes painted, which must be one.
 #[test]
-fn sizes_and_totals_end_on_one_line_and_restore_buttons_start_on_one() {
+fn sizes_end_on_one_line_and_restore_buttons_start_on_one() {
     let sizes: [(f32, f32); 5] = [(320.0, 200.0), (640.0, 400.0), (480.0, 300.0), (900.0, 600.0), (1120.0, 720.0)];
     for (width, height) in sizes {
         for lang in [Lang::En, Lang::PtBr] {
@@ -380,9 +422,17 @@ fn sizes_and_totals_end_on_one_line_and_restore_buttons_start_on_one() {
             show(&f, &items, false);
             let mut window = Window::new(&f, width, height);
             window.draw();
-            let mut said: Vec<String> = items.iter().map(|e| fmt::bytes(lang, e.bytes_on_disk)).collect();
-            said.extend(arrange(&items, lang, now()).iter().map(|s| fmt::bytes(lang, s.bytes)));
-            let rights: Vec<f32> = window.painted.iter().filter(|p| said.contains(&p.text)).map(|p| p.ink.right()).collect();
+            let said: Vec<String> = items.iter().map(|e| fmt::bytes(lang, e.bytes_on_disk)).collect();
+            // Down the whole list: a row below the edge of a small window is not painted.
+            let at = window.app.quarantine.held.expect("the list").0.center();
+            let mut rights: Vec<f32> = Vec::new();
+            for _ in 0..12 {
+                rights.extend(window.painted.iter().filter(|p| said.contains(&p.text)).map(|p| p.ink.right()));
+                let delta = egui::vec2(0.0, -height / 3.0);
+                let (unit, phase, source) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move, egui::MouseWheelSource::Wheel);
+                window.frame(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit, delta, modifiers: Default::default(), phase, source }]);
+                window.draw();
+            }
             assert!(rights.len() >= 4, "{width} {lang:?}: {rights:?}");
             assert!(rights.iter().all(|r| (r - rights[0]).abs() <= 1.0), "{width} {lang:?}: {rights:?}");
             assert!(rights[0] <= width, "{width}: {rights:?}");
@@ -415,8 +465,8 @@ fn a_row_is_named_by_what_it_says_with_whether_it_is_open() {
     show(&f, &[entry(0, "vscode-caches", 1, 9 * DAY), entry(1, "pip-cache", 2, DAY + 60)], true);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let pip = short_name(&entry(0, "pip-cache", 1, 1), Lang::En);
-    let name = format!("{pip}, {}, 1 day here, Can be deleted", fmt::bytes(Lang::En, 2 * MIB));
+    let pip = named(Lang::En, "pip-cache");
+    let name = format!("{pip}, 1 day here, {}", fmt::bytes(Lang::En, 2 * MIB));
     let row = |f: &Fixture, window: &mut Window| {
         let all = nodes(f, window);
         let row = all.iter().find(|n| n.label() == Some(name.as_str())).unwrap_or_else(|| panic!("{name}")).clone();
@@ -426,7 +476,7 @@ fn a_row_is_named_by_what_it_says_with_whether_it_is_open() {
     };
     let (open, described) = row(&f, &mut window);
     assert_eq!(open, Some(false));
-    let vscode = short_name(&entry(0, "vscode-caches", 1, 1), Lang::En);
+    let vscode = named(Lang::En, "vscode-caches");
     assert_eq!(described.len(), 2);
     assert!(described.contains(&Some(pip.clone())) && described.contains(&Some(vscode)), "{described:?}");
     window.click_at(row_of(&window, &pip).rect.center());
@@ -442,7 +492,7 @@ fn nothing_asks_for_frames_at_rest() {
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
         if open {
-            let pip = short_name(&entry(0, "pip-cache", 1, 1), Lang::En);
+            let pip = named(Lang::En, "pip-cache");
             window.click_at(row_of(&window, &pip).rect.center());
         }
         window.draw();
@@ -453,17 +503,20 @@ fn nothing_asks_for_frames_at_rest() {
 }
 
 #[test]
-fn the_only_group_on_the_screen_starts_open() {
+fn the_only_row_on_the_screen_starts_closed_too() {
     let f = Fixture::new("quarantine-only-group");
     show(&f, &two_rules(9, 0), true);
     let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    assert!(window.all("Restore").is_empty());
+    window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
     window.draw();
     assert_eq!(window.all("Restore").len(), 9);
 }
 
 #[test]
 fn a_path_held_twice_in_another_case_or_ending_another_is_called_as_before() {
-    let at = |path: &str| Entry { original: path.into(), ..entry(0, "vscode-caches", 1, 1) };
+    let at = |path: &str| Entry { original: path.into(), ..entry(0, "demo-unknown", 1, 1) };
     let items = [
         at(r"C:\a\x\Cache"),
         at(r"C:\a\x\Cache"),
@@ -472,8 +525,9 @@ fn a_path_held_twice_in_another_case_or_ending_another_is_called_as_before() {
         at(r"x\Default\Store"),
         at(r"Default\Store"),
     ];
-    let items: Vec<&Entry> = items.iter().collect();
-    assert_eq!(path_names(&items), ["Cache", "Cache", "Temp", "TEMP", r"x\Default\Store", r"Default\Store"]);
+    // Equal paths are given whole, as under a request.
+    let whole = [r"C:\a\x\Cache", r"C:\a\x\Cache", r"D:\One\Temp", r"d:\one\TEMP", r"x\Default\Store", r"Default\Store"];
+    assert_eq!(ends_of(&items), whole);
 }
 
 #[test]
@@ -488,7 +542,7 @@ fn what_a_confirmation_reports_of_an_item_covers_its_name_and_its_path() {
     let reported = window.app.quarantine.reported.clone();
     assert_eq!(reported.len(), 2 * items.len());
     for (i, e) in items.iter().enumerate() {
-        let name = short_name(e, Lang::En);
+        let name = named(Lang::En, &e.rule_id);
         let size = fmt::bytes(Lang::En, e.bytes_on_disk);
         for (row, texts) in [(1, vec![name, size]), (0, vec![e.original.clone()])] {
             let rect = reported.iter().find(|r| (r.0, r.1) == (i, row)).expect("reported").2;
@@ -523,12 +577,12 @@ fn a_change_is_marked_good_only_where_nothing_listed_was_left() {
 #[test]
 fn two_items_that_change_places_under_the_buttons_start_the_wait_again() {
     let f = Fixture::new("quarantine-still-swap");
-    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "vscode-caches", 1, DAY)], false);
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], false);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
     let (before, buttons) = (window.app.quarantine.place, window.all("Restore"));
-    let swapped = [entry(0, "vscode-caches", 1, DAY), entry(1, "vscode-caches", 9, DAY)];
+    let swapped = [entry(0, "vscode-caches", 1, DAY), entry(1, "pip-cache", 9, DAY)];
     std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&swapped).unwrap()).unwrap();
     f.core.refresh_quarantine();
     window.draw();
@@ -554,7 +608,7 @@ fn the_same_rule_in_both_sections_opens_one_section_at_a_time() {
     let mut window = Window::new(&f, 1120.0, 1400.0);
     window.draw();
     assert!(window.all("Restore").is_empty(), "two groups start closed");
-    let name = short_name(&items[0], Lang::En);
+    let name = named(Lang::En, "vscode-caches");
     let first = row_of(&window, &name).rect.center();
     window.click_at(first);
     window.draw();
@@ -584,4 +638,309 @@ fn in_the_smallest_window_the_delete_button_reached_with_the_keyboard_is_whole_o
         }
     }
     panic!("the focus reached the delete button {reached} times");
+}
+
+// ---------------------------------------------------------------- the lean pattern
+
+/// What Windows says of animations, in place of the system's answer.
+fn animate(f: &Fixture, animations: bool) {
+    f.core.platform.replace(Some(crate::platform::Settings { animations, contrast: None, software: false }));
+}
+
+#[test]
+fn a_click_in_the_restore_column_opens_no_row_and_one_beside_it_does() {
+    let f = Fixture::new("quarantine-column");
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let row = row_of(&window, &named(Lang::En, "vscode-caches")).rect;
+    let button = window.all("Restore")[0].rect;
+    assert!(row.contains_rect(button), "{row:?} {button:?}");
+    let gap = 12.0;
+    let beside = [
+        egui::pos2(button.left() - gap / 2.0 + 1.0, button.center().y),
+        egui::pos2(button.right() + gap / 2.0 - 1.0, button.center().y),
+        egui::pos2(button.center().x, row.top() + 2.0),
+        egui::pos2(button.center().x, row.bottom() - 2.0),
+    ];
+    for at in beside {
+        window.click_at(at);
+        window.draw();
+        assert!(open_keys(&f).is_empty() && idle(&f), "{at:?}");
+    }
+    // Pressed in the column and released on the name: nothing either.
+    window.pointer(beside[2], true);
+    window.pointer(egui::pos2(row.left() + 100.0, row.top() + 2.0), false);
+    window.draw();
+    assert!(open_keys(&f).is_empty(), "a press in the column opened the row");
+    window.click_at(egui::pos2(button.left() - gap, button.center().y));
+    window.draw();
+    assert_eq!(open_keys(&f).len(), 1, "a click beside the column opens the row");
+}
+
+#[test]
+fn every_state_has_one_heading_and_no_text_under_14_points_but_paths() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (480.0, 300.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            for state in ["empty", "held", "confirmation"] {
+                let f = Fixture::new(&format!("quarantine-lean-{state}-{width}-{}", lang.tag()));
+                *f.core.lang.lock().unwrap() = lang;
+                let items = match state {
+                    "empty" => Vec::new(),
+                    _ => vec![entry(0, "vscode-caches", 9, 9 * DAY), entry(1, "vscode-caches", 8, 9 * DAY), entry(2, "pip-cache", 1, DAY)],
+                };
+                show(&f, &items, false);
+                if state == "confirmation" {
+                    f.core.start_delete(true);
+                    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+                }
+                let mut window = Window::new(&f, width, height);
+                window.draw();
+                let headings = window.widgets.iter().filter(|w| w.role == Role::Heading).count();
+                assert_eq!(headings, 1, "{state} {width} {lang:?}: {:#?}", window.widgets);
+                // The screen lies between the strip and the navigation.
+                let tabs = window.widgets.iter().filter(|w| w.role == Role::Tab);
+                let nav = tabs.map(|w| w.rect.top()).fold(height, f32::min);
+                let strip = window.widgets.iter().find(|w| w.role == Role::Heading).expect("the title").rect.top();
+                for clipped in &window.shapes {
+                    let egui::Shape::Text(t) = &clipped.shape else { continue };
+                    let at = t.visual_bounding_rect();
+                    // Icons are glyphs of their own, and paths are monospace.
+                    let icon = t.galley.job.text.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c));
+                    if at.top() < strip || at.bottom() > nav || icon {
+                        continue;
+                    }
+                    for section in &t.galley.job.sections {
+                        let font = &section.format.font_id;
+                        let small = font.family != egui::FontFamily::Monospace && font.size < 14.0;
+                        assert!(!small, "{state} {width} {lang:?}: {} points: {:?}", font.size, t.galley.job.text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_empty_quarantine_stands_in_the_middle_of_the_free_area() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("quarantine-empty-{width}"));
+        show(&f, &[], true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let area = window.app.quarantine.held.expect("the area").0;
+        let button = window.widget(Lang::En.t(Msg::AppHeldEmptyGo)).rect;
+        let title = window.widget(Lang::En.t(Msg::AppHeldEmpty)).rect;
+        let side = if height >= 600.0 { 72.0 } else { 52.0 };
+        let tile = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - side).abs() < 0.5 && (r.rect.height() - side).abs() < 0.5 => Some(r.rect),
+            _ => None,
+        });
+        let tile = tile.expect("the icon tile");
+        let (above, below) = (tile.top() - area.top(), area.bottom() - button.bottom());
+        assert!((above - below).abs() <= 2.0, "{width}: {above} above, {below} below");
+        for at in [tile, title, button] {
+            assert!((at.center().x - area.center().x).abs() <= 2.0, "{width}: {at:?} {area:?}");
+        }
+    }
+}
+
+#[test]
+fn a_confirmation_reports_exactly_what_it_paints_of_every_item_and_its_row() {
+    for width in [1120.0, 640.0, 320.0] {
+        let f = Fixture::new(&format!("quarantine-covers-{width}"));
+        let items = [entry(0, "vscode-caches", 9, 9 * DAY), entry(1, "vscode-caches", 8, 9 * DAY), entry(2, "pip-cache", 1, 9 * DAY)];
+        show(&f, &items, true);
+        f.core.start_delete(false);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let listed = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().unwrap().items.clone();
+        let mut window = Window::new(&f, width, 1400.0);
+        window.draw();
+        let reported = window.app.quarantine.reported.clone();
+        assert_eq!(reported.len(), 2 * listed.len());
+        for (i, e) in listed.iter().enumerate() {
+            let group = e.rule_id == "vscode-caches";
+            let sum = if group { 17 * MIB } else { e.bytes_on_disk };
+            let head = reported.iter().find(|r| (r.0, r.1) == (i, 1)).expect("the head").2;
+            let line = reported.iter().find(|r| (r.0, r.1) == (i, 0)).expect("the line").2;
+            let inside = |rect: egui::Rect, text: &str| {
+                window.painted.iter().any(|p| p.text == text && rect.expand(1.0).contains_rect(p.ink))
+            };
+            let mut head_says = vec![named(Lang::En, &e.rule_id), fmt::bytes(Lang::En, sum)];
+            if group {
+                head_says.push("2 folders".to_string());
+            }
+            for text in &head_says {
+                assert!(inside(head, text), "{width} {i}: {text} not in the head {head:?}: {:#?}", window.painted);
+            }
+            for text in &[e.original.clone(), fmt::bytes(Lang::En, e.bytes_on_disk)] {
+                assert!(inside(line, text), "{width} {i}: {text} not in the line {line:?}: {:#?}", window.painted);
+            }
+            assert!(!head.expand(-1.0).intersects(line), "{width}: {head:?} {line:?}");
+        }
+    }
+}
+
+#[test]
+fn a_row_head_shown_in_half_keeps_its_items_unseen() {
+    let f = Fixture::new("quarantine-half-head");
+    // Enough rows above the group for the cut window to stay a large one.
+    let mut items: Vec<Entry> = (0..8).map(|n| entry(n, "demo-unknown", 50, 9 * DAY)).collect();
+    items.extend((8..10).map(|n| entry(n, "vscode-caches", 1, 9 * DAY)));
+    show(&f, &items, true);
+    f.core.start_delete(false);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    let unseen = || f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").seen.unseen();
+    let mut window = Window::new(&f, 1120.0, 2400.0);
+    window.focused = false;
+    window.draw();
+    let group = named(Lang::En, "vscode-caches");
+    let head = |window: &Window| window.painted.iter().find(|p| p.text == group).expect("the group's head").ink;
+    let under = window.size.y - window.app.confirm_visible().bottom();
+    window.size.y = (head(&window).center().y + under).round();
+    window.draw();
+    window.focused = true;
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert_eq!(unseen(), 2, "both items of the row whose head is cut");
+    let yes = Lang::En.t(Msg::AppDeleteHello);
+    assert!(window.widget(yes).disabled);
+    window.key(egui::Key::End);
+    assert_eq!(unseen(), 0);
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert!(!window.widget(yes).disabled);
+}
+
+#[test]
+fn a_click_on_restore_while_the_rows_come_in_does_nothing() {
+    let f = Fixture::new("quarantine-entering");
+    let items: Vec<Entry> = (0..12).map(|n| entry(n, "demo-unknown", 12 - n as u64, DAY)).collect();
+    show(&f, &items, false);
+    animate(&f, true);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.frame(Vec::new());
+    for _ in 0..4 {
+        window.frame(Vec::new());
+    }
+    f.core.fake.advance(Duration::from_millis(500));
+    let at = window.all("Restore")[9].rect.center();
+    window.pointer(at, true);
+    window.pointer(at, false);
+    assert!(idle(&f), "a click while the rows came in counted");
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click_at(window.all("Restore")[9].rect.center());
+    until("the click to count", || !idle(&f));
+}
+
+#[test]
+fn the_ring_travels_after_the_act_is_done_and_not_without_motion() {
+    for animations in [true, false] {
+        let f = Fixture::new(&format!("quarantine-travel-{animations}"));
+        show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], true);
+        animate(&f, animations);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert_eq!(window.frame(Vec::new()), Duration::MAX);
+        // As a restore leaves it: the list without the item, and the result.
+        std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&[entry(1, "pip-cache", 1, DAY)]).unwrap()).unwrap();
+        f.core.shared.lock().unwrap().quarantine.test_changed(&f.data, Change::Restored("demo".into()));
+        let delay = window.frame(Vec::new());
+        assert_eq!(window.all("Restore").len(), 1, "the list is final from the first frame");
+        assert_eq!(delay != Duration::MAX, animations, "{delay:?}");
+        window.draw();
+        assert_eq!(window.frame(Vec::new()), Duration::MAX, "at rest");
+    }
+}
+
+#[test]
+fn the_keyboard_reaches_every_row_and_button_in_small_windows() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-reach-{width}"));
+        let items: Vec<Entry> = (0..4).map(|n| entry(n, "demo-unknown", 4 - n as u64, 9 * DAY)).collect();
+        show(&f, &items, true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let wanted: Vec<String> = window.widgets.iter().filter(|w| w.text.starts_with("Unknown item")).map(|w| w.text.clone()).collect();
+        assert_eq!(wanted.len(), 4);
+        let mut reached = std::collections::BTreeSet::new();
+        for _ in 0..60 {
+            window.key(egui::Key::Tab);
+            let Some(id) = window.focused() else { continue };
+            let at = window.rect_of(id).center();
+            for w in window.widgets.iter().filter(|w| w.role == Role::Button && (w.rect.center() - at).length() < 1.0) {
+                reached.insert(w.text.clone());
+            }
+        }
+        for text in wanted.iter().map(String::as_str).chain(["Restore", "Delete 4 items…"]) {
+            assert!(reached.contains(text), "{width}: {text} never focused: {reached:?}");
+        }
+    }
+}
+
+/// What one row is painted as, from the left and the top of its rectangle: the name, the
+/// sentence's left and top, the size's top and its right from the row's right, the chevron's
+/// centre the same way, the tile, and the row's height.
+fn measures(window: &Window, name: &str, sentence: &str, size: &str, tile_side: f32) -> Vec<(&'static str, f32)> {
+    let row = row_of_any(window, name);
+    let painted = |text: &str| {
+        let found = window.painted.iter().find(|p| p.text == text && row.expand(1.0).contains(p.ink.center()));
+        found.unwrap_or_else(|| panic!("no {text:?} in {row:?}: {:#?}", window.painted)).ink
+    };
+    let (name, sentence, size) = (painted(name), painted(sentence), painted(size));
+    let chevron = painted(&Icon::ChevronRight.glyph().to_string());
+    let mut out = vec![
+        ("name left", name.left() - row.left()),
+        ("name top", name.top() - row.top()),
+        ("sentence left", sentence.left() - row.left()),
+        ("size top", size.top() - row.top()),
+        ("chevron from the right", row.right() - chevron.center().x),
+        ("chevron top", chevron.center().y - row.top()),
+        ("height", row.height()),
+    ];
+    if tile_side > 0.0 {
+        let tile = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - tile_side).abs() < 0.5 && (r.rect.height() - tile_side).abs() < 0.5 => {
+                Some(r.rect).filter(|t| row.expand(1.0).contains_rect(*t))
+            }
+            _ => None,
+        });
+        let tile = tile.expect("the tile");
+        out.extend([("tile left", tile.left() - row.left()), ("tile top", tile.top() - row.top())]);
+    }
+    out
+}
+
+fn row_of_any(window: &Window, name: &str) -> egui::Rect {
+    let row = window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with(name));
+    row.unwrap_or_else(|| panic!("no row {name:?} in {:#?}", window.widgets)).rect
+}
+
+#[test]
+fn a_row_is_measured_as_the_row_of_a_list_at_every_density() {
+    for (width, height, tile) in [(1120.0, 1000.0, 48.0), (640.0, 1400.0, 38.0), (440.0, 1400.0, 0.0)] {
+        let f = Fixture::new(&format!("quarantine-measures-{width}"));
+        let name = named(Lang::En, "vscode-caches");
+        // The row of a drafted plan.
+        let mut items = f.long_plan(1).items;
+        items[0].rule_id = "vscode-caches".into();
+        (items[0].bytes_on_disk, items[0].expected_freed_bytes) = (MIB, MIB);
+        let draft = wdc_core::plan::Draft { plan: wdc_core::plan::Plan::new(items, 0), not_included: vec![] };
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let line = item_words(Lang::En, "vscode-caches").expect("a known rule").1;
+        let size = fmt::bytes(Lang::En, MIB);
+        let listed = measures(&window, &name, &line, &size, tile);
+        // The row of what is held.
+        show(&f, &[entry(0, "vscode-caches", 1, DAY)], true);
+        window.draw();
+        let held = measures(&window, &name, "1 day here", &size, tile);
+        for ((what, a), (_, b)) in listed.iter().zip(&held) {
+            assert!((a - b).abs() <= 1.0, "{width}: {what}: {a} under a request, {b} here");
+        }
+    }
 }

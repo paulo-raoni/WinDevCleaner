@@ -11,6 +11,7 @@ use wdc_core::explain::{Explanation, HardLinked, ManualSteps, RuleInfo, WhyNot};
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::rules::{Class, CondResult, Condition, Context, Found, Origin, RuleSet};
 
+use super::super::shared::item_words;
 use super::{headline, leave, says, verdict, Verdict};
 
 use crate::core::View;
@@ -553,8 +554,44 @@ fn up_and_down_scroll_the_page_and_leave_the_focus_on_the_details_row() {
 fn what_deleting_costs_is_withheld_while_a_condition_is_not_met() {
     let cost = rule("pip-cache").full.cost.clone();
     let unsure = Lang::En.t(Msg::AppExplainNotSafe);
-    let (_f, window) = open("explain-cost-met", Lang::En, folder(), 1120.0, 720.0);
-    assert!(window.shows(&cost) && !window.shows(unsure), "{:#?}", window.widgets);
+    // The row says the short words of what happens, and Details the rule's cost in full.
+    let short = item_words(Lang::En, "pip-cache").expect("a built-in rule").1;
+    let (_f, mut window) = open("explain-cost-met", Lang::En, folder(), 1120.0, 1400.0);
+    let painted = |window: &Window, text: &str| window.painted.iter().any(|p| p.text == text);
+    assert!(painted(&window, &short) && !window.shows(unsure), "{:#?}", window.painted);
+    open_details(&mut window, Lang::En);
+    assert!(painted(&window, &cost.replace('`', "")) && !window.shows(unsure), "{cost}: {:#?}", window.painted);
     let (_f, window) = open("explain-cost-unmet", Lang::En, against(vec![running()]), 1120.0, 720.0);
-    assert!(window.shows(unsure) && !window.shows(&cost), "{:#?}", window.widgets);
+    assert!(painted(&window, unsure) && !window.shows(&cost) && !painted(&window, &short), "{:#?}", window.painted);
+}
+
+#[test]
+fn each_verdict_has_one_row_with_what_is_true_of_it() {
+    let pip = item_words(Lang::En, "pip-cache").expect("a built-in rule");
+    let unknown = Lang::En.t(Msg::ItemNameUnknown);
+    let size = wdc_core::fmt::bytes(Lang::En, folder().bytes_on_disk);
+    let mut gone = folder();
+    gone.exists = false;
+    let mut link = folder();
+    link.kind = "link";
+    let mut unruled = folder();
+    (unruled.rule, unruled.actionable) = (None, false);
+    let cases = [
+        ("cleanable", folder(), pip.0.clone(), Some(pip.1.clone()), true),
+        ("gone", gone, pip.0.clone(), None, false),
+        ("link", link, pip.0.clone(), None, false),
+        ("unknown", unruled, unknown.to_string(), Some(Lang::En.t(Msg::AppExplainNotKnown).to_string()), true),
+    ];
+    for (case, e, name, line, sized) in cases {
+        let path = e.item.clone();
+        let (_f, window) = open(&format!("explain-row-{case}"), Lang::En, e, 1120.0, 900.0);
+        let painted = |text: &str| window.painted.iter().any(|p| p.text == text);
+        assert!(painted(&name) && painted(&path), "{case}: {:#?}", window.painted);
+        assert_eq!(painted(&size), sized, "{case}: {:#?}", window.painted);
+        match line {
+            Some(line) => assert!(painted(&line), "{case}: {:#?}", window.painted),
+            None => assert!(!painted(&pip.1), "{case}: {:#?}", window.painted),
+        }
+        assert_eq!(window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Heading).count(), 1, "{case}");
+    }
 }

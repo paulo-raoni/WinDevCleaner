@@ -2,17 +2,11 @@
 
 messages! {
     AppHeldTitle =>
-        "{size} waiting for you",
-        "{size} esperando você";
+        "{size} in quarantine",
+        "{size} na quarentena";
     AppHeldLead =>
-        "Still on the disk. Restore, or delete to free the space.",
-        "Ainda ocupa o disco. Restaure, ou apague para liberar.";
-    AppHeldLeadGrouped =>
-        "{n} items, still on the disk. The largest come first.",
-        "{n} itens, ainda no disco. Os maiores vêm primeiro.";
-    AppHeldRingEmpty =>
-        "Nothing in quarantine",
-        "Nada na quarentena";
+        "It still takes disk space.",
+        "Ainda ocupa o disco.";
     AppHeldRingUnder =>
         "in quarantine",
         "na quarentena";
@@ -20,8 +14,8 @@ messages! {
         "The inner ring is the quarantine.",
         "O anel de dentro é a quarentena.";
     AppHeldEmpty =>
-        "The quarantine is empty",
-        "A quarentena está vazia";
+        "Nothing in quarantine",
+        "Nada na quarentena";
     AppHeldEmptyLead =>
         "What you move here can come back with one click.",
         "O que você mandar para cá pode voltar com um clique.";
@@ -29,14 +23,11 @@ messages! {
         "See what can be cleaned",
         "Ver o que dá para limpar";
     AppSectionNow =>
-        "Can be deleted now",
-        "Pode apagar agora";
+        "Can be deleted now: {size}",
+        "Pode apagar agora: {size}";
     AppSectionWaiting =>
-        "Still waiting the 7 days",
-        "Ainda esperando 7 dias";
-    AppMayGo =>
-        "Can be deleted",
-        "Pode apagar";
+        "Still waiting the 7 days: {size}",
+        "Ainda espera os 7 dias: {size}";
     AppDaysLeft =>
         "{n} days left",
         "Faltam {n} dias";
@@ -50,29 +41,35 @@ messages! {
         "1 day here",
         "Aqui há 1 dia";
     AppDaysHereToday =>
-        "Here since today",
+        "Arrived today",
         "Chegou hoje";
     AppDeleteReady =>
-        "Delete the {n} that can go…",
-        "Apagar os {n} que já podem sair…";
+        "Delete {n} items…",
+        "Apagar {n} itens…";
     AppDeleteReadyOne =>
-        "Delete the one that can go…",
-        "Apagar o que já pode sair…";
+        "Delete 1 item…",
+        "Apagar 1 item…";
     AppWaitsUnseenSome =>
         "{n} of these wait because the reasons were not all on screen when they were approved.",
         "{n} destes esperam porque os motivos não apareceram todos na aprovação.";
+    AppWaitsUnseenOneOf =>
+        "1 of these waits because the reasons were not all on screen when it was approved.",
+        "1 destes espera porque os motivos não apareceram todos na aprovação.";
+    AppDaysUpTo =>
+        "Up to {d} days left.",
+        "Faltam até {d} dias.";
+    AppConfirmNoUndo =>
+        "{n} items. This cannot be undone.",
+        "{n} itens. Não dá para desfazer.";
+    AppConfirmNoUndoOne =>
+        "1 item. This cannot be undone.",
+        "1 item. Não dá para desfazer.";
+    AppConfirmRingUnder =>
+        "to delete",
+        "a apagar";
     AppWaitsAlways =>
         "This kind of item always waits the 7 days.",
         "Este tipo de item sempre espera os 7 dias.";
-    AppConfirmDeleteShort =>
-        "Delete {n} items for good?",
-        "Apagar {n} itens de vez?";
-    AppConfirmDeleteShortOne =>
-        "Delete 1 item for good?",
-        "Apagar 1 item de vez?";
-    AppHeldNoUndo =>
-        "Cannot be undone.",
-        "Não dá para desfazer.";
     AppUnseenPurgeShort =>
         "{n} of {m} not shown yet. Scroll the list.",
         "{n} de {m} não apareceram. Role a lista.";
@@ -91,9 +88,6 @@ messages! {
     AppKeptAt =>
         "Kept at",
         "Guardado em";
-    AppHereFor =>
-        "Here",
-        "Aqui";
     AppWaitFor =>
         "Wait",
         "Espera";
@@ -128,11 +122,8 @@ messages! {
         "Restore",
         "Restaurar";
     AppConfirmDelete =>
-        "Delete {n} items for good ({size})? This cannot be undone.",
-        "Apagar de vez {n} itens ({size})? Isto não pode ser desfeito.";
-    AppConfirmDeleteOne =>
-        "Delete 1 item for good ({size})? This cannot be undone.",
-        "Apagar de vez 1 item ({size})? Isto não pode ser desfeito.";
+        "Delete {size} for good",
+        "Apagar {size} de vez";
     AppDeleteForGood =>
         "Delete for good",
         "Apagar de vez";
@@ -149,8 +140,8 @@ messages! {
         "Windows Hello is not set up on this PC: the click on Restore itself approves.",
         "O Windows Hello não está configurado neste PC: o próprio clique em Restaurar aprova.";
     AppNothingToDelete =>
-        "Nothing to delete yet: items wait 7 days in the quarantine. Only caches and leftovers can go earlier, and only if the reasons of the whole list were on screen when they were approved.",
-        "Ainda não há o que apagar: os itens esperam 7 dias na quarentena. Só caches e sobras podem sair antes, e só se os motivos da lista inteira apareceram na tela na aprovação.";
+        "Nothing to delete yet.",
+        "Ainda não há o que apagar.";
     AppNothingDeleted =>
         "Nothing was deleted.",
         "Nada foi apagado.";

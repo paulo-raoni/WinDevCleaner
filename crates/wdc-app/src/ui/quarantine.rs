@@ -2,12 +2,12 @@
 
 use std::cmp::Reverse;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use eframe::egui::{self, accesskit::Role, pos2, text::LayoutJob, text::TextWrapping, vec2, Color32, Rect, Sense, Stroke, StrokeKind, WidgetInfo};
+use eframe::egui::{self, accesskit::Role, pos2, text::LayoutJob, vec2, Rect, Sense, WidgetInfo};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
@@ -15,37 +15,41 @@ use wdc_core::quarantine::{early_purge_allowed, Entry, RestoreRefusal, PURGE_AFT
 use wdc_core::rules::RuleSet;
 use wdc_core::scan::ScanReport;
 
-use super::approval::{RING, RING_FROM};
-use super::decide::{self, Answer, Bar, Note, Out, Scroll, Tone};
-use super::kit::disk::Ring;
-use super::kit::widgets::{column, focus_ring, Button, Kind};
-use super::kit::{self, text::TitleOptions, Density, Icon, Palette, Text};
+use super::approval::{self, RING, RING_FROM};
+use super::decide::{self, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
+use super::item::{self, Head, Measures};
+use super::kit::disk::{self, Ring, Scene, Slice};
+use super::kit::widgets::{column, Button, Kind};
+use super::kit::{self, motion, Density, Icon, Palette, Text};
+use super::list::{ends, icon_of, one_of_many, several, toggled};
 use super::notice;
-use super::plan::{sentence, title, Rows};
-use super::shared::{orange, rule_of, uncovered};
+use super::plan::{self, Rows};
+use super::shared::{item_words, orange, rule_of, uncovered};
 use crate::core::act::{sum, Act};
+use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
 use crate::core::quarantine::{deletable, waits_unseen, Change, ConfirmCard, Listing, Place};
 use crate::core::{AppCore, Loaded, Snapshot, View};
-
-/// Where less than this is left under the head, the whole screen scrolls, not the list alone.
-const LEAST_LIST: f32 = 80.0;
-/// From this many items held, the list is grouped by rule.
-const GROUP_FROM: usize = 9;
 
 #[derive(Default)]
 pub(super) struct Screen {
     scroll: Scroll,
     /// When the change under way was first drawn.
     changing: Option<f64>,
-    /// The height the head of the held list was last drawn with.
-    head: f32,
     /// The ring's parts, and what they were worked out from.
     around: Option<Around>,
-    /// The result the whole screen was last scrolled to its top for.
+    /// The result the list was last scrolled to its top for.
     topped: Option<Change>,
     was_busy: bool,
-    /// The area of the list alone, and the width its scroll bar took, when it was last drawn.
+    /// Where the pointer was last pressed.
+    pressed: Option<egui::Pos2>,
+    /// The listing last drawn.
+    last: Option<Drawn>,
+    /// What left the quarantine while the person looked, for the ring.
+    journey: Option<Journey>,
+    /// The height the empty page was last drawn with.
+    empty: f32,
+    /// The area of the list, and the width its scroll bar took, when it was last drawn.
     #[cfg(test)]
     held: Option<(Rect, f32)>,
     /// Where the list stood when it was last drawn.
@@ -62,6 +66,23 @@ struct Around {
     parts: Vec<u64>,
 }
 
+/// What was last drawn of the held list.
+struct Drawn {
+    listing: Listing,
+    finished: u64,
+    entered: u64,
+}
+
+/// The ring from what was held to what is held, after a change made here.
+#[derive(Clone, Copy)]
+struct Journey {
+    /// Names its one clock.
+    change: u64,
+    scene: Scene,
+    from: u64,
+    to: u64,
+}
+
 /// What the screen shows of the shared state.
 struct Held {
     listing: Listing,
@@ -70,15 +91,11 @@ struct Held {
     /// What the person left open or closed.
     open: BTreeMap<String, bool>,
     loaded: Option<Loaded>,
+    finished: u64,
+    entered: u64,
 }
 
 // ---------------------------------------------------------------- the model
-
-/// The name of a row: what its rule is called.
-pub(super) fn short_name(e: &Entry, lang: Lang) -> String {
-    let title = rule_of(&e.rule_id).map(|r| r.title(lang).to_string()).unwrap_or_else(|| e.rule_id.clone());
-    shown_path(&title)
-}
 
 fn age(e: &Entry, now: u64) -> u64 {
     now.saturating_sub(e.moved_at)
@@ -94,80 +111,80 @@ pub(super) fn days_left(e: &Entry, now: u64) -> u64 {
     PURGE_AFTER_SECS.saturating_sub(age(e, now)).div_ceil(86_400)
 }
 
+/// One row: the items of one kind, the largest first.
+pub(super) struct Row<'a> {
+    pub name: String,
+    /// The end of a single item's path, where its name alone does not tell which it is.
+    pub end: Option<String>,
+    pub bytes: u64,
+    pub items: Vec<&'a Entry>,
+}
+
+/// The rows of these items, the largest first and equal ones by name.
+pub(super) fn rows_of<'a>(items: &[&'a Entry], lang: Lang) -> Vec<Row<'a>> {
+    let words: Vec<String> = items
+        .iter()
+        .map(|e| item_words(lang, &e.rule_id).map_or_else(|| lang.t(Msg::ItemNameUnknown).to_string(), |(name, _)| name))
+        .collect();
+    let named: Vec<(&str, &str, bool)> = items
+        .iter()
+        .zip(&words)
+        // An item of no known rule always says which it is.
+        .map(|(e, name)| (name.as_str(), e.original.as_str(), rule_of(&e.rule_id).is_none() || one_of_many(&e.rule_id)))
+        .collect();
+    let ends = ends(&named);
+    let grouped: Vec<Grouped<'_>> = items
+        .iter()
+        .map(|e| Grouped {
+            rule_id: &e.rule_id,
+            is_dir: Some(e.is_dir),
+            bytes: Some(e.bytes_on_disk),
+            expected: Some(e.expected_freed_bytes),
+            outcome: 0,
+            reason: false,
+        })
+        .collect();
+    let mut rows: Vec<Row<'a>> = group::rows(&grouped)
+        .into_iter()
+        .map(|g| {
+            let n = g.of[0];
+            let many = g.of.len() > 1;
+            let mut of: Vec<&Entry> = g.of.iter().map(|&k| items[k]).collect();
+            // Stable: equal sizes keep the index's order.
+            of.sort_by_key(|e| Reverse(e.bytes_on_disk));
+            let name = many.then(|| several(lang, &items[n].rule_id)).flatten().unwrap_or_else(|| words[n].clone());
+            let end = ends[n].as_ref().filter(|_| !many).map(|end| shown_path(end));
+            Row { name, end, bytes: sum(of.iter().map(|e| e.bytes_on_disk)), items: of }
+        })
+        .collect();
+    rows.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| (&a.name, &a.end).cmp(&(&b.name, &b.end))));
+    rows
+}
+
 /// What may be deleted now, or what still waits.
 pub(super) struct Section<'a> {
     pub now: bool,
     pub bytes: u64,
-    /// Every item of the section, the largest first.
-    pub items: Vec<&'a Entry>,
     pub rows: Vec<Row<'a>>,
-}
-
-pub(super) enum Row<'a> {
-    Item(&'a Entry),
-    Group(Group<'a>),
-}
-
-pub(super) struct Group<'a> {
-    pub rule: &'a str,
-    pub title: String,
-    pub bytes: u64,
-    pub items: Vec<&'a Entry>,
 }
 
 /// The section of what may be deleted now, then the one of what waits.
 pub(super) fn arrange(held: &[Entry], lang: Lang, now: u64) -> [Section<'_>; 2] {
-    let grouped = held.len() >= GROUP_FROM;
+    // Named over all that is held, so that no two sections call two items alike.
+    let all: Vec<&Entry> = held.iter().collect();
+    let names: HashMap<*const Entry, Option<String>> =
+        rows_of(&all, lang).into_iter().filter(|r| r.items.len() == 1).map(|r| (std::ptr::from_ref(r.items[0]), r.end)).collect();
     [true, false].map(|may| {
-        let mut items: Vec<&Entry> = held.iter().filter(|e| deletable(e, true, now) == may).collect();
-        // Stable: equal sizes keep the index's order.
-        items.sort_by_key(|e| Reverse(e.bytes_on_disk));
+        let items: Vec<&Entry> = held.iter().filter(|e| deletable(e, true, now) == may).collect();
         let bytes = sum(items.iter().map(|e| e.bytes_on_disk));
-        let rows = if grouped { grouped_rows(&items, lang) } else { items.iter().map(|&e| Row::Item(e)).collect() };
-        Section { now: may, bytes, items, rows }
+        let mut rows = rows_of(&items, lang);
+        for r in rows.iter_mut().filter(|r| r.items.len() == 1) {
+            if let Some(Some(end)) = names.get(&std::ptr::from_ref(r.items[0])) {
+                r.end = Some(end.clone());
+            }
+        }
+        Section { now: may, bytes, rows }
     })
-}
-
-/// One group for each rule, the largest first; a group of one is a plain item.
-fn grouped_rows<'a>(items: &[&'a Entry], lang: Lang) -> Vec<Row<'a>> {
-    let mut groups: Vec<Group<'a>> = Vec::new();
-    for &e in items {
-        match groups.iter_mut().find(|g| g.rule == e.rule_id) {
-            Some(g) => g.items.push(e),
-            None => groups.push(Group { rule: &e.rule_id, title: short_name(e, lang), bytes: 0, items: vec![e] }),
-        }
-    }
-    for g in &mut groups {
-        g.bytes = sum(g.items.iter().map(|e| e.bytes_on_disk));
-    }
-    groups.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.title.cmp(&b.title)));
-    groups.into_iter().map(|g| if g.items.len() == 1 { Row::Item(g.items[0]) } else { Row::Group(g) }).collect()
-}
-
-/// What each of these rows, shown together, is called by its path: the last part, with as many
-/// folders before it as it takes to differ from the others.
-pub(super) fn path_names(items: &[&Entry]) -> Vec<String> {
-    let parts: Vec<Vec<&str>> = items.iter().map(|e| e.original.split(['\\', '/']).filter(|p| !p.is_empty()).collect()).collect();
-    let last = |i: usize, k: usize| parts[i][parts[i].len().saturating_sub(k)..].join("\\");
-    // How many different paths have each ending; a path held twice counts once.
-    let mut paths = HashSet::new();
-    let mut endings: HashMap<String, usize> = HashMap::new();
-    for (i, e) in items.iter().enumerate() {
-        if paths.insert(e.original.to_ascii_lowercase()) {
-            for k in 1..=parts[i].len() {
-                *endings.entry(last(i, k).to_lowercase()).or_default() += 1;
-            }
-        }
-    }
-    (0..items.len())
-        .map(|i| {
-            let mut k = 1;
-            while k < parts[i].len() && endings[&last(i, k).to_lowercase()] > 1 {
-                k += 1;
-            }
-            shown_path(&last(i, k))
-        })
-        .collect()
 }
 
 /// The key of an item in [`crate::core::quarantine::State::open`]: an id may be held twice.
@@ -201,10 +218,31 @@ fn days_left_text(lang: Lang, days: u64) -> String {
     }
 }
 
-fn items_text(lang: Lang, n: usize) -> String {
-    match n {
-        1 => lang.t(Msg::AppCardItemOne).to_string(),
-        n => lang.fmt(Msg::AppCardItems, &[("n", &n.to_string())]),
+/// How many folders, files or items a row of several holds.
+fn count_text(lang: Lang, items: &[&Entry]) -> String {
+    let msg = match (items.iter().all(|e| e.is_dir), items.iter().all(|e| !e.is_dir)) {
+        (true, _) => Msg::ItemsFolders,
+        (_, true) => Msg::ItemsFiles,
+        _ => Msg::ItemsMixed,
+    };
+    lang.fmt(msg, &[("n", &items.len().to_string())]).trim_end().trim_end_matches('.').to_string()
+}
+
+/// The one sentence of a row.
+fn sentence_of(lang: Lang, items: &[&Entry], may: bool, now: u64) -> String {
+    match (may, items) {
+        (true, [e]) => days_here_text(lang, days_here(e, now)),
+        (true, _) => count_text(lang, items),
+        (false, [e]) => days_left_text(lang, days_left(e, now)),
+        (false, _) => {
+            let most = items.iter().map(|e| days_left(e, now)).max().unwrap_or(0);
+            let left = if items.iter().all(|e| days_left(e, now) == most) {
+                format!("{}.", days_left_text(lang, most))
+            } else {
+                lang.fmt(Msg::AppDaysUpTo, &[("d", &most.to_string())])
+            };
+            format!("{}. {left}", count_text(lang, items))
+        }
     }
 }
 
@@ -235,175 +273,214 @@ impl Screen {
         let (held, confirm) = {
             let s = core.shared.lock().unwrap();
             let q = &s.quarantine;
-            let held = Held { listing: q.listing(), busy: q.busy, asking: q.asking, open: q.open.clone(), loaded: s.space.loaded.clone() };
+            let held = Held {
+                listing: q.listing(),
+                busy: q.busy,
+                asking: q.asking,
+                open: q.open.clone(),
+                loaded: s.space.loaded.clone(),
+                finished: q.finished(),
+                entered: s.entered,
+            };
             (held, q.confirm.as_ref().map(|c| c.card()))
         };
         // A figure that counts the seconds is the sign of a change under way: nothing spins.
         let now = ui.input(|i| i.time);
         self.changing = (held.busy && !held.asking).then(|| self.changing.unwrap_or(now));
         let changing = self.changing.map(|since| (now - since) as u64);
-        if let Some(confirm) = confirm {
-            self.confirmation(ui, lang, core, confirm, area);
-            return;
-        }
         let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
-        self.list(ui, lang, core, held, changing, area);
+        match confirm {
+            Some(confirm) => self.confirmation(ui, lang, core, confirm, &held, area),
+            None => self.list(ui, lang, core, held, changing, area),
+        }
     }
 
-    /// The ring of what is held, with its caption. Without a scan it has the items alone, and
-    /// with nothing held and no scan there is none.
-    fn ring(&mut self, lang: Lang, held: &Held) -> Option<(Ring, &'static str)> {
+    /// The parts of the last scan around these items; none without a scan.
+    fn parts(&mut self, held: &Held) -> Vec<u64> {
         let items = &held.listing.items;
-        let parts = match &held.loaded {
-            Some(loaded) => {
-                let same = |a: &Around| Arc::ptr_eq(&a.scan, &loaded.report) && Arc::ptr_eq(&a.items, items);
-                if !self.around.as_ref().is_some_and(same) {
-                    // Once for a scan and a list.
-                    let parts = Snapshot::of_scan(loaded, items).map(|s| s.parts).unwrap_or_default();
-                    self.around = Some(Around { scan: loaded.report.clone(), items: items.clone(), parts });
-                }
-                self.around.as_ref().map(|a| a.parts.clone()).unwrap_or_default()
-            }
-            None => Vec::new(),
-        };
-        if items.is_empty() && parts.is_empty() {
-            return None;
+        let Some(loaded) = &held.loaded else { return Vec::new() };
+        let same = |a: &Around| Arc::ptr_eq(&a.scan, &loaded.report) && Arc::ptr_eq(&a.items, items);
+        if !self.around.as_ref().is_some_and(same) {
+            // Once for a scan and a list.
+            let parts = Snapshot::of_scan(loaded, items).map(|s| s.parts).unwrap_or_default();
+            self.around = Some(Around { scan: loaded.report.clone(), items: items.clone(), parts });
         }
-        let total = sum(items.iter().map(|e| e.bytes_on_disk));
-        let caption = lang.t(if items.is_empty() { Msg::AppHeldRingEmpty } else { Msg::AppHeldRingCaption });
-        let (centre, under) = (fmt::bytes(lang, total), lang.t(Msg::AppHeldRingUnder).to_string());
-        let name = format!("{centre} {under}. {caption}");
-        // What is held is the subject, and nothing of it is leaving.
-        Some((Ring { parts, held: total, lit: true, centre, under, name, ..Default::default() }, caption))
+        self.around.as_ref().map(|a| a.parts.clone()).unwrap_or_default()
+    }
+
+    /// Notes what the list is drawn from, and whether the ring has somewhere to go.
+    fn follow(&mut self, held: &Held) {
+        let total = |l: &Listing| sum(l.items.iter().map(|e| e.bytes_on_disk));
+        match &self.last {
+            Some(last) if last.entered == held.entered => {
+                if last.listing.items != held.listing.items || last.listing.last_change != held.listing.last_change {
+                    let scene = match held.listing.last_change {
+                        Some(Change::Restored(_)) => Some(Scene::Restored),
+                        Some(Change::Deleted { deleted, .. }) if deleted > 0 => Some(Scene::Purged),
+                        _ => None,
+                    };
+                    let (from, to) = (total(&last.listing), total(&held.listing));
+                    // Never for a list that changed by itself.
+                    let ours = last.finished != held.finished && to < from && !held.listing.items.is_empty();
+                    self.journey = scene.filter(|_| ours).map(|scene| Journey { change: held.finished, scene, from, to });
+                }
+            }
+            _ => self.journey = None,
+        }
+        self.last = Some(Drawn { listing: held.listing.clone(), finished: held.finished, entered: held.entered });
+    }
+
+    /// The ring of what is held, in `stage`.
+    fn ring(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: &Held, stage: Rect) {
+        let total = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
+        let under = lang.t(Msg::AppHeldRingUnder).to_string();
+        let name = format!("{} {under}. {}", fmt::bytes(lang, total), lang.t(Msg::AppHeldRingCaption));
+        // What is held is the subject.
+        let parts = self.parts(held);
+        let mut ring = Ring { parts, held: total, lit: true, centre: fmt::bytes(lang, total), under, name, large: true, ..Default::default() };
+        let mut t = 0.0;
+        if let Some(j) = self.journey {
+            let allowed = core.platform.read().motion();
+            let secs = if j.scene == Scene::Purged { motion::PURGE } else { motion::RESTORE };
+            t = motion::progress(ui, egui::Id::unique(("held-journey", j.change)), allowed, secs);
+            ring.slices = vec![Slice { bytes: j.from - j.to, delete: j.scene == Scene::Purged }];
+            ring.scene = j.scene;
+            if t < 1.0 {
+                ring.centre = fmt::bytes(lang, motion::count(j.from, j.to, t));
+            }
+        }
+        approval::stage(ui, &ring, t, stage);
     }
 
     fn list(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, held: Held, changing: Option<u64>, area: Rect) {
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
         let items = held.listing.items.clone();
-        let sections = arrange(&items, lang, wdc_core::time::now_unix_ms() / 1000);
-        let clip = ui.clip_rect().intersect(area.expand(4.0));
-        let mut right = area;
-        if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
-            if let Some((ring, caption)) = self.ring(lang, &held) {
-                let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
-                right.min.x = stage.right() + 28.0;
-                captioned(ui, &ring, caption, stage);
-            }
-        }
-        let hello_line = held.listing.hello == Some(false) && !items.is_empty();
-        let may = sections[0].items.len();
-        let going = held.asking || changing.is_some();
-        let foot = d == Density::Regular && (may > 0 || going);
-        let foot_height = if foot { Button::base_height(d) + 8.0 } else { 0.0 };
-        let mut place = Place::default();
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
-            ui.set_clip_rect(clip);
-            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-            if d != Density::Regular {
-                // In a small window a line is drawn in its own colour, or not at all.
-                ui.spacing_mut().scroll.fade.strength = 0.0;
-            }
-            let bottom = right.bottom() - foot_height;
-            let room = bottom - ui.cursor().top();
-            let click_height = if hello_line {
-                let width = right.width() - ICON_ROOM;
-                decide::height_of(ui, lang.t(Msg::AppClickRestores), Text::Small.font(d), width).max(16.0) + 4.0
-            } else {
-                0.0
-            };
-            let fits = |head: f32| room - head - click_height >= LEAST_LIST;
-            let alone = !items.is_empty() && fits(self.head);
-            // Above everything that scrolls: it is on screen whenever a Restore button is.
-            if hello_line && !alone {
-                click_line(ui, lang, d);
-            }
-            let changed = self.topped != held.listing.last_change || (self.was_busy && !held.busy);
-            let mut drawn_head = 0.0;
-            let mut top = |ui: &mut egui::Ui| {
-                let from = ui.cursor().top();
-                head(ui, lang, core, d, &held, &sections, changing);
-                let mut height = 0.0;
-                if hello_line && alone {
-                    let before = ui.cursor().top();
-                    click_line(ui, lang, d);
-                    height = ui.cursor().top() - before;
+        self.follow(&held);
+        ui.input(|i| {
+            for e in &i.events {
+                if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } = e {
+                    self.pressed = Some(*pos);
                 }
-                if d != Density::Tiny {
-                    result_card(ui, lang, d, &held);
-                }
-                drawn_head = ui.cursor().top() - from - height;
-            };
-            let mut below = |ui: &mut egui::Ui| {
-                place.top = ui.cursor().top();
-                place.buttons = entries(ui, lang, core, d, &held, &sections);
-                ui.add_space(4.0);
-            };
-            let low = Rect::from_min_max(ui.cursor().min, pos2(right.right(), bottom.max(ui.cursor().top())));
-            let shown = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
-                    let salt = if alone { "held-list" } else { "held-all" };
-                    let mut scroll = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
-                    // A refusal is never out of sight.
-                    if !alone && changed {
-                        scroll = scroll.vertical_scroll_offset(0.0);
-                    }
-                    if alone {
-                        top(ui);
-                        super::kit::scroll(ui, scroll.min_scrolled_height(ui.available_height()), below)
-                    } else {
-                        super::kit::scroll(ui, scroll.min_scrolled_height(ui.available_height()), |ui| {
-                            top(ui);
-                            below(ui);
-                        })
-                    }
-                })
-                .inner;
-            if !alone {
-                self.topped = held.listing.last_change.clone();
-            }
-            place.left = shown.inner_rect.left();
-            place.width = shown.inner_rect.width();
-            place.offset = shown.state.unclamped_offset().y;
-            #[cfg(test)]
-            {
-                self.held = alone.then(|| (shown.inner_rect, right.width() - shown.inner_rect.width()));
-                self.place = place;
-            }
-            // The head was not what was expected: the next frame may lay the screen out anew.
-            if !items.is_empty() && alone != fits(drawn_head) {
-                ui.ctx().request_repaint_after(Duration::from_millis(1));
-            }
-            self.head = drawn_head;
-            if foot {
-                let at = Rect::from_min_max(pos2(right.left(), right.bottom() - Button::base_height(d)), right.max);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                    ui.horizontal(|ui| {
-                        delete_button(ui, lang, core, d, &held, may);
-                        goes_on(ui, lang, d, &held, changing);
-                    });
-                });
             }
         });
+        // The rows come in once for each time the screen is opened.
+        let allowed = held.entered > 0 && core.platform.read().motion();
+        let enter = egui::Id::unique(("held-enter", held.entered));
+        let all_in = motion::ENTER + motion::STAGGERED as f64 * motion::STAGGER;
+        let rows_in = motion::progress(ui, enter, allowed, all_in) >= 1.0;
+        let clip = ui.clip_rect().intersect(area.expand(4.0));
+        let mut place = Place::default();
+        if items.is_empty() {
+            #[cfg(test)]
+            {
+                self.held = Some((area, 0.0));
+            }
+            self.nothing(ui, lang, core, d, &held, area);
+        } else {
+            let mut right = area;
+            if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
+                let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
+                right.min.x = stage.right() + 28.0;
+                self.ring(ui, lang, core, &held, stage);
+            }
+            let now = wdc_core::time::now_unix_ms() / 1000;
+            let sections = arrange(&items, lang, now);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
+                ui.set_clip_rect(clip);
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                if d != Density::Regular {
+                    // In a small window a line is drawn in its own colour, or not at all.
+                    ui.spacing_mut().scroll.fade.strength = 0.0;
+                }
+                // Above everything that scrolls: it is on screen whenever a Restore button is.
+                if held.listing.hello == Some(false) {
+                    click_line(ui, lang, d);
+                }
+                let changed = self.topped != held.listing.last_change || (self.was_busy && !held.busy);
+                self.topped = held.listing.last_change.clone();
+                let low = ui.available_rect_before_wrap();
+                let shown = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
+                        let mut scroll = egui::ScrollArea::vertical().id_salt("held").auto_shrink([false, false]);
+                        // A refusal is never out of sight.
+                        if changed {
+                            scroll = scroll.vertical_scroll_offset(0.0);
+                        }
+                        let height = ui.available_height();
+                        kit::scroll(ui, scroll.min_scrolled_height(height), |ui| {
+                            let may: usize = sections[0].rows.iter().map(|r| r.items.len()).sum();
+                            head(ui, lang, core, d, &held, may, changing);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            place.top = ui.cursor().top();
+                            let restore = restore_button(lang, d).measure(ui, f32::INFINITY);
+                            let mut drawing = Drawing {
+                                lang,
+                                core,
+                                held: &held,
+                                d,
+                                restore,
+                                now,
+                                origin: ui.cursor().min,
+                                buttons: DefaultHasher::new(),
+                                seen: BTreeMap::new(),
+                                pressed: self.pressed,
+                                enter: (enter, allowed),
+                                index: 0,
+                            };
+                            drawing.sections(ui, &sections);
+                            place.buttons = drawing.buttons.finish();
+                            ui.add_space(8.0);
+                        })
+                    })
+                    .inner;
+                place.left = shown.inner_rect.left();
+                place.width = shown.inner_rect.width();
+                place.offset = shown.state.unclamped_offset().y;
+                #[cfg(test)]
+                {
+                    self.held = Some((shown.inner_rect, right.width() - shown.inner_rect.width()));
+                    self.place = place;
+                }
+            });
+        }
         self.was_busy = held.busy;
-        if Out::reached_the_person(ui) {
+        // While the rows come in, nothing of the list counts as standing.
+        if rows_in && Out::reached_the_person(ui) {
             core.list_drawn(held.listing, place);
         }
     }
 
-    fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: ConfirmCard, area: Rect) {
+    /// Nothing held: said in the middle of the page, with the result of what left last.
+    fn nothing(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &Held, area: Rect) {
+        let says = item::Empty {
+            icon: Icon::Package,
+            title: lang.t(Msg::AppHeldEmpty),
+            line: lang.t(Msg::AppHeldEmptyLead),
+            button: (Icon::List, lang.t(Msg::AppHeldEmptyGo)),
+        };
+        let go = item::empty(ui, d, area, &mut self.empty, says, |ui| {
+            // Nothing is added, not even room, where no change left a result.
+            if held.listing.last_change.is_none() {
+                return;
+            }
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                result_line(ui, lang, d, held);
+                left_lines(ui, lang, d, held);
+            });
+        });
+        if go {
+            core.set_view(View::Plan);
+        }
+    }
+
+    fn confirmation(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, c: ConfirmCard, held: &Held, mut area: Rect) {
         let count = c.items.len();
         let bytes = sum(c.items.iter().map(|e| e.bytes_on_disk));
+        let freed = sum(c.items.iter().map(|e| e.expected_freed_bytes));
         let window = ui.ctx().viewport_rect().size();
         let density = Density::of(window.x, window.y);
-        let approves = if c.hello {
-            lang.fmt(Msg::AppHelloWillShow, &[("act", &Act::DeleteHeld { items: count, bytes }.text(lang))])
-        } else {
-            lang.t(Msg::AppClickDeletes).to_string()
-        };
-        // In the smallest windows what Windows Hello will show is read at the end of the list;
-        // that the click itself approves stays in the bar.
-        let at_the_end = c.hello && density == Density::Tiny;
+        let approves = lang.fmt(Msg::AppHelloWillShow, &[("act", &Act::DeleteHeld { items: count, bytes }.text(lang))]);
         let unseen = c.unseen;
         let numbers = [("n", unseen.to_string()), ("m", c.total.to_string())];
         let numbers: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -415,87 +492,80 @@ impl Screen {
         };
         let sign = (unseen > 0).then(|| lang.fmt(msg, &numbers));
         let sign_short = (unseen > 0 && density != Density::Regular).then(|| lang.fmt(short, &numbers));
-        let notes = if at_the_end {
+        // That the click itself approves always stays in the bar.
+        let notes = if c.hello {
             Vec::new()
         } else {
-            vec![Note { name: None, text: approves.clone(), icon: Some(if c.hello { Icon::Face } else { Icon::Info }), tone: Tone::Plain }]
+            vec![Note { name: None, text: lang.t(Msg::AppClickDeletes).to_string(), icon: Some(Icon::Info), tone: Tone::Plain }]
         };
+        let yes = if c.hello { Msg::AppDeleteHello } else { Msg::AppDeleteForGood };
         let bar = Bar {
             density,
-            large: false,
+            large: true,
             sign_name: sign.clone().filter(|_| sign_short.is_some()),
             sign,
             sign_short,
             stand_in: Vec::new(),
             fixed: None,
             notes,
-            yes: Answer { text: lang.t(Msg::AppDeleteForGood).into(), short: None, enabled: unseen == 0, kind: Kind::Danger, icon: Icon::Trash },
+            yes: Answer {
+                text: lang.t(yes).into(),
+                short: c.hello.then(|| lang.t(Msg::AppDeleteForGood).into()),
+                enabled: unseen == 0,
+                kind: Kind::Danger,
+                icon: Icon::Trash,
+            },
             no: Answer { text: lang.t(Msg::AppCancel).into(), short: None, enabled: true, kind: Kind::Neutral, icon: Icon::Close },
             wait: core.confirm_wait(c.id),
         };
-        let area = Rect::from_min_max(pos2(area.left(), ui.cursor().top()), area.max);
-        let mut rows: Rows = Vec::new();
-        // In the smallest windows the notices scroll with the list.
-        let header = notice::in_the_list(ui.ctx()).then(|| {
-            let draw = Box::new(|ui: &mut egui::Ui| notice::listed(ui, lang, core));
-            // As high as no window is: it always scrolls.
-            decide::Header { height: f32::INFINITY, least: 80.0, draw }
-        });
-        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, header, |ui| {
-            let p = Palette::of(ui);
-            let one = count == 1;
-            let msg = if one { Msg::AppConfirmDeleteOne } else { Msg::AppConfirmDelete };
-            let whole = lang.fmt(msg, &[("n", &count.to_string()), ("size", &fmt::bytes(lang, bytes))]);
-            let tiny = density == Density::Tiny;
-            let title = if tiny {
-                let short = if one { Msg::AppConfirmDeleteShortOne } else { Msg::AppConfirmDeleteShort };
-                lang.fmt(short, &[("n", &count.to_string())])
-            } else {
-                whole.clone()
+        if density == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
+            let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
+            area.min.x = stage.right() + 28.0;
+            let total = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
+            let (centre, under) = (fmt::bytes(lang, bytes), lang.t(Msg::AppConfirmRingUnder).to_string());
+            let ring = Ring {
+                parts: self.parts(held),
+                slices: vec![Slice { bytes, delete: true }],
+                held: total.saturating_sub(bytes),
+                lit: true,
+                name: format!("{centre} {under}."),
+                centre,
+                under,
+                large: true,
+                scene: disk::Scene::Purged,
+                ..Default::default()
             };
-            // The page's one heading, in every size: the screen owns its title.
-            let options = TitleOptions { colour: Some(p.red), spoken: Some(&whole), ..Default::default() };
-            kit::text::title(ui, density, &title, options);
-            if tiny {
-                ui.add(egui::Label::new(Text::Strong.rich(density, lang.t(Msg::AppHeldNoUndo)).color(p.red)).wrap());
-            }
-            ui.add_space(4.0);
-            let sizes: Vec<_> = c
-                .items
-                .iter()
-                .map(|e| ui.painter().layout_no_wrap(fmt::bytes(lang, e.bytes_on_disk), Text::Strong.font(density), p.text))
-                .collect();
-            let size_width = sizes.iter().map(|g| g.size().x).fold(0.0, f32::max);
-            // The name and the path of one item stand closer than two items do.
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (i, (e, size)) in c.items.iter().zip(sizes).enumerate() {
-                if i > 0 {
-                    // In a regular window the line stands 4 points off what is above and below it.
-                    let more = if density == Density::Regular { 4.0 - ui.spacing().item_spacing.y } else { 0.0 };
-                    ui.add_space(more);
-                    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
-                    ui.add_space(more);
+            // Nothing moves here: what goes is still there.
+            approval::stage(ui, &ring, 0.0, stage);
+        }
+        let heading = lang.fmt(Msg::AppConfirmDelete, &[("size", &fmt::bytes(lang, bytes))]);
+        let mut warns = match count {
+            1 => lang.t(Msg::AppConfirmNoUndoOne).to_string(),
+            n => lang.fmt(Msg::AppConfirmNoUndo, &[("n", &n.to_string())]),
+        };
+        if freed < bytes {
+            warns = format!("{warns} {}.", lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))]));
+        }
+        // In the smallest windows the notices scroll with the list, and the title after them.
+        let header = confirm_header(ui, lang, core, density, heading, warns, area.width());
+        let mut rows: Rows = Vec::new();
+        let mut fold = false;
+        let out = decide::screen(ui, ("confirm", c.id), area, &mut self.scroll, bar, Some(header), |ui| {
+            listed(ui, lang, density, &c.items, &mut rows);
+            if c.hello {
+                fold = item::fold(ui, density, egui::Id::unique(("confirm-details", c.id)), lang.t(Msg::AppDetails), c.details, false);
+                if c.details {
+                    approval::paragraph(ui, lang, density, None, &approves);
                 }
-                let name = short_name(e, lang);
-                // Never past what shows: a row beyond the list's edge would never count as seen.
-                let width = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left());
-                let called = ui.painter().layout(name.clone(), Text::Strong.font(density), p.text, (width - size_width - 12.0).max(1.0));
-                let height = called.size().y.max(size.size().y);
-                let (rect, what) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                let said = format!("{}  \u{b7}  {name}", size.text());
-                what.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
-                ui.painter().galley(rect.min, called, p.text);
-                ui.painter().galley(pos2(rect.right() - size.size().x, rect.top()), size, p.text);
-                let path = ui.add(egui::Label::new(Text::Mono.rich(density, shown_path(&e.original)).color(p.text_2)).wrap());
-                rows.extend([(i, 0, path.rect), (i, 1, rect)]);
-            }
-            if at_the_end {
-                ui.add_space(4.0);
-                ui.add(egui::Label::new(Text::Small.rich(density, approves.as_str()).color(p.text_2)).wrap());
             }
             notice::said_whole(ui, lang, core);
         });
+        if fold {
+            if let Some(open) = core.shared.lock().unwrap().quarantine.confirm.as_mut().filter(|o| o.id == c.id) {
+                open.details = !c.details;
+            }
+            ui.ctx().request_repaint();
+        }
         #[cfg(test)]
         {
             self.reported = rows.clone();
@@ -517,115 +587,158 @@ impl Screen {
     }
 }
 
-// ---------------------------------------------------------------- the head
+// ---------------------------------------------------------------- the confirmation
 
-/// The ring with its caption under it, the two in the middle of `stage`.
-fn captioned(ui: &mut egui::Ui, data: &Ring, caption: &str, stage: Rect) {
-    let p = Palette::of(ui);
-    let side = (stage.width() - 16.0).min(stage.height() - 100.0);
-    let room = stage.width() - 32.0;
-    let text = decide::height_of(ui, caption, Text::Body.font(Density::Regular), room);
-    let top = stage.top() + ((stage.height() - side - 16.0 - text) / 2.0).max(0.0);
-    let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| kit::disk::ring(ui, side, data, 1.0));
-    let below = Rect::from_min_size(pos2(stage.left() + 16.0, at.bottom() + 16.0), vec2(room, text));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-        ui.vertical_centered(|ui| ui.add(egui::Label::new(Text::Body.rich(Density::Regular, caption).color(p.text_2)).wrap()));
+/// The confirmation's one heading: the red trash icon with what is deleted, and in red under it
+/// that there is no undoing it.
+fn confirm_header<'a>(
+    ui: &egui::Ui,
+    lang: Lang,
+    core: &'a Arc<AppCore>,
+    d: Density,
+    heading: String,
+    warns: String,
+    width: f32,
+) -> decide::Header<'a> {
+    let icon = d.pick(34.0, 24.0, 18.0);
+    let beside = icon + 10.0;
+    let large = kit::text::TitleOptions { head: true, ..Default::default() };
+    let under = if d == Density::Tiny { Text::Lead } else { Text::Undo };
+    let air = plan::air(ui, d);
+    let title = kit::text::title_height(ui, d, &heading, width - beside, large).max(icon);
+    let line = decide::height_of(ui, &warns, under.font(d), width - beside);
+    let listed = notice::in_the_list(ui.ctx());
+    // As high as no window is where the notices come with it: it then always scrolls.
+    let height = if listed { f32::INFINITY } else { air.above + title + air.under + line + air.after };
+    let draw = Box::new(move |ui: &mut egui::Ui| {
+        let p = Palette::of(ui);
+        if listed {
+            notice::listed(ui, lang, core);
+        }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+            ui.add_space(air.above);
+            ui.horizontal_top(|ui| {
+                let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), Sense::hover());
+                Icon::Trash.paint(ui.painter(), slot.center(), icon, p.red);
+                ui.vertical(|ui| {
+                    kit::text::title(ui, d, &heading, large);
+                    ui.add_space(air.under);
+                    ui.add(egui::Label::new(under.rich(d, warns.as_str()).color(p.red)).wrap());
+                });
+            });
+            ui.add_space(air.after);
+        });
     });
+    decide::Header { height, least: d.pick(80.0, 60.0, 80.0), draw }
 }
 
-const ICON_ROOM: f32 = 24.0;
+/// One row for each kind, always open: under its head, every item's whole path and size. Reports,
+/// for each item by its place in the confirmation, its own line (0) and its row's head (1).
+fn listed(ui: &mut egui::Ui, lang: Lang, d: Density, items: &[Entry], rows: &mut Rows) {
+    let p = Palette::of(ui);
+    let m = Measures::of(d);
+    let all: Vec<&Entry> = items.iter().collect();
+    let at = |e: &Entry| items.iter().position(|o| std::ptr::eq(o, e)).unwrap_or_default();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for (n, row) in rows_of(&all, lang).into_iter().enumerate() {
+        approval::separator(ui, p.border);
+        // Never past what shows: a row beyond the list's edge would never count as seen.
+        let width = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left());
+        let head = Head {
+            icon: icon_of(&row.items[0].rule_id),
+            name: row.name,
+            end: row.end,
+            line: (row.items.len() > 1).then(|| count_text(lang, &row.items)),
+            size: Some(fmt::bytes(lang, row.bytes)),
+            steps: None,
+            path: None,
+            chevron: None,
+            column: false,
+            aside: 0.0,
+        };
+        let laid = item::lay(ui, d, head, width);
+        let (rect, what) = ui.allocate_exact_size(vec2(width, laid.height), Sense::hover());
+        let said = laid.said.clone();
+        what.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        let header = laid.header(rect);
+        if let Some(tile) = laid.tile(rect).filter(|_| d != Density::Regular) {
+            keep_whole(ui, tile);
+        }
+        laid.paint(ui, rect, None);
+        rows.extend(row.items.iter().map(|e| (at(e), 1, header)));
+        for (k, e) in row.items.iter().enumerate() {
+            let size = ui.painter().layout_no_wrap(fmt::bytes(lang, e.bytes_on_disk), Text::Line.font(d), p.text);
+            let wide = (width - m.text_x - size.size().x - m.gap).max(1.0);
+            let path = ui.painter().layout(shown_path(&e.original), Text::OpenPath.font(d), p.text_2, wide);
+            let high = path.size().y.max(size.size().y).ceil();
+            let (line, _) = ui.allocate_exact_size(vec2(width, high + 4.0), Sense::hover());
+            let path_at = Rect::from_min_size(pos2(line.left() + m.text_x, line.top()), path.size());
+            let size_at = Rect::from_min_size(pos2(line.right() - size.size().x, line.top()), size.size());
+            for (part, at, galley) in [(0, path_at, path), (1, size_at, size)] {
+                let said = galley.job.text.clone();
+                let label = ui.interact(at, egui::Id::unique(("confirm-line", n, k, part)), Sense::hover());
+                label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+                if ui.is_rect_visible(at) {
+                    ui.painter().galley(at.min, galley, p.text);
+                }
+            }
+            rows.push((at(e), 0, path_at.union(size_at)));
+        }
+        ui.add_space(m.pad);
+    }
+}
+
+// ---------------------------------------------------------------- the head
 
 /// That the click on Restore is the proof.
 fn click_line(ui: &mut egui::Ui, lang: Lang, d: Density) {
+    const ICON_ROOM: f32 = 24.0;
     let p = Palette::of(ui);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let (slot, _) = ui.allocate_exact_size(vec2(ICON_ROOM, 16.0), Sense::hover());
         Icon::Info.paint(ui.painter(), pos2(slot.left() + 8.0, slot.center().y), 14.0, p.text_2);
-        ui.add(egui::Label::new(Text::Small.rich(d, lang.t(Msg::AppClickRestores)).color(p.text_2)).wrap());
+        ui.add(egui::Label::new(Text::Line.rich(d, lang.t(Msg::AppClickRestores)).color(p.text_2)).wrap());
     });
 }
 
-/// The title and the sentence; in a small window, with the delete button by the sentence.
-fn head(
-    ui: &mut egui::Ui,
-    lang: Lang,
-    core: &Arc<AppCore>,
-    d: Density,
-    held: &Held,
-    sections: &[Section<'_>; 2],
-    changing: Option<u64>,
-) {
-    let items = &held.listing.items;
-    if items.is_empty() {
-        title(ui, d, lang.t(Msg::AppHeldEmpty));
-        sentence(ui, d, lang.t(Msg::AppHeldEmptyLead));
-    } else {
-        let bytes = sum(items.iter().map(|e| e.bytes_on_disk));
-        title(ui, d, &lang.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(lang, bytes))]));
-    }
-    // In the smallest window the result comes right under the title: below the delete button
-    // it would be out of sight.
-    if d == Density::Tiny {
-        result_card(ui, lang, d, held);
-    }
-    if items.is_empty() {
-        return;
-    }
-    let grouped = sections.iter().any(|s| s.rows.iter().any(|r| matches!(r, Row::Group(_))));
-    let lead = if grouped {
-        lang.fmt(Msg::AppHeldLeadGrouped, &[("n", &items.len().to_string())])
-    } else {
-        lang.t(Msg::AppHeldLead).to_string()
-    };
-    let may = sections[0].items.len();
-    if d == Density::Regular || (may == 0 && !held.asking && changing.is_none()) {
-        if d != Density::Tiny {
-            sentence(ui, d, &lead);
-        }
-    } else {
-        let wide = |ui: &egui::Ui, text: &str, font: Text| ui.painter().layout_no_wrap(text.to_string(), font.font(d), Color32::PLACEHOLDER).size().x;
-        let label = delete_label(lang, may);
-        let button = if may > 0 { Button::new(Kind::Outlined, Icon::Trash, &label, d).measure(ui, f32::INFINITY).x } else { 0.0 };
-        let on = going_text(lang, held, changing).map_or(0.0, |t| wide(ui, &t, Text::Strong) + 8.0);
-        let beside = d != Density::Tiny && wide(ui, &lead, Text::Body) + 12.0 + button + on <= ui.available_width();
-        if beside {
-            ui.horizontal(|ui| {
-                sentence(ui, d, &lead);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    delete_button(ui, lang, core, d, held, may);
-                    goes_on(ui, lang, d, held, changing);
-                });
-            });
-        } else {
-            if d != Density::Tiny {
-                sentence(ui, d, &lead);
-            }
-            ui.horizontal_wrapped(|ui| {
-                delete_button(ui, lang, core, d, held, may);
-                goes_on(ui, lang, d, held, changing);
-            });
-        }
-    }
+/// The title, the sentence, the delete button where something may go now, and what became of the
+/// latest change.
+fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &Held, may: usize, changing: Option<u64>) {
+    let bytes = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
+    plan::head(ui, d, &lang.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(lang, bytes))]));
+    plan::under_head(ui, d, lang.t(Msg::AppHeldLead));
     ui.add_space(d.pick(8.0, 4.0, 2.0));
-}
-
-fn delete_label(lang: Lang, may: usize) -> String {
-    match may {
-        1 => lang.t(Msg::AppDeleteReadyOne).to_string(),
-        n => lang.fmt(Msg::AppDeleteReady, &[("n", &n.to_string())]),
+    // In the smallest window the result comes first: below the button it would be out of sight.
+    if d == Density::Tiny {
+        result_line(ui, lang, d, held);
     }
+    if may > 0 || held.asking || changing.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            delete_button(ui, lang, core, d, held, may);
+            goes_on(ui, lang, d, held, changing);
+        });
+    }
+    if d != Density::Tiny {
+        if held.listing.last_change.is_some() {
+            ui.add_space(d.pick(8.0, 4.0, 2.0));
+        }
+        result_line(ui, lang, d, held);
+    }
+    left_lines(ui, lang, d, held);
+    ui.add_space(d.pick(12.0, 6.0, 2.0));
 }
 
 /// The one delete button: there when something may go now.
 fn delete_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &Held, may: usize) {
-    if may == 0 {
-        return;
-    }
-    let label = delete_label(lang, may);
+    let label = match may {
+        0 => return,
+        1 => lang.t(Msg::AppDeleteReadyOne).to_string(),
+        n => lang.fmt(Msg::AppDeleteReady, &[("n", &n.to_string())]),
+    };
     let enabled = !held.busy && held.listing.hello.is_some();
-    let button = ui.add_enabled(enabled, Button::new(Kind::Outlined, Icon::Trash, &label, d));
+    let button = ui.add_enabled(enabled, Button { large: true, ..Button::new(Kind::Outlined, Icon::Trash, &label, d) });
     // Reached with the keyboard, it comes into view whole.
     if button.gained_focus() {
         ui.scroll_to_rect(button.rect.expand(4.0), None);
@@ -635,250 +748,79 @@ fn delete_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density,
     }
 }
 
-fn going_text(lang: Lang, held: &Held, changing: Option<u64>) -> Option<String> {
-    // While Windows Hello asks, the words alone, and no redraw.
-    if held.asking {
-        return Some(lang.t(Msg::PresenceHelloPrompt).to_string());
-    }
-    changing.map(|secs| lang.fmt(Msg::AppChangingFor, &[("secs", &secs.to_string())]))
-}
-
 /// What is going on.
 fn goes_on(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held, changing: Option<u64>) {
-    let Some(text) = going_text(lang, held, changing) else { return };
+    // While Windows Hello asks, the words alone, and no redraw.
+    let text = if held.asking {
+        Some(lang.t(Msg::PresenceHelloPrompt).to_string())
+    } else {
+        changing.map(|secs| lang.fmt(Msg::AppChangingFor, &[("secs", &secs.to_string())]))
+    };
+    let Some(text) = text else { return };
     let p = Palette::of(ui);
-    ui.add(egui::Label::new(Text::Strong.rich(d, text).color(p.text)).wrap());
+    ui.add(egui::Label::new(Text::Line.rich(d, text).color(p.text)).wrap());
     if !held.asking {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
 }
 
-/// The result of the latest change, when there is one.
-fn result_card(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
-    if let Some(change) = &held.listing.last_change {
-        card(ui, lang, d, held, change);
-    }
-}
-
-fn card(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held, change: &Change) {
+/// The result of the latest change, when there is one: an icon and one sentence. A restore that
+/// was refused because the folder exists again keeps both paths and what to do in sight.
+fn result_line(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
+    let Some(change) = &held.listing.last_change else { return };
     let p = Palette::of(ui);
     let good = match change {
         Change::Restored(_) => true,
         Change::Deleted { left, .. } => left.is_empty(),
         _ => false,
     };
-    let (tint, icon, ink) = if good { (p.teal_card, Icon::Check, p.teal) } else { (p.amber_card, Icon::Warning, p.amber) };
-    let pad = d.pick(12, 8, 6);
-    let frame = egui::Frame::new().fill(tint.fill).stroke(Stroke::new(1.0, tint.edge)).corner_radius(10.0).inner_margin(egui::Margin::same(pad));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_top(|ui| {
-            let (slot, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-            icon.paint(ui.painter(), slot.center(), 16.0, ink);
-            ui.vertical(|ui| {
-                let bold = |ui: &mut egui::Ui, text: &str| ui.add(egui::Label::new(Text::Strong.rich(d, text).color(p.text)).wrap());
-                let Change::RestoreRefused(RestoreRefusal::OriginalExists { original, stored }) = change else {
-                    bold(ui, &shown_path(&change.text(lang)));
-                    return;
-                };
-                let is_dir = held.listing.items.iter().find(|e| &e.stored == stored).map(|e| e.is_dir);
-                let what = match is_dir {
-                    Some(true) => Msg::AppExistsAgain,
-                    Some(false) => Msg::AppExistsAgainFile,
-                    None => Msg::AppExistsAgainAny,
-                };
-                bold(ui, lang.t(what));
-                for (label, path) in [(Msg::AppExistsAgainOld, original), (Msg::AppExistsAgainHeld, stored)] {
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(Text::Small.rich(d, lang.t(label)).color(p.text_2)).wrap());
-                    ui.add(egui::Label::new(Text::Mono.rich(d, shown_path(path)).color(p.text)).wrap());
-                }
+    let (icon, ink) = if good { (Icon::Check, p.teal) } else { (Icon::Warning, p.amber) };
+    let m = Measures::of(d);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let font = Text::Line.font(d);
+        let high = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;
+        let wide = if m.tile > 0.0 { m.tile } else { 16.0 };
+        let (slot, _) = ui.allocate_exact_size(vec2(wide, high), Sense::hover());
+        icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + kit::widgets::cap_middle(ui.painter(), font)), d.pick(22.0, 19.0, 14.0), ink);
+        ui.add_space(m.gap);
+        ui.vertical(|ui| {
+            let line = |ui: &mut egui::Ui, text: &str, colour| ui.add(egui::Label::new(Text::Line.rich(d, text).color(colour)).wrap());
+            let Change::RestoreRefused(RestoreRefusal::OriginalExists { original, stored }) = change else {
+                line(ui, &shown_path(&change.text(lang)), p.text);
+                return;
+            };
+            let is_dir = held.listing.items.iter().find(|e| &e.stored == stored).map(|e| e.is_dir);
+            let what = match is_dir {
+                Some(true) => Msg::AppExistsAgain,
+                Some(false) => Msg::AppExistsAgainFile,
+                None => Msg::AppExistsAgainAny,
+            };
+            line(ui, lang.t(what), p.text);
+            for (label, path) in [(Msg::AppExistsAgainOld, original), (Msg::AppExistsAgainHeld, stored)] {
                 ui.add_space(4.0);
-                ui.add(egui::Label::new(Text::Small.rich(d, lang.t(Msg::AppExistsAgainDo)).color(p.text)).wrap());
-            });
+                line(ui, lang.t(label), p.text_2);
+                ui.add(egui::Label::new(Text::OpenPath.rich(d, shown_path(path)).color(p.text)).wrap());
+            }
+            ui.add_space(4.0);
+            line(ui, lang.t(Msg::AppExistsAgainDo), p.text);
         });
     });
     ui.add_space(d.pick(8.0, 4.0, 2.0));
 }
 
+/// What a deletion left, a line for each.
+fn left_lines(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
+    for line in held.listing.last_change.iter().flat_map(|c| c.details(lang)) {
+        ui.add(egui::Label::new(Text::Line.rich(d, shown_path(&line)).color(orange(ui))).wrap());
+    }
+}
+
 // ---------------------------------------------------------------- the list
-
-/// The columns of the list, the same for group rows and item rows.
-struct Columns {
-    d: Density,
-    /// The width of the Restore button, measured for the language.
-    restore: f32,
-    size: f32,
-    /// 0 where there is no column for the state.
-    state: f32,
-    gap: f32,
-    /// The room of the triangle that shows a row opens, and of the tile.
-    triangle: f32,
-    tile: f32,
-}
-
-/// Where the columns of a row are.
-struct At {
-    name: egui::Rangef,
-    size_right: f32,
-    state: egui::Rangef,
-    restore_left: f32,
-}
-
-impl Columns {
-    fn new(ui: &egui::Ui, lang: Lang, d: Density) -> Columns {
-        let restore = restore_button(lang, d).measure(ui, f32::INFINITY).x;
-        Columns {
-            d,
-            restore,
-            size: d.pick(84.0, 72.0, 64.0),
-            state: d.pick(116.0, 0.0, 0.0),
-            gap: d.pick(14.0, 10.0, 6.0),
-            triangle: d.pick(16.0, 18.0, 16.0),
-            tile: d.pick(46.0, 0.0, 0.0),
-        }
-    }
-
-    fn at(&self, row: Rect) -> At {
-        let restore_left = row.right() - self.restore;
-        let size_right = restore_left - self.gap;
-        let size_left = size_right - self.size;
-        let state_right = size_left - self.gap;
-        let state_left = state_right - self.state;
-        let name_left = row.left() + self.triangle + self.tile;
-        let name_right = if self.state > 0.0 { state_left } else { size_left } - self.gap;
-        At {
-            name: egui::Rangef::new(name_left, name_right.max(name_left)),
-            size_right,
-            state: egui::Rangef::new(state_left, state_right),
-            restore_left,
-        }
-    }
-}
 
 fn restore_button(lang: Lang, d: Density) -> Button<'static> {
     let text = if d == Density::Tiny { "" } else { lang.t(Msg::AppRestore) };
-    Button { name: Some(lang.t(Msg::AppRestore)), ..Button::new(Kind::Quiet, Icon::Undo, text, d) }
-}
-
-/// One line of `job`, cut with an ellipsis where it is wider than `width`.
-fn one_line(ui: &egui::Ui, mut job: LayoutJob, width: f32) -> Arc<egui::Galley> {
-    job.wrap = TextWrapping { max_width: width.max(1.0), max_rows: 1, break_anywhere: true, ..Default::default() };
-    ui.painter().layout_job(job)
-}
-
-fn plain(ui: &egui::Ui, text: &str, font: egui::FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
-    one_line(ui, LayoutJob::simple_singleline(text.to_string(), font, colour), width)
-}
-
-/// What an item's row says of its state.
-enum Waits {
-    MayGo,
-    Days(u64),
-}
-
-/// What a row says.
-struct RowText<'a> {
-    name: &'a str,
-    /// The pieces of the second line, each in its colour.
-    second: Vec<(String, Color32)>,
-    size: String,
-    /// In the state column.
-    waits: Option<Waits>,
-    /// The tile's icon colour; `None` leaves the tile's room empty, as in an open group.
-    tile: Option<Color32>,
-    open: bool,
-}
-
-/// Draws a row and says whether it was clicked. `button` is whether a Restore button stands at
-/// its right: then the row's click target ends before it.
-fn row(ui: &mut egui::Ui, lang: Lang, cols: &Columns, key: &str, text: RowText<'_>, button: bool) -> (Rect, bool) {
-    let p = Palette::of(ui);
-    let d = cols.d;
-    let (name_font, second_font) = (Text::Heading.font(d), Text::Small.font(d));
-    let line = |ui: &egui::Ui, font: &egui::FontId| ui.painter().layout_no_wrap("H".into(), font.clone(), Color32::PLACEHOLDER).size().y;
-    let lines = line(ui, &name_font) + 2.0 + line(ui, &second_font);
-    let height = d.pick(52.0_f32, 44.0, 36.0).max(lines + 8.0).ceil();
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let at = cols.at(rect);
-    let click = if button { rect.with_max_x(at.restore_left - cols.gap / 2.0) } else { rect };
-    let id = egui::Id::unique(("held-row", key));
-    let response = ui.interact(click, id, Sense::click());
-    // Reached with the keyboard, it comes into view whole.
-    if response.gained_focus() {
-        ui.scroll_to_rect(rect.expand(4.0), None);
-    }
-    if response.hovered() {
-        ui.painter().rect_filled(click, 8.0, p.card);
-    }
-    focus_ring(ui, &response);
-
-    let mut triangle = response.clone();
-    triangle.rect = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), vec2(12.0, 12.0));
-    egui::collapsing_header::paint_default_icon(ui, if text.open { 1.0 } else { 0.0 }, &triangle);
-    if let Some(colour) = text.tile.filter(|_| cols.tile > 0.0) {
-        let tile = Rect::from_min_size(pos2(rect.left() + cols.triangle, rect.center().y - 18.0), vec2(36.0, 36.0));
-        ui.painter().rect_filled(tile, 8.0, p.raised);
-        Icon::Package.paint(ui.painter(), tile.center(), 18.0, colour);
-    }
-
-    // What the row says, in the order it is read.
-    let mut said = vec![text.name.to_string(), text.size.clone()];
-    let width = at.name.span();
-    let called = plain(ui, text.name, name_font.clone(), p.text, width);
-    let mut job = LayoutJob::default();
-    for (piece, colour) in &text.second {
-        job.append(piece, 0.0, egui::TextFormat { font_id: second_font.clone(), color: *colour, ..Default::default() });
-    }
-    said.push(job.text.clone());
-    let top = rect.center().y - (called.size().y + 2.0 + line(ui, &second_font)) / 2.0;
-    let second_top = top + called.size().y + 2.0;
-    ui.painter().galley(pos2(at.name.min, top), called, p.text);
-    let second = one_line(ui, job, width);
-    ui.painter().galley(pos2(at.name.min, second_top), second, p.text_2);
-
-    let size = ui.painter().layout_no_wrap(text.size, Text::Figure.font(d), p.text);
-    ui.painter().galley(pos2(at.size_right - size.size().x, rect.center().y - size.size().y / 2.0), size, p.text);
-
-    match text.waits {
-        Some(Waits::MayGo) => {
-            let may = plain(ui, lang.t(Msg::AppMayGo), Text::Strong.font(d), p.teal, at.state.span());
-            said.push(lang.t(Msg::AppMayGo).to_string());
-            ui.painter().galley(pos2(at.state.min, rect.center().y - may.size().y / 2.0), may, p.teal);
-        }
-        Some(Waits::Days(left)) => {
-            let words = days_left_text(lang, left);
-            let galley = plain(ui, &words, second_font.clone(), p.amber, at.state.span());
-            said.push(words);
-            let top = rect.center().y - (galley.size().y + 4.0 + 6.0) / 2.0;
-            let bar = top + galley.size().y + 4.0;
-            ui.painter().galley(pos2(at.state.min, top), galley, p.amber);
-            steps(ui, &p, pos2(at.state.min, bar), at.state.span(), 7_u64.saturating_sub(left));
-        }
-        None => {}
-    }
-
-    let name = said.join(", ");
-    let open = text.open;
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    ui.ctx().accesskit_node_builder(id, |n| n.set_expanded(open));
-    (rect, response.clicked())
-}
-
-/// The 7 days as 7 steps, the ones that are over filled.
-fn steps(ui: &egui::Ui, p: &Palette, at: egui::Pos2, width: f32, filled: u64) {
-    const APART: f32 = 3.0;
-    let step = (width - 6.0 * APART) / 7.0;
-    for n in 0..7_u64 {
-        let rect = Rect::from_min_size(pos2(at.x + n as f32 * (step + APART), at.y), vec2(step, 6.0));
-        if n < filled {
-            ui.painter().rect_filled(rect, 3.0, p.amber);
-        } else if p.high_contrast {
-            ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0, p.text), StrokeKind::Inside);
-        } else {
-            ui.painter().rect_filled(rect, 3.0, p.track);
-        }
-    }
+    Button { name: Some(lang.t(Msg::AppRestore)), large: true, ..Button::new(Kind::Quiet, Icon::Undo, text, d) }
 }
 
 /// What the list is drawn with, and the record of which Restore button stands where.
@@ -886,78 +828,104 @@ struct Drawing<'a> {
     lang: Lang,
     core: &'a Arc<AppCore>,
     held: &'a Held,
-    cols: Columns,
+    d: Density,
+    /// The size of a Restore button, measured for the language.
+    restore: egui::Vec2,
     now: u64,
     /// The top left of the list's content.
     origin: egui::Pos2,
     buttons: DefaultHasher,
     /// How often each id and stored path was drawn: an entry held twice has two buttons.
     seen: BTreeMap<String, usize>,
+    pressed: Option<egui::Pos2>,
+    /// The clock of the rows coming in, and whether they may.
+    enter: (egui::Id, bool),
+    index: usize,
 }
 
 impl Drawing<'_> {
-    fn is_open(&self, key: &str, start: bool) -> bool {
-        self.held.open.get(key).copied().unwrap_or(start)
-    }
-
-    fn toggle(&self, ui: &egui::Ui, key: String, open: bool) {
-        self.core.shared.lock().unwrap().quarantine.open.insert(key, !open);
-        ui.ctx().request_repaint();
-    }
-
-    fn line(&self, ui: &mut egui::Ui) {
+    fn sections(&mut self, ui: &mut egui::Ui, sections: &[Section<'_>; 2]) {
         let p = Palette::of(ui);
-        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
+        let (lang, d) = (self.lang, self.d);
+        let mut first = true;
+        for section in sections.iter().filter(|s| !s.rows.is_empty()) {
+            if !first {
+                ui.add_space(d.pick(16.0, 10.0, 6.0));
+            }
+            first = false;
+            let msg = if section.now { Msg::AppSectionNow } else { Msg::AppSectionWaiting };
+            let text = lang.fmt(msg, &[("size", &fmt::bytes(lang, section.bytes))]);
+            ui.add(egui::Label::new(Text::Section.rich(d, text).color(p.text)).wrap());
+            ui.add_space(d.pick(6.0, 4.0, 2.0));
+            for row in &section.rows {
+                let (enter, allowed) = self.enter;
+                let index = self.index;
+                self.index += 1;
+                motion::enter(ui, enter, index, allowed, |ui| {
+                    approval::separator(ui, p.border);
+                    self.row(ui, row, section.now);
+                });
+            }
+        }
     }
 
-    /// The row of one entry. `path_name` is what it is called by its path, and `by_rule`
-    /// whether its second line then starts with the short name.
-    fn item(&mut self, ui: &mut egui::Ui, e: &Entry, may: bool, path_name: Option<&str>, by_rule: bool) {
-        let p = Palette::of(ui);
-        let (lang, d) = (self.lang, self.cols.d);
-        let key = item_key(e);
+    fn row(&mut self, ui: &mut egui::Ui, row: &Row<'_>, may: bool) {
+        let (lang, d) = (self.lang, self.d);
+        let m = Measures::of(d);
+        let one = (row.items.len() == 1).then(|| row.items[0]);
+        let first = row.items[0];
+        let key = match one {
+            Some(e) => item_key(e),
+            None => group_key(may, &first.rule_id),
+        };
         let n = self.seen.entry(key.clone()).or_default();
         let salted = format!("{key}\n{n}");
         *n += 1;
-        let open = self.is_open(&key, false);
-        let short = short_name(e, lang);
-        let name = path_name.filter(|s| !s.is_empty()).unwrap_or(&short);
-        let here = days_here_text(lang, days_here(e, self.now));
-        let left = days_left(e, self.now);
-        let waits = if may { Waits::MayGo } else { Waits::Days(left) };
-        let mut second = Vec::new();
-        if by_rule {
-            second.push((format!("{short} \u{b7} "), p.text_2));
-        }
-        let state = || if may { (lang.t(Msg::AppMayGo).to_string(), p.teal) } else { (days_left_text(lang, left), p.amber) };
-        match d {
-            Density::Regular => second.push((here.clone(), p.text_2)),
-            Density::Compact => second.extend([(format!("{here} \u{b7} "), p.text_2), state()]),
-            Density::Tiny => second.push(state()),
-        }
-        let text = RowText {
-            name,
-            second,
-            size: fmt::bytes(lang, e.bytes_on_disk),
-            waits: (d == Density::Regular).then_some(waits),
-            // Inside a group the group's own row has the tile.
-            tile: (path_name.is_none() || by_rule).then_some(if may { p.teal } else { p.amber }),
-            open,
+        let open = self.held.open.get(&key).copied().unwrap_or(false);
+        let head = Head {
+            icon: icon_of(&first.rule_id),
+            name: row.name.clone(),
+            end: row.end.clone(),
+            line: Some(sentence_of(lang, &row.items, may, self.now)),
+            size: Some(fmt::bytes(lang, row.bytes)),
+            steps: one.filter(|_| !may).map(|e| 7_u64.saturating_sub(days_left(e, self.now))),
+            path: None,
+            chevron: Some(open),
+            column: true,
+            aside: self.restore.x,
         };
-        let (rect, clicked) = row(ui, lang, &self.cols, &salted, text, true);
-        if clicked {
-            self.toggle(ui, key, open);
+        let laid = item::lay(ui, d, head, ui.available_width());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), laid.height), Sense::hover());
+        let id = egui::Id::unique(("held-row", &salted));
+        let response = item::target(ui, id, rect, open, &laid.said);
+        let at = laid.button_at(rect, self.restore);
+        laid.paint(ui, rect, Some(&response));
+        // A click meant for the Restore button, also a disabled one, is not the row's. Keys and
+        // assistive technology aim at the row itself.
+        let column = |pos: egui::Pos2| pos.x >= at.left() - m.gap / 2.0 && pos.x <= at.right() + m.gap / 2.0;
+        let aimed = one.is_some()
+            && response.clicked_by(egui::PointerButton::Primary)
+            && (self.pressed.is_some_and(column) || response.interact_pointer_pos().is_some_and(column));
+        if !aimed && toggled(ui, &response, id, rect) {
+            self.core.shared.lock().unwrap().quarantine.open.insert(key, !open);
+            ui.ctx().request_repaint();
         }
+        if let Some(e) = one {
+            self.restore(ui, e, at, &salted, &row.name);
+        }
+        if open {
+            self.opened(ui, row, may);
+        }
+    }
 
-        let button = restore_button(lang, d);
-        let size = button.measure(ui, f32::INFINITY);
-        let at = Rect::from_min_size(pos2(self.cols.at(rect).restore_left, (rect.center().y - size.y / 2.0).round()), size);
+    /// The Restore button of `e` at `at`, called by `description`.
+    fn restore(&mut self, ui: &mut egui::Ui, e: &Entry, at: Rect, salted: &str, description: &str) {
+        let button = restore_button(self.lang, self.d);
         // Salted with the entry: a press on one row's button never restores another.
-        let mut child = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique(("held-restore", &salted))).max_rect(at));
+        let mut child = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique(("held-restore", salted))).max_rect(at));
         let enabled = !self.held.busy && self.held.listing.hello.is_some();
-        let restore = child.add_enabled(enabled, Button { size: Some(size), ..button });
-        ui.ctx().accesskit_node_builder(restore.id, |node| node.set_description(name));
+        let restore = child.add_enabled(enabled, Button { size: Some(at.size()), ..button });
+        ui.ctx().accesskit_node_builder(restore.id, |node| node.set_description(description));
         // Reached with the keyboard, it comes into view.
         if restore.gained_focus() {
             restore.scroll_to_me(None);
@@ -967,159 +935,118 @@ impl Drawing<'_> {
         }
         let from = at.min - self.origin;
         (&e.id, &e.stored, from.x.round() as i64, from.y.round() as i64).hash(&mut self.buttons);
-
-        if open {
-            self.detail(ui, e, may, rect);
-        }
     }
 
-    fn detail(&self, ui: &mut egui::Ui, e: &Entry, may: bool, row: Rect) {
+    /// What opens under a row, in line with its name.
+    fn opened(&mut self, ui: &mut egui::Ui, row: &Row<'_>, may: bool) {
         let p = Palette::of(ui);
-        let (lang, d) = (self.lang, self.cols.d);
-        let indent = self.cols.at(row).name.min - row.left();
+        let (lang, d) = (self.lang, self.d);
+        let m = Measures::of(d);
+        let first = row.items[0];
+        let one = (row.items.len() == 1).then_some(first);
+        let text = |ui: &mut egui::Ui, job: LayoutJob| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(m.text_x);
+                ui.vertical(|ui| ui.add(egui::Label::new(job).wrap()));
+            });
+            ui.add_space(4.0);
+        };
         let pair = |ui: &mut egui::Ui, label: Msg, value: LayoutJob| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(indent);
-                let wide = d.pick(96.0, 96.0, 72.0);
-                column(ui, wide, egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.add(egui::Label::new(Text::Small.rich(d, lang.t(label)).color(p.text_3)).wrap());
+                ui.add_space(m.text_x);
+                column(ui, d.pick(100.0, 96.0, 72.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add(egui::Label::new(Text::OpenStrong.rich(d, lang.t(label)).color(p.text)).wrap());
                 });
                 ui.add_space(8.0);
                 ui.vertical(|ui| ui.add(egui::Label::new(value).wrap()));
             });
+            ui.add_space(4.0);
         };
-        let small = |text: String| LayoutJob::simple(text, Text::Small.font(d), p.text_2, f32::INFINITY);
-        let mono = |text: &str| LayoutJob::simple(shown_path(text), Text::Mono.font(d), p.text_2, f32::INFINITY);
-        pair(ui, Msg::AppWasIn, mono(&e.original));
-        let why = match rule_of(&e.rule_id) {
-            Some(rule) => super::kit::text::code(rule.evidence(lang), Text::Small.font(d), p.text_2),
-            None => small(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&e.rule_id))])),
-        };
-        pair(ui, Msg::AppWhy, why);
-        pair(ui, Msg::AppKeptAt, mono(&e.stored));
-        if d == Density::Tiny {
-            pair(ui, Msg::AppHereFor, small(days_here_text(lang, days_here(e, self.now))));
+        let plain = |text: String| LayoutJob::simple(text, Text::Open.font(d), p.text_2, f32::INFINITY);
+        let mono = |text: &str| LayoutJob::simple(shown_path(text), Text::OpenPath.font(d), p.text_2, f32::INFINITY);
+        match one {
+            Some(e) => {
+                // Not where the name ends with all of it.
+                if row.end.as_ref() != Some(&shown_path(&e.original)) {
+                    pair(ui, Msg::AppWasIn, mono(&e.original));
+                }
+                if !may {
+                    text(ui, plain(days_here_text(lang, days_here(e, self.now))));
+                }
+            }
+            None => {
+                for e in &row.items {
+                    self.folder(ui, e, may);
+                }
+            }
         }
         if !may {
-            if waits_unseen(e, self.now) {
-                pair(ui, Msg::AppWaitFor, small(lang.t(Msg::AppWaitsUnseen).to_string()));
-            } else if waits_always(e) {
-                pair(ui, Msg::AppWaitFor, small(lang.t(Msg::AppWaitsAlways).to_string()));
-            }
-        }
-        ui.add_space(4.0);
-    }
-
-    /// The row of a group: it opens and closes, and does nothing else.
-    fn group(&mut self, ui: &mut egui::Ui, group: &Group<'_>, may: bool, only: bool) {
-        let p = Palette::of(ui);
-        let lang = self.lang;
-        let key = group_key(may, group.rule);
-        let open = self.is_open(&key, only);
-        let text = RowText {
-            name: &group.title,
-            second: vec![(items_text(lang, group.items.len()), p.text_2)],
-            size: fmt::bytes(lang, group.bytes),
-            waits: None,
-            tile: Some(if may { p.teal } else { p.amber }),
-            open,
-        };
-        let (_, clicked) = row(ui, lang, &self.cols, &key, text, false);
-        if clicked {
-            self.toggle(ui, key, open);
-        }
-        if open {
-            let names = path_names(&group.items);
-            for (e, name) in group.items.iter().zip(&names) {
-                self.line(ui);
-                self.item(ui, e, may, Some(name), false);
-            }
-        }
-    }
-
-    fn header(&self, ui: &mut egui::Ui, section: &Section<'_>) {
-        let p = Palette::of(ui);
-        let d = self.cols.d;
-        let text = self.lang.t(if section.now { Msg::AppSectionNow } else { Msg::AppSectionWaiting });
-        let total = fmt::bytes(self.lang, section.bytes);
-        let sum = ui.painter().layout_no_wrap(total.clone(), Text::Figure.font(d), p.text);
-        let height = d.pick(28.0_f32, 24.0, 22.0).max(sum.size().y);
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let right = self.cols.at(rect).size_right;
-        let dot = if section.now { p.teal } else { p.amber };
-        ui.painter().circle_filled(pos2(rect.left() + 6.0, rect.center().y), 5.0, dot);
-        let from = rect.left() + 18.0;
-        let called = plain(ui, text, Text::Heading.font(d), p.text, right - sum.size().x - 8.0 - from);
-        let level = rect.center().y - called.size().y / 2.0;
-        ui.painter().galley(pos2(from, level), called, p.text);
-        ui.painter().galley(pos2(right - sum.size().x, rect.center().y - sum.size().y / 2.0), sum, p.text);
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{text}, {total}")));
-    }
-}
-
-/// What the latest deletion left, then the two sections. Returns the hash of where the Restore
-/// buttons stand.
-fn entries(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &Held, sections: &[Section<'_>; 2]) -> u64 {
-    let origin = ui.cursor().min;
-    for line in held.listing.last_change.iter().flat_map(|c| c.details(lang)) {
-        ui.add(egui::Label::new(Text::Small.rich(d, shown_path(&line)).color(orange(ui))).wrap());
-    }
-    if held.listing.items.is_empty() {
-        ui.add_space(8.0);
-        if ui.add(Button::new(Kind::Primary, Icon::List, lang.t(Msg::AppHeldEmptyGo), d)).clicked() {
-            core.set_view(View::Plan);
-        }
-        return 0;
-    }
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let now = wdc_core::time::now_unix_ms() / 1000;
-    let cols = Columns::new(ui, lang, d);
-    let mut drawing = Drawing { lang, core, held, cols, now, origin, buttons: DefaultHasher::new(), seen: BTreeMap::new() };
-    // The only group of the screen starts open.
-    let groups = sections.iter().flat_map(|s| &s.rows).filter(|r| matches!(r, Row::Group(_))).count();
-    // Plain rows of the same name are told apart by their paths.
-    let plain_rows: Vec<&Entry> = sections.iter().flat_map(|s| &s.rows).filter_map(|r| match r {
-        Row::Item(e) => Some(*e),
-        Row::Group(_) => None,
-    })
-    .collect();
-    let shorts: Vec<String> = plain_rows.iter().map(|e| short_name(e, lang)).collect();
-    let mut times: HashMap<&str, usize> = HashMap::new();
-    for s in &shorts {
-        *times.entry(s).or_default() += 1;
-    }
-    let alike: Vec<&Entry> = plain_rows.iter().zip(&shorts).filter(|(_, s)| times[s.as_str()] > 1).map(|(e, _)| *e).collect();
-    let alike_names = path_names(&alike);
-    let mut first = true;
-    for section in sections.iter().filter(|s| !s.items.is_empty()) {
-        if !first {
-            ui.add_space(16.0);
-        }
-        first = false;
-        drawing.header(ui, section);
-        let unseen = if section.now { 0 } else { section.items.iter().filter(|e| waits_unseen(e, now)).count() };
-        if unseen > 0 {
-            let text = match unseen {
-                1 => lang.t(Msg::AppWaitsUnseen).to_string(),
-                n => lang.fmt(Msg::AppWaitsUnseenSome, &[("n", &n.to_string())]),
+            let unseen = row.items.iter().filter(|e| waits_unseen(e, self.now)).count();
+            let why = match unseen {
+                0 => row.items.iter().any(|e| waits_always(e)).then(|| lang.t(Msg::AppWaitsAlways).to_string()),
+                1 if one.is_some() => Some(lang.t(Msg::AppWaitsUnseen).to_string()),
+                1 => Some(lang.t(Msg::AppWaitsUnseenOneOf).to_string()),
+                n => Some(lang.fmt(Msg::AppWaitsUnseenSome, &[("n", &n.to_string())])),
             };
-            ui.add(egui::Label::new(Text::Small.rich(d, text).color(Palette::of(ui).text_2)).wrap());
-        }
-        for (i, r) in section.rows.iter().enumerate() {
-            if i > 0 {
-                drawing.line(ui);
+            if let Some(why) = why {
+                pair(ui, Msg::AppWaitFor, plain(why));
             }
-            match r {
-                Row::Item(e) => {
-                    let name = alike.iter().position(|a| std::ptr::eq(*a, *e)).map(|at| alike_names[at].as_str());
-                    drawing.item(ui, e, section.now, name, name.is_some());
+        }
+        let why = match rule_of(&first.rule_id) {
+            Some(rule) => kit::text::code(rule.evidence(lang), Text::Open.font(d), p.text_2),
+            None => plain(lang.fmt(Msg::AppRuleUnknown, &[("rule", &shown_path(&first.rule_id))])),
+        };
+        pair(ui, Msg::AppWhy, why);
+        match one {
+            Some(e) => pair(ui, Msg::AppKeptAt, mono(&e.stored)),
+            None => {
+                let stored: Vec<&str> = row.items.iter().map(|e| e.stored.as_str()).collect();
+                match group::shared_folder(&stored) {
+                    Some((folder, _)) => pair(ui, Msg::AppKeptAt, mono(folder)),
+                    None => stored.iter().for_each(|path| pair(ui, Msg::AppKeptAt, mono(path))),
                 }
-                Row::Group(g) => drawing.group(ui, g, section.now, groups == 1),
             }
         }
+        ui.add_space(m.pad);
     }
-    drawing.buttons.finish()
+
+    /// The line of one folder of a row of several: its path, its days, its size and its Restore.
+    fn folder(&mut self, ui: &mut egui::Ui, e: &Entry, may: bool) {
+        let p = Palette::of(ui);
+        let (lang, d) = (self.lang, self.d);
+        let m = Measures::of(d);
+        let key = item_key(e);
+        let n = self.seen.entry(key.clone()).or_default();
+        let salted = format!("{key}\n{n}");
+        *n += 1;
+        let width = ui.available_width();
+        let size = ui.painter().layout_no_wrap(fmt::bytes(lang, e.bytes_on_disk), Text::Line.font(d), p.text);
+        // The button and the sizes keep the columns of the rows.
+        let button_left = width - m.gap - m.chevron - self.restore.x;
+        let size_right = button_left - m.gap;
+        let wide = (size_right - size.size().x - m.gap - m.text_x).max(40.0);
+        let days = if may { days_here_text(lang, days_here(e, self.now)) } else { days_left_text(lang, days_left(e, self.now)) };
+        let path = ui.painter().layout(shown_path(&e.original), Text::OpenPath.font(d), p.text_2, wide);
+        let days = ui.painter().layout(days, Text::Open.font(d), p.text_2, wide);
+        let high = (path.size().y + 2.0 + days.size().y).max(self.restore.y).ceil();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, high + 8.0), Sense::hover());
+        let left = rect.left() + m.text_x;
+        let path_at = Rect::from_min_size(pos2(left, rect.top()), path.size());
+        let days_at = Rect::from_min_size(pos2(left, path_at.bottom() + 2.0), days.size());
+        let size_at = Rect::from_min_size(pos2(rect.left() + size_right - size.size().x, rect.top()), size.size());
+        for (part, at, galley) in [(0, path_at, path), (1, days_at, days), (2, size_at, size)] {
+            let said = galley.job.text.clone();
+            let label = ui.interact(at, egui::Id::unique(("held-folder", &salted, part)), Sense::hover());
+            label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+            if ui.is_rect_visible(at) {
+                ui.painter().galley(at.min, galley, p.text);
+            }
+        }
+        let at = Rect::from_min_size(pos2(rect.left() + button_left, rect.top()), self.restore);
+        self.restore(ui, e, at, &salted, &shown_path(&e.original));
+    }
 }
 
 #[cfg(test)]

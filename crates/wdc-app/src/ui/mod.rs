@@ -9,6 +9,7 @@ mod decide;
 mod explain;
 mod frame;
 mod growth;
+mod item;
 pub mod kit;
 mod list;
 mod notice;
@@ -203,17 +204,11 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                // A screen that owns its title draws it, also over a confirmation, where it scrolls
-                // with the list. The room of the title above it stays empty: it keeps the list
-                // clear of the strip's tooltips. In the smallest windows the list needs the room.
-                let title = lang.t(frame::title(view));
-                let air = density.pick(12.0, 4.0, 2.0);
+                // A screen that owns its title draws it, over a confirmation too.
                 if !owns_title(view) {
+                    let title = lang.t(frame::title(view));
                     kit::text::title(ui, density, title, Default::default());
-                    ui.add_space(air);
-                } else if confirm.is_some() && !notice::in_the_list(ui.ctx()) {
-                    let height = kit::text::title_height(ui, density, title, ui.available_width(), Default::default());
-                    ui.add_space(height + ui.spacing().item_spacing.y + air);
+                    ui.add_space(density.pick(12.0, 4.0, 2.0));
                 }
                 match view {
                     View::Growth => self.growth.show(ui, lang, &core),

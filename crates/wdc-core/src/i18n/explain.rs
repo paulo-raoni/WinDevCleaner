@@ -38,11 +38,11 @@ messages! {
         "It cannot be cleaned as it is now",
         "Não dá para limpar do jeito que está";
     AppExplainActionable =>
-        "A plan can include this item. Nothing changes now.",
-        "Um plano pode incluir este item. Nada muda agora.";
+        "A plan can move it to quarantine, where you can restore it.",
+        "Um plano pode mover isto para a quarentena, de onde dá para restaurar.";
     AppExplainYourself =>
-        "The app never deletes this. The steps are below.",
-        "O app nunca apaga isto. Os passos estão abaixo.";
+        "The app never deletes this. If you do, it cannot be undone.",
+        "O app nunca apaga isto. Se você apagar, não dá para desfazer.";
     AppExplainInQuarantine =>
         "It is in the quarantine: restore it there.",
         "Está na quarentena: restaure por lá.";
@@ -112,12 +112,12 @@ messages! {
     AppExplainLink =>
         "link",
         "link";
-    AppExplainSize =>
-        "Size",
-        "Tamanho";
     AppExplainGoes =>
         "If it goes",
         "Se sair";
+    AppExplainWhat =>
+        "What it is",
+        "O que é";
     AppExplainUndo =>
         "How to undo",
         "Como desfazer";
