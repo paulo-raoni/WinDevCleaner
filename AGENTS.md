@@ -136,7 +136,7 @@ for it.
 | Rule | Enforced by |
 |---|---|
 | Light on CPU, memory and I/O | CI job "budget check (plan 6.4)" |
-| A guarded test fails without its line | CI job "guard check" (`ci/guard-check.sh`); locally, section 3 point 4 |
+| A guarded test fails without its line | the three CI jobs "guard check", parts 1 to 3 (`ci/guard-check.sh`; `ci/guard-parts-test.sh` proves the parts hold every guard once); locally, section 3 point 4 |
 | Messages in English and pt-BR | the catalogue's shape (a message without both texts does not compile); rules: `rules::tests::built_in_rules_are_valid_and_bilingual` |
 | Windows code compiles | `cargo clippy --target x86_64-pc-windows-msvc` locally; CI job "build, fixtures, MSI" |
 | No secret in the repository | the reviewer's grep of the diff before each push (written) |
