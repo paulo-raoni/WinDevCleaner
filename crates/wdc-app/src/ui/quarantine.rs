@@ -375,6 +375,8 @@ impl Screen {
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
         let items = held.listing.items.clone();
+        // Opened again: not the listing this screen last drew since it was entered.
+        let opened = self.last.as_ref().is_none_or(|l| l.entered != held.entered);
         self.follow(&held);
         ui.input(|i| {
             for e in &i.events {
@@ -390,8 +392,8 @@ impl Screen {
         let rows_in = motion::progress(ui, enter, allowed, all_in) >= 1.0;
         let clip = ui.clip_rect().intersect(area.expand(4.0));
         let mut place = Place::default();
-        // A new result, or the end of a change, is shown from the top.
-        let changed = self.topped != held.listing.last_change || (self.was_busy && !held.busy);
+        // A screen opened again, a new result or the end of a change is shown from the top.
+        let changed = opened || self.topped != held.listing.last_change || (self.was_busy && !held.busy);
         self.topped = held.listing.last_change.clone();
         if items.is_empty() {
             #[cfg(test)]

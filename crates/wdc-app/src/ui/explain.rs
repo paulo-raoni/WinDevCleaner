@@ -190,15 +190,15 @@ impl Screen {
 
     /// "Explain": the latest explanation, by the human's "?" or by an agent.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let (e, opened) = {
+        let (e, opened, entered) = {
             let s = core.shared.lock().unwrap();
-            (s.explain.explanation.clone(), s.explain.opened.clone())
+            (s.explain.explanation.clone(), s.explain.opened.clone(), s.entered)
         };
         let window = ui.ctx().viewport_rect().size();
         let d = Density::of(window.x, window.y);
         let area = ui.available_rect_before_wrap();
-        // Another explanation starts at its top.
-        let at = e.as_ref().map_or(0, |e| Arc::as_ptr(e) as usize as u64);
+        // Another explanation starts at its top, and so does the empty page opened again.
+        let at = e.as_ref().map_or(entered, |e| Arc::as_ptr(e) as usize as u64);
         if d != Density::Regular {
             // In a small window a line is drawn in its own colour, or not at all.
             ui.spacing_mut().scroll.fade.strength = 0.0;

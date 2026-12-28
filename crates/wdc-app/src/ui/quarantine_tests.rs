@@ -791,6 +791,29 @@ fn a_confirmation_reports_exactly_what_it_paints_of_every_item_and_its_row() {
             assert!(!head.expand(-1.0).intersects(line), "{width}: {head:?} {line:?}");
         }
     }
+    // In a small window the name of an item of no known rule and its end are two texts.
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-covers-end-{width}"));
+        show(&f, &[entry(0, "demo-unknown", 9, 9 * DAY)], true);
+        f.core.start_delete(false);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let texts = [format!("{}:", Lang::En.t(Msg::ItemNameUnknown)), "demo-demo-unknown-00".to_string()];
+        // Scrolled a step at a time until both are painted.
+        for _ in 0..40 {
+            if texts.iter().all(|t| window.painted.iter().any(|p| &p.text == t)) {
+                break;
+            }
+            window.key(egui::Key::ArrowDown);
+        }
+        let reported = window.app.quarantine.reported.clone();
+        let head = reported.iter().find(|r| (r.0, r.1) == (0, 1)).expect("the head").2;
+        for text in &texts {
+            let inside = window.painted.iter().any(|p| &p.text == text && head.expand(1.0).contains_rect(p.ink));
+            assert!(inside, "{width}: {text} not in the head {head:?}: {:#?}", window.painted);
+        }
+    }
 }
 
 /// What an item's two rectangles cover together.
@@ -1234,8 +1257,8 @@ fn the_confirmations_icon_stands_on_the_middle_of_the_titles_capitals() {
 }
 
 #[test]
-fn a_click_in_an_opened_row_restores_that_folder_of_two_alike() {
-    // Two entries of one id and different stored paths open apart.
+fn two_entries_of_one_id_open_apart() {
+    // They differ by their stored paths.
     let f = Fixture::new("quarantine-one-id");
     let other = Entry { id: "demo-0".into(), ..entry(1, "pip-cache", 1, DAY) };
     show(&f, &[entry(0, "vscode-caches", 9, DAY), other], true);
@@ -1527,4 +1550,171 @@ fn a_restore_that_a_key_moved_under_a_still_pointer_waits_again() {
     window.pointer(at, true);
     window.pointer(at, false);
     until("the click to count", || !idle(&f));
+}
+
+// ---------------------------------------------------------------- the empty page's button
+
+/// An empty page with more under its button than the window holds.
+fn empty_with_results(f: &Fixture, width: f32, height: f32) -> Window {
+    show(f, &[], true);
+    let mut window = Window::new(f, width, height);
+    window.draw();
+    left(f, "first");
+    window.draw();
+    window
+}
+
+/// A deletion that left six folders, told apart by `tag`.
+fn left(f: &Fixture, tag: &str) {
+    let left = (0..6).map(|n| (format!(r"{LONG}-{tag}-{n}"), Left::NotAsListed)).collect();
+    result(f, Change::Deleted { deleted: 0, bytes: 0, left });
+}
+
+/// Where the empty page's title is, to tell how far the page is scrolled.
+fn empty_top(window: &Window) -> f32 {
+    window.widget(Lang::En.t(Msg::AppHeldEmpty)).rect.top()
+}
+
+#[test]
+fn down_on_the_empty_pages_button_scrolls_and_leaves_the_focus_on_it() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-empty-down-{width}"));
+        let mut window = empty_with_results(&f, width, height);
+        let button = window.tab_to_named(Lang::En.t(Msg::AppHeldEmptyGo));
+        window.key(egui::Key::Home);
+        let top = empty_top(&window);
+        window.key(egui::Key::ArrowDown);
+        assert_eq!(window.focused(), Some(button), "{width}: Down left the button");
+        assert!(empty_top(&window) < top, "{width}: Down did not scroll");
+        window.key(egui::Key::ArrowUp);
+        assert_eq!(window.focused(), Some(button), "{width}: Up left the button");
+        assert_eq!(empty_top(&window), top, "{width}: Up did not scroll back");
+    }
+}
+
+#[test]
+fn tab_brings_the_empty_pages_button_whole_on_screen_after_end() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-empty-tab-{width}"));
+        let mut window = empty_with_results(&f, width, height);
+        let go = Lang::En.t(Msg::AppHeldEmptyGo);
+        window.key(egui::Key::End);
+        assert!(!window.button_whole(go), "{width}: the button did not leave the window");
+        window.tab_to_named(go);
+        assert!(window.button_whole(go), "{width}: {:#?}", window.painted);
+    }
+}
+
+#[test]
+fn a_screen_opened_again_starts_the_empty_page_and_the_held_list_at_their_top() {
+    let f = Fixture::new("quarantine-reopen-empty");
+    let mut window = empty_with_results(&f, 320.0, 200.0);
+    let top = empty_top(&window);
+    window.key(egui::Key::End);
+    assert!(empty_top(&window) < top, "nothing to scroll");
+    f.core.set_view(View::Space);
+    f.core.set_view(View::Quarantine);
+    window.draw();
+    assert_eq!(empty_top(&window), top);
+
+    let f = Fixture::new("quarantine-reopen-held");
+    let items: Vec<Entry> = (0..8).map(|n| entry(n, "demo-unknown", 20 - n as u64, DAY)).collect();
+    show(&f, &items, true);
+    let mut window = Window::new(&f, 320.0, 200.0);
+    window.draw();
+    assert!(after(&mut window, egui::Key::End) > 0.0);
+    f.core.set_view(View::Space);
+    f.core.set_view(View::Quarantine);
+    window.draw();
+    assert_eq!(window.app.quarantine.place.offset, 0.0);
+}
+
+#[test]
+fn a_change_starts_the_empty_page_at_its_top() {
+    let f = Fixture::new("quarantine-change-empty");
+    let mut window = empty_with_results(&f, 320.0, 200.0);
+    let top = empty_top(&window);
+    window.key(egui::Key::End);
+    assert!(empty_top(&window) < top, "nothing to scroll");
+    // As long as the last one: nothing but the change takes the page up.
+    left(&f, "other");
+    window.draw();
+    assert_eq!(empty_top(&window), top);
+}
+
+// ---------------------------------------------------------------- sizes, names and keys
+
+#[test]
+fn the_confirmation_lists_every_size_on_disk_where_less_is_freed() {
+    let f = Fixture::new("quarantine-sizes-on-disk");
+    let less = |n, rule, mib| Entry { expected_freed_bytes: MIB, ..entry(n, rule, mib, 9 * DAY) };
+    let items = [less(0, "vscode-caches", 9), less(1, "vscode-caches", 8), less(2, "pip-cache", 5)];
+    show(&f, &items, true);
+    f.core.start_delete(false);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    let count = |mib: u64| {
+        let size = fmt::bytes(Lang::En, mib * MIB);
+        window.painted.iter().filter(|p| p.text == size).count()
+    };
+    // The group's sum, each of its lines, and the single item.
+    assert_eq!((count(17), count(9), count(8), count(5)), (1, 1, 1, 1), "{:#?}", window.painted);
+    assert_eq!((count(1), count(2)), (0, 0), "{:#?}", window.painted);
+}
+
+#[test]
+fn down_leaves_the_focus_on_the_delete_button() {
+    let f = Fixture::new("quarantine-delete-arrows");
+    show(&f, &[entry(0, "vscode-caches", 9, 9 * DAY), entry(1, "pip-cache", 1, 9 * DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let button = window.tab_to_named(&Lang::En.fmt(Msg::AppDeleteReady, &[("n", "2")]));
+    window.key(egui::Key::ArrowDown);
+    assert_eq!(window.focused(), Some(button), "Down left the delete button");
+}
+
+#[test]
+fn a_folders_restore_is_described_by_its_whole_path() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-folder-described-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        let items = [entry(0, "vscode-caches", 9, DAY), entry(1, "vscode-caches", 1, DAY)];
+        show(&f, &items, true);
+        let mut window = Window::new(&f, 1120.0, 1000.0);
+        window.draw();
+        window.click_at(row_of(&window, &named(lang, "vscode-caches")).rect.center());
+        window.draw();
+        let expected: Vec<String> = items.iter().map(|e| e.original.clone()).collect();
+        assert_eq!(descriptions(&f, &mut window, lang), expected);
+    }
+}
+
+#[test]
+fn keys_move_neither_the_held_list_nor_the_empty_page_under_the_open_language_menu() {
+    let keys = [egui::Key::ArrowDown, egui::Key::PageDown, egui::Key::End];
+    let open_menu = |window: &mut Window| {
+        window.click("Language: English");
+        window.draw();
+        assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    };
+    let f = Fixture::new("quarantine-menu-held");
+    let items: Vec<Entry> = (0..12).map(|n| entry(n, "demo-unknown", 20 - n as u64, DAY)).collect();
+    show(&f, &items, true);
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    open_menu(&mut window);
+    for key in keys {
+        assert_eq!(after(&mut window, key), 0.0, "{key:?}");
+        assert!(window.find("Português (Brasil)").is_some(), "{key:?} closed the menu");
+    }
+    let f = Fixture::new("quarantine-menu-empty");
+    let mut window = empty_with_results(&f, 640.0, 400.0);
+    open_menu(&mut window);
+    let top = empty_top(&window);
+    for key in keys {
+        window.key(key);
+        assert_eq!(empty_top(&window), top, "{key:?}");
+        assert!(window.find("Português (Brasil)").is_some(), "{key:?} closed the menu");
+    }
 }

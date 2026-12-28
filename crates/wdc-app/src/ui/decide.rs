@@ -58,6 +58,8 @@ impl Scroll {
             *self = Scroll { id, ..Scroll::default() };
         }
         let area = egui::ScrollArea::vertical().id_salt(("page", id)).auto_shrink([false, false]).animated(false);
+        // Never taller than the room it has: what is scrolled into view would be cut there.
+        let area = area.min_scrolled_height(ui.available_height());
         self.area(ui, area, false, inside);
     }
 

@@ -14,6 +14,7 @@ use wdc_core::rules::{Class, CondResult, Condition, Context, Found, Origin, Rule
 use super::super::shared::item_words;
 use super::{headline, leave, says, verdict, Verdict};
 
+use crate::core::notice::{Asked, Who, Why};
 use crate::core::View;
 use crate::testing::{hostile, shows_and_never_obeys, Fixture, Window};
 
@@ -627,4 +628,58 @@ fn an_item_of_no_rule_is_said_so_once() {
         show(&f, &mut window, unruled(vec![WhyNot::NoRule, forbidden(Forbid::Secrets)]));
         assert!(window.painted.iter().any(|p| p.text == line), "{:#?}", window.painted);
     }
+}
+
+/// The page with nothing explained, in a window it does not fit: the smallest, with a notice.
+fn nothing_explained(name: &str, lang: Lang) -> (Fixture, Window) {
+    let f = Fixture::new(name);
+    *f.core.lang.lock().unwrap() = lang;
+    f.core.shared.lock().unwrap().notice.push(Who::You, Asked::Plan("d3m0".into()), Why::Expired);
+    f.core.set_view(View::Explain);
+    let mut window = Window::new(&f, 320.0, 200.0);
+    window.draw();
+    (f, window)
+}
+
+#[test]
+fn down_on_the_empty_pages_button_scrolls_and_leaves_the_focus_on_it() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (_f, mut window) = nothing_explained(&format!("explain-none-down-{}", lang.tag()), lang);
+        let title = lang.t(Msg::AppExplainNoneTitle);
+        let button = window.tab_to_named(lang.t(Msg::AppExplainSeeFolders));
+        window.key(egui::Key::Home);
+        let top = window.widget(title).rect.top();
+        window.key(egui::Key::ArrowDown);
+        assert_eq!(window.focused(), Some(button), "{lang:?}: Down left the button");
+        assert!(window.widget(title).rect.top() < top, "{lang:?}: Down did not scroll");
+        window.key(egui::Key::ArrowUp);
+        assert_eq!(window.focused(), Some(button), "{lang:?}: Up left the button");
+    }
+}
+
+#[test]
+fn tab_brings_the_empty_pages_button_whole_on_screen() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (_f, mut window) = nothing_explained(&format!("explain-none-tab-{}", lang.tag()), lang);
+        let go = lang.t(Msg::AppExplainSeeFolders);
+        // The button is the last thing of the page: End shows it, and only Home leaves it below.
+        window.key(egui::Key::End);
+        window.key(egui::Key::Home);
+        assert!(!window.button_whole(go), "{lang:?}: nothing to scroll to");
+        window.tab_to_named(go);
+        assert!(window.button_whole(go), "{lang:?}: {:#?}", window.painted);
+    }
+}
+
+#[test]
+fn the_empty_page_opened_again_starts_at_its_top() {
+    let (f, mut window) = nothing_explained("explain-none-reopen", Lang::En);
+    let title = Lang::En.t(Msg::AppExplainNoneTitle);
+    let top = window.widget(title).rect.top();
+    window.key(egui::Key::End);
+    assert!(window.widget(title).rect.top() < top, "nothing to scroll");
+    f.core.set_view(View::Space);
+    f.core.set_view(View::Explain);
+    window.draw();
+    assert_eq!(window.widget(title).rect.top(), top);
 }

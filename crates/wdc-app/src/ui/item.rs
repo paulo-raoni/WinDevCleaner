@@ -362,7 +362,14 @@ pub(super) fn empty(ui: &mut egui::Ui, d: Density, area: Rect, height: &mut f32,
         kit::text::title(ui, d, says.title, TitleOptions::default());
         ui.add(egui::Label::new(Text::Lead.rich(d, says.line).color(p.text_2)).wrap().halign(egui::Align::Center));
         let button = Button { large: true, ..Button::new(Kind::Primary, says.button.0, says.button.1, d) };
-        pressed = ui.add(button).clicked();
+        let button = ui.add(button);
+        // Reached with the keyboard, it comes into view whole.
+        if button.gained_focus() {
+            ui.scroll_to_rect(button.rect.expand(4.0), None);
+        }
+        // Up and Down scroll the page: they never take the focus off it. Tab does.
+        keep_focus(ui, &button);
+        pressed = button.clicked();
         extra(ui);
     });
     let taken = shown.response.rect.height();

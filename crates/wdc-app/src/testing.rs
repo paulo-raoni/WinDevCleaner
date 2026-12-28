@@ -586,6 +586,25 @@ impl Window {
         panic!("the focus never reached {at:?}");
     }
 
+    /// Presses Tab until the widget named `name` has the focus, wherever it scrolls to.
+    pub fn tab_to_named(&mut self, name: &str) -> egui::Id {
+        for _ in 0..80 {
+            self.key(egui::Key::Tab);
+            let Some(id) = self.focused() else { continue };
+            if (self.rect_of(id).center() - self.widget(name).rect.center()).length() < 1.0 {
+                return id;
+            }
+        }
+        panic!("the focus never reached {name:?}");
+    }
+
+    /// Whether the button named `name` is painted whole where it shows.
+    pub fn button_whole(&self, name: &str) -> bool {
+        let at = self.widget(name).rect;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size);
+        self.painted.iter().any(|p| p.text == name && p.clip.intersect(screen).expand(0.5).contains_rect(at))
+    }
+
     /// Rests the pointer on the button whose name starts with `name`, and returns it.
     pub fn hover(&mut self, name: &str) -> Widget {
         let button = self.widgets.iter().find(|w| w.text.starts_with(name)).unwrap_or_else(|| panic!("no {name}")).clone();
