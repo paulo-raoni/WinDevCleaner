@@ -1,9 +1,108 @@
 //! Explain screen of the app.
 
 messages! {
+    AppExplainNoneTitle =>
+        "Nothing explained yet",
+        "Nada explicado ainda";
     AppExplainNone =>
-        "Nothing explained yet. Press “?” next to a folder, or let an agent explain one.",
-        "Nada explicado ainda. Clique em “?” ao lado de uma pasta, ou deixe um agente explicar uma.";
+        "Press “?” next to a folder, or let an agent explain one.",
+        "Clique em “?” ao lado de uma pasta, ou deixe um agente explicar uma.";
+    AppExplainSeeFolders =>
+        "See my folders",
+        "Ver minhas pastas";
+    AppExplainGoneTitle =>
+        "There is nothing here",
+        "Não há nada aqui";
+    AppExplainCleanTitle =>
+        "You can clean this",
+        "Dá para limpar isto";
+    AppExplainLeaveTitle =>
+        "Leave this where it is",
+        "Deixe isto onde está";
+    AppExplainLinkTitle =>
+        "This is only a link",
+        "Isto é só um link";
+    AppExplainYourselfTitle =>
+        "You can delete this yourself",
+        "Você mesmo pode apagar isto";
+    AppExplainUnknownTitle =>
+        "The app does not know what this is",
+        "O app não sabe o que é isto";
+    AppExplainProgramTitle =>
+        "This belongs to its program",
+        "Isto é do programa dele";
+    AppExplainReportsTitle =>
+        "The app only reports this",
+        "O app só informa isto";
+    AppExplainNotNowTitle =>
+        "It cannot be cleaned as it is now",
+        "Não dá para limpar do jeito que está";
+    AppExplainActionable =>
+        "A plan can include this item. Nothing changes now.",
+        "Um plano pode incluir este item. Nada muda agora.";
+    AppExplainYourself =>
+        "The app never deletes this. The steps are below.",
+        "O app nunca apaga isto. Os passos estão abaixo.";
+    AppExplainInQuarantine =>
+        "It is in the quarantine: restore it there.",
+        "Está na quarentena: restaure por lá.";
+    AppExplainSecrets =>
+        "It may hold passwords or keys.",
+        "Pode guardar senhas ou chaves.";
+    AppExplainGit =>
+        "It is a project with its history.",
+        "É um projeto com o seu histórico.";
+    AppExplainPersonal =>
+        "It holds personal data.",
+        "Guarda dados pessoais.";
+    AppExplainDrive =>
+        "It is a whole drive.",
+        "É uma unidade inteira.";
+    AppExplainDiskFile =>
+        "It is a virtual disk or a mailbox file.",
+        "É um disco virtual ou um arquivo de e-mail.";
+    AppExplainSystem =>
+        "Windows or your programs need it.",
+        "O Windows ou os seus programas precisam disto.";
+    AppExplainRootItself =>
+        "The app looks inside this folder and never moves the folder itself.",
+        "O app olha dentro desta pasta e nunca move a própria pasta.";
+    AppExplainUpdate =>
+        "It may be an update that is still to be installed.",
+        "Pode ser uma atualização ainda por instalar.";
+    AppExplainOpenOne =>
+        "{names} is open. Close it and explain again.",
+        "{names} está aberto. Feche e explique de novo.";
+    AppExplainOpen =>
+        "{names} are open. Close them and explain again.",
+        "{names} estão abertos. Feche-os e explique de novo.";
+    AppExplainCondition =>
+        "A condition for cleaning it is not met.",
+        "Falta uma condição para limpar isto.";
+    AppExplainUnread =>
+        "Part of it could not be read, so its size is not known.",
+        "Parte não pôde ser lida, então o tamanho não é conhecido.";
+    AppExplainNoGain =>
+        "Deleting it would free nothing.",
+        "Apagar não liberaria nada.";
+    AppExplainOutOfReach =>
+        "It is outside the folders the app may act in.",
+        "Está fora das pastas onde o app pode agir.";
+    AppExplainMore =>
+        "{n} more under Details.",
+        "Mais {n} em Detalhes.";
+    AppExplainUnknown =>
+        "It never touches what it does not know.",
+        "Ele nunca mexe no que não conhece.";
+    AppExplainProgram =>
+        "Use the program's own setting.",
+        "Use a opção do próprio programa.";
+    AppExplainYourRule =>
+        "The rule is yours: it never moves or deletes.",
+        "A regra é sua: ela nunca move nem apaga.";
+    AppExplainElsewhere =>
+        "What it points to is somewhere else.",
+        "O que ele aponta está em outro lugar.";
     AppExplainFolder =>
         "folder",
         "pasta";
@@ -13,45 +112,66 @@ messages! {
     AppExplainLink =>
         "link",
         "link";
-    AppExplainMissing =>
-        "does not exist",
-        "não existe";
+    AppExplainSize =>
+        "Size",
+        "Tamanho";
+    AppExplainGoes =>
+        "If it goes",
+        "Se sair";
+    AppExplainUndo =>
+        "How to undo",
+        "Como desfazer";
+    AppExplainInFile =>
+        "in 1 file",
+        "em 1 arquivo";
+    AppExplainInFiles =>
+        "in {n} files",
+        "em {n} arquivos";
     AppExplainFreed =>
         "Deleting it would free {size}.",
         "Apagar liberaria {size}.";
-    AppExplainLinked =>
-        "A file of {size} has {n} names. While one of them is outside this item, deleting the item frees nothing of that file.",
-        "Um arquivo de {size} tem {n} nomes. Enquanto um deles estiver fora deste item, apagar o item não libera nada desse arquivo.";
-    AppExplainOutside =>
-        "outside this item",
-        "fora deste item";
-    AppExplainRule =>
-        "Rule: {title}",
-        "Regra: {title}";
-    AppExplainRuleKind =>
-        "Class: {class}. What can be done: {action}.",
-        "Classe: {class}. O que dá para fazer: {action}.";
-    AppExplainLocalRule =>
-        "This rule comes from your file {file}, so it only reports: nothing is moved or deleted.",
-        "Esta regra vem do seu arquivo {file}, por isso ela só informa: nada é movido nem apagado.";
-    AppExplainUnknown =>
-        "No rule knows this path, so the app only reports it and never acts on it. An agent can investigate it and propose a rule with its evidence.",
-        "Nenhuma regra conhece este caminho, então o app só o relata e nunca mexe nele. Um agente pode investigar e propor uma regra com as evidências.";
+    AppExplainNotSafe =>
+        "Not safe to say: a condition is not met.",
+        "Não dá para garantir: falta uma condição.";
+    AppExplainNotKnown =>
+        "Not known.",
+        "Não se sabe.";
+    AppExplainRestore =>
+        "Restore it from the quarantine, until you delete it for good.",
+        "Restaure pela quarentena, até você apagar de vez.";
+    AppExplainNoUndo =>
+        "It cannot be undone.",
+        "Não dá para desfazer.";
+    AppExplainUntouched =>
+        "The app does not touch it. What you delete by hand, it cannot restore.",
+        "O app não mexe nisto. O que você apagar à mão, ele não restaura.";
+    AppExplainDetails =>
+        "Details",
+        "Detalhes";
     AppExplainWhy =>
         "Why it is here",
         "Por que está aqui";
-    AppExplainSource =>
-        "Source",
-        "Fonte";
-    AppExplainCost =>
-        "Cost of removing it",
-        "Custo de remover";
+    AppExplainCostWhenMet =>
+        "If it goes, once the conditions are met",
+        "Se sair, com as condições atendidas";
     AppExplainHow =>
         "How to manage it",
         "Como gerenciar";
     AppExplainManual =>
-        "Steps to do it yourself (the app never deletes this)",
-        "Passos para você fazer (o app nunca apaga isto)";
+        "Steps",
+        "Passos";
+    AppExplainSource =>
+        "Source",
+        "Fonte";
+    AppExplainClass =>
+        "Class and action",
+        "Classe e ação";
+    AppExplainRuleFile =>
+        "Your rule",
+        "Sua regra";
+    AppExplainLocalRule =>
+        "This rule comes from your file {file}, so it only reports: nothing is moved or deleted.",
+        "Esta regra vem do seu arquivo {file}, por isso ela só informa: nada é movido nem apagado.";
     AppExplainConditions =>
         "Conditions",
         "Condições";
@@ -61,10 +181,16 @@ messages! {
     AppExplainNotMet =>
         "Not met",
         "Não atendida";
-    AppExplainActionable =>
-        "A plan can include this item. Nothing changes now.",
-        "Um plano pode incluir este item. Nada muda agora.";
-    AppExplainNotActionable =>
-        "A plan cannot include this item:",
-        "Um plano não pode incluir este item:";
+    AppExplainReasons =>
+        "Why a plan cannot include it",
+        "Por que um plano não pode incluir";
+    AppExplainLinks =>
+        "Files with more names",
+        "Arquivos com mais nomes";
+    AppExplainLinked =>
+        "A file of {size} has {n} names. While one of them is outside this item, deleting the item frees nothing of that file.",
+        "Um arquivo de {size} tem {n} nomes. Enquanto um deles estiver fora deste item, apagar o item não libera nada desse arquivo.";
+    AppExplainOutside =>
+        "outside this item",
+        "fora deste item";
 }

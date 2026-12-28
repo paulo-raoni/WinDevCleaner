@@ -106,22 +106,6 @@ pub(super) fn height_of(ui: &egui::Ui, text: &str, font: egui::FontId, width: f3
     ui.painter().layout(text.to_string(), font, egui::Color32::PLACEHOLDER, width.max(1.0)).size().y
 }
 
-/// The size of a button with this text, wrapped where it is wider than `width`.
-pub(super) fn button_size(ui: &egui::Ui, text: &str, width: f32) -> egui::Vec2 {
-    let pad = ui.spacing().button_padding;
-    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width - 2.0 * pad.x, egui::TextStyle::Button);
-    let size = galley.size() + 2.0 * pad;
-    vec2(size.x, size.y.max(ui.spacing().interact_size.y))
-}
-
-/// In a wrapping row, ends the row where a button with this text would not fit whole: the
-/// button's own scope does not wrap with the row.
-pub(super) fn keep_button_whole(ui: &mut egui::Ui, text: &str) {
-    if ui.available_size_before_wrap().x < button_size(ui, text, f32::INFINITY).x {
-        ui.end_row();
-    }
-}
-
 /// A scroll bar that takes its own width and shows whenever something does not fit, so that
 /// nothing is cut without a sign. For `ui` and what is drawn inside it only.
 pub(super) fn solid_scroll_bar(ui: &mut egui::Ui) {

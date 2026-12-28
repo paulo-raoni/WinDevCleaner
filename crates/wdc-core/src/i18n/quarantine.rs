@@ -1,15 +1,120 @@
 //! Quarantine screen of the app.
 
 messages! {
+    AppHeldTitle =>
+        "{size} waiting for you",
+        "{size} esperando você";
+    AppHeldLead =>
+        "Still on the disk. Restore, or delete to free the space.",
+        "Ainda ocupa o disco. Restaure, ou apague para liberar.";
+    AppHeldLeadGrouped =>
+        "{n} items, still on the disk. The largest come first.",
+        "{n} itens, ainda no disco. Os maiores vêm primeiro.";
+    AppHeldRingEmpty =>
+        "Nothing in quarantine",
+        "Nada na quarentena";
+    AppHeldRingUnder =>
+        "in quarantine",
+        "na quarentena";
+    AppHeldRingCaption =>
+        "The inner ring is the quarantine.",
+        "O anel de dentro é a quarentena.";
     AppHeldEmpty =>
-        "The quarantine is empty.",
-        "A quarentena está vazia.";
-    AppHeld =>
-        "Items held: {n}, {size}. They free nothing until you delete them.",
-        "Itens guardados: {n}, {size}. Eles não liberam nada até você apagá-los.";
-    AppHeldLine =>
-        "{rule} · days in quarantine: {days} · kept at {stored}",
-        "{rule} · dias na quarentena: {days} · guardado em {stored}";
+        "The quarantine is empty",
+        "A quarentena está vazia";
+    AppHeldEmptyLead =>
+        "What you move here can come back with one click.",
+        "O que você mandar para cá pode voltar com um clique.";
+    AppHeldEmptyGo =>
+        "See what can be cleaned",
+        "Ver o que dá para limpar";
+    AppSectionNow =>
+        "Can be deleted now",
+        "Pode apagar agora";
+    AppSectionWaiting =>
+        "Still waiting the 7 days",
+        "Ainda esperando 7 dias";
+    AppMayGo =>
+        "Can be deleted",
+        "Pode apagar";
+    AppDaysLeft =>
+        "{n} days left",
+        "Faltam {n} dias";
+    AppDaysLeftOne =>
+        "1 day left",
+        "Falta 1 dia";
+    AppDaysHere =>
+        "{n} days here",
+        "Aqui há {n} dias";
+    AppDaysHereOne =>
+        "1 day here",
+        "Aqui há 1 dia";
+    AppDaysHereToday =>
+        "Here since today",
+        "Chegou hoje";
+    AppDeleteReady =>
+        "Delete the {n} that can go…",
+        "Apagar os {n} que já podem sair…";
+    AppDeleteReadyOne =>
+        "Delete the one that can go…",
+        "Apagar o que já pode sair…";
+    AppWaitsUnseenSome =>
+        "{n} of these wait because the reasons were not all on screen when they were approved.",
+        "{n} destes esperam porque os motivos não apareceram todos na aprovação.";
+    AppWaitsAlways =>
+        "This kind of item always waits the 7 days.",
+        "Este tipo de item sempre espera os 7 dias.";
+    AppConfirmDeleteShort =>
+        "Delete {n} items for good?",
+        "Apagar {n} itens de vez?";
+    AppConfirmDeleteShortOne =>
+        "Delete 1 item for good?",
+        "Apagar 1 item de vez?";
+    AppHeldNoUndo =>
+        "Cannot be undone.",
+        "Não dá para desfazer.";
+    AppUnseenPurgeShort =>
+        "{n} of {m} not shown yet. Scroll the list.",
+        "{n} de {m} não apareceram. Role a lista.";
+    AppUnseenPurgeShortLast =>
+        "{n} of {m} not shown yet. Scroll the list.",
+        "{n} de {m} não apareceu. Role a lista.";
+    AppUnseenPurgeShortOne =>
+        "Not shown yet. Scroll the list.",
+        "Ainda não apareceu. Role a lista.";
+    AppWasIn =>
+        "Was in",
+        "Estava em";
+    AppWhy =>
+        "Why",
+        "Por quê";
+    AppKeptAt =>
+        "Kept at",
+        "Guardado em";
+    AppHereFor =>
+        "Here",
+        "Aqui";
+    AppWaitFor =>
+        "Wait",
+        "Espera";
+    AppExistsAgain =>
+        "Not restored: this folder exists again.",
+        "Não restaurado: esta pasta existe de novo.";
+    AppExistsAgainFile =>
+        "Not restored: this file exists again.",
+        "Não restaurado: este arquivo existe de novo.";
+    AppExistsAgainAny =>
+        "Not restored: something is in its place again.",
+        "Não restaurado: há algo no lugar dele de novo.";
+    AppExistsAgainOld =>
+        "In its old place",
+        "No lugar antigo";
+    AppExistsAgainHeld =>
+        "In the quarantine",
+        "Na quarentena";
+    AppExistsAgainDo =>
+        "Both are kept. Rename or remove the one in its old place, then restore.",
+        "Os dois foram mantidos. Renomeie ou remova o que está no lugar antigo e restaure.";
     AppRestored =>
         "Restored {path}.",
         "{path} restaurado.";
@@ -22,12 +127,6 @@ messages! {
     AppRestore =>
         "Restore",
         "Restaurar";
-    AppPurgeOld =>
-        "Delete items older than 7 days",
-        "Apagar itens com mais de 7 dias";
-    AppPurgeNow =>
-        "Delete caches and leftovers now",
-        "Apagar caches e sobras agora";
     AppConfirmDelete =>
         "Delete {n} items for good ({size})? This cannot be undone.",
         "Apagar de vez {n} itens ({size})? Isto não pode ser desfeito.";

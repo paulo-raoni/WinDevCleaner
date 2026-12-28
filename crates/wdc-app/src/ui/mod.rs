@@ -165,7 +165,6 @@ impl WdcApp {
             (s.view, request, confirm, s.entered)
         };
         let on_request = request.is_some();
-        let confirming = confirm.is_some();
         // The decision on screen, of either kind: their ids are counted apart.
         shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
 
@@ -204,13 +203,17 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                // A confirmation's own title scrolls with its list: the one above keeps the list
-                // clear of the strip's tooltips, whoever owns the screen's title. In the
-                // smallest windows the list needs the room.
-                let titled = if confirming { !notice::in_the_list(ui.ctx()) } else { !owns_title(view) };
-                if titled {
-                    kit::text::title(ui, density, lang.t(frame::title(view)), Default::default());
-                    ui.add_space(density.pick(12.0, 4.0, 2.0));
+                // A screen that owns its title draws it, also over a confirmation, where it scrolls
+                // with the list. The room of the title above it stays empty: it keeps the list
+                // clear of the strip's tooltips. In the smallest windows the list needs the room.
+                let title = lang.t(frame::title(view));
+                let air = density.pick(12.0, 4.0, 2.0);
+                if !owns_title(view) {
+                    kit::text::title(ui, density, title, Default::default());
+                    ui.add_space(air);
+                } else if confirm.is_some() && !notice::in_the_list(ui.ctx()) {
+                    let height = kit::text::title_height(ui, density, title, ui.available_width(), Default::default());
+                    ui.add_space(height + ui.spacing().item_spacing.y + air);
                 }
                 match view {
                     View::Growth => self.growth.show(ui, lang, &core),

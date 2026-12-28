@@ -12,6 +12,8 @@ use super::{AppCore, View};
 #[derive(Default)]
 pub struct State {
     pub explanation: Option<Arc<wdc_core::explain::Explanation>>,
+    /// The explanation whose details the person opened; another one starts closed.
+    pub opened: Option<Arc<wdc_core::explain::Explanation>>,
 }
 
 impl AppCore {
