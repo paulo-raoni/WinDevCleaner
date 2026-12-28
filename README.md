@@ -256,11 +256,11 @@ Add `wdc mcp` as an MCP server (stdio) in your agent. For Claude Code:
 claude mcp add windevcleaner -- wdc mcp
 ```
 
-Codex and other MCP clients take the same command. Tools: `scan`, `tree` (drill into a folder of
-the latest scan), `diff` (what grew), `system_items`, `programs`, `explain`, `plan`, `quarantine`
-and `request_apply`. The app's view follows the agent, except while you are deciding: it shows the
-scan, the folder, the comparison, the system items, the programs or the plan the agent is reading.
-With the app open,
+Codex and other MCP clients take the same command, whether they speak the MCP revision 2026-07-28 or
+an older one. Tools: `scan`, `tree` (drill into a folder of the latest scan), `diff` (what grew),
+`system_items`, `programs`, `explain`, `plan`, `quarantine` and `request_apply`. The app's view
+follows the agent, except while you are deciding: it shows the scan, the folder, the comparison, the
+system items, the programs or the plan the agent is reading. With the app open,
 every call runs in the app while you watch, with "Agent connected: <name>", the latest call and
 "Pause" / "Disconnect" buttons at the top of every screen, and every call listed live on the Agent
 screen. With it closed, `wdc mcp` runs

@@ -270,6 +270,8 @@ step in it.
   runs the engine headless; with `--show` it opens the app first. A headless server looks for the app
   before each call and switches to it when the app answers (never back to headless; a disconnected
   agent never falls back), and every tool result carries `app` (`connected`, `headless` or `blocked`).
+  Both MCP protocols are served, with the `initialize` handshake and without it (revision 2026-07-28),
+  and the mode is chosen once per process, at the first request that needs it.
 - **What the app shows.** A banner "Agent connected: <client name>" (the name the MCP client
   reports, such as Claude Code or Codex), and a live list of its activity: each call as it happens
   ("scanning `%LOCALAPPDATA%`", "explaining `.vscode\extensions\...`", "plan drafted: 12 items,

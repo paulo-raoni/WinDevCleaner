@@ -27,6 +27,10 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - Where a request, a confirmation or the notices do not fit, a scroll bar is always visible.
 - A deletion that could not be completed says that part of the item may be gone.
 
+### Fixed
+
+- `wdc mcp` works with clients of the MCP revision 2026-07-28 as well as older ones.
+
 ## [1.0.0] - 2026-11-29
 
 The first stable release. It is the same code as `1.0.0-rc.2`; nothing is listed again here, see the

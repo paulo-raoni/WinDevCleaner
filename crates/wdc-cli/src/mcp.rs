@@ -2,24 +2,27 @@
 //!
 //! When the WinDevCleaner app is open, every call goes through the app over the per-user
 //! named pipe, so the human sees it live and can pause or disconnect the agent. When the app
-//! is closed, the engine runs headless here (`--show` opens the app first). The mode is chosen
-//! when the client initializes, and a headless server tries the app's pipe again before each
-//! call: when the app has been opened since, it switches to the app (and to blocked if the app
-//! refuses it). It only ever moves from headless towards the app: an agent the human
-//! disconnected gets errors from then on, and a server attached to the app never falls back
-//! to headless. Every tool result says which of the three it is (`app`).
+//! is closed, the engine runs headless here (`--show` opens the app first). Both protocols are
+//! served: with a handshake (`initialize`) and without one (revision 2026-07-28, where each
+//! request says who sends it). The mode is chosen once per process, at the first request that
+//! needs it (`initialize`, `server/discover` or a tool call), and a headless server tries the
+//! app's pipe again before each call: when the app has been opened since, it switches to the
+//! app (and to blocked if the app refuses it). It only ever moves from headless towards the
+//! app: an agent the human disconnected gets errors from then on, and a server attached to the
+//! app never falls back to headless. Every tool result says which of the three it is (`app`).
 
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
-    ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, DiscoverResult,
+    Implementation, InitializeRequestParams, InitializeResult, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{RequestContext, ServerInitializeError};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use wdc_core::link::{CallOutcome, Client, LineConn};
 use wdc_core::scan::ScanReport;
@@ -30,8 +33,14 @@ type AppClient = Client<Box<dyn LineConn + Send>>;
 /// Opens the app's pipe and says hello as the given client; `Ok(None)` when the app is closed.
 type Probe<'a> = &'a dyn Fn(&str) -> Result<Option<AppClient>, String>;
 
+/// Chooses the backend for a client name; the flag is `--show`.
+type Choose = dyn Fn(&str, bool) -> Backend + Send + Sync;
+
+/// [`Probe`], owned by the server.
+type OwnedProbe = dyn Fn(&str) -> Result<Option<AppClient>, String> + Send + Sync;
+
 enum Backend {
-    /// Not initialized yet.
+    /// Not chosen yet.
     Pending,
     /// The app is open: calls go through it. `upgraded` is set when the server started
     /// headless and switched to the app later, until a `scan` runs in the app.
@@ -44,6 +53,7 @@ enum Backend {
 }
 
 /// What a result says about the app: `app` (and `app_reason` when blocked).
+#[derive(Clone)]
 struct AppMode {
     label: &'static str,
     reason: Option<String>,
@@ -54,7 +64,7 @@ impl Backend {
         match self {
             Backend::App { .. } => AppMode { label: "connected", reason: None },
             Backend::Blocked(reason) => AppMode { label: "blocked", reason: Some(reason.clone()) },
-            // Before initialize nothing has run; headless is what a call would find.
+            // Before the choice nothing has run; headless is what a call would find.
             Backend::Headless { .. } | Backend::Pending => AppMode { label: "headless", reason: None },
         }
     }
@@ -80,9 +90,54 @@ fn stamp(v: Value, mode: &AppMode) -> Value {
     Value::Object(obj)
 }
 
+/// What the requests of one process share.
+struct Shared {
+    /// Held for the whole of a call, so never taken on the async thread.
+    backend: Mutex<Backend>,
+    /// The mode last published, `None` until the backend is chosen. Written only while
+    /// `backend` is held, and read without that lock (a read is a momentary borrow, cloned
+    /// out at once, and `backend` is never taken during it), so `server/discover` and
+    /// `initialize` answer while a call runs or waits. Being watched, it also wakes a request
+    /// that arrived during the first choice as soon as that choice is made.
+    published: watch::Sender<Option<AppMode>>,
+}
+
+impl Shared {
+    fn new() -> Arc<Shared> {
+        Arc::new(Shared { backend: Mutex::new(Backend::Pending), published: watch::Sender::new(None) })
+    }
+
+    fn published(&self) -> Option<AppMode> {
+        self.published.borrow().clone()
+    }
+
+    fn publish(&self, mode: AppMode) {
+        self.published.send_replace(Some(mode));
+    }
+}
+
+/// Chooses the backend if none was chosen, and publishes its mode before anything runs on it.
+/// One choice per process: a later request, of either protocol, never replaces it.
+fn choose_once(backend: &mut Backend, shared: &Shared, name: &str, show: bool, choose: &Choose) {
+    // GUARD-BEGIN(mcp-chosen-once)
+    if !matches!(backend, Backend::Pending) {
+        return;
+    }
+    // GUARD-END(mcp-chosen-once)
+    *backend = choose(name, show);
+    shared.publish(backend.mode());
+}
+
+/// The name the app shows for a client: its title when it has one, else its name.
+fn display_name(info: &Implementation) -> String {
+    info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| info.name.clone())
+}
+
 struct WdcServer {
     show: bool,
-    backend: Arc<Mutex<Backend>>,
+    shared: Arc<Shared>,
+    choose: Arc<Choose>,
+    probe: Arc<OwnedProbe>,
 }
 
 const INSTRUCTIONS: &str = "WinDevCleaner finds where disk space is on Windows and cleans it safely. \
@@ -98,16 +153,16 @@ with the app closed it returns `needs-human` and nothing changes. \
 Every result carries `app`: `connected`, `headless` or `blocked` (with `app_reason`).";
 
 /// The instructions for the mode in use: the sentence about watching is only said when it is true.
-fn instructions_for(backend: &Backend) -> String {
-    let mode = match backend {
-        Backend::App { .. } => {
+fn instructions_for(mode: &AppMode) -> String {
+    let mode = match (mode.label, &mode.reason) {
+        ("connected", _) => {
             "The WinDevCleaner app is open and this session is attached to it (`app`: `connected`): the person watches every call live in the app and can pause or disconnect you."
                 .to_string()
         }
-        Backend::Blocked(reason) => format!(
+        ("blocked", Some(reason)) => format!(
             "The WinDevCleaner app is open but refused this agent (`app`: `blocked`): {reason}. Every call fails; the person has to allow agents again in the app (or close the other agent), and nothing runs headless meanwhile."
         ),
-        Backend::Headless { .. } | Backend::Pending => {
+        _ => {
             "The WinDevCleaner app is not open (`app`: `headless`): the engine runs here and the person is not watching your calls and cannot pause or disconnect you. \
 Ask the person to open the WinDevCleaner app; before each call this server looks for it, and once it is open the next call goes through the app and is watched live. \
 The scan held here is not carried over to the app: after that switch call `scan` again before `tree`."
@@ -129,6 +184,35 @@ impl WdcServer {
                 Tool::new(s.name, s.description, Arc::new(schema))
             })
             .collect()
+    }
+
+    /// The server's description of itself, with the instructions of `mode`.
+    fn info(mode: &AppMode) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("wdc", wdc_core::VERSION))
+            .with_instructions(instructions_for(mode))
+    }
+
+    /// The published mode, or the one found by choosing now, off the async runtime (connecting
+    /// may wait for the app to start). The choice may have to queue for the backend behind a
+    /// call that is making it, so the first mode published answers, whoever published it; a
+    /// choice left behind then finds the backend chosen and does nothing.
+    async fn chosen_mode(&self, name: String) -> AppMode {
+        if let Some(mode) = self.shared.published() {
+            return mode;
+        }
+        // Subscribed before the choice starts, so that no publication is missed.
+        let mut published = self.shared.published.subscribe();
+        let (shared, choose, show) = (self.shared.clone(), self.choose.clone(), self.show);
+        let choice = tokio::task::spawn_blocking(move || {
+            let mut backend = shared.backend.lock().unwrap();
+            choose_once(&mut backend, &shared, &name, show, &*choose);
+            backend.mode()
+        });
+        tokio::select! {
+            chosen = choice => chosen.unwrap_or_else(|e| AppMode { label: "blocked", reason: Some(e.to_string()) }),
+            Some(mode) = async { published.wait_for(Option::is_some).await.ok().and_then(|m| m.clone()) } => mode,
+        }
     }
 }
 
@@ -156,7 +240,12 @@ fn try_app(_client_name: &str) -> Result<Option<Client<Box<dyn LineConn + Send>>
 fn open_app_and_wait(client_name: &str) -> Result<Option<Client<Box<dyn LineConn + Send>>>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = exe.with_file_name(if cfg!(windows) { "WinDevCleaner.exe" } else { "WinDevCleaner" });
+    // `wdc`'s standard streams carry the protocol, and the server may be reading stdin while
+    // the app starts: the app gets none of them.
     std::process::Command::new(&app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("could not open {}: {e}", app.display()))?;
     for _ in 0..150 {
@@ -173,6 +262,11 @@ fn choose_backend(client_name: &str, show: bool) -> Backend {
         Ok(None) if show => open_app_and_wait(client_name),
         other => other,
     };
+    backend_from(found, client_name)
+}
+
+/// The backend for what was found on the app's pipe.
+fn backend_from(found: Result<Option<AppClient>, String>, client_name: &str) -> Backend {
     match found {
         Ok(Some(client)) => Backend::App { client: Box::new(client), upgraded: false },
         Ok(None) => Backend::Headless { last: None, client: client_name.to_string() },
@@ -199,8 +293,17 @@ fn upgrade_if_headless(backend: &mut Backend, probe: Probe) {
     // GUARD-END(mcp-upgrade)
 }
 
-fn run_call(backend: &mut Backend, tool: &str, args: Value, probe: Probe) -> Result<Value, String> {
+/// Runs one call. `publish` is told the mode after the app was looked for and before the call
+/// runs: an attached call may wait for as long as the person pauses the agent.
+fn run_call(
+    backend: &mut Backend,
+    tool: &str,
+    args: Value,
+    probe: Probe,
+    publish: &dyn Fn(AppMode),
+) -> Result<Value, String> {
     upgrade_if_headless(backend, probe);
+    publish(backend.mode());
     match backend {
         Backend::Pending => Err("the MCP client has not initialized".into()),
         Backend::Blocked(reason) => Err(format!("WinDevCleaner refused this agent: {reason}")),
@@ -262,9 +365,7 @@ fn run_call(backend: &mut Backend, tool: &str, args: Value, probe: Probe) -> Res
 
 impl ServerHandler for WdcServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("wdc", wdc_core::VERSION))
-            .with_instructions(instructions_for(&self.backend.lock().unwrap()))
+        Self::info(&self.shared.published().unwrap_or_else(|| Backend::Pending.mode()))
     }
 
     async fn initialize(
@@ -273,20 +374,19 @@ impl ServerHandler for WdcServer {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, McpError> {
         context.peer.set_peer_info(request.clone());
-        let name = request
-            .client_info
-            .title
-            .clone()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| request.client_info.name.clone());
-        let show = self.show;
-        let backend = self.backend.clone();
-        // Connecting may wait for the app to start; keep it off the async runtime.
-        let chosen = tokio::task::spawn_blocking(move || choose_backend(&name, show))
-            .await
-            .unwrap_or_else(|e| Backend::Blocked(e.to_string()));
-        *backend.lock().unwrap() = chosen;
-        self.negotiate_initialize(&request)
+        let mode = self.chosen_mode(display_name(&request.client_info)).await;
+        let mut result = self.negotiate_initialize(&request)?;
+        result.instructions = Some(instructions_for(&mode));
+        Ok(result)
+    }
+
+    async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, McpError> {
+        let name = context.client_info().map(|i| display_name(&i)).unwrap_or_default();
+        let mode = self.chosen_mode(name).await;
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            Self::info(&mode),
+        ))
     }
 
     async fn list_tools(
@@ -300,22 +400,34 @@ impl ServerHandler for WdcServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let tool = request.name.to_string();
+        let name = context.client_info().map(|i| display_name(&i)).unwrap_or_default();
         if !tools::specs().iter().any(|s| s.name == tool) {
-            let mode = self.backend.lock().unwrap().mode();
+            let mode = self.chosen_mode(name).await;
             let mut r = CallToolResult::error(vec![ContentBlock::text(format!("unknown tool `{tool}`"))]);
             r.structured_content = Some(stamp(Value::Object(Default::default()), &mode));
             return Ok(r.into());
         }
         let args = request.arguments.map(Value::Object).unwrap_or(Value::Null);
-        let backend = self.backend.clone();
+        let (shared, choose, probe, show) = (self.shared.clone(), self.choose.clone(), self.probe.clone(), self.show);
         let result = tokio::task::spawn_blocking(move || {
-            let mut b = backend.lock().unwrap();
-            let result = run_call(&mut b, &tool, args, &|name| try_app(name));
+            let mut b = shared.backend.lock().unwrap();
+            // GUARD-BEGIN(mcp-first-request)
+            choose_once(&mut b, &shared, &name, show, &*choose);
+            // GUARD-END(mcp-first-request)
+            // A client that had not said its name yet: keep it for the day the app opens.
+            if let Backend::Headless { client, .. } = &mut *b {
+                if client.trim().is_empty() && !name.trim().is_empty() {
+                    client.clone_from(&name);
+                }
+            }
+            let result = run_call(&mut b, &tool, args, &*probe, &|mode| shared.publish(mode));
             // After the call: it may have turned an attached agent into a blocked one.
-            (result, b.mode())
+            let mode = b.mode();
+            shared.publish(mode.clone());
+            (result, mode)
         })
         .await
         .unwrap_or_else(|e| {
@@ -341,6 +453,21 @@ impl ServerHandler for WdcServer {
     }
 }
 
+/// Serves one client until it closes its side.
+async fn serve<T, E, A>(server: WdcServer, transport: T) -> Result<(), String>
+where
+    T: rmcp::transport::IntoTransport<RoleServer, E, A>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let shared = server.shared.clone();
+    match server.serve(transport).await {
+        Ok(service) => service.waiting().await.map(|_| ()).map_err(|e| e.to_string()),
+        // A client that only discovered the server and left: the session was served.
+        Err(ServerInitializeError::ConnectionClosed(_)) if shared.published().is_some() => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub fn run(show: bool) -> ExitCode {
     // Agents may run scans: the whole process stays in background mode.
     wdc_core::background::enter_process_background_mode();
@@ -351,14 +478,10 @@ pub fn run(show: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let backend = Arc::new(Mutex::new(Backend::Pending));
-    let server = WdcServer { show, backend: backend.clone() };
-    let outcome = runtime.block_on(async move {
-        let service = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
-        service.waiting().await.map_err(|e| e.to_string())?;
-        Ok::<(), String>(())
-    });
-    if let Backend::App { client, .. } = &mut *backend.lock().unwrap() {
+    let shared = Shared::new();
+    let server = WdcServer { show, shared: shared.clone(), choose: Arc::new(choose_backend), probe: Arc::new(try_app) };
+    let outcome = runtime.block_on(serve(server, rmcp::transport::stdio()));
+    if let Backend::App { client, .. } = &mut *shared.backend.lock().unwrap() {
         client.bye();
     }
     match outcome {
@@ -400,7 +523,7 @@ mod tests {
     #[test]
     fn a_blocked_agent_stays_blocked_when_the_app_probe_finds_nothing() {
         let mut b = Backend::Blocked("disconnected by the user".into());
-        let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None));
+        let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None), &|_| {});
         assert!(r.unwrap_err().contains("refused this agent"));
         assert_eq!(label(&b), "blocked", "a blocked agent never becomes headless");
         assert_eq!(b.mode().reason.as_deref(), Some("disconnected by the user"));
@@ -450,12 +573,594 @@ mod tests {
         assert_eq!(v["app"], "headless");
         assert!(v.get("app_reason").is_none());
 
-        let headless = instructions_for(&Backend::Headless { last: None, client: "c".into() });
+        let headless = instructions_for(&Backend::Headless { last: None, client: "c".into() }.mode());
         assert!(headless.contains("not watching") && headless.contains("open the WinDevCleaner app"));
         assert!(!headless.contains("watches every call"));
-        let attached = instructions_for(&Backend::App { client: Box::new(welcome()), upgraded: false });
+        let attached = instructions_for(&Backend::App { client: Box::new(welcome()), upgraded: false }.mode());
         assert!(attached.contains("watches every call live"));
         assert!(!attached.contains("not watching"));
-        assert!(instructions_for(&Backend::Blocked("r".into())).contains("refused this agent"));
+        assert!(instructions_for(&Backend::Blocked("r".into()).mode()).contains("refused this agent"));
+    }
+
+    /// The real server over an in-memory stream, with raw JSON lines on the client's side and a
+    /// fake app behind it that runs the real app's side of the link.
+    mod served {
+        use super::*;
+        use serde_json::json;
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::mpsc;
+        use std::time::Instant;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        use wdc_core::link::{serve_session, AgentHandler, LinkControl};
+        use wdc_testkit::guard_assert;
+
+        const DEADLINE: Duration = Duration::from_secs(20);
+
+        /// One end of an in-memory connection; `dead` is shared by both ends.
+        struct Pipe {
+            rx: mpsc::Receiver<String>,
+            tx: mpsc::Sender<String>,
+            dead: Arc<AtomicBool>,
+        }
+
+        impl LineConn for Pipe {
+            fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+                if self.dead.load(Ordering::SeqCst) {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                match self.rx.recv_timeout(timeout.min(Duration::from_millis(20))) {
+                    Ok(l) => Ok(Some(l)),
+                    Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                    Err(_) => Err(std::io::ErrorKind::BrokenPipe.into()),
+                }
+            }
+            fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+                if self.dead.load(Ordering::SeqCst) {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                self.tx.send(line.to_string()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+
+        /// What the app recorded.
+        #[derive(Default)]
+        struct Record {
+            connected: Mutex<Vec<String>>,
+            /// Tool and whether it arrived while the agent was paused.
+            calls: Mutex<Vec<(String, bool)>>,
+            pause_on_connect: Mutex<Option<Arc<LinkControl>>>,
+        }
+
+        impl AgentHandler for Record {
+            fn connected(&self, client: &str) {
+                self.connected.lock().unwrap().push(client.to_string());
+                if let Some(control) = self.pause_on_connect.lock().unwrap().as_ref() {
+                    control.pause();
+                }
+            }
+            fn disconnected(&self, _: &str, _: &str) {}
+            fn call_started(&self, _: &str, tool: &str, _: &Value, waiting: bool) -> u64 {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push((tool.to_string(), waiting));
+                calls.len() as u64
+            }
+            fn call_resumed(&self, _: u64) {}
+            fn call(&self, tool: &str, _: &Value, _: &AtomicBool) -> Result<Value, String> {
+                Ok(json!({ "ran_in_app": tool }))
+            }
+            fn call_finished(&self, _: u64, _: &Result<Value, String>) {}
+        }
+
+        #[derive(Default)]
+        struct FakeApp {
+            open: AtomicBool,
+            control: Arc<LinkControl>,
+            record: Arc<Record>,
+            choices: AtomicUsize,
+            /// Locked by a test to keep a choice of the backend from finishing.
+            hold: Mutex<()>,
+            dead: Mutex<Vec<Arc<AtomicBool>>>,
+        }
+
+        impl FakeApp {
+            fn new(open: bool) -> Arc<FakeApp> {
+                let app = Arc::new(FakeApp::default());
+                app.open.store(open, Ordering::SeqCst);
+                app
+            }
+
+            /// What `try_app` does with the real pipe.
+            fn probe(&self, client: &str) -> Result<Option<AppClient>, String> {
+                if !self.open.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                let (to_app, from_client) = mpsc::channel();
+                let (to_client, from_app) = mpsc::channel();
+                let dead = Arc::new(AtomicBool::new(false));
+                self.dead.lock().unwrap().push(dead.clone());
+                let mut served = Pipe { rx: from_client, tx: to_client, dead: dead.clone() };
+                let (control, record) = (self.control.clone(), self.record.clone());
+                std::thread::spawn(move || serve_session(&mut served, &control, &*record));
+                let conn: Box<dyn LineConn + Send> = Box::new(Pipe { rx: from_app, tx: to_app, dead });
+                Client::handshake(conn, client).map(Some)
+            }
+
+            fn close(&self) {
+                self.open.store(false, Ordering::SeqCst);
+                for dead in self.dead.lock().unwrap().iter() {
+                    dead.store(true, Ordering::SeqCst);
+                }
+            }
+
+            fn connected(&self) -> Vec<String> {
+                self.record.connected.lock().unwrap().clone()
+            }
+
+            fn calls(&self) -> Vec<(String, bool)> {
+                self.record.calls.lock().unwrap().clone()
+            }
+        }
+
+        /// Lets a paused call go and ends the fake app, also when an assertion failed.
+        struct Release(Arc<FakeApp>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.control.resume();
+                self.0.close();
+            }
+        }
+
+        fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+            let deadline = Instant::now() + DEADLINE;
+            while !done() {
+                assert!(Instant::now() < deadline, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Protocol {
+            Current,
+            Handshake,
+        }
+
+        struct Session {
+            protocol: Protocol,
+            tx: tokio::sync::mpsc::UnboundedSender<String>,
+            rx: mpsc::Receiver<Value>,
+            ended: mpsc::Receiver<Result<(), String>>,
+            next_id: u64,
+            read: HashMap<u64, Value>,
+            /// `clientInfo` of the current protocol's requests.
+            info: Option<Value>,
+        }
+
+        impl Session {
+            fn start(protocol: Protocol, app: &Arc<FakeApp>, info: Option<Value>) -> Session {
+                let (tx, mut to_server) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let (from_server, rx) = mpsc::channel();
+                let (end, ended) = mpsc::channel();
+                let (chooser, prober) = (app.clone(), app.clone());
+                let server = WdcServer {
+                    show: false,
+                    shared: Shared::new(),
+                    choose: Arc::new(move |name: &str, _| {
+                        chooser.choices.fetch_add(1, Ordering::SeqCst);
+                        drop(chooser.hold.lock());
+                        backend_from(chooser.probe(name), name)
+                    }),
+                    probe: Arc::new(move |name: &str| prober.probe(name)),
+                };
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                    let result = runtime.block_on(async move {
+                        let (client_end, server_end) = tokio::io::duplex(1 << 20);
+                        let (read, mut write) = tokio::io::split(client_end);
+                        tokio::spawn(async move {
+                            while let Some(line) = to_server.recv().await {
+                                if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            let _ = write.shutdown().await;
+                        });
+                        tokio::spawn(async move {
+                            let mut lines = tokio::io::BufReader::new(read).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                let _ = from_server.send(serde_json::from_str(&line).expect("JSON-RPC message"));
+                            }
+                        });
+                        serve(server, server_end).await
+                    });
+                    let _ = end.send(result);
+                });
+                Session { protocol, tx, rx, ended, next_id: 1, read: HashMap::new(), info }
+            }
+
+            fn send(&mut self, method: &str, mut params: Value) -> u64 {
+                let id = self.next_id;
+                self.next_id += 1;
+                if self.protocol == Protocol::Current {
+                    params["_meta"] = json!({
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    });
+                    if let Some(info) = &self.info {
+                        params["_meta"]["io.modelcontextprotocol/clientInfo"] = info.clone();
+                    }
+                }
+                let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+                self.tx.send(msg.to_string()).unwrap();
+                id
+            }
+
+            /// The `result` of request `id`, within the deadline.
+            fn response(&mut self, id: u64) -> Value {
+                let deadline = Instant::now() + DEADLINE;
+                loop {
+                    if let Some(v) = self.read.remove(&id) {
+                        assert!(v.get("error").is_none(), "request {id} failed: {v}");
+                        return v["result"].clone();
+                    }
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let v = self.rx.recv_timeout(left).unwrap_or_else(|e| panic!("no answer to request {id}: {e}"));
+                    self.read.insert(v["id"].as_u64().expect("an answer has an id"), v);
+                }
+            }
+
+            /// The request that carries the instructions: `server/discover` in the current
+            /// protocol, `initialize` in the other, which also opens its session.
+            fn hello(&mut self) -> String {
+                let r = match self.protocol {
+                    Protocol::Current => {
+                        let id = self.send("server/discover", json!({}));
+                        self.response(id)
+                    }
+                    Protocol::Handshake => {
+                        let info = self.info.clone().expect("the handshake names the client");
+                        let params = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info });
+                        let id = self.send("initialize", params);
+                        let r = self.response(id);
+                        let done = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+                        self.tx.send(done.to_string()).unwrap();
+                        r
+                    }
+                };
+                r["instructions"].as_str().unwrap().to_string()
+            }
+
+            fn send_call(&mut self, tool: &str) -> u64 {
+                self.send("tools/call", json!({ "name": tool, "arguments": {} }))
+            }
+
+            fn call(&mut self, tool: &str) -> Value {
+                let id = self.send_call(tool);
+                self.response(id)
+            }
+
+            fn close(self) -> Result<(), String> {
+                drop(self.tx);
+                self.ended.recv_timeout(DEADLINE).expect("the server ends")
+            }
+        }
+
+        fn named(name: &str) -> Option<Value> {
+            Some(json!({ "name": name, "version": "1.0.0" }))
+        }
+
+        fn mode(r: &Value) -> &str {
+            r["structuredContent"]["app"].as_str().unwrap_or_default()
+        }
+
+        fn ran_in_app(r: &Value) -> bool {
+            r["isError"] != true && mode(r) == "connected" && r["structuredContent"]["ran_in_app"].is_string()
+        }
+
+        fn refused(r: &Value) -> bool {
+            r["isError"] == true && mode(r) == "blocked" && r["structuredContent"].get("held_bytes").is_none()
+        }
+
+        macro_rules! both {
+            ($body:ident, $current:ident, $handshake:ident) => {
+                #[test]
+                fn $current() {
+                    $body(Protocol::Current);
+                }
+                #[test]
+                fn $handshake() {
+                    $body(Protocol::Handshake);
+                }
+            };
+        }
+
+        fn eight_first_calls(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("eight"));
+            if p == Protocol::Handshake {
+                s.hello();
+            }
+            let ids: Vec<u64> = (0..8).map(|_| s.send_call(tools::QUARANTINE)).collect();
+            for id in ids {
+                let r = s.response(id);
+                assert!(ran_in_app(&r), "{r}");
+            }
+            assert_eq!(app.choices.load(Ordering::SeqCst), 1, "one choice");
+            assert_eq!(app.connected(), ["eight"], "one connection");
+            assert_eq!(app.calls().len(), 8, "every call is in the app's record");
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(eight_first_calls, eight_first_calls_choose_once, eight_first_calls_choose_once_after_a_handshake);
+
+        fn a_paused_call(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("paused"));
+            s.hello();
+            app.control.pause();
+            let call = s.send_call(tools::QUARANTINE);
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            assert!(s.hello().contains("watches every call live"), "answered while the call waits");
+            let unknown = s.call("nothing");
+            assert_eq!(mode(&unknown), "connected", "an unknown tool does not wait either: {unknown}");
+            assert!(!s.read.contains_key(&call), "the paused call has no answer yet");
+            assert!(s.rx.try_recv().is_err(), "the paused call has no answer yet");
+            app.control.resume();
+            let r = s.response(call);
+            assert!(ran_in_app(&r), "{r}");
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(a_paused_call, a_paused_call_waits_while_discover_answers, a_paused_call_waits_while_initialize_answers);
+
+        /// Nothing has been published while the first call is still choosing: what arrives then
+        /// is answered when the choice is made, not when that call ends.
+        #[test]
+        fn requests_sent_while_the_first_call_chooses_do_not_wait_for_that_call() {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            *app.record.pause_on_connect.lock().unwrap() = Some(app.control.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("together"));
+            let held = app.hold.lock().unwrap();
+            let call = s.send_call(tools::QUARANTINE);
+            wait_for("the choice to start", || app.choices.load(Ordering::SeqCst) == 1);
+            let discover = s.send("server/discover", json!({}));
+            let unknown = s.send_call("nothing");
+            // Its answer says the server has taken up the two requests before it.
+            let list = s.send("tools/list", json!({}));
+            s.response(list);
+            drop(held);
+            let found = s.response(discover);
+            let instructions = found["instructions"].as_str().unwrap();
+            assert!(instructions.contains("watches every call live"), "{found}");
+            let unknown = s.response(unknown);
+            assert_eq!((unknown["isError"].as_bool(), mode(&unknown)), (Some(true), "connected"), "{unknown}");
+            assert!(!s.read.contains_key(&call), "the paused call has no answer yet");
+            assert!(s.rx.try_recv().is_err(), "the paused call has no answer yet");
+            // The app pauses after it welcomes: resume only once it holds the call.
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            app.control.resume();
+            let r = s.response(call);
+            assert!(ran_in_app(&r), "{r}");
+            assert_eq!(app.choices.load(Ordering::SeqCst), 1, "one choice");
+            assert_eq!(s.close(), Ok(()));
+        }
+
+        fn a_disconnected_agent(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("disconnected"));
+            s.hello();
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            // Disconnected while the agent waits in a pause, with its call already in the app:
+            // the app cannot close before the server has sent it.
+            app.control.pause();
+            let mut waiting = Some(s.send_call(tools::QUARANTINE));
+            wait_for("the call to reach the app", || app.calls().len() == 2);
+            app.control.disconnect();
+            for _ in 0..3 {
+                let r = match waiting.take() {
+                    Some(id) => s.response(id),
+                    None => s.call(tools::QUARANTINE),
+                };
+                assert!(refused(&r), "{r}");
+                assert!(r["structuredContent"]["app_reason"].as_str().unwrap().contains("disconnected"), "{r}");
+            }
+            // The app is closed afterwards: a probe would find nothing.
+            app.close();
+            let r = s.call(tools::QUARANTINE);
+            guard_assert!("mcp-chosen-once", refused(&r), "a disconnected agent never becomes headless: {r}");
+            let instructions = s.hello();
+            guard_assert!("mcp-chosen-once", instructions.contains("refused this agent"), "{instructions}");
+            let r = s.call(tools::QUARANTINE);
+            guard_assert!("mcp-chosen-once", refused(&r), "nor after being asked again: {r}");
+            assert_eq!(app.choices.load(Ordering::SeqCst), 1);
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(a_disconnected_agent, a_disconnected_agent_stays_blocked, a_disconnected_agent_stays_blocked_after_a_handshake);
+
+        #[test]
+        fn choose_once_leaves_a_chosen_backend_alone() {
+            let shared = Shared::new();
+            let mut b = Backend::Blocked("disconnected by the user".into());
+            choose_once(&mut b, &shared, "again", false, &|_, _| Backend::Headless { last: None, client: "x".into() });
+            guard_assert!("mcp-chosen-once", label(&b) == "blocked", "a choice is made once: {}", label(&b));
+            assert!(shared.published().is_none(), "nothing new to publish");
+
+            let mut b = Backend::Pending;
+            choose_once(&mut b, &shared, "first", false, &|name, show| {
+                assert_eq!((name, show), ("first", false));
+                Backend::Blocked("no".into())
+            });
+            assert_eq!((label(&b), shared.published().map(|m| m.label)), ("blocked", Some("blocked")));
+        }
+
+        /// What a single call finds is published when it ends, not only when a later one starts.
+        fn a_dropped_call(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("dropped"));
+            assert!(s.hello().contains("watches every call live"));
+            app.close();
+            let r = s.call(tools::QUARANTINE);
+            assert!(refused(&r), "{r}");
+            let instructions = s.hello();
+            assert!(instructions.contains("refused this agent"), "{instructions}");
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(a_dropped_call, a_dropped_call_is_told_at_the_next_discover, a_dropped_call_is_told_at_the_next_initialize);
+
+        fn a_refusing_app(p: Protocol) {
+            for busy in [true, false] {
+                let app = FakeApp::new(true);
+                let _release = Release(app.clone());
+                let first = if busy {
+                    Some(app.probe("the first agent").unwrap().unwrap())
+                } else {
+                    app.control.disconnect();
+                    None
+                };
+                let mut s = Session::start(p, &app, named("second"));
+                let instructions = s.hello();
+                assert!(instructions.contains("refused this agent"), "{instructions}");
+                let r = s.call(tools::QUARANTINE);
+                assert!(refused(&r), "{r}");
+                let reason = if busy { "another agent" } else { "turned off" };
+                assert!(r["structuredContent"]["app_reason"].as_str().unwrap().contains(reason), "{r}");
+                assert!(app.calls().is_empty());
+                assert_eq!(s.close(), Ok(()));
+                drop(first);
+            }
+        }
+        both!(a_refusing_app, a_refusing_app_blocks_the_first_call, a_refusing_app_blocks_the_first_call_after_a_handshake);
+
+        fn an_app_opened_later(p: Protocol) {
+            let app = FakeApp::new(false);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("early"));
+            assert!(s.hello().contains("not watching"));
+            let r = s.call(tools::QUARANTINE);
+            assert_eq!(mode(&r), "headless", "{r}");
+            app.open.store(true, Ordering::SeqCst);
+            let r = s.call(tools::QUARANTINE);
+            assert!(ran_in_app(&r), "{r}");
+            assert_eq!(app.connected(), ["early"]);
+            assert!(s.hello().contains("watches every call live"));
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(an_app_opened_later, an_app_opened_later_gets_the_next_call, an_app_opened_later_gets_the_next_call_after_a_handshake);
+
+        fn a_paused_attaching_call(p: Protocol) {
+            let app = FakeApp::new(false);
+            let _release = Release(app.clone());
+            *app.record.pause_on_connect.lock().unwrap() = Some(app.control.clone());
+            let mut s = Session::start(p, &app, named("attaching"));
+            s.hello();
+            app.open.store(true, Ordering::SeqCst);
+            let call = s.send_call(tools::QUARANTINE);
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            let instructions = s.hello();
+            assert!(instructions.contains("watches every call live"), "{instructions}");
+            assert!(!s.read.contains_key(&call));
+            app.control.resume();
+            let r = s.response(call);
+            assert!(ran_in_app(&r), "{r}");
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(a_paused_attaching_call, a_paused_attaching_call_is_already_watched, a_paused_attaching_call_is_already_watched_after_a_handshake);
+
+        #[test]
+        fn a_name_missing_at_first_and_present_later_is_used() {
+            let app = FakeApp::new(false);
+            let _release = Release(app.clone());
+            let mut s = Session::start(Protocol::Current, &app, None);
+            s.hello();
+            s.info = named("late name");
+            assert_eq!(mode(&s.call(tools::QUARANTINE)), "headless");
+            s.info = named("another name");
+            app.open.store(true, Ordering::SeqCst);
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            assert_eq!(app.connected(), ["late name"]);
+            assert_eq!(s.close(), Ok(()));
+        }
+
+        fn an_app_that_goes_away(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("left alone"));
+            s.hello();
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            app.close();
+            for _ in 0..2 {
+                let r = s.call(tools::QUARANTINE);
+                assert!(refused(&r), "{r}");
+            }
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(an_app_that_goes_away, an_app_that_goes_away_leaves_the_agent_blocked, an_app_that_goes_away_leaves_the_agent_blocked_after_a_handshake);
+
+        /// What the app records for a client that says `info` and then changes its name.
+        fn recorded_name(p: Protocol, info: Option<Value>) -> String {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, info);
+            if p == Protocol::Handshake {
+                s.hello();
+            }
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            s.info = named("a later name");
+            if p == Protocol::Handshake {
+                s.hello();
+            }
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            let connected = app.connected();
+            assert_eq!(connected.len(), 1, "a new name does not make a second agent: {connected:?}");
+            assert_eq!(s.close(), Ok(()));
+            connected[0].clone()
+        }
+
+        fn names(p: Protocol) {
+            const UNNAMED: &str = "unnamed MCP client";
+            let check = |info: Value, expected: &str| assert_eq!(recorded_name(p, Some(info.clone())), expected, "{info:.200}");
+            check(json!({ "name": "", "version": "1" }), UNNAMED);
+            check(json!({ "name": "  ", "title": " ", "version": "1" }), UNNAMED);
+            check(json!({ "name": "plain", "title": " ", "version": "1" }), "plain");
+            check(json!({ "name": "plain", "title": "Titled", "version": "1" }), "Titled");
+            check(json!({ "name": "x".repeat(100_000), "version": "1" }), &"x".repeat(80));
+            check(json!({ "name": "a\n\"b'\u{7}\u{202e}c\r\u{1b}", "version": "1" }), "a\"b'\u{202e}c");
+            if p == Protocol::Current {
+                assert_eq!(recorded_name(p, None), UNNAMED);
+                check(json!({ "name": "no version" }), UNNAMED);
+            }
+        }
+        both!(names, the_app_records_a_safe_name, the_app_records_a_safe_name_after_a_handshake);
+
+        #[test]
+        fn discover_then_initialize_keeps_the_one_connection() {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("slow to hear"));
+            s.hello();
+            s.protocol = Protocol::Handshake;
+            assert!(s.hello().contains("watches every call live"));
+            assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            assert_eq!(app.choices.load(Ordering::SeqCst), 1);
+            assert_eq!(app.connected(), ["slow to hear"]);
+            assert_eq!(s.close(), Ok(()));
+        }
+
+        fn an_unknown_tool_first(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("curious"));
+            if p == Protocol::Handshake {
+                s.hello();
+            }
+            let r = s.call("nothing");
+            assert_eq!((r["isError"].as_bool(), mode(&r)), (Some(true), "connected"), "{r}");
+            assert_eq!(app.connected(), ["curious"]);
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(an_unknown_tool_first, an_unknown_tool_says_the_true_mode, an_unknown_tool_says_the_true_mode_after_a_handshake);
     }
 }
