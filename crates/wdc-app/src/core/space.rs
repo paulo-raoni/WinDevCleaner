@@ -393,10 +393,16 @@ fn root_names<'a>(report: &'a ScanReport, real: &'a [Option<String>]) -> impl It
     })
 }
 
-/// The node of the folder at `path`, if the scan has one.
-fn node_at(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], path: &str) -> Option<u32> {
+/// The node of the folder at `path` in each scanned root that holds it by one of its names:
+/// roots inside one another each have their own copy of it.
+fn nodes_at<'a>(
+    report: &'a ScanReport,
+    children: &'a [Vec<u32>],
+    real: &'a [Option<String>],
+    path: &str,
+) -> impl Iterator<Item = u32> + 'a {
     let path = key(path);
-    root_names(report, real).find_map(|(root, names)| {
+    root_names(report, real).filter_map(move |(root, names)| {
         names.iter().filter(|name| within(&path, name)).find_map(|name| {
             path[name.len()..].split('\\').filter(|part| !part.is_empty()).try_fold(root, |node, part| {
                 children[node as usize].iter().copied().find(|&c| report.dirs[c as usize].name.to_lowercase() == part)
@@ -479,7 +485,7 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
     folders.extend(
         report.roots.iter().map(|r| key(&r.path)).filter(|r| r.ends_with(':')).map(|drive| format!("{drive}\\{VOLUME_FOLDER}")),
     );
-    let mut nodes: Vec<u32> = folders.iter().filter(|f| !f.is_empty()).filter_map(|f| node_at(report, children, real, f)).collect();
+    let mut nodes: Vec<u32> = folders.iter().filter(|f| !f.is_empty()).flat_map(|f| nodes_at(report, children, real, f)).collect();
     // The outer ones first: a parent has the smaller index.
     nodes.sort_unstable();
     nodes.dedup();
@@ -499,23 +505,25 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
         .filter(|e| {
             let stored = key(&e.stored);
             let seen = if e.is_dir { stored.as_str() } else { parent_of(&stored) };
-            node_at(report, children, real, seen).is_none()
+            nodes_at(report, children, real, seen).next().is_none()
         })
         .collect();
     moved.sort_by_key(|e| std::cmp::Reverse(key(&e.original)));
     for e in moved {
         let original = key(&e.original);
         let at = if e.is_dir { original.as_str() } else { parent_of(&original) };
-        let Some(n) = node_at(report, children, real, at) else { continue };
-        if out.inside_gone(report, n) {
-            continue;
-        }
-        // Never more than the folder holds; of a file, than the folder holds itself.
-        let holds = if e.is_dir { out.of(report, n) } else { files_of(report, children, &out, n) };
-        let bytes = e.bytes_on_disk.min(holds);
-        out.take(report, n, bytes);
-        if e.is_dir && out.of(report, n) == 0 {
-            out.gone.insert(n);
+        // Out of every copy of where it was, each capped by what that copy holds.
+        for n in nodes_at(report, children, real, at) {
+            if out.inside_gone(report, n) {
+                continue;
+            }
+            // Never more than the folder holds; of a file, than the folder holds itself.
+            let holds = if e.is_dir { out.of(report, n) } else { files_of(report, children, &out, n) };
+            let bytes = e.bytes_on_disk.min(holds);
+            out.take(report, n, bytes);
+            if e.is_dir && out.of(report, n) == 0 {
+                out.gone.insert(n);
+            }
         }
     }
     out
@@ -939,6 +947,66 @@ mod tests {
         assert_eq!(at(&r, &[entry(&code, ELSEWHERE, 1000, true, 2000)], None).bytes, 90);
         // A folder the scan never saw takes nothing.
         assert_eq!(at(&r, &[entry(&format!(r"{HOME}\new"), ELSEWHERE, 9, true, 2000)], None).bytes, 120);
+    }
+
+    #[test]
+    fn what_left_goes_out_of_every_root_that_holds_it() {
+        let appdata = format!(r"{HOME}\AppData");
+        let cache = format!(r"{appdata}\cache");
+        // The profile of 100 and, inside it, AppData of 60 scanned as a root of its own.
+        for swapped in [false, true] {
+            let mut r = report();
+            r.dirs = vec![
+                dir(HOME, NO_PARENT, 100),
+                dir("AppData", 0, 60),
+                dir("cache", 1, 25),
+                dir(&appdata, NO_PARENT, 60),
+                dir("cache", 3, 25),
+            ];
+            r.roots[1].path = appdata.clone();
+            r.roots[0].node = Some(0);
+            r.roots[1].node = Some(3);
+            if swapped {
+                r.roots.swap(0, 1);
+            }
+            let children = r.children_index();
+            // A real name that says the same as the asked one takes nothing twice.
+            let real = [Some(r.roots[0].path.clone()), None];
+            let left = [entry(&cache, ELSEWHERE, 25, true, 2000)];
+            let aside = Aside { left: &left, ..Default::default() };
+            let of = |at| level(&r, &children, &real, &aside, false, at);
+            assert_eq!(named(&of(None)), vec![(HOME, 75), (appdata.as_str(), 35)], "{swapped}");
+            assert_eq!(of(None).bytes, 110);
+            assert_eq!(named(&of(Some(1))), vec![("", 35)], "{swapped}");
+            assert_eq!(named(&of(Some(3))), vec![("", 35)], "{swapped}");
+            // The quarantine folder too.
+            let aside = Aside { folder: Some(&cache), ..Default::default() };
+            let top = level(&r, &children, &real, &aside, false, None);
+            assert_eq!(named(&top), vec![(HOME, 75), (appdata.as_str(), 35)], "{swapped}");
+        }
+    }
+
+    #[test]
+    fn a_file_takes_no_more_than_its_folders_own_files() {
+        let file = [entry(&format!(r"{HOME}\code\big.bin"), ELSEWHERE, 1000, false, 2000)];
+        let top = at(&report(), &file, None);
+        assert_eq!(top.bytes, 120 - 18);
+        assert!(named(&top).contains(&("code", 12)), "{top:?}");
+    }
+
+    #[test]
+    fn what_is_inside_something_already_gone_is_not_taken_again() {
+        let mut r = report();
+        // The quarantine of 20 holds a folder of 15, and in it another quarantine of 5.
+        r.dirs.extend([dir("demo", 4, 15), dir("quarantine", 8, 5)]);
+        assert_eq!(at(&r, &[], Some(4)).entries, vec![]);
+        assert_eq!(at(&r, &[], None).bytes, 120);
+        // Held in the inner one since before the scan: its folder is known by that.
+        let held = [entry(r"D:\demo", &format!(r"{HELD}\demo\quarantine\p\q\1"), 5, true, 500)];
+        assert_eq!(at(&r, &held, None).bytes, 120);
+        // Moved after the scan out of a folder inside the quarantine.
+        let inside = [entry(&format!(r"{HELD}\demo"), ELSEWHERE, 15, true, 2000)];
+        assert_eq!(at(&r, &inside, None).bytes, 120);
     }
 
     #[test]

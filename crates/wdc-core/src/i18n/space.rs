@@ -33,8 +33,8 @@ messages! {
         "Everything read is in {name}",
         "Tudo o que foi lido está em {name}";
     AppSpaceSpread =>
-        "What was read is spread over many folders",
-        "O que foi lido está espalhado em várias pastas";
+        "Your space is in several folders",
+        "O espaço está em várias pastas";
     AppSpaceNothing =>
         "Nothing was found to measure",
         "Nada foi encontrado para medir";

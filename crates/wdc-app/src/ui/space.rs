@@ -385,7 +385,7 @@ impl Screen {
         match self.at {
             None => {
                 page.title = title(lang, &level, report.cancelled);
-                let size = fmt::bytes(lang, if level.doubled { report.totals.bytes_on_disk } else { level.bytes });
+                let size = fmt::bytes(lang, level.bytes);
                 page.lead = match (report.cancelled, report.excluded.is_empty()) {
                     (true, _) => lang.fmt(Msg::AppSpaceReadUntil, &[("size", &size)]),
                     (false, true) => lang.fmt(Msg::AppSpaceSizeRead, &[("size", &size)]),

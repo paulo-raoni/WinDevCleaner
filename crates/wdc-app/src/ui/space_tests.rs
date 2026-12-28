@@ -259,7 +259,7 @@ fn every_title_says_what_the_figures_say() {
         (level(vec![folder("A", 51), folder("B", 49)]), "A takes more than half", "A ocupa mais da metade"),
         // Exactly half is not more than half: the two together are.
         (level(vec![folder("A", 50), folder("B", 30), folder("C", 20)]), "A and B take more than half", "A e B ocupam mais da metade"),
-        (level(vec![folder("A", 30), folder("B", 20), folder("C", 25), folder("D", 25)]), "What was read is spread over many folders", "O que foi lido está espalhado em várias pastas"),
+        (level(vec![folder("A", 30), folder("B", 20), folder("C", 25), folder("D", 25)]), "Your space is in several folders", "O espaço está em várias pastas"),
         (level(vec![files(51), folder("B", 49)]), "Loose files take more than half", "Arquivos soltos ocupam mais da metade"),
         (level(vec![files(40), folder("B", 30), folder("C", 30)]), "B and loose files take more than half", "B e arquivos soltos ocupam mais da metade"),
         (level(vec![folder("A", 40), files(30), folder("C", 30)]), "A and loose files take more than half", "A e arquivos soltos ocupam mais da metade"),
@@ -1325,4 +1325,71 @@ fn no_text_of_the_closed_screen_is_under_14_points() {
             }
         }
     }
+}
+
+#[test]
+fn the_title_of_a_spread_scan_is_one_line() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("space-spread-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        let mut dirs = vec![dir(r"C:\Users\demo", NO_PARENT, 100 * GB)];
+        dirs.extend(["demo-a", "demo-b", "demo-c", "demo-d"].map(|name| dir(name, 0, 25 * GB)));
+        load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs));
+        let window = open(&f, 1120.0, 720.0);
+        let said = lang.t(Msg::AppSpaceSpread);
+        let lines = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == said => Some(t.galley.rows.len()),
+            _ => None,
+        });
+        assert_eq!(lines, Some(1), "{said}: {:#?}", window.painted);
+    }
+}
+
+#[test]
+fn the_size_of_nested_roots_is_what_is_left_of_each() {
+    let f = Fixture::new("space-nested-size");
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 100 * GB),
+        dir("AppData", 0, 60 * GB),
+        dir("demo-cache", 1, 25 * GB),
+        dir(r"C:\Users\demo\AppData", NO_PARENT, 60 * GB),
+        dir("demo-cache", 3, 25 * GB),
+    ];
+    load(&f, report(vec![root(r"C:\Users\demo", Some(0)), root(r"C:\Users\demo\AppData", Some(3))], dirs));
+    let mut window = open(&f, 1120.0, 720.0);
+    let mut moved = held(25 * GB);
+    (moved.original, moved.moved_at) = (r"C:\Users\demo\AppData\demo-cache".into(), 2000);
+    f.core.shared.lock().unwrap().space.left = vec![moved];
+    window.draw();
+    let said = format!("{} read", fmt::bytes(Lang::En, 110 * GB));
+    // The line under the title alone: the ring's name ends in the same words.
+    assert!(window.painted.iter().any(|p| p.text == said), "{said}: {:#?}", window.painted);
+}
+
+#[test]
+fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
+    let f = Fixture::new("space-afresh");
+    let segments = Palette::dark().segments;
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 60 * GB),
+        dir("demo-a", 0, 30 * GB),
+        dir("demo-b", 0, 20 * GB),
+        dir("demo-c", 0, 10 * GB),
+    ];
+    load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs));
+    let mut window = open(&f, 1120.0, 720.0);
+    assert_eq!(chips(&window), [segments[0], segments[1], segments[2]]);
+    // The first folder this scan finishes had the second place.
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+        let folders = ["demo-b", "demo-a"].map(|n| (n.to_string(), format!(r"C:\Users\demo\{n}"))).to_vec();
+        s.space.reading = Some(Reading::new(folders, true));
+    }
+    progress(&f, "demo-b", 0);
+    progress(&f, "demo-a", 20 * GB);
+    // The first frame: a ring carried over would still have the old parts on their way out.
+    window.frame(Vec::new());
+    assert_eq!(chip(&window, "demo-b"), segments[0]);
+    assert_eq!(arcs(&window), [segments[0]]);
 }
