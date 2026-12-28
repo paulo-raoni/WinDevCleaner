@@ -94,11 +94,11 @@ fn row_in(name: &str, parent: &str, what: Msg, size: &str) -> String {
 }
 
 fn plus(mib: i64) -> String {
-    format!("+{}", fmt::bytes((mib * MIB) as u64))
+    fmt::signed(Lang::En, mib * MIB)
 }
 
 fn minus(mib: i64) -> String {
-    format!("\u{2212}{}", fmt::bytes((mib * MIB) as u64))
+    fmt::signed(Lang::En, -mib * MIB)
 }
 
 fn painted(window: &Window, text: &str) -> Rect {
@@ -225,7 +225,7 @@ fn window_of(f: &Fixture) -> Window {
 fn the_title_says_the_total_at_the_edges_of_the_smallest_change_shown() {
     let least = DiffOptions::default().min_bytes as i64;
     for lang in [Lang::En, Lang::PtBr] {
-        let size = fmt::bytes(least as u64);
+        let size = fmt::bytes(lang, least as u64);
         let cases = [
             (least, lang.fmt(Msg::AppGrowthTitleMore, &[("size", &size)])),
             (least - 1, lang.t(Msg::AppGrowthTitleSame).to_string()),
@@ -241,7 +241,7 @@ fn the_title_says_the_total_at_the_edges_of_the_smallest_change_shown() {
             put(&f, d);
             let window = window_of(&f);
             assert!(window.find(&title).is_some(), "{delta}: {:#?}", window.widgets);
-            let nothing = lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(8 * least as u64))]);
+            let nothing = lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, 8 * least as u64))]);
             assert!(window.find(&nothing).is_some(), "{:#?}", window.widgets);
         }
     }
@@ -314,7 +314,7 @@ fn the_large_files_are_closed_at_first_and_a_new_one_says_its_size_alone() {
     assert!(!window.shows("new.bin"));
     window.click(Lang::En.t(Msg::AppGrowthFiles));
     window.draw();
-    let new = row_in("new.bin", "a", Msg::AppGrowthNewFile, &fmt::bytes(700 * MIB as u64));
+    let new = row_in("new.bin", "a", Msg::AppGrowthNewFile, &fmt::bytes(Lang::En, 700 * MIB as u64));
     assert!(window.find(&new).is_some(), "{:#?}", window.widgets);
     assert!(window.find(&row_in("more.bin", "a", Msg::AppGrowthGrown, &plus(200))).is_some());
     // Four folders and the file that grew.
@@ -374,7 +374,7 @@ fn one_detail_is_open_at_a_time_by_mouse_and_keyboard_and_explains_the_whole_pat
     assert!(!window.shows(r"C:\Users\demo\"));
     window.click(&bigger);
     window.draw();
-    let before = Lang::En.fmt(Msg::AppGrowthBeforeNow, &[("old", &fmt::bytes(100 * MIB as u64)), ("new", &fmt::bytes(300 * MIB as u64))]);
+    let before = Lang::En.fmt(Msg::AppGrowthBeforeNow, &[("old", &fmt::bytes(Lang::En, 100 * MIB as u64)), ("new", &fmt::bytes(Lang::En, 300 * MIB as u64))]);
     assert!(window.find(r"C:\Users\demo\bigger").is_some() && window.find(&before).is_some(), "{:#?}", window.widgets);
     window.click(&gone);
     window.draw();
@@ -733,7 +733,7 @@ fn a_row_says_the_folder_it_is_in() {
         put(&f, diff(MIB, dirs.clone(), vec![], 0));
         let window = window_of(&f);
         let inside = |p: &str| lang.fmt(Msg::AppGrowthIn, &[("name", p)]);
-        let size = |mib| plus(mib);
+        let size = |mib: i64| fmt::signed(lang, mib * MIB);
         for label in [
             format!("Cache, {}, {}, {}", inside("pip"), lang.t(Msg::AppGrowthGrown), size(89)),
             format!("Cache, {}, {}, {}", inside("yarn"), lang.t(Msg::AppGrowthGrown), size(79)),

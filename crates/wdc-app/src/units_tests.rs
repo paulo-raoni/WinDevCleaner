@@ -14,7 +14,7 @@ use wdc_core::rules::Class;
 use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
 use wdc_core::system::{Kind, Status, SystemItem};
 
-use crate::core::space::Loaded;
+use crate::core::space::{Loaded, Show};
 use crate::core::View;
 use crate::testing::{until, Agent, Fixture, Window};
 
@@ -82,6 +82,7 @@ fn space(f: &Fixture) {
     };
     let children = Arc::new(report.children_index());
     f.core.shared.lock().unwrap().space.loaded = Some(Loaded { report: Arc::new(report), children, real: Default::default() });
+    f.core.shared.lock().unwrap().space.show = Some(Show { about: true, ..Default::default() });
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn the_screens_with_made_up_data_write_sizes_and_figures_in_their_language() {
             to: side(),
             roots: vec![],
             delta_bytes: SIZE as i64,
-            dirs: vec![change("demo-dir", -(SIZE as i64))],
+            dirs: vec![change("demo-up", SIZE as i64), change("demo-dir", -(SIZE as i64))],
             files: Vec::<FileChange>::new(),
             more: 0,
             min_bytes: SIZE,

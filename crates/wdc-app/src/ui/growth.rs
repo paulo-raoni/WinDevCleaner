@@ -215,7 +215,7 @@ impl Screen {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         // One width for every size, so that they and the bars line up.
-        let sizes = listed.grew.iter().chain(&listed.shrank).chain(&listed.files).map(size_of);
+        let sizes = listed.grew.iter().chain(&listed.shrank).chain(&listed.files).map(|item| size_of(lang, item));
         let column = sizes.fold(d.pick(84.0, 72.0, 72.0), |widest: f32, size| {
             widest.max(ui.painter().layout_no_wrap(size, Text::Strong.font(d), p.text).size().x.ceil())
         });
@@ -240,7 +240,7 @@ impl Screen {
                     let name = if all {
                         lang.t(Msg::AppGrowthFewer).to_string()
                     } else {
-                        lang.fmt(Msg::AppGrowthHidden, &[("n", &fmt::count((items.len() - SHOWN) as u64))])
+                        lang.fmt(Msg::AppGrowthHidden, &[("n", &fmt::count(lang, (items.len() - SHOWN) as u64))])
                     };
                     let id = egui::Id::unique(("growth-more", group as u8));
                     self.row(ui, d, pad, column, opener(id, name, all, Act::More(group)));
@@ -254,7 +254,7 @@ impl Screen {
         if diff.more > 0 {
             let more = match diff.more {
                 1 => lang.t(Msg::AppGrowthMoreOne).to_string(),
-                n => lang.fmt(Msg::AppGrowthMore, &[("n", &fmt::count(n as u64))]),
+                n => lang.fmt(Msg::AppGrowthMore, &[("n", &fmt::count(lang, n as u64))]),
             };
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -304,7 +304,7 @@ impl Screen {
             Change::Shrunk => (None, Msg::AppGrowthShrunk),
             Change::Removed => (Some(lang.t(Msg::AppGrowthRemoved)), Msg::AppGrowthRemoved),
         };
-        let size = size_of(item);
+        let size = size_of(lang, item);
         let place = item.path.as_deref().and_then(|path| place(lang, path));
         let called = match &place {
             Some(place) => format!("{name}, {place}"),
@@ -338,7 +338,7 @@ impl Screen {
                         words(ui, Text::Mono.font(d), p.text, &shown_path(path), usize::MAX, false);
                     }
                     if !new_file && (item.old > 0 || item.new > 0) {
-                        let figures = [("old", fmt::bytes(item.old)), ("new", fmt::bytes(item.new))];
+                        let figures = [("old", fmt::bytes(lang, item.old)), ("new", fmt::bytes(lang, item.new))];
                         let text = lang.fmt(Msg::AppGrowthBeforeNow, &[(figures[0].0, &figures[0].1), (figures[1].0, &figures[1].1)]);
                         words(ui, Text::Body.font(d), p.text_2, &text, 2, false);
                     }
@@ -512,11 +512,11 @@ fn mark(painter: &egui::Painter, centre: egui::Pos2, up: bool, colour: Color32) 
 
 /// The size a row says: signed, but for a file that is new among the largest, of which only its
 /// size now is known.
-fn size_of(item: &Item) -> String {
+fn size_of(lang: Lang, item: &Item) -> String {
     if item.file && item.change == Change::New {
-        fmt::bytes(item.new)
+        fmt::bytes(lang, item.new)
     } else {
-        signed(item.delta)
+        fmt::signed(lang, item.delta)
     }
 }
 
@@ -525,12 +525,12 @@ fn title(lang: Lang, delta: i64) -> String {
         return lang.t(Msg::AppGrowthTitleSame).into();
     }
     let msg = if delta > 0 { Msg::AppGrowthTitleMore } else { Msg::AppGrowthTitleLess };
-    lang.fmt(msg, &[("size", &fmt::bytes(delta.unsigned_abs()))])
+    lang.fmt(msg, &[("size", &fmt::bytes(lang, delta.unsigned_abs()))])
 }
 
 fn lead(lang: Lang, diff: &Diff, listed: &Listed) -> String {
     if listed.grew.is_empty() && listed.shrank.is_empty() {
-        return lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(diff.min_bytes))]);
+        return lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, diff.min_bytes))]);
     }
     let since = lang.fmt(Msg::AppGrowthSince, &[("from", &when(&diff.from.created))]);
     match listed.grew.iter().find_map(|i| i.path.as_deref()) {
@@ -551,12 +551,6 @@ fn when(created: &str) -> String {
         (Some(day), Some(time)) if created.ends_with('Z') => format!("{day} {time} UTC"),
         _ => created.to_string(),
     }
-}
-
-/// The sign is always written; the minus is the fonts' own.
-fn signed(delta: i64) -> String {
-    let sign = if delta < 0 { "\u{2212}" } else { "+" };
-    format!("{sign}{}", fmt::bytes(delta.unsigned_abs()))
 }
 
 #[cfg(test)]

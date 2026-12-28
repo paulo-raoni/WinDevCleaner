@@ -131,7 +131,7 @@ fn disk(f: &Fixture) {
 }
 
 fn row(name: &str, bytes: u64, percent: &str) -> String {
-    format!("{name}, {}, {percent}", fmt::bytes(bytes))
+    format!("{name}, {}, {percent}", fmt::bytes(Lang::En, bytes))
 }
 
 fn starting<'a>(window: &'a Window, start: &str) -> Vec<&'a Widget> {
@@ -288,7 +288,7 @@ fn what_was_not_read_is_said_without_a_click() {
     load(&f, r.clone());
     let mut window = open(&f, 1120.0, 720.0);
     assert!(window.shows("The scan stopped before the end"));
-    let size = fmt::bytes(100 * GB);
+    let size = fmt::bytes(Lang::En, 100 * GB);
     assert!(window.shows(&format!("{size} read until then. 1 could not be read.")), "{:#?}", window.widgets);
     r.cancelled = false;
     load(&f, r);
@@ -321,7 +321,7 @@ fn a_running_scan_shows_what_is_done_what_is_read_and_what_waits() {
     let lang = Lang::En;
     assert!(window.shows("2 of 6 folders ready"), "{:#?}", window.widgets);
     for (name, bytes) in [("demo-a", 4 * GB), ("demo-b", GB)] {
-        let said = lang.fmt(Msg::AppSpaceAboutSize, &[("name", name), ("size", &fmt::bytes(bytes))]);
+        let said = lang.fmt(Msg::AppSpaceAboutSize, &[("name", name), ("size", &fmt::bytes(lang, bytes))]);
         assert!(window.find(&said).is_some(), "{said}: {:#?}", window.widgets);
     }
     assert!(window.find("demo-c, reading").is_some());
@@ -394,7 +394,7 @@ fn the_ring_is_one_tab_stop_moved_with_the_arrows_and_enter_opens() {
     window.key(Key::ArrowDown);
     assert_eq!(window.focused(), Some(parts[0]));
     window.key(Key::Enter);
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))), "{:#?}", window.widgets);
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))), "{:#?}", window.widgets);
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
     assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
 }
@@ -405,8 +405,8 @@ fn a_part_answers_assistive_technology_and_the_pointer_but_the_hole_does_not() {
     let app_data = format!("{}, 1 of 6", row("AppData", 60 * GB, "60%"));
     assert_eq!(part(&window, "AppData").text, app_data);
     // The middle of the ring, and then of the first part: a third of a turn from the top.
-    let ring = window.widget(&Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(52 * GB)), ("under", "free on C:")])).rect;
-    let holds = format!("AppData holds {}", fmt::bytes(60 * GB));
+    let ring = window.widget(&Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(Lang::En, 52 * GB)), ("under", "free on C:")])).rect;
+    let holds = format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB));
     window.click_at(ring.center());
     window.draw();
     assert!(!title(&window, &holds), "the hole opens nothing");
@@ -427,7 +427,7 @@ fn a_part_answers_assistive_technology_and_the_pointer_but_the_hole_does_not() {
     };
     window.frame(vec![egui::Event::AccessKitActionRequest(request)]);
     window.draw();
-    assert!(title(&window, &format!("demo-projects holds {}", fmt::bytes(20 * GB))), "{:#?}", window.widgets);
+    assert!(title(&window, &format!("demo-projects holds {}", fmt::bytes(Lang::En, 20 * GB))), "{:#?}", window.widgets);
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn the_quarantine_has_its_arc_and_its_name() {
     f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
     window.draw();
     assert_eq!(filled(&window, p.amber_fill), 1);
-    assert!(window.find(&Lang::En.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(5 * GB))])).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(&Lang::En.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(Lang::En, 5 * GB))])).is_some(), "{:#?}", window.widgets);
     assert!(window.shows(Lang::En.t(Msg::AppSpaceCaption)));
 }
 
@@ -451,15 +451,15 @@ fn folders_open_and_close_and_the_focus_follows() {
     window.key(Key::Enter);
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
     assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))));
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))));
     assert!(window.shows(r"C:\Users\demo"));
     // One level more, and Back goes to the parent.
     window.click(&row("Local", 40 * GB, "67%"));
     window.draw();
-    assert!(title(&window, &format!("Local holds {}", fmt::bytes(40 * GB))), "{:#?}", window.widgets);
+    assert!(title(&window, &format!("Local holds {}", fmt::bytes(Lang::En, 40 * GB))), "{:#?}", window.widgets);
     window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "AppData")]));
     window.draw();
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(60 * GB))));
+    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))));
     // Back by the keyboard: the focus returns to the row left.
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect.center();
     window.tab_to(back);
@@ -472,7 +472,7 @@ fn folders_open_and_close_and_the_focus_follows() {
         s.space.focus_seq += 1;
     }
     window.draw();
-    assert!(title(&window, &format!("Local holds {}", fmt::bytes(40 * GB))), "{:#?}", window.widgets);
+    assert!(title(&window, &format!("Local holds {}", fmt::bytes(Lang::En, 40 * GB))), "{:#?}", window.widgets);
     load(&f, demo());
     window.draw();
     assert!(title(&window, "AppData takes more than half"));
@@ -481,7 +481,7 @@ fn folders_open_and_close_and_the_focus_follows() {
 #[test]
 fn what_is_this_folder_asks_about_its_path() {
     let (f, mut window) = shown("space-explain", 1120.0, 720.0);
-    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
     window.draw();
     window.click(Lang::En.t(Msg::AppSpaceWhat));
     until("the explanation", || f.core.shared.lock().unwrap().explain.explanation.is_some());
@@ -512,13 +512,13 @@ fn what_stands_one_under_another_is_aligned() {
         let (_f, window) = shown(&format!("space-align-{width}"), width, height);
         let painted = |text: &str| window.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("no {text}")).ink;
         let names = ["AppData", "demo-projects", "demo-media"].map(painted);
-        let sizes = [60 * GB, 20 * GB, 10 * GB].map(|b| painted(&fmt::bytes(b)));
+        let sizes = [60 * GB, 20 * GB, 10 * GB].map(|b| painted(&fmt::bytes(Lang::En, b)));
         for i in 1..3 {
             assert!((names[i].left() - names[0].left()).abs() <= 1.0, "{width}: {names:?}");
             assert!((sizes[i].right() - sizes[0].right()).abs() <= 1.0, "{width}: {sizes:?}");
         }
         let left = window.widget("AppData takes more than half").rect.left();
-        let lead = named(&window, &format!("{} read in", fmt::bytes(100 * GB)));
+        let lead = named(&window, &format!("{} read in", fmt::bytes(Lang::En, 100 * GB)));
         let button = window.widget(Lang::En.t(Msg::AppSpaceSee)).rect;
         assert!((window.widget(&lead).rect.left() - left).abs() <= 1.0 && (button.left() - left).abs() <= 1.0, "{width}");
         // The chip stands on the same edge.
@@ -550,7 +550,7 @@ fn every_size_keeps_the_screen_within_reach() {
                     _ => load(&f, r),
                 }
                 if state == "drilled" {
-                    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+                    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
                 }
                 f.core.set_view(View::Space);
                 let mut window = Window::new(&f, width, height);
@@ -831,9 +831,9 @@ fn the_first_runs_button_stands_under_its_words() {
 #[test]
 fn inside_a_folder_the_ring_names_no_folder_that_could_be_cut() {
     let (f, mut window) = shown("space-in-folder", 1120.0, 720.0);
-    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false });
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
     window.draw();
-    let said = Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(60 * GB)), ("under", "in this folder")]);
+    let said = Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(Lang::En, 60 * GB)), ("under", "in this folder")]);
     assert!(window.find(&said).is_some(), "{:#?}", window.widgets);
 }
 
@@ -880,7 +880,7 @@ fn going_back_to_a_row_among_the_other_items_opens_them() {
     load(&f, many());
     let mut window = open(&f, 1120.0, 2000.0);
     // The agent looks at a folder that is under "other items", which are closed.
-    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false });
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false, about: false });
     window.draw();
     window.key(Key::Escape);
     window.draw();
@@ -902,7 +902,7 @@ fn a_focus_that_no_row_takes_is_dropped() {
     load(&f, r);
     f.core.shared.lock().unwrap().space.left = vec![gone];
     let mut window = open(&f, 1120.0, 720.0);
-    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false });
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(8), others: false, about: false });
     window.draw();
     window.key(Key::Escape);
     window.draw();
@@ -910,7 +910,7 @@ fn a_focus_that_no_row_takes_is_dropped() {
     // Later, when the row is there again, it does not take the focus.
     f.core.shared.lock().unwrap().space.left = Vec::new();
     window.draw();
-    f.core.shared.lock().unwrap().space.show = Some(Show { at: None, others: true });
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: None, others: true, about: false });
     window.draw();
     assert!(!starting(&window, "demo-top-7, ").is_empty(), "{:#?}", window.widgets);
     assert_eq!(window.focused(), None, "{:#?}", window.widgets);

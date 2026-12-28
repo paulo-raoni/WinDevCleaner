@@ -89,6 +89,7 @@ pub fn run() -> eframe::Result {
                 app.platform.set_software(render.adapter.get_info().device_type == wgpu::DeviceType::Cpu);
             }
             core::start_agent_link(&app);
+            app.refresh_space();
             Ok(Box::new(ui::WdcApp::new(app)))
         }),
     )

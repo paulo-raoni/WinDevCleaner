@@ -81,18 +81,18 @@ fn loaded(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn drilled(app: &Arc<AppCore>, lang: Lang) -> Keep {
     loaded(app, lang);
     let app_data = Tree::new().node("AppData");
-    app.shared.lock().unwrap().space.show = Some(Show { at: Some(app_data), others: false });
+    app.shared.lock().unwrap().space.show = Some(Show { at: Some(app_data), others: false, about: false });
     None
 }
 
 /// Many folders, the small ones listed.
 fn others_open(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, many_folders().loaded(vec![]));
-    app.shared.lock().unwrap().space.show = Some(Show { at: None, others: true });
+    app.shared.lock().unwrap().space.show = Some(Show { at: None, others: true, about: false });
     None
 }
 
-/// What the folders hold, and some loose files, make the 61 GiB of the home folder.
+/// What the folders hold, and some loose files, make the 61 GB of the home folder.
 fn many_folders() -> Tree {
     let mut tree = Tree(Vec::new());
     let home = tree.add(demo::HOME, NO_PARENT, 61 * GIB, 412_345);
@@ -177,7 +177,7 @@ fn follows_agent(app: &Arc<AppCore>, _: Lang) -> Keep {
     let path = format!(r"{}\AppData\Local\demo-cache\demo-packages", demo::HOME);
     app.log.push(demo::AGENT, What::Call { tool: tools::TREE.into(), target: path }, Status::Done);
     show(app, tree.loaded(vec![]));
-    app.shared.lock().unwrap().space.show = Some(Show { at: Some(inner), others: false });
+    app.shared.lock().unwrap().space.show = Some(Show { at: Some(inner), others: false, about: false });
     Some(agent)
 }
 

@@ -129,6 +129,8 @@ pub struct Show {
     pub at: Option<u32>,
     /// The "Other items" row is open.
     pub others: bool,
+    /// "About this scan" is open.
+    pub about: bool,
 }
 
 /// A volume, such as `C:\`, and its free space, where it can be told.
@@ -1109,6 +1111,69 @@ mod tests {
         }
         f.core.refresh_space();
         assert_eq!(f.core.shared.lock().unwrap().space.left, vec![first, second]);
+    }
+
+    /// The person approves a plan of one cache, deleted right away: gone from the quarantine too.
+    fn delete_by_approval(f: &crate::testing::Fixture) -> Entry {
+        f.hello(true);
+        let plan = f.plan(&[&f.cache("CachedData")]);
+        let mut agent = crate::testing::Agent::connect(f);
+        agent.apply(&plan, true);
+        let id = f.settle();
+        // What may be deleted right away must have been on the screen.
+        crate::testing::Window::new(f, 1120.0, 2400.0).draw();
+        f.core.approve(id);
+        crate::testing::until("the question", || !f.core.fake.messages().is_empty());
+        f.core.fake.answer(0, true);
+        agent.result().unwrap();
+        let mut s = f.core.shared.lock().unwrap();
+        // Cleared, as "Draft another" does, before the Space screen is ever opened.
+        let report = s.approval.last_apply.take().expect("an apply");
+        assert_eq!(report.purged_bytes, Some(report.moved_bytes), "{report:?}");
+        assert!(quarantine::list(&f.data).is_empty(), "nothing of it is held");
+        report.items[0].moved.clone().expect("moved")
+    }
+
+    #[test]
+    fn what_was_deleted_right_away_is_not_counted_though_its_result_was_dismissed() {
+        let f = crate::testing::Fixture::new("space-deleted");
+        let home = f.base.join("u");
+        f.cache("CachedData");
+        let args = tools::parse_scan_args(&serde_json::json!({ "roots": [home.to_string_lossy()] })).unwrap();
+        f.core.scan(ScanBy::Human, &args, None);
+        // Started well before the move, whose time is kept in whole seconds.
+        let top = || {
+            let s = f.core.shared.lock().unwrap();
+            let l = s.space.loaded.as_ref().unwrap();
+            let aside = Aside { held: &s.space.held, left: &s.space.left, folder: s.space.quarantine.as_deref() };
+            level(&l.report, &l.children, &l.real, &aside, false, None).bytes
+        };
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            Arc::make_mut(&mut s.space.loaded.as_mut().unwrap().report).started_unix_ms -= 2000;
+        }
+        let before = top();
+        let gone = delete_by_approval(&f);
+        f.core.refresh_space();
+        assert!(gone.bytes_on_disk > 0);
+        assert_eq!(top(), before - gone.bytes_on_disk);
+    }
+
+    #[test]
+    fn what_an_apply_deleted_while_a_scan_runs_stays_out_when_it_ends() {
+        let f = crate::testing::Fixture::new("space-deleted-scanning");
+        let started = wdc_core::time::now_unix_ms() - 2000;
+        let mut gone = None;
+        // The folders are listed while the scan is said to run, with nothing locked.
+        f.core.announce(ScanBy::Human, "demo".into(), || {
+            gone = Some(delete_by_approval(&f));
+            reading(true)
+        });
+        let mut s = f.core.shared.lock().unwrap();
+        assert!(s.space.scanning.is_some());
+        // What the end of that scan does with what was recorded since it asked.
+        s.space.keep_left(Vec::new(), &[], started);
+        assert_eq!(s.space.left, vec![gone.unwrap()]);
     }
 
     #[test]

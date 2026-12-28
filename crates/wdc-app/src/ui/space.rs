@@ -222,6 +222,7 @@ impl Screen {
         }
         if let Some(show) = s.space.show.take() {
             self.go(show.at);
+            self.details = show.about;
             if show.others {
                 self.open_others.insert(show.at);
             } else {
@@ -288,12 +289,12 @@ impl Screen {
         match self.at {
             None => {
                 page.title = title(lang, &level, report.cancelled);
-                let size = fmt::bytes(if level.doubled { report.totals.bytes_on_disk } else { level.bytes });
+                let size = fmt::bytes(lang, if level.doubled { report.totals.bytes_on_disk } else { level.bytes });
                 page.lead = if report.cancelled {
                     lang.fmt(Msg::AppSpaceReadUntil, &[("size", &size)])
                 } else {
                     let msg = if report.totals.dirs == 1 { Msg::AppSpaceReadOne } else { Msg::AppSpaceRead };
-                    let mut lead = lang.fmt(msg, &[("size", &size), ("n", &fmt::count(report.totals.dirs))]);
+                    let mut lead = lang.fmt(msg, &[("size", &size), ("n", &fmt::count(lang, report.totals.dirs))]);
                     if !report.excluded.is_empty() {
                         lead = format!("{lead} {}", lang.t(Msg::AppSpaceNotPersonal));
                     }
@@ -302,7 +303,7 @@ impl Screen {
                 match unread.len() {
                     0 => {}
                     1 => page.lead = format!("{} {}", page.lead, lang.t(Msg::AppSpaceUnreadOne)),
-                    n => page.lead = format!("{} {}", page.lead, lang.fmt(Msg::AppSpaceUnread, &[("n", &fmt::count(n as u64))])),
+                    n => page.lead = format!("{} {}", page.lead, lang.fmt(Msg::AppSpaceUnread, &[("n", &fmt::count(lang, n as u64))])),
                 }
                 page.buttons = Buttons::Top;
             }
@@ -313,7 +314,7 @@ impl Screen {
                     (None, Some(o)) if report.roots.len() == unread.len() + 1 => short_of(o),
                     _ => lang.t(Msg::AppSpaceAll).to_string(),
                 });
-                let size = fmt::bytes(level.bytes);
+                let size = fmt::bytes(lang, level.bytes);
                 page.title = lang.fmt(Msg::AppSpaceHolds, &[("name", &short_of(n)), ("size", &size)]);
                 page.lead = shown_path(&report.dir_path(n));
                 page.path = true;
@@ -323,11 +324,11 @@ impl Screen {
 
         // The ring.
         let (centre, under) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
-            (Some(_), _) => (fmt::bytes(level.bytes), lang.t(Msg::AppSpaceInFolder).to_string()),
+            (Some(_), _) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceInFolder).to_string()),
             (None, Some((volume, free))) => {
-                (fmt::bytes(free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]))
+                (fmt::bytes(lang, free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]))
             }
-            (None, None) => (fmt::bytes(level.bytes), lang.t(Msg::AppSpaceReadWord).to_string()),
+            (None, None) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceReadWord).to_string()),
         };
         page.caption = match self.at {
             Some(n) => lang.fmt(Msg::AppSpaceInside, &[("name", &short_of(n))]),
@@ -339,7 +340,7 @@ impl Screen {
             page.ring.parts = segments.iter().map(|s| s.bytes).collect();
             if self.at.is_none() && held > 0 {
                 let share = (held as f64 / (held as f64 + level.bytes as f64)) as f32;
-                page.ring.held = Some((share, lang.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(held))])));
+                page.ring.held = Some((share, lang.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(lang, held))])));
             }
         }
 
@@ -351,7 +352,7 @@ impl Screen {
                 EntryKind::Files => lang.t(Msg::AppSpaceLoose).to_string(),
             };
             let mut row = Row::new((e.node, i), name);
-            row.size = fmt::bytes(e.bytes);
+            row.size = fmt::bytes(lang, e.bytes);
             row.colour = Some(colour);
             row.segment = Some(colour);
             row.act = e.node.map(Act::Open);
@@ -371,9 +372,9 @@ impl Screen {
         for (i, segment) in segments.iter().enumerate() {
             let at = segment.entries.start;
             if segment.others {
-                let n = fmt::count(segment.entries.len() as u64);
+                let n = fmt::count(lang, segment.entries.len() as u64);
                 let mut other = Row::new("others", lang.fmt(Msg::AppSpaceOther, &[("n", &n)]));
-                other.size = fmt::bytes(segment.bytes);
+                other.size = fmt::bytes(lang, segment.bytes);
                 (other.colour, other.segment) = (Some(i), Some(i));
                 other.act = Some(Act::Others);
                 other.chevron = Some(others_open);
@@ -394,7 +395,7 @@ impl Screen {
                         row
                     }));
                     if below.len() > MAX_CHILDREN {
-                        let n = fmt::count((below.len() - MAX_CHILDREN) as u64);
+                        let n = fmt::count(lang, (below.len() - MAX_CHILDREN) as u64);
                         page.rows.push(Row::line("more", lang.fmt(Msg::AppMoreItems, &[("n", &n)])));
                     }
                 }
@@ -417,10 +418,10 @@ impl Screen {
                 page.about.push(lang.fmt(
                     Msg::AppScanSummary,
                     &[
-                        ("size", &fmt::bytes(t.bytes_on_disk)),
-                        ("files", &fmt::count(t.files)),
-                        ("dirs", &fmt::count(t.dirs)),
-                        ("secs", &format!("{:.1}", report.duration_ms as f64 / 1000.0)),
+                        ("size", &fmt::bytes(lang, t.bytes_on_disk)),
+                        ("files", &fmt::count(lang, t.files)),
+                        ("dirs", &fmt::count(lang, t.dirs)),
+                        ("secs", &fmt::seconds(lang, report.duration_ms)),
                     ],
                 ));
                 if !report.excluded.is_empty() {
@@ -428,7 +429,7 @@ impl Screen {
                     page.about.push(format!("{} {}", lang.t(Msg::AppSpacePersonal), names.join(", ")));
                 }
                 if t.errors > 0 {
-                    page.about.push(lang.fmt(Msg::AppSpacePlaces, &[("n", &fmt::count(t.errors))]));
+                    page.about.push(lang.fmt(Msg::AppSpacePlaces, &[("n", &fmt::count(lang, t.errors))]));
                 }
                 for r in &unread {
                     let mut line = shown_path(&format!("{}: {}", r.path, r.error.clone().unwrap_or_default()));
@@ -501,7 +502,7 @@ fn segment_name(lang: Lang, row: &Row, i: usize, n: usize) -> String {
 fn first_page(lang: Lang, disk: Option<&Disk>) -> Page {
     let free = disk.and_then(|d| d.free.map(|free| (volume_name(&d.volume), free)));
     let (centre, under) = free.map_or_else(Default::default, |(volume, free)| {
-        (fmt::bytes(free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume))]))
+        (fmt::bytes(lang, free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume))]))
     });
     Page {
         ring: Picture::new(lang, centre, under),
@@ -552,7 +553,7 @@ fn running_parts(done: &[u64], ready: usize, n: usize) -> (Vec<u64>, Vec<usize>)
 fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Page {
     let total = sp.progress.bytes_on_disk;
     let mut page = Page {
-        ring: Picture::new(lang, fmt::bytes(total), lang.t(Msg::AppSpaceReadWord).into()),
+        ring: Picture::new(lang, fmt::bytes(lang, total), lang.t(Msg::AppSpaceReadWord).into()),
         title: lang.t(Msg::AppSpaceScanningTitle).into(),
         caption: lang.t(Msg::AppSpaceNothingChanges).into(),
         figures: Some(scan_figures(lang, sp)),
@@ -564,7 +565,7 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
         return page;
     };
     let (ready, n) = (reading.ready(), reading.folders.len());
-    page.lead = lang.fmt(Msg::AppSpaceReady, &[("done", &fmt::count(ready as u64)), ("n", &fmt::count(n as u64))]);
+    page.lead = lang.fmt(Msg::AppSpaceReady, &[("done", &fmt::count(lang, ready as u64)), ("n", &fmt::count(lang, n as u64))]);
 
     // What is done keeps its place, and so its colour, until the scan ends.
     let parts: Vec<_> = reading.done.iter().filter(|d| d.bytes > 0).collect();
@@ -575,8 +576,8 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
 
     let largest = sizes.iter().copied().max().unwrap_or(1).max(1);
     let figures = |mut row: Row, bytes: u64, place: Option<usize>| {
-        row.size = format!("~{}", fmt::bytes(bytes));
-        row.label = lang.fmt(Msg::AppSpaceAboutSize, &[("name", &row.name), ("size", &fmt::bytes(bytes))]);
+        row.size = format!("~{}", fmt::bytes(lang, bytes));
+        row.label = lang.fmt(Msg::AppSpaceAboutSize, &[("name", &row.name), ("size", &fmt::bytes(lang, bytes))]);
         if let Some(place) = place {
             row.bar = Some((bytes as f64 / largest as f64) as f32);
             row.colour = Some(place);
@@ -609,7 +610,7 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
         finished = reading.done.iter().filter(|d| d.folder.is_some()).count();
     }
     if finished > shown {
-        let count = fmt::count((finished - shown) as u64);
+        let count = fmt::count(lang, (finished - shown) as u64);
         let row = Row::new("ready", lang.fmt(Msg::AppSpaceMoreReady, &[("n", &count)]));
         page.rows.push(if rest > 0 { figures(row, rest, None) } else { row });
     }
@@ -621,7 +622,7 @@ fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Pa
         page.rows.push(row);
     }
     if pending.len() > PENDING_SHOWN {
-        let count = fmt::count((pending.len() - PENDING_SHOWN) as u64);
+        let count = fmt::count(lang, (pending.len() - PENDING_SHOWN) as u64);
         page.rows.push(Row::line("to-read", lang.fmt(Msg::AppSpaceMoreToRead, &[("n", &count)])));
     }
     page
