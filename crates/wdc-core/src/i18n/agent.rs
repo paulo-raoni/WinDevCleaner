@@ -5,8 +5,8 @@ messages! {
         "Agent activity",
         "Atividade do agente";
     AppNoActivity =>
-        "No agent activity yet. Connect Claude Code, Codex or another MCP client to `wdc mcp`.",
-        "Nenhuma atividade de agente ainda. Conecte o Claude Code, o Codex ou outro cliente MCP ao `wdc mcp`.";
+        "No activity yet.",
+        "Nenhuma atividade ainda.";
     AppStatusRunning =>
         "running",
         "em andamento";
@@ -82,4 +82,64 @@ messages! {
     AppActProgramsResult =>
         "{n} programs, {left} leftover candidates",
         "{n} programas, {left} pastas candidatas";
+    AppScreenNoAgent =>
+        "No agent right now",
+        "Nenhum agente agora";
+    AppScreenNoAgentLead =>
+        "Connect Claude Code, Codex or another MCP client to `wdc mcp`.",
+        "Conecte o Claude Code, o Codex ou outro cliente MCP ao `wdc mcp`.";
+    AppScreenLinkError =>
+        "Agents cannot connect",
+        "Agentes não conseguem conectar";
+    AppScreenPaused =>
+        "Paused: calls wait until you resume",
+        "Pausado: as chamadas esperam você retomar";
+    AppScreenConnected =>
+        "It looks and plans. Only you approve.",
+        "O agente olha e planeja. Só você aprova.";
+    AppScreenRefused =>
+        "Agents are refused until you allow them",
+        "Agentes recusados até você permitir";
+    AppCallScan =>
+        "Scan {roots}",
+        "Analisar {roots}";
+    AppCallTree =>
+        "Look at {path}",
+        "Olhar {path}";
+    AppCallDiff =>
+        "Compare the last two scans",
+        "Comparar as duas últimas análises";
+    AppCallSystem =>
+        "Read system items",
+        "Ler itens do sistema";
+    AppCallPrograms =>
+        "Read installed programs",
+        "Ler programas instalados";
+    AppCallExplain =>
+        "Explain {path}",
+        "Explicar {path}";
+    AppCallPlan =>
+        "Draft a plan",
+        "Montar um plano";
+    AppCallQuarantine =>
+        "Read the quarantine",
+        "Ler a quarentena";
+    AppCallApply =>
+        "Ask for your approval",
+        "Pedir sua aprovação";
+    AppEventConnected =>
+        "{client} connected",
+        "{client} se conectou";
+    AppEventDisconnected =>
+        "{client} disconnected",
+        "{client} se desconectou";
+    AppEventPaused =>
+        "{client} paused by you",
+        "{client}: pausado por você";
+    AppEventResumed =>
+        "{client} resumed by you",
+        "{client}: retomado por você";
+    AppDetailPlan =>
+        "Plan",
+        "Plano";
 }

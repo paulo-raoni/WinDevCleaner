@@ -19,10 +19,14 @@ pub fn states() -> Vec<State> {
         State::new("connected", connected),
         State::new("paused", paused),
         State::new("refused", refused),
+        State::new("connected-small", connected).size(640.0, 400.0),
         State::new("no-activity-small", no_activity).size(640.0, 400.0),
         State::new("session-small", session).size(640.0, 400.0),
         State::new("calls-change-small", calls_change).size(640.0, 400.0),
         State::new("long-words-small", long_words).size(640.0, 400.0),
+        State::new("call-open", call_open).size(1120.0, 900.0),
+        State::new("call-open-small", call_open).size(640.0, 400.0),
+        State::new("link-error", link_error),
     ]
 }
 
@@ -107,5 +111,19 @@ fn calls_change(app: &Arc<AppCore>, lang: Lang) -> Keep {
     call(app, tools::REQUEST_APPLY, "d3m0d3m0", Status::Waiting, None);
     // A tool this window has no sentence for: shown by its name.
     call(app, "demo_tool", HOME, Status::Done, Some("demonstration".into()));
+    None
+}
+
+/// An explanation open, with its whole target and result.
+fn call_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    calls_change(app, lang);
+    let explained = app.log.entries().into_iter().find(|e| matches!(&e.what, What::Call { tool, .. } if tool == tools::EXPLAIN));
+    app.shared.lock().unwrap().agent.open = explained.map(|e| e.id);
+    None
+}
+
+fn link_error(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    no_activity(app, lang);
+    app.shared.lock().unwrap().link_error = Some("demonstration: the pipe is in use".into());
     None
 }

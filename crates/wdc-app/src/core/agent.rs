@@ -13,7 +13,10 @@ use wdc_core::tools;
 use super::AppCore;
 
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    /// The id of the activity entry that is open on the screen.
+    pub open: Option<u64>,
+}
 
 impl AppCore {
     pub fn pause_agent(&self) {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use eframe::egui::{self, accesskit::Role};
+use eframe::egui::{self, accesskit::Role, text::LayoutJob, TextFormat};
 use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use image::{Rgba, RgbaImage};
@@ -15,6 +15,7 @@ use wdc_core::i18n::{Lang, Msg};
 use crate::core::{AppCore, View};
 use crate::states::{self, State};
 use wdc_app::platform::Settings;
+use crate::ui::kit::{Density, Text};
 use crate::ui::WdcApp;
 
 /// Frames drawn before the image, a quarter of a second of interface time each.
@@ -101,6 +102,9 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             // Every image is of the end of a transition, and not of this machine's settings.
             app.platform.replace(Some(Settings { animations: false, contrast: None, software: false }));
             let keep = (state.fill)(&app, lang);
+            if app.shared.lock().unwrap().view == View::Agent {
+                warm_clocks(&cc.egui_ctx);
+            }
             filled = Some((app.clone(), keep));
             WdcApp::new(app)
         });
@@ -151,6 +155,33 @@ fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) 
         harness.step();
     }
     harness.render()
+}
+
+/// Gives every glyph a clock can need its place in the font atlas before the interface lays out
+/// any text. A glyph takes the next free place as it is first laid out, and the clocks, which are
+/// the machine's time, come before other texts: the time would move every later glyph, and a
+/// glyph sampled from another place can round differently by one level.
+///
+/// Covers any time: a clock is digits and colons in one font, and the atlas holds a glyph once for
+/// each quarter of a pixel it can start at, so each is laid out at all four. The colon goes
+/// between digits, where the font may give it another shape. Run at each pass, so that it also
+/// comes first if the atlas is ever cleared.
+fn warm_clocks(ctx: &egui::Context) {
+    ctx.on_begin_pass(
+        "warm-clocks",
+        Arc::new(|ui: &mut egui::Ui| {
+            let window = ui.ctx().viewport_rect().size();
+            let font = Text::Line.font(Density::of(window.x, window.y));
+            let quarter = 0.25 / ui.ctx().pixels_per_point();
+            for text in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0:0"] {
+                for bin in 0..4u8 {
+                    let mut job = LayoutJob::default();
+                    job.append(text, f32::from(bin) * quarter, TextFormat { font_id: font.clone(), ..Default::default() });
+                    ui.fonts_mut(|f| f.layout_job(job));
+                }
+            }
+        }),
+    );
 }
 
 /// How far past the right of its widget's rect the smoothed edge of a text is painted, in points.
@@ -218,5 +249,77 @@ fn painted(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::R
         }
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted(s, clip, out)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::kit::fonts;
+
+    /// The windows of the Agent states, and scales a state may have.
+    const WINDOWS: [([f32; 2], f32); 5] =
+        [([1120.0, 720.0], 1.0), ([1120.0, 900.0], 1.0), ([640.0, 400.0], 1.0), ([427.0, 267.0], 1.5), ([320.0, 200.0], 2.0)];
+
+    /// One pass in a new context: what `pass` returns, given the clocks' font.
+    fn first_pass<T>((size, scale): ([f32; 2], f32), warm: bool, mut pass: impl FnMut(&mut egui::Ui, egui::FontId) -> T) -> T {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        if warm {
+            warm_clocks(&ctx);
+        }
+        // The scale is given as the harness of `draw` gives it, with the window's size.
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+            ..Default::default()
+        };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+        let font = Text::Line.font(Density::of(size[0], size[1]));
+        let mut out = None;
+        ctx.run_ui(input, |ui| out = Some(pass(ui, font.clone()))).drop_without_applying_deltas();
+        out.expect("a pass")
+    }
+
+    fn lay(ui: &egui::Ui, text: &str, font: egui::FontId) -> Arc<egui::Galley> {
+        ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, egui::Color32::WHITE))
+    }
+
+    /// The atlas, and where each glyph of a later text is in it, after `clock` is laid out.
+    fn after(window: ([f32; 2], f32), warm: bool, clock: &str) -> (egui::ColorImage, Vec<[[u16; 2]; 2]>) {
+        first_pass(window, warm, |ui, font| {
+            lay(ui, clock, font.clone());
+            let later = lay(ui, "Comparar o que mudou: Você, 3,7 GB", egui::FontId::new(20.0, egui::FontFamily::Proportional));
+            let places = later.rows.iter().flat_map(|r| &r.row.glyphs).map(|g| [g.uv_rect.min, g.uv_rect.max]).collect();
+            (ui.fonts(|f| f.image()), places)
+        })
+    }
+
+    const CLOCKS: [&str; 8] = ["11:11:11", "20:48:59", "00:00:00", "23:59:59", "12:34:56", "09:07:05", "17:17:17", "04:40:04"];
+
+    #[test]
+    fn after_the_warm_up_no_clock_moves_a_later_glyph() {
+        for window in WINDOWS {
+            let first = after(window, true, CLOCKS[0]);
+            for clock in &CLOCKS[1..] {
+                let now = after(window, true, clock);
+                assert!(now.1 == first.1, "{window:?}: {clock} moves the places of a later text");
+                assert!(now.0 == first.0, "{window:?}: {clock} changes the atlas");
+            }
+            let cold = after(window, false, CLOCKS[0]);
+            assert!(after(window, false, CLOCKS[1]).1 != cold.1, "{window:?}: without the warm-up the places were to move");
+        }
+    }
+
+    #[test]
+    fn no_time_of_day_needs_a_glyph_the_warm_up_left_out() {
+        for window in WINDOWS {
+            first_pass(window, true, |ui, font| {
+                let warmed = ui.fonts(|f| f.image());
+                for s in 0..86_400 {
+                    lay(ui, &format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), font.clone());
+                }
+                assert!(ui.fonts(|f| f.image()) == warmed, "{window:?}");
+            });
+        }
     }
 }

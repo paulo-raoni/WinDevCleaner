@@ -1,9 +1,11 @@
 //! Installed programs and the folders an uninstall left behind.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+use std::thread::JoinHandle;
 
 use serde_json::Value;
 
+use wdc_core::programs::{Report, Scope, View as RegistryView};
 use wdc_core::tools;
 
 use super::{AppCore, View};
@@ -11,21 +13,47 @@ use super::{AppCore, View};
 #[derive(Default)]
 pub struct State {
     pub report: Option<Arc<wdc_core::programs::Report>>,
+    /// The row that is open on the screen.
+    pub open: Option<Open>,
+    /// The person's read is running.
+    pub reading: bool,
+}
+
+/// A row of the programs screen, by what it is and never by where it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    Program(Scope, RegistryView, String),
+    /// The folders of one uninstalled program: its name and publisher.
+    Leftover(String, Option<String>),
+    Errors,
 }
 
 impl AppCore {
     /// Reads the installed programs for the human (the button of the programs view).
     pub(crate) fn start_programs(self: &Arc<Self>) {
-        let me = self.clone();
+        let data = self.data_dir.clone();
+        self.read_programs(move || tools::run_programs(&data).0);
+    }
+
+    /// Runs `read` on a thread of its own, one at a time: none while one is running.
+    pub(crate) fn read_programs(self: &Arc<Self>, read: impl FnOnce() -> Report + Send + 'static) -> Option<JoinHandle<()>> {
+        {
+            let mut s = self.shared.lock().unwrap();
+            if s.programs.reading {
+                return None;
+            }
+            s.programs.reading = true;
+        }
+        let done = Reading(self.clone());
         std::thread::Builder::new()
             .name("programs".into())
             .spawn(move || {
+                let me = &done.0;
                 let _background = wdc_core::background::ThreadBackground::enter();
-                let (report, _) = tools::run_programs(&me.data_dir);
+                let report = read();
                 me.shared.lock().unwrap().programs.report = Some(Arc::new(report));
-                me.ctx.request_repaint();
             })
-            .ok();
+            .ok()
     }
 
     /// The agent's `programs` call.
@@ -41,5 +69,15 @@ impl AppCore {
         }
         self.ctx.request_repaint();
         Ok(value)
+    }
+}
+
+/// Says that the read is over, however its thread ends, also when it never started.
+struct Reading(Arc<AppCore>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.shared.lock().unwrap_or_else(PoisonError::into_inner).programs.reading = false;
+        self.0.ctx.request_repaint();
     }
 }
