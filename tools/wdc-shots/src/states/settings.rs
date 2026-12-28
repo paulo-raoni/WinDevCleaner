@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 
 use super::{Keep, State};
 use crate::core::{AppCore, View};
@@ -11,6 +11,7 @@ use wdc_app::platform::Settings;
 pub fn states() -> Vec<State> {
     vec![
         State::new("open", open),
+        State::new("with-a-tip", open).tip(Msg::NavGrowth),
         State::new("chosen", chosen),
         State::new("less-motion", less_motion),
         State::new("no-graphics-card", software),
