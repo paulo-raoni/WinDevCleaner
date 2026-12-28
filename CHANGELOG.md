@@ -14,9 +14,11 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - "Delete for good" is enabled only after the whole list of the confirmation has been on screen.
 - Where Windows Hello is not set up, the approval, the deletion and the restore screens say that the click itself approves.
 - The quarantine says which items wait the 7 days because their reasons were not all on screen when they were approved.
+- A Settings screen, opened by a gear at the top right: language, theme (Windows, Light or Dark) and whether the tips are animated. The choices apply at once and are kept.
 
 ### Changed
 
+- The language and theme buttons left the strip at the top: both are in Settings now.
 - While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
 - When a request deletes right away, Approve is enabled only after every row was wholly on screen in a focused window, two or more old temporary items with all their names, and an item of no known rule whole. Paths, long reasons and costs need not be opened.
 - When a request only moves, the items wait the 7 days unless all of every row (every folder, reason and cost) was on screen when you approved; then caches and install leftovers can go earlier.

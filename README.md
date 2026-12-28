@@ -356,6 +356,9 @@ The project (code, documentation, commits) is in English. The app and the comman
 English and Brazilian Portuguese (`--lang en|pt-BR`); the pt-BR texts live only in the message
 catalogue (`crates/wdc-core/src/i18n/`, one file per screen) and in the rules.
 
+The app follows Windows' language and theme until you choose otherwise in Settings (the gear at the
+top right); it keeps the choice. `--lang` wins for that run and is not saved.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
