@@ -21,6 +21,7 @@ mod plan;
 mod programs;
 mod quarantine;
 mod result;
+mod settings;
 mod space;
 mod system;
 
@@ -105,6 +106,7 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("system", system::states()),
         ("programs", programs::states()),
         ("agent", agent::states()),
+        ("settings", settings::states()),
         ("kit", kit::states()),
         ("kit-parts", kit_parts::states()),
     ]

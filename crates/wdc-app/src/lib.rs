@@ -16,6 +16,8 @@ mod scenarios;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
 mod small_tests;
 #[cfg(test)]
 mod testing;
@@ -34,27 +36,38 @@ fn window_icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png")).unwrap_or_default()
 }
 
-/// The app as it opens: with what the Space screen says of the disk before any scan.
-fn opened(ctx: eframe::egui::Context, data_dir: PathBuf, lang: Lang) -> Arc<core::AppCore> {
+/// The language `--lang` asks for, the last one that says a language.
+fn lang_asked(args: &[String]) -> Option<Lang> {
+    let mut asked = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--lang" {
+            if let Some(l) = args.get(i + 1).and_then(|v| Lang::parse(v)) {
+                asked = Some(l);
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    asked
+}
+
+/// The app as it opens: in the language `--lang` asks for, else the one kept, else Windows';
+/// in the theme kept, set before the first frame; and with what the Space screen says of the disk
+/// before any scan.
+fn opened(ctx: eframe::egui::Context, data_dir: PathBuf, asked: Option<Lang>) -> Arc<core::AppCore> {
+    let kept = core::prefs::Prefs::read(&data_dir);
+    let lang = asked.or(kept.language).unwrap_or_else(Lang::detect);
     let app = Arc::new(core::AppCore::new(ctx, data_dir, lang));
+    app.adopt_prefs(kept);
     app.refresh_space();
     app
 }
 
 /// Opens the window and the agent link.
 pub fn run() -> eframe::Result {
-    let mut lang = Lang::detect();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--lang" {
-            if let Some(l) = args.get(i + 1).and_then(|v| Lang::parse(v)) {
-                lang = l;
-            }
-            i += 1;
-        }
-        i += 1;
-    }
+    let asked = lang_asked(&args);
 
     let mut options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -92,7 +105,7 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let data_dir = wdc_core::scope::data_dir();
-            let app = opened(cc.egui_ctx.clone(), data_dir, lang);
+            let app = opened(cc.egui_ctx.clone(), data_dir, asked);
             if let Some(render) = cc.wgpu_render_state.as_ref() {
                 app.platform.set_software(render.adapter.get_info().device_type == wgpu::DeviceType::Cpu);
             }
@@ -109,7 +122,7 @@ mod tests {
     #[test]
     fn the_app_opens_knowing_its_disk() {
         let base = wdc_testkit::fresh_dir("app-opened");
-        let app = opened(eframe::egui::Context::default(), base.clone(), Lang::En);
+        let app = opened(eframe::egui::Context::default(), base.clone(), Some(Lang::En));
         let disk = app.shared.lock().unwrap().space.disk.clone();
         wdc_testkit::remove_tree(&base);
         assert!(disk.is_some());

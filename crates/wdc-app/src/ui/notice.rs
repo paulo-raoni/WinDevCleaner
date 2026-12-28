@@ -35,6 +35,7 @@ fn tab(view: View) -> Msg {
         View::Plan => Msg::AppTabPlan,
         View::Quarantine => Msg::AppTabQuarantine,
         View::Agent => Msg::AppActivity,
+        View::Settings => Msg::SettingsTitle,
     }
 }
 

@@ -13,6 +13,7 @@ pub mod growth;
 pub mod notice;
 mod person;
 pub mod plan;
+pub mod prefs;
 pub mod programs;
 pub mod quarantine;
 pub mod seen;
@@ -56,6 +57,8 @@ pub enum View {
     Quarantine,
     /// What the agent did. No tool switches to it.
     Agent,
+    /// Opened by the gear of the strip. No tool switches to it.
+    Settings,
 }
 
 #[derive(Default)]
@@ -65,6 +68,8 @@ pub struct Shared {
     pub(crate) entered: u64,
     /// The screen the person was on before the open request.
     pub(crate) back: Option<View>,
+    /// The screen Settings was opened from, never Settings itself: where its way back leads.
+    pub(crate) settings_from: View,
     pub link_error: Option<String>,
     pub space: space::State,
     pub growth: growth::State,
@@ -84,6 +89,8 @@ pub struct AppCore {
     pub(crate) lang: Mutex<Lang>,
     pub shared: Mutex<Shared>,
     pub platform: Platform,
+    /// What the person chose, as the settings file holds it.
+    prefs: Mutex<prefs::State>,
     pub log: activity::Log,
     pub control: Arc<LinkControl>,
     /// One scan at a time, whoever starts it.
@@ -109,6 +116,7 @@ impl AppCore {
         AppCore {
             ctx,
             platform: Platform::default(),
+            prefs: Default::default(),
             log: activity::Log::new(&data_dir),
             data_dir,
             lang: Mutex::new(lang),
@@ -134,8 +142,8 @@ impl AppCore {
         wdc_core::link::AgentHandler::call(self, tool, args, cancel)
     }
 
-    /// Where the app keeps its plans, quarantine list and log.
-    pub(crate) fn data_dir(&self) -> &std::path::Path {
+    /// Where the app keeps its plans, quarantine list, settings and log.
+    pub fn data_dir(&self) -> &std::path::Path {
         &self.data_dir
     }
 
@@ -177,5 +185,25 @@ impl AppCore {
             self.start_learning_hello();
         }
         self.ctx.request_repaint();
+    }
+
+    /// The person presses the gear: Settings opens over the screen they are on.
+    pub(crate) fn open_settings(self: &Arc<Self>) {
+        {
+            let mut s = self.shared.lock().unwrap();
+            if s.view != View::Settings {
+                s.settings_from = s.view;
+            }
+        }
+        self.set_view(View::Settings);
+    }
+
+    /// The person leaves Settings, back to the screen it was opened from.
+    pub(crate) fn close_settings(self: &Arc<Self>) {
+        let from = self.shared.lock().unwrap().settings_from;
+        if from == View::Quarantine {
+            self.refresh_quarantine();
+        }
+        self.set_view(from);
     }
 }

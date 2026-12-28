@@ -35,6 +35,8 @@ pub struct Button<'a> {
     pub size: Option<egui::Vec2>,
     /// The words of a request's screens, no smaller than 14 points above the smallest window.
     pub large: bool,
+    /// For a button that stays pressed: whether it is now. Only a quiet button shows it.
+    pub selected: Option<bool>,
 }
 
 const ICON: f32 = 16.0;
@@ -42,7 +44,7 @@ const GAP: f32 = 8.0;
 
 impl<'a> Button<'a> {
     pub fn new(kind: Kind, icon: Icon, text: &'a str, density: Density) -> Button<'a> {
-        Button { kind, icon, text, name: None, density, size: None, large: false }
+        Button { kind, icon, text, name: None, density, size: None, large: false, selected: None }
     }
 
     fn pad(&self) -> egui::Vec2 {
@@ -90,7 +92,13 @@ impl Widget for Button<'_> {
         let size = self.size.unwrap_or_else(|| self.measure(ui, ui.available_width()));
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let name = self.name.unwrap_or(self.text);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+        match self.selected {
+            Some(on) => {
+                response.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), on, name));
+                ui.ctx().accesskit_node_builder(response.id, |n| n.set_selected(on));
+            }
+            None => response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name)),
+        }
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -119,6 +127,11 @@ impl Widget for Button<'_> {
             (false, true) => Stroke::new(1.0, p.focus),
             (false, false) => Stroke::new(1.0, edge),
         };
+        // Held down: as the destination in use in the navigation.
+        let (fill, ink, edge) = match self.selected {
+            Some(true) => (p.current.fill, p.on_current, Stroke::new(1.5, p.current.edge)),
+            _ => (fill, ink, edge),
+        };
         let painter = ui.painter();
         painter.rect(rect, 8.0, fill, edge, StrokeKind::Inside);
         let pad = self.pad();
@@ -144,6 +157,8 @@ pub struct Destination<'a> {
     pub icon: Icon,
     pub label: &'a str,
     pub current: bool,
+    /// The one Tab stops on: the one in use, or where none is, one of them.
+    pub stop: bool,
     /// Whether the name is written under the icon.
     pub labelled: bool,
     pub density: Density,
@@ -158,7 +173,7 @@ impl Destination<'_> {
 
     pub fn show(self, ui: &mut Ui, rect: egui::Rect, id: egui::Id) -> Response {
         let p = Palette::of(ui);
-        let sense = if self.current { Sense::click() } else { Sense::CLICK };
+        let sense = if self.current || self.stop { Sense::click() } else { Sense::CLICK };
         let response = ui.interact(rect, id, sense);
         response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), self.current, self.label));
         ui.ctx().accesskit_node_builder(id, |n| n.set_selected(self.current));
@@ -190,6 +205,124 @@ impl Destination<'_> {
             response.on_hover_text(self.label)
         }
     }
+}
+
+/// The title of a section of settings, its icon at the left. It is no heading: a page has one.
+pub fn section_title(ui: &mut Ui, d: Density, icon: Icon, text: &str) -> Response {
+    let p = Palette::of(ui);
+    let font = egui::FontId::new(d.pick(20.0, 16.0, 13.0), Weight::Bold.family());
+    let size = d.pick(20.0, 17.0, 14.0);
+    let gap = d.pick(9.0, 7.0, 5.0);
+    let galley = ui.painter().layout(text.to_string(), font.clone(), p.text, (ui.available_width() - size - gap).max(1.0));
+    let (rect, response) = ui.allocate_exact_size(vec2(size + gap + galley.size().x, galley.size().y.max(size)), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let painter = ui.painter();
+    let top = rect.center().y - galley.size().y / 2.0;
+    icon.paint(painter, pos2(rect.left() + size / 2.0, top + middle(painter, font, galley.size().y)), size, p.blue);
+    painter.galley(pos2(rect.left() + size + gap, top), galley, p.text);
+    response
+}
+
+/// The font of the label of an option.
+pub fn option_font(d: Density) -> egui::FontId {
+    egui::FontId::new(d.pick(15.0, 13.0, 12.0), Weight::Medium.family())
+}
+
+/// The font of a segment: the one in use is heavier.
+fn segment_font(on: bool, d: Density) -> egui::FontId {
+    let weight = if on { Weight::Semibold } else { Weight::Medium };
+    egui::FontId::new(d.pick(14.0, 13.0, 12.0), weight.family())
+}
+
+/// How far the segments stand inside their track.
+fn segment_inset(d: Density) -> f32 {
+    d.pick(3.0, 2.0, 2.0)
+}
+
+/// The width of each segment: of its text in the heavier weight, so that choosing moves nothing.
+fn segment_widths(ui: &Ui, options: &[&str], d: Density) -> Vec<f32> {
+    let pad = d.pick(14.0, 10.0, 8.0);
+    let width = |text: &&str| ui.painter().layout_no_wrap(text.to_string(), segment_font(true, d), Color32::PLACEHOLDER).size().x;
+    options.iter().map(|o| (width(o) + 2.0 * pad).max(44.0).ceil()).collect()
+}
+
+/// The size [`segments`] takes.
+pub fn segments_size(ui: &Ui, options: &[&str], d: Density) -> egui::Vec2 {
+    let width: f32 = segment_widths(ui, options, d).iter().sum();
+    vec2(width + 2.0 * segment_inset(d), d.pick(36.0, 32.0, 28.0))
+}
+
+/// A choice of one of two or three, side by side, `name` naming the choice: radio buttons to
+/// assistive technology, the one in use checked, and marked by fill, outline and weight. Returns
+/// the response of the one with the focus, else of the track, and the one pressed now, by
+/// pointer, Space or Enter.
+pub fn segments(ui: &mut Ui, name: &str, options: &[&str], on: usize, d: Density) -> (Response, Option<usize>) {
+    let p = Palette::of(ui);
+    let widths = segment_widths(ui, options, d);
+    let size = segments_size(ui, options, d);
+    let inset = segment_inset(d);
+    ui.scope(|ui| {
+        let (rect, mut all) = ui.allocate_exact_size(size, Sense::hover());
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
+            n.set_role(Role::RadioGroup);
+            n.set_label(name);
+            let at = |v: f32| f64::from(v);
+            n.set_bounds(egui::accesskit::Rect { x0: at(rect.left()), y0: at(rect.top()), x1: at(rect.right()), y1: at(rect.bottom()) });
+        });
+        ui.painter().rect(rect, 9.0, p.raised, Stroke::new(1.0, p.border), StrokeKind::Inside);
+        let mut pressed = None;
+        let mut left = rect.left() + inset;
+        for (n, (text, width)) in options.iter().zip(widths).enumerate() {
+            let at = egui::Rect::from_min_size(pos2(left, rect.top() + inset), vec2(width, rect.height() - 2.0 * inset));
+            left += width;
+            let response = ui.interact(at, ui.scope_id().with(("segment", name, n)), Sense::click());
+            response.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), n == on, *text));
+            let painter = ui.painter();
+            let ink = if n == on {
+                painter.rect(at, 7.0, p.current.fill, Stroke::new(1.5, p.current.edge), StrokeKind::Inside);
+                p.on_current
+            } else if response.hovered() {
+                painter.rect(at, 7.0, p.card, Stroke::new(1.0, p.focus), StrokeKind::Inside);
+                p.text
+            } else {
+                p.text_2
+            };
+            let galley = painter.layout_no_wrap(text.to_string(), segment_font(n == on, d), ink);
+            painter.galley(at.center() - galley.size() / 2.0, galley, ink);
+            focus_ring(ui, &response);
+            if response.clicked() {
+                pressed = Some(n);
+            }
+            // The one with the focus stands for all, so that the caller can bring it into view.
+            if response.has_focus() {
+                all = response;
+            }
+        }
+        (all, pressed)
+    })
+    .inner
+}
+
+/// The size [`switch`] takes.
+pub fn switch_size(d: Density) -> egui::Vec2 {
+    vec2(d.pick(48.0, 42.0, 38.0), d.pick(28.0, 24.0, 24.0))
+}
+
+/// A switch that is on or off, named `name`. Its state is the knob's side and the track's fill,
+/// and is said to assistive technology. A press, Space or Enter is in `clicked`.
+pub fn switch(ui: &mut Ui, name: &str, on: bool, d: Density) -> Response {
+    let p = Palette::of(ui);
+    let (rect, response) = ui.allocate_exact_size(switch_size(d), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), on, name));
+    let (fill, edge, knob) = if on { (p.primary, p.primary, p.on_primary) } else { (p.track, p.outline, p.outline) };
+    let edge = if response.hovered() { Stroke::new(2.0, p.focus) } else { Stroke::new(1.5, edge) };
+    let painter = ui.painter();
+    painter.rect(rect, rect.height() / 2.0, fill, edge, StrokeKind::Inside);
+    let radius = rect.height() / 2.0 - 5.0;
+    let side = if on { rect.right() - rect.height() / 2.0 } else { rect.left() + rect.height() / 2.0 };
+    painter.circle_filled(pos2(side, rect.center().y), radius, knob);
+    focus_ring(ui, &response);
+    response
 }
 
 /// A bar across the window that says one thing: an icon, the words, wrapped in their own column,
@@ -677,7 +810,7 @@ mod tests {
         assert!(
             ringed(|ui| {
                 let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(80.0, 48.0));
-                let tab = Destination { icon: Icon::Pie, label: "Demo", current: true, labelled: true, density: Density::Regular };
+                let tab = Destination { icon: Icon::Pie, label: "Demo", current: true, stop: true, labelled: true, density: Density::Regular };
                 tab.show(ui, rect, egui::Id::unique("demo"))
             }),
             "a destination"

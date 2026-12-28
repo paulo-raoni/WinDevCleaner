@@ -14,7 +14,7 @@ use wdc_testkit::guard_assert;
 use crate::core::notice::{Asked, Who, Why};
 use crate::core::View;
 use crate::ui::item_words;
-use crate::testing::{until, Agent, Fixture, Widget, Window};
+use crate::testing::{until, Agent, Fixture, Widget, Window, MENU_ENTRY};
 
 const APPROVE: &str = "Approve";
 
@@ -489,18 +489,19 @@ fn a_press_that_began_before_a_click_counts_does_not_count_when_released_after()
 }
 
 #[test]
-fn rows_under_the_open_language_menu_are_not_seen() {
+fn rows_under_an_open_menu_are_not_seen() {
     let (f, agent) = request("review-popup", 1, false);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.focused = false;
     window.draw();
-    window.click("Language: English");
+    window.open_menu();
+    window.draw();
     window.focused = true;
     window.draw();
-    assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    assert!(window.find(MENU_ENTRY).is_some(), "the menu is open");
     assert_eq!(unseen(&f), 1);
     window.key(Key::Escape);
-    assert!(window.find("Português (Brasil)").is_none());
+    assert!(window.find(MENU_ENTRY).is_none());
     assert_eq!(unseen(&f), 0);
     end(f, agent);
 }
@@ -513,7 +514,7 @@ fn rows_under_a_tooltip_of_the_strip_are_not_seen() {
     let mut window = Window::new(&f, 427.0, 267.0);
     window.focused = false;
     window.draw();
-    let button = window.hover("Language");
+    let button = window.hover("Pause agent");
     for _ in 0..15 {
         window.key(Key::ArrowDown);
     }

@@ -16,15 +16,6 @@ messages! {
     AppDecideLater =>
         "Decide later",
         "Decidir depois";
-    AppThemeToLight =>
-        "Use the light theme",
-        "Usar o tema claro";
-    AppThemeToDark =>
-        "Use the dark theme",
-        "Usar o tema escuro";
-    AppLanguageIs =>
-        "Language: {name}",
-        "Idioma: {name}";
     AppLastCall =>
         "{call} · {status}",
         "{call} · {status}";

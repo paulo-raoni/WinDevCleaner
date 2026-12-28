@@ -196,15 +196,18 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
     clocks.sort_unstable();
     clocks.dedup();
     // The list lies between the page's heading and the navigation. A heading that scrolls with
-    // the list may be above the page: the strip ends under its language button.
+    // the list may be above the page: the strip ends under its gear, which the Agent screen
+    // always has.
     let shown = app.shared.lock().unwrap().view == View::Agent;
-    let list = shown.then(|| {
+    let list = if shown {
         let heading = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
-        let name = lang.fmt(Msg::AppLanguageIs, &[("name", if lang == Lang::En { "English" } else { "Português (Brasil)" })]);
-        let strip = harness.query_all_by_label(&name).map(|n| n.rect().bottom() + 4.0).fold(0.0, f32::max);
+        let gear = lang.t(Msg::SettingsTitle);
+        let strip = harness.query_all_by_label(gear).map(|n| n.rect().bottom() + 4.0).next().ok_or_else(|| format!("no {gear:?} on the strip"))?;
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
-        (heading.max(strip), navigation - 4.0)
-    });
+        Some((heading.max(strip), navigation - 4.0))
+    } else {
+        None
+    };
     // Nodes are in points, the image in pixels.
     let scale = harness.ctx.pixels_per_point();
     let mut texts = Vec::new();

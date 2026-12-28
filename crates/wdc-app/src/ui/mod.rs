@@ -17,6 +17,7 @@ mod plan;
 mod programs;
 mod quarantine;
 mod result;
+mod settings;
 mod shared;
 mod space;
 mod system;
@@ -66,6 +67,7 @@ pub(crate) fn owns_title(view: View) -> bool {
         View::System => system::Screen::OWNS_TITLE,
         View::Programs => programs::Screen::OWNS_TITLE,
         View::Agent => agent::Screen::OWNS_TITLE,
+        View::Settings => settings::Screen::OWNS_TITLE,
     }
 }
 
@@ -169,7 +171,7 @@ impl WdcApp {
         // The decision on screen, of either kind: their ids are counted apart.
         shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
 
-        frame::strip(ui, lang, &core, on_request);
+        frame::strip(ui, lang, &core, on_request, confirm.is_some());
         notice::show(ui, lang, &core);
 
         // The entrance of a screen the person just opened; a request has none.
@@ -219,6 +221,7 @@ impl WdcApp {
                     View::Quarantine => self.quarantine.show(ui, lang, &core, area),
                     View::Space => self.space.show(ui, lang, &core),
                     View::Agent => self.agent.show(ui, lang, &core),
+                    View::Settings => settings::show(ui, lang, &core),
                 }
             });
         });

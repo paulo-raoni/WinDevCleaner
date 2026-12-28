@@ -372,7 +372,9 @@ mod tests {
                     window.draw();
                     let title = window.widgets.iter().find(|w| w.role == eframe::egui::accesskit::Role::Heading).expect("the title").rect;
                     assert!((title.left() - begins).abs() < 0.5, "{width} {lang:?} {drawn_before}: {title:?} {begins}");
-                    let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
+                    // The list's line, under the title: the strip says the last call too.
+                    let listed = |w: &&crate::testing::Widget| w.rect.top() > title.bottom() && w.text.contains(&path[path.len() - 40..]);
+                    let line = window.widgets.iter().find(listed).expect("the call").rect;
                     assert!(line.left() >= begins - 0.5 && line.right() <= window.size.x, "{width} {lang:?} {drawn_before}: {line:?}");
                     let wide: Vec<_> = window.widgets.iter().filter(|w| w.rect.left() < -0.5 || w.rect.right() > width + 0.5).collect();
                     assert!(wide.is_empty(), "{width} {lang:?} {drawn_before}: {wide:?}");

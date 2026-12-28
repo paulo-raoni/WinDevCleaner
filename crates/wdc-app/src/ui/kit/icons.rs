@@ -63,6 +63,7 @@ icons! {
     Lock = '\u{e10b}',
     Memory = '\u{e445}',
     Bug = '\u{e20c}',
+    Settings = '\u{e154}',
 }
 
 impl Icon {

@@ -917,18 +917,23 @@ fn the_strip_stays_on_every_screen_with_its_controls_inside_and_named() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
         for lang in [Lang::En, Lang::PtBr] {
             let (f, agent) = open_request(&format!("screen-strip-{width}-{}", lang.tag()), 1, false, lang);
-            let in_use = if lang == Lang::En { "English" } else { "Português (Brasil)" };
-            let language = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
-            let names = [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent), language.as_str()];
+            let names = [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent)];
+            let gear = lang.t(Msg::SettingsTitle);
             let mut window = Window::new(&f, width, height);
-            for view in [View::Plan, View::Growth] {
+            for view in [View::Plan, View::Growth, View::Settings] {
                 f.core.set_view(view);
                 window.draw();
-                let theme = [Msg::AppThemeToDark, Msg::AppThemeToLight].map(|m| lang.t(m)).into_iter().find(|t| window.find(t).is_some());
-                for name in names.into_iter().chain(theme) {
+                // The gear is on every screen but the request.
+                let drawn = window.all(gear).into_iter().find(|w| w.role == eframe::egui::accesskit::Role::Button);
+                assert_eq!(drawn.is_some(), view != View::Plan, "{width} {lang:?} {view:?}");
+                if let Some(gear) = drawn {
+                    let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, window.size);
+                    assert!(screen.contains_rect(gear.rect), "{width} {lang:?} {view:?}: {gear:?}");
+                }
+                for name in names {
                     assert!(inside(&window, name), "{width} {lang:?} {view:?} {name}: {:#?}", window.widgets);
                 }
-                assert!(theme.is_some() && window.shows("Demo Agent"), "{width} {lang:?}");
+                assert!(window.shows("Demo Agent"), "{width} {lang:?}");
                 let later = window.find(lang.t(Msg::AppDecideLater));
                 assert_eq!(later.is_some(), view == View::Plan, "{width} {lang:?} {view:?}");
                 // What the agent did last.
@@ -959,16 +964,18 @@ fn decide_later_goes_back_and_the_theme_and_language_change_here() {
     window.draw();
     assert!(f.core.shared.lock().unwrap().view == View::Growth);
 
-    let (from, to) = match window.find(Lang::En.t(Msg::AppThemeToLight)) {
-        Some(_) => (Msg::AppThemeToLight, Msg::AppThemeToDark),
-        None => (Msg::AppThemeToDark, Msg::AppThemeToLight),
+    window.click("Settings");
+    window.draw();
+    let (to, theme) = match f.core.context().theme() {
+        eframe::egui::Theme::Dark => (Msg::SettingsThemeLight, eframe::egui::Theme::Light),
+        eframe::egui::Theme::Light => (Msg::SettingsThemeDark, eframe::egui::Theme::Dark),
     };
-    window.click(Lang::En.t(from));
+    assert_eq!(window.widget(Lang::En.t(to)).checked, Some(false));
+    window.click(Lang::En.t(to));
     window.draw();
-    assert!(window.find(Lang::En.t(to)).is_some());
+    assert_eq!(window.widget(Lang::En.t(to)).checked, Some(true));
+    assert_eq!(f.core.context().theme(), theme);
 
-    window.click("Language: English");
-    window.draw();
     window.click("Português (Brasil)");
     window.draw();
     assert_eq!(f.core.lang(), Lang::PtBr);
