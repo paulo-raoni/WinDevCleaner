@@ -41,6 +41,10 @@ const MAX_CHILDREN: usize = 300;
 /// How far a row's highlight reaches left of what is in it.
 const REACH: f32 = 6.0;
 
+/// The smallest square the ring is narrowed to for its glow: under it the figure in its centre is
+/// under 14 points, so there the glow's faded rim passes the window's edge instead.
+const LEAST_RING: f32 = 148.0;
+
 /// The widest a name is beside a bar, and the narrowest a bar is drawn.
 const NAME_MOST: f32 = 240.0;
 const BAR_LEAST: f32 = 120.0;
@@ -970,13 +974,13 @@ impl Screen {
         let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
         let line_font = Text::Line.font(d);
         // What is written under the ring is centred on its plate, from the page's edge.
-        let under_ring = widest.min(glow_fits(area.left())) / PLATE;
+        let under_ring = widest.min(glow_fits(area.left()).max(LEAST_RING)) / PLATE;
         let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y;
         let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
             + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
         let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { (area.height() - caption).min(180.0) }
             .min(left_width)
-            .min(glow_fits(area.left()))
+            .min(glow_fits(area.left()).max(LEAST_RING))
             .max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
         let square = Rect::from_min_size(pos2(area.left() - glow(side).round(), from), vec2(side, side));

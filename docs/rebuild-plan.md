@@ -1081,9 +1081,10 @@ What keeps each slice inside its files, and what it needs from outside:
   list, a request and a confirmation end one gutter before the edge. The strip and the notice bars
   keep their own full width.
 - **The ring's plate starts on the left edge,** with its glow in the margin, and what is beside it
-  starts 28 points after the plate. Where the margin is narrower than the glow, the Space
-  screen's ring is smaller; the ring of a plan, a request and a confirmation keeps its size, so
-  that the words in its centre fit, and there the glow's faded rim passes the window's edge.
+  starts 28 points after the plate. Where the margin is narrower than the glow, the Space screen's
+  ring is smaller, but never under the size at which its figure is 14 points. The ring of a plan,
+  a request and a confirmation keeps its size, so that the words in its centre fit. Where a ring
+  cannot be smaller, the glow's faded rim passes the window's edge.
 - **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
   plan being drafted or that failed included, so that moving between screens never changes what a
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
