@@ -12,7 +12,7 @@ use wdc_core::apply::ApplyReport;
 use wdc_core::fsops;
 use wdc_core::quarantine::{self, Entry, VOLUME_FOLDER};
 use wdc_core::rules::{canon, native};
-use wdc_core::scan::{Progress, ScanReport, NO_PARENT};
+use wdc_core::scan::{Progress, ScanReport, DEDUP_THRESHOLD, NO_PARENT};
 use wdc_core::tools;
 
 use super::notice::Who;
@@ -512,8 +512,10 @@ fn less(report: &ScanReport, children: &[Vec<u32>], real: &[Option<String>], asi
     for e in moved {
         let original = key(&e.original);
         let at = if e.is_dir { original.as_str() } else { parent_of(&original) };
-        // Out of every copy of where it was, each capped by what that copy holds.
-        for n in nodes_at(report, children, real, at) {
+        // Out of every copy of where it was, each capped by what that copy holds. A large file
+        // was counted in the first copy alone (the scan's one count for a file).
+        let copies = if !e.is_dir && e.bytes_on_disk >= DEDUP_THRESHOLD { 1 } else { usize::MAX };
+        for n in nodes_at(report, children, real, at).take(copies) {
             if out.inside_gone(report, n) {
                 continue;
             }
@@ -802,7 +804,7 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use wdc_core::rules::Class;
-    use wdc_core::scan::{DirNode, RootReport, Totals};
+    use wdc_core::scan::{scan, DirNode, RootReport, ScanOptions, Totals};
 
     use super::*;
 
@@ -979,10 +981,49 @@ mod tests {
             assert_eq!(of(None).bytes, 110);
             assert_eq!(named(&of(Some(1))), vec![("", 35)], "{swapped}");
             assert_eq!(named(&of(Some(3))), vec![("", 35)], "{swapped}");
+            // A small file was counted in each copy and leaves each once, though a root goes by
+            // two names that say the same.
+            let file = [entry(&format!(r"{cache}\a.bin"), ELSEWHERE, 5, false, 2000)];
+            let aside = Aside { left: &file, ..Default::default() };
+            let top = level(&r, &children, &real, &aside, false, None);
+            assert_eq!(named(&top), vec![(HOME, 95), (appdata.as_str(), 55)], "{swapped}");
             // The quarantine folder too.
             let aside = Aside { folder: Some(&cache), ..Default::default() };
             let top = level(&r, &children, &real, &aside, false, None);
             assert_eq!(named(&top), vec![(HOME, 75), (appdata.as_str(), 35)], "{swapped}");
+        }
+    }
+
+    #[test]
+    fn a_large_file_leaves_the_one_copy_that_counted_it() {
+        const SMALL: u64 = 500 * 1024;
+        // Well above the size the scan counts once from, and exactly that size.
+        for big in [3 * DEDUP_THRESHOLD, DEDUP_THRESHOLD] {
+            for swapped in [false, true] {
+                let base = wdc_testkit::fresh_dir(&format!("space-once-{big}-{swapped}"));
+                let temp = base.join("temp");
+                std::fs::create_dir(&temp).unwrap();
+                std::fs::write(temp.join("big.bin"), vec![7u8; big as usize]).unwrap();
+                for n in 0..3 {
+                    std::fs::write(temp.join(format!("small-{n}.bin")), vec![7u8; SMALL as usize]).unwrap();
+                }
+                let mut roots = vec![base.clone(), temp.clone()];
+                if swapped {
+                    roots.reverse();
+                }
+                let report = scan(&ScanOptions { roots, ..Default::default() }, None, None);
+                wdc_testkit::remove_tree(&base);
+                let size = report.top_files.iter().map(|f| f.bytes_on_disk).max().unwrap();
+                assert_eq!(size, big, "the size on disk is the one written");
+                let original = temp.join("big.bin").to_string_lossy().into_owned();
+                let moved_at = report.started_unix_ms / 1000 + 1;
+                let left = [entry(&original, ELSEWHERE, size, false, moved_at)];
+                let children = report.children_index();
+                let aside = Aside { left: &left, ..Default::default() };
+                let top = level(&report, &children, &[], &aside, false, None);
+                let held: Vec<u64> = top.entries.iter().map(|e| e.bytes).collect();
+                assert_eq!(held, [3 * SMALL, 3 * SMALL], "{big} {swapped}: {top:?}");
+            }
         }
     }
 
@@ -1000,6 +1041,7 @@ mod tests {
         // The quarantine of 20 holds a folder of 15, and in it another quarantine of 5.
         r.dirs.extend([dir("demo", 4, 15), dir("quarantine", 8, 5)]);
         assert_eq!(at(&r, &[], Some(4)).entries, vec![]);
+        assert_eq!(at(&r, &[], Some(8)).entries, vec![]);
         assert_eq!(at(&r, &[], None).bytes, 120);
         // Held in the inner one since before the scan: its folder is known by that.
         let held = [entry(r"D:\demo", &format!(r"{HELD}\demo\quarantine\p\q\1"), 5, true, 500)];

@@ -22,6 +22,7 @@ mod testing;
 #[cfg(test)]
 mod units_tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use wdc_core::i18n::Lang;
@@ -31,6 +32,13 @@ const MIB: u64 = 1024 * 1024;
 /// The window and taskbar icon (the same drawing as the executable's resource icon).
 fn window_icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png")).unwrap_or_default()
+}
+
+/// The app as it opens: with what the Space screen says of the disk before any scan.
+fn opened(ctx: eframe::egui::Context, data_dir: PathBuf, lang: Lang) -> Arc<core::AppCore> {
+    let app = Arc::new(core::AppCore::new(ctx, data_dir, lang));
+    app.refresh_space();
+    app
 }
 
 /// Opens the window and the agent link.
@@ -84,13 +92,26 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let data_dir = wdc_core::scope::data_dir();
-            let app = Arc::new(core::AppCore::new(cc.egui_ctx.clone(), data_dir, lang));
+            let app = opened(cc.egui_ctx.clone(), data_dir, lang);
             if let Some(render) = cc.wgpu_render_state.as_ref() {
                 app.platform.set_software(render.adapter.get_info().device_type == wgpu::DeviceType::Cpu);
             }
             core::start_agent_link(&app);
-            app.refresh_space();
             Ok(Box::new(ui::WdcApp::new(app)))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_opens_knowing_its_disk() {
+        let base = wdc_testkit::fresh_dir("app-opened");
+        let app = opened(eframe::egui::Context::default(), base.clone(), Lang::En);
+        let disk = app.shared.lock().unwrap().space.disk.clone();
+        wdc_testkit::remove_tree(&base);
+        assert!(disk.is_some());
+    }
 }
