@@ -38,6 +38,8 @@ CASES=(
   "mcp-app-field|wdc-cli|mcp_headless|headless_results_and_instructions_say_nobody_is_watching"
   "mcp-app-field|wdc-app|mcp_mirror|a_disconnected_agent_gets_errors_and_never_headless_results"
   "mcp-upgrade|wdc-app|mcp_mirror|an_app_opened_after_the_client_started_gets_the_next_call"
+  "mcp-first-request|wdc-cli|mcp_current|a_current_client_may_call_without_discovering_first"
+  "mcp-chosen-once|wdc-cli|mcp_current|a_current_clients_scan_is_kept_for_its_next_call"
   "diff-new|wdc-cli|growth|diff_reports_new_grown_and_removed_folders_between_two_scans"
   "diff-grown|wdc-cli|growth|diff_reports_new_grown_and_removed_folders_between_two_scans"
   "snapshot-retention|wdc-cli|growth|snapshot_retention_keeps_only_the_last_ten_and_reports_their_size"

@@ -1,10 +1,16 @@
 //! An MCP client drives a scan through `wdc mcp` while the app is open, and the scan is
 //! mirrored in the app's activity log (plan, section 8, slice 1 row). Windows only, needs a
-//! desktop session (the CI runner has one); run with `--ignored`.
+//! desktop session (the CI runner has one); run with `--ignored`. Most scenarios run twice: with
+//! a client that opens with `initialize` and with one of protocol revision 2026-07-28.
 #![cfg(windows)]
 
 use std::ffi::OsStr;
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use wdc_core::link::pipe::{accept, create_instance};
+use wdc_core::link::{serve_session, AgentHandler, LinkControl};
 
 use wdc_testkit::{facts_by_handle, fresh_dir, guard_assert, target_bin, wait_for_pipe, write_file, McpClient};
 
@@ -14,6 +20,39 @@ impl Drop for KillOnDrop {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Protocol {
+    Handshake,
+    Current,
+}
+
+fn info(name: &str) -> serde_json::Value {
+    serde_json::json!({ "name": name, "version": "1.0.0" })
+}
+
+/// Opens the session as a client that says `info`; returns the server's instructions.
+fn greet(mcp: &mut McpClient, protocol: Protocol, info: serde_json::Value) -> String {
+    let r = match protocol {
+        Protocol::Handshake => mcp.initialize_with(info),
+        Protocol::Current => {
+            mcp.use_current_protocol(Some(info));
+            mcp.discover()
+        }
+    };
+    r["instructions"].as_str().unwrap().to_string()
+}
+
+fn start_app(env: &[(&str, &OsStr)], pipe: &str) -> KillOnDrop {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_WinDevCleaner"));
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut app = KillOnDrop(cmd.spawn().expect("start the app"));
+    assert!(wait_for_pipe(pipe, Duration::from_secs(60)), "the app did not open its agent pipe");
+    assert!(app.0.try_wait().unwrap().is_none(), "the app exited early");
+    app
 }
 
 fn activity(data: &std::path::Path) -> Vec<serde_json::Value> {
@@ -27,7 +66,18 @@ fn activity(data: &std::path::Path) -> Vec<serde_json::Value> {
 #[test]
 #[ignore]
 fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
-    let fixture = fresh_dir("mirror-fixture");
+    mirror(Protocol::Handshake, "mirror", info("wdc-ci-client"), "wdc-ci-client");
+}
+
+#[test]
+#[ignore]
+fn a_current_client_drives_every_tool_and_the_app_mirrors_it_live() {
+    let titled = serde_json::json!({ "name": "wdc-ci-client", "title": "WDC CI Client", "version": "1.0.0" });
+    mirror(Protocol::Current, "mirror-current", titled, "WDC CI Client");
+}
+
+fn mirror(protocol: Protocol, tag: &str, client_info: serde_json::Value, shown: &str) {
+    let fixture = fresh_dir(&format!("{tag}-fixture"));
     std::fs::create_dir_all(fixture.join("node_modules").join("big-package")).unwrap();
     let big = fixture.join("node_modules").join("big-package").join("bundle.js");
     write_file(&big, 3 * 1024 * 1024);
@@ -35,11 +85,11 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     write_file(&small, 10_000);
     let expected = facts_by_handle(&big).allocation + facts_by_handle(&small).allocation;
 
-    let data = fresh_dir("mirror-data");
-    let suffix = format!("-mirror-test-{}", std::process::id());
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
     let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
     // A fake user with a VS Code cache, for the plan the agent drafts (slice 4).
-    let profile = fresh_dir("mirror-profile");
+    let profile = fresh_dir(&format!("{tag}-profile"));
     let roaming = profile.join("AppData").join("Roaming");
     let local = profile.join("AppData").join("Local");
     let temp = local.join("Temp");
@@ -70,7 +120,7 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     assert!(app.0.try_wait().unwrap().is_none(), "the app exited early");
 
     let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
-    mcp.initialize("wdc-ci-client");
+    greet(&mut mcp, protocol, client_info);
     let r = mcp.call("scan", serde_json::json!({ "roots": [fixture.to_string_lossy()] }));
     assert_ne!(r["isError"], true, "{r}");
     let bytes = r["structuredContent"]["totals"]["bytes_on_disk"].as_u64().unwrap();
@@ -99,6 +149,11 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     let r = mcp.call("system_items", serde_json::json!({}));
     assert_ne!(r["isError"], true, "{r}");
     assert!(r["structuredContent"]["items"].as_array().unwrap().iter().any(|i| i["kind"] == "recycle_bin"));
+    for tool in ["programs", "quarantine"] {
+        let r = mcp.call(tool, serde_json::json!({}));
+        assert_ne!(r["isError"], true, "{r}");
+        assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+    }
 
     // Slice 4: the agent drafts a plan and asks the person to approve it. The app shows the
     // approval card; nobody approves in CI, so it times out and nothing changes.
@@ -115,21 +170,21 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     // The app's activity log shows the agent and each of its calls, with the same result.
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut log = activity(&data);
-    while Instant::now() < deadline && log.iter().filter(|e| e["status"] == "done").count() < 8 {
+    while Instant::now() < deadline && log.iter().filter(|e| e["status"] == "done").count() < 10 {
         std::thread::sleep(Duration::from_millis(100));
         log = activity(&data);
     }
     println!("{}", serde_json::to_string_pretty(&log).unwrap());
     assert!(
-        log.iter().any(|e| e["kind"] == "connected" && e["client"] == "wdc-ci-client"),
+        log.iter().any(|e| e["kind"] == "connected" && e["client"] == shown),
         "the app shows the agent connected"
     );
     let scan_done = log.iter().find(|e| e["kind"] == "call" && e["tool"] == "scan" && e["status"] == "done");
     guard_assert!("activity-mirror", scan_done.is_some(), "the agent's scan appears in the app's activity log");
     let scan_done = scan_done.unwrap();
-    assert_eq!(scan_done["client"], "wdc-ci-client");
+    assert_eq!(scan_done["client"], shown);
     assert_eq!(scan_done["data"]["totals"]["bytes_on_disk"], bytes, "the app shows the same result");
-    assert!(scan_done["target"].as_str().unwrap().contains("mirror-fixture"));
+    assert!(scan_done["target"].as_str().unwrap().contains(&format!("{tag}-fixture")));
     guard_assert!(
         "activity-mirror",
         log.iter().any(|e| e["kind"] == "call" && e["tool"] == "tree" && e["status"] == "done"),
@@ -171,10 +226,20 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
 #[test]
 #[ignore]
 fn an_app_opened_after_the_client_started_gets_the_next_call() {
-    let fixture = fresh_dir("late-app-fixture");
+    opened_later(Protocol::Handshake, "late-app");
+}
+
+#[test]
+#[ignore]
+fn an_app_opened_after_a_current_client_started_gets_the_next_call() {
+    opened_later(Protocol::Current, "late-app-current");
+}
+
+fn opened_later(protocol: Protocol, tag: &str) {
+    let fixture = fresh_dir(&format!("{tag}-fixture"));
     write_file(&fixture.join("a.bin"), 1024 * 1024);
-    let data = fresh_dir("late-app-data");
-    let suffix = format!("-late-app-test-{}", std::process::id());
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
     let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
     let env: Vec<(&str, &OsStr)> = vec![
         ("WDC_DATA_DIR", data.as_os_str()),
@@ -184,8 +249,8 @@ fn an_app_opened_after_the_client_started_gets_the_next_call() {
 
     // The agent's session starts with the app closed.
     let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
-    let init = mcp.initialize("wdc-late-client");
-    assert!(init["instructions"].as_str().unwrap().contains("not watching"), "{init}");
+    let instructions = greet(&mut mcp, protocol, info("wdc-late-client"));
+    assert!(instructions.contains("not watching"), "{instructions}");
     let r = mcp.call("quarantine", serde_json::json!({}));
     assert_eq!(r["structuredContent"]["app"], "headless", "{r}");
 
@@ -233,39 +298,60 @@ fn an_app_opened_after_the_client_started_gets_the_next_call() {
 #[test]
 #[ignore]
 fn a_disconnected_agent_gets_errors_and_never_headless_results() {
-    use std::sync::atomic::AtomicBool;
-    use wdc_core::link::pipe::{accept, create_instance};
-    use wdc_core::link::{serve_session, AgentHandler, LinkControl};
+    disconnected(Protocol::Handshake, "disconnected");
+}
 
-    struct Echo;
-    impl AgentHandler for Echo {
-        fn connected(&self, _: &str) {}
-        fn disconnected(&self, _: &str, _: &str) {}
-        fn call_started(&self, _: &str, _: &str, _: &serde_json::Value, _: bool) -> u64 {
-            1
-        }
-        fn call_resumed(&self, _: u64) {}
-        fn call(&self, tool: &str, _: &serde_json::Value, _: &AtomicBool) -> Result<serde_json::Value, String> {
-            Ok(serde_json::json!({ "tool": tool }))
-        }
-        fn call_finished(&self, _: u64, _: &Result<serde_json::Value, String>) {}
+#[test]
+#[ignore]
+fn a_disconnected_current_agent_gets_errors_and_never_headless_results() {
+    disconnected(Protocol::Current, "disconnected-current");
+}
+
+/// The app's side of one session over the real pipe, with a handler that echoes.
+struct EchoApp {
+    control: Arc<LinkControl>,
+    /// One message per call that reached the app: whether it arrived while paused.
+    arrived: mpsc::Receiver<bool>,
+    server: std::thread::JoinHandle<()>,
+}
+
+struct Echo(Mutex<mpsc::Sender<bool>>);
+impl AgentHandler for Echo {
+    fn connected(&self, _: &str) {}
+    fn disconnected(&self, _: &str, _: &str) {}
+    fn call_started(&self, _: &str, _: &str, _: &serde_json::Value, waiting: bool) -> u64 {
+        let _ = self.0.lock().unwrap().send(waiting);
+        1
     }
+    fn call_resumed(&self, _: u64) {}
+    fn call(&self, tool: &str, _: &serde_json::Value, _: &AtomicBool) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({ "tool": tool }))
+    }
+    fn call_finished(&self, _: u64, _: &Result<serde_json::Value, String>) {}
+}
 
-    let data = fresh_dir("disconnected-data");
-    let suffix = format!("-disconnected-test-{}", std::process::id());
-    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
-    let instance = create_instance(&pipe, true).expect("create pipe");
+fn echo_app(pipe: &str) -> EchoApp {
+    let instance = create_instance(pipe, true).expect("create pipe");
     let control = LinkControl::new();
     let served = control.clone();
+    let (tx, arrived) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let mut conn = accept(instance).expect("accept");
-        serve_session(&mut conn, &served, &Echo);
+        serve_session(&mut conn, &served, &Echo(Mutex::new(tx)));
     });
+    EchoApp { control, arrived, server }
+}
+
+fn disconnected(protocol: Protocol, tag: &str) {
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    let EchoApp { control, server, .. } = echo_app(&pipe);
     let env: Vec<(&str, &OsStr)> =
         vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
     let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
-    let init = mcp.initialize("wdc-disconnect-client");
-    assert!(init["instructions"].as_str().unwrap().contains("watches every call live"), "{init}");
+    let instructions = greet(&mut mcp, protocol, info("wdc-disconnect-client"));
+    assert!(instructions.contains("watches every call live"), "{instructions}");
     let r = mcp.call("quarantine", serde_json::json!({}));
     guard_assert!("mcp-app-field", r["structuredContent"]["app"] == "connected", "{r}");
 
@@ -279,5 +365,154 @@ fn a_disconnected_agent_gets_errors_and_never_headless_results() {
     }
     assert_eq!(mcp.close(), Some(0));
     let _ = server.join();
+    wdc_testkit::remove_tree(&data);
+}
+
+/// The person closes the app while the agent is attached: it is blocked, never headless.
+fn app_closed(protocol: Protocol, tag: &str) {
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    let env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
+    let app = start_app(&env, &pipe);
+    let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
+    greet(&mut mcp, protocol, info("wdc-closing-client"));
+    let r = mcp.call("quarantine", serde_json::json!({}));
+    assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+    drop(app);
+    for _ in 0..2 {
+        let r = mcp.call("quarantine", serde_json::json!({}));
+        assert_eq!(r["isError"], true, "{r}");
+        assert_eq!(r["structuredContent"]["app"], "blocked", "{r}");
+        assert!(r["structuredContent"].get("held_bytes").is_none(), "no headless result: {r}");
+    }
+    assert_eq!(mcp.close(), Some(0));
+    wdc_testkit::remove_tree(&data);
+}
+
+#[test]
+#[ignore]
+fn an_app_closed_between_calls_leaves_the_agent_blocked() {
+    app_closed(Protocol::Handshake, "closed");
+}
+
+#[test]
+#[ignore]
+fn an_app_closed_between_calls_leaves_a_current_agent_blocked() {
+    app_closed(Protocol::Current, "closed-current");
+}
+
+/// Pause over the real pipe: the call waits, the server still answers, and resume lets it run.
+#[test]
+#[ignore]
+fn a_paused_current_agents_call_waits_until_resumed() {
+    let data = fresh_dir("paused-data");
+    let suffix = format!("-paused-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    let EchoApp { control, arrived, server } = echo_app(&pipe);
+    let env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
+    let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
+    greet(&mut mcp, Protocol::Current, info("wdc-paused-client"));
+    control.pause();
+    // Resumes after a minute in any case, so that a server stuck on the call fails the test
+    // instead of hanging it: the answers would then arrive in the wrong order.
+    let watchdog = control.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        watchdog.resume();
+    });
+    let call = mcp.send_request("tools/call", serde_json::json!({ "name": "quarantine", "arguments": {} }));
+    assert_eq!(arrived.recv_timeout(Duration::from_secs(60)), Ok(true), "the call reached the app, waiting");
+    let found = mcp.discover();
+    assert!(found["instructions"].as_str().unwrap().contains("watches every call live"), "{found}");
+    assert!(!mcp.answered(call), "the paused call was not answered");
+    control.resume();
+    let r = mcp.response(call).expect("a result");
+    assert_ne!(r["isError"], true, "{r}");
+    assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+    assert_eq!(mcp.close(), Some(0));
+    let _ = server.join();
+    wdc_testkit::remove_tree(&data);
+}
+
+/// While one agent is attached a second one is refused, and the first goes on.
+fn second_agent(first: Protocol, second: Protocol, tag: &str) {
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    let env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
+    let app = start_app(&env, &pipe);
+    let mut one = McpClient::start(&target_bin("wdc"), &[], &env);
+    greet(&mut one, first, info("wdc-first-client"));
+    let r = one.call("quarantine", serde_json::json!({}));
+    assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+
+    let mut two = McpClient::start(&target_bin("wdc"), &[], &env);
+    let instructions = greet(&mut two, second, info("wdc-second-client"));
+    assert!(instructions.contains("refused this agent"), "{instructions}");
+    let r = two.call("quarantine", serde_json::json!({}));
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(r["structuredContent"]["app"], "blocked", "{r}");
+    assert!(r["structuredContent"]["app_reason"].as_str().unwrap().contains("another agent"), "{r}");
+
+    let r = one.call("quarantine", serde_json::json!({}));
+    assert_eq!(r["structuredContent"]["app"], "connected", "the first agent goes on: {r}");
+    assert_eq!(two.close(), Some(0));
+    assert_eq!(one.close(), Some(0));
+    drop(app);
+    wdc_testkit::remove_tree(&data);
+}
+
+#[test]
+#[ignore]
+fn a_second_current_agent_is_refused_while_one_is_attached() {
+    second_agent(Protocol::Handshake, Protocol::Current, "second-current");
+}
+
+#[test]
+#[ignore]
+fn a_second_agent_is_refused_while_a_current_one_is_attached() {
+    second_agent(Protocol::Current, Protocol::Handshake, "second-handshake");
+}
+
+/// Ends `wdc mcp` with everything it started (the app of `--show`), by its process id only: other
+/// tests run their own app beside this one. Must be dropped while `wdc` still runs.
+struct KillTree(u32);
+impl Drop for KillTree {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &self.0.to_string()]).status();
+    }
+}
+
+/// `--show` with a current client: `server/discover` opens the app and the first call runs in it.
+#[test]
+#[ignore]
+fn show_opens_the_app_for_a_current_client() {
+    let data = fresh_dir("show-data");
+    let suffix = format!("-show-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    // `wdc` waits only 15 s for the app: the first start on a fresh runner may take longer, so
+    // it happens here, on a pipe of its own.
+    let warm_suffix = format!("-show-warm-test-{}", std::process::id());
+    let warm_pipe = wdc_core::link::pipe::pipe_name_with_suffix(&warm_suffix).unwrap();
+    let warm_env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&warm_suffix))];
+    drop(start_app(&warm_env, &warm_pipe));
+
+    let env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
+    let mut mcp = McpClient::start(&target_bin("wdc"), &["--show"], &env);
+    // Declared after the client, so it is dropped first, also on a failed assertion.
+    let tree = KillTree(mcp.pid());
+    let instructions = greet(&mut mcp, Protocol::Current, info("wdc-show-client"));
+    assert!(instructions.contains("watches every call live"), "`--show` did not attach to the app: {instructions}");
+    assert!(wait_for_pipe(&pipe, Duration::from_secs(60)), "no app listens on the test's pipe");
+    let r = mcp.call("quarantine", serde_json::json!({}));
+    assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+    drop(tree);
+    drop(mcp);
     wdc_testkit::remove_tree(&data);
 }
