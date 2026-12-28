@@ -57,9 +57,21 @@ impl Scroll {
         if self.id != id {
             *self = Scroll { id, ..Scroll::default() };
         }
+        let area = egui::ScrollArea::vertical().id_salt(("page", id)).auto_shrink([false, false]).animated(false);
+        self.area(ui, area, false, inside);
+    }
+
+    /// Draws `area`, scrolled by the keys; where `top` it starts again from its top, and that wins
+    /// over a key.
+    pub(super) fn area<R>(
+        &mut self,
+        ui: &mut egui::Ui,
+        mut area: egui::ScrollArea,
+        top: bool,
+        inside: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::scroll_area::ScrollAreaOutput<R> {
         let jump = self.keys(ui.ctx());
-        let mut area = egui::ScrollArea::vertical().id_salt(("page", id)).auto_shrink([false, false]).animated(false);
-        if let Some(to) = jump {
+        if let Some(to) = if top { Some(0.0) } else { jump } {
             area = area.vertical_scroll_offset(to);
         }
         let shown = super::kit::scroll(ui, area, inside);
@@ -67,6 +79,7 @@ impl Scroll {
         self.content = shown.content_size.y;
         self.view = shown.inner_rect.height();
         self.shown = self.view;
+        shown
     }
 
     /// Where a key pressed now takes the list, if one was. PageDown moves less than what shows,

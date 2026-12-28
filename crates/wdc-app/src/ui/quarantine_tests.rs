@@ -1376,3 +1376,155 @@ fn the_seven_day_bar_has_a_step_lit_for_each_day_passed() {
         .collect();
     assert_eq!(steps, [true, true, false, false, false, false, false]);
 }
+
+// ---------------------------------------------------------------- the keys
+
+/// Whether this text is painted whole where it shows.
+fn painted_whole(window: &Window, text: &str) -> bool {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+    window.painted.iter().any(|p| p.text == text && p.clip.intersect(screen).expand(0.5).contains_rect(p.ink))
+}
+
+/// Presses `key` until `text` is painted whole.
+fn brought_by(window: &mut Window, key: egui::Key, text: &str) -> bool {
+    (0..60).any(|_| {
+        let there = painted_whole(window, text);
+        if !there {
+            window.key(key);
+        }
+        there
+    })
+}
+
+/// How far the held list stands after `key`.
+fn after(window: &mut Window, key: egui::Key) -> f32 {
+    window.key(key);
+    window.app.quarantine.place.offset
+}
+
+/// The first row focused and opened by the keyboard.
+fn open_first_by_keys(window: &mut Window, name: &str) -> egui::Id {
+    // Tab brings it into view, so it is looked for where it is after each press.
+    for _ in 0..10 {
+        window.key(egui::Key::Tab);
+        let at = row_of(window, name).rect.center();
+        if let Some(id) = window.focused().filter(|id| window.rect_of(*id).contains(at)) {
+            window.key(egui::Key::Enter);
+            return id;
+        }
+    }
+    panic!("the focus never reached {name:?}");
+}
+
+#[test]
+fn keys_alone_bring_the_end_of_an_opened_row_on_screen() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-keys-row-{width}"));
+        show(&f, &two_rules(6, 1), false);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let row = open_first_by_keys(&mut window, &named(Lang::En, "vscode-caches"));
+        // The last line the row opens: the one folder all its copies are kept in.
+        let last = r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine".to_string();
+        assert!(!painted_whole(&window, &last), "{width}: nothing to scroll to");
+        for key in [egui::Key::ArrowDown, egui::Key::PageDown] {
+            window.key(egui::Key::Home);
+            assert_eq!(window.app.quarantine.place.offset, 0.0, "{width} {key:?}: Home");
+            let brought = brought_by(&mut window, key, &last);
+            assert!(brought, "{width} {key:?}: {last:?} never whole: {:#?}", window.painted);
+            assert_eq!(window.focused(), Some(row), "{width} {key:?} left the row");
+        }
+        // Each key by its step.
+        let end = after(&mut window, egui::Key::End);
+        let home = after(&mut window, egui::Key::Home);
+        let down = after(&mut window, egui::Key::ArrowDown);
+        let up = after(&mut window, egui::Key::ArrowUp);
+        assert_eq!((home, down, up), (0.0, 30.0_f32.min(end), 0.0), "{width}");
+        let page = after(&mut window, egui::Key::PageDown);
+        let view = window.app.quarantine.held.expect("the list").0.height();
+        assert!((page - (view * 0.8).min(end)).abs() <= 1.0, "{width}: {page} of {view}");
+        assert_eq!(after(&mut window, egui::Key::PageUp), 0.0, "{width}");
+    }
+}
+
+#[test]
+fn keys_scroll_from_a_focused_restore_button() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-keys-button-{width}"));
+        show(&f, &two_rules(6, 1), true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        open_first_by_keys(&mut window, &named(Lang::En, "vscode-caches"));
+        window.key(egui::Key::Tab);
+        let button = window.focused().expect("the Restore button");
+        assert!(window.all("Restore").iter().any(|w| w.rect.contains(window.rect_of(button).center())), "{width}");
+        let last = r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine";
+        let brought = brought_by(&mut window, egui::Key::ArrowDown, last);
+        assert!(brought, "{width}: {:#?}", window.painted);
+        assert_eq!(window.focused(), Some(button), "{width}: an arrow left the button");
+    }
+}
+
+#[test]
+fn keys_alone_bring_the_last_result_line_of_the_empty_page_on_screen() {
+    for (width, height) in [(640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-keys-empty-{width}"));
+        show(&f, &[], true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let left = (0..6).map(|n| (format!(r"{LONG}-{n}"), Left::NotAsListed)).collect();
+        let change = Change::Deleted { deleted: 0, bytes: 0, left };
+        let last = change.details(Lang::En).pop().expect("a line for each");
+        result(&f, change);
+        window.draw();
+        assert!(!painted_whole(&window, &last), "{width}: nothing to scroll to");
+        for key in [egui::Key::ArrowDown, egui::Key::PageDown, egui::Key::End] {
+            window.key(egui::Key::Home);
+            assert!(!painted_whole(&window, &last), "{width} {key:?}: Home");
+            let brought = brought_by(&mut window, key, &last);
+            assert!(brought, "{width} {key:?}: {last:?} never whole: {:#?}", window.painted);
+        }
+        for key in [egui::Key::ArrowUp, egui::Key::PageUp] {
+            window.key(egui::Key::End);
+            let title = Lang::En.t(Msg::AppHeldEmpty);
+            assert!(brought_by(&mut window, key, title), "{width} {key:?}: {:#?}", window.painted);
+        }
+    }
+}
+
+#[test]
+fn a_change_scrolls_to_the_top_over_a_key() {
+    let f = Fixture::new("quarantine-keys-change");
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], true);
+    let mut window = Window::new(&f, 320.0, 200.0);
+    window.draw();
+    assert!(after(&mut window, egui::Key::End) > 0.0);
+    result(&f, Change::NothingToDelete);
+    let key = egui::Event::Key { key: egui::Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+    window.frame(vec![key]);
+    assert_eq!(window.app.quarantine.place.offset, 0.0);
+}
+
+#[test]
+fn a_restore_that_a_key_moved_under_a_still_pointer_waits_again() {
+    let f = Fixture::new("quarantine-keys-still");
+    let items: Vec<Entry> = (0..8).map(|n| entry(n, "demo-unknown", 20 - n as u64, DAY)).collect();
+    show(&f, &items, false);
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    // The pointer rests over no button, where the second one stands one arrow step later. A whole
+    // step keeps the buttons' places in the list, so that only the list has moved.
+    let at = window.all("Restore")[1].rect.center() - egui::vec2(0.0, 30.0);
+    assert!(window.all("Restore").iter().all(|b| !b.rect.contains(at)));
+    window.frame(vec![egui::Event::PointerMoved(at)]);
+    f.core.fake.advance(Duration::from_millis(500));
+    assert_eq!(after(&mut window, egui::Key::ArrowDown), 30.0);
+    assert!(window.all("Restore")[1].rect.contains(at), "no button came under the pointer: {:#?}", window.all("Restore"));
+    window.pointer(at, true);
+    window.pointer(at, false);
+    assert!(idle(&f), "a button that a key had just moved restored");
+    f.core.fake.advance(Duration::from_millis(500));
+    window.pointer(at, true);
+    window.pointer(at, false);
+    until("the click to count", || !idle(&f));
+}

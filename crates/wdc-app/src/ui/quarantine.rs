@@ -16,7 +16,7 @@ use wdc_core::rules::RuleSet;
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM};
-use super::decide::{self, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
+use super::decide::{self, keep_focus, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
 use super::item::{self, Head, Measures};
 use super::kit::disk::{self, Ring, Scene, Slice};
 use super::kit::widgets::{column, Button, Kind};
@@ -34,6 +34,9 @@ use crate::core::{AppCore, Loaded, Snapshot, View};
 #[derive(Default)]
 pub(super) struct Screen {
     scroll: Scroll,
+    /// The keyboard's place in the held list, and in the empty page.
+    over_held: Scroll,
+    over_empty: Scroll,
     /// When the change under way was first drawn.
     changing: Option<f64>,
     /// The ring's parts, and what they were worked out from.
@@ -398,14 +401,13 @@ impl Screen {
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                 ui.set_clip_rect(clip);
                 whole_lines(ui, d);
-                let mut scroll = egui::ScrollArea::vertical().id_salt("held-empty").auto_shrink([false, false]);
-                if changed {
-                    scroll = scroll.vertical_scroll_offset(0.0);
-                }
-                kit::scroll(ui, scroll.min_scrolled_height(area.height()), |ui| {
+                let scroll = egui::ScrollArea::vertical().id_salt("held-empty").auto_shrink([false, false]);
+                let mut keys = std::mem::take(&mut self.over_empty);
+                keys.area(ui, scroll.min_scrolled_height(area.height()), changed, |ui| {
                     let page = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), area.height()));
                     self.nothing(ui, lang, core, d, &held, page);
                 });
+                self.over_empty = keys;
             });
         } else {
             let mut right = area;
@@ -427,13 +429,10 @@ impl Screen {
                 let low = ui.available_rect_before_wrap();
                 let shown = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
-                        let mut scroll = egui::ScrollArea::vertical().id_salt("held").auto_shrink([false, false]);
-                        // A refusal is never out of sight.
-                        if changed {
-                            scroll = scroll.vertical_scroll_offset(0.0);
-                        }
+                        let scroll = egui::ScrollArea::vertical().id_salt("held").auto_shrink([false, false]);
                         let height = ui.available_height();
-                        kit::scroll(ui, scroll.min_scrolled_height(height), |ui| {
+                        // A refusal is never out of sight: a change wins over a key.
+                        self.over_held.area(ui, scroll.min_scrolled_height(height), changed, |ui| {
                             let may: usize = sections[0].rows.iter().map(|r| r.items.len()).sum();
                             head(ui, lang, core, d, &held, may, changing);
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -792,6 +791,7 @@ fn delete_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density,
     if button.gained_focus() {
         ui.scroll_to_rect(button.rect.expand(4.0), None);
     }
+    keep_focus(ui, &button);
     if button.clicked() {
         core.start_delete(true);
     }
@@ -994,6 +994,8 @@ impl Drawing<'_> {
         if restore.gained_focus() {
             restore.scroll_to_me(None);
         }
+        // Up and Down scroll the list: they never take the focus off a button. Tab does.
+        keep_focus(ui, &restore);
         if restore.clicked() {
             self.core.start_restore(&e.id);
         }
