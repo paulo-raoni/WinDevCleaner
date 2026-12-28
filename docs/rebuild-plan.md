@@ -742,7 +742,7 @@ stand under "Details".
 | 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or in how many days; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
 | 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
-| 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn |
+| 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn. For the grid: thirteen screens and states at six window sizes in both languages, each with a short and a long page, start and end within 1 point of the edges above; every screen title is painted in the one size |
 | 17. **An assistant at hand** (owner, 2026-12-28) | the assistant panel, Help, balloons and ready help, with its section in Settings | each said in words and reached by keyboard, with no agent connected too |
 | 18. **A connected agent can listen and reply** (owner, 2026-12-28) | nothing new on screen: proof on Windows that a connected Claude Code and Codex can do both | a run on Windows with each of the two |
 | 19. **The conversation** (owner, 2026-12-28) | talking with the agent, only for what passed slice 18 | its change to the MCP contract goes back to the owner first |
@@ -1073,6 +1073,21 @@ What keeps each slice inside its files, and what it needs from outside:
 - **The drawings move only** where Windows allows motion, with a graphics card, and with "Animate
   the tips" on; otherwise the card shows the finished drawing. They are painted shapes in the
   palette's roles, so high contrast has only Windows' colours.
+- **One grid.** Every screen, an open request too, starts and ends on the outer edges of the
+  navigation's dock, on whole pixels, because screens that started at four different places read
+  as four apps. No screen keeps a column width of its own. The left edge is exact; the right one is
+  exact at Regular, where a list's scroll bar stands outside it in the window's margin, so that
+  opening a row never shifts the column. Smaller windows' margin does not hold the bar: there a
+  list, a request and a confirmation end one gutter before the edge. The strip and the notice bars
+  keep their own full width.
+- **The ring's plate starts on the left edge,** with its glow in the margin, and what is beside it
+  starts 28 points after the plate. Where the margin is narrower than the glow, the Space
+  screen's ring is smaller; the ring of a plan, a request and a confirmation keeps its size, so
+  that the words in its centre fit, and there the glow's faded rim passes the window's edge.
+- **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
+  plan being drafted or that failed included, so that moving between screens never changes what a
+  title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
+  does not fit beside its button wraps and is never cut.
 
 ### 11.5 Not in the redesign
 
