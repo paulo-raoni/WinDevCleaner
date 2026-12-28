@@ -31,6 +31,7 @@ pub fn states() -> Vec<State> {
         State::new("after-change", after_change),
         State::new("confirm-hello", confirm_hello),
         State::new("confirm-click", confirm_click),
+        State::new("confirm-mixed", confirm_mixed),
         State::new("confirm-small", confirm_small).size(640.0, 400.0),
         State::new("confirm-unseen-small", confirm_unseen_small).size(640.0, 400.0),
         State::new("confirm-notice-320", confirm_notice).size(320.0, 200.0),
@@ -56,6 +57,16 @@ fn confirm_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn confirm_click(app: &Arc<AppCore>, _: Lang) -> Keep {
     confirm(app, may_go(), false);
+    None
+}
+
+/// A mixed list, two of its items of one kind: one row for both, each with its path and size.
+fn confirm_mixed(app: &Arc<AppCore>, _: Lang) -> Keep {
+    scanned(app);
+    let mut items = may_go();
+    items.push(entry(3, r"AppData\Roaming\Code\Cache", "vscode-caches", 640 * MIB));
+    items.push(entry(4, r"AppData\Roaming\Code\CachedData", "vscode-caches", 96 * MIB));
+    confirm(app, items, true);
     None
 }
 
