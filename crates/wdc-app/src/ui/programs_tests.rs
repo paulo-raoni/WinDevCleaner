@@ -301,7 +301,9 @@ fn an_install_date_is_said_in_words_and_anything_else_as_it_came() {
         assert_eq!(super::date(Lang::PtBr, &first), format!("1º de {pt} de 2030"));
     }
     assert_eq!(super::date(Lang::En, "2028-02-29"), "Feb 29, 2028");
-    for raw in ["", "demo", "2030-02-29", "2030-13-01", "2030-00-10", "2030-01-00", "2030-04-31", "2030-1-2", "20300102", "2030-01-02 x", "+030-01-02"] {
+    // Of the years that end a century, only every fourth is a leap year.
+    assert_eq!(super::date(Lang::En, "2000-02-29"), "Feb 29, 2000");
+    for raw in ["", "demo", "2030-02-29", "1900-02-29", "2030-13-01", "2030-00-10", "2030-01-00", "2030-04-31", "2030-1-2", "20300102", "2030-01-02 x", "+030-01-02"] {
         for lang in [Lang::En, Lang::PtBr] {
             assert_eq!(super::date(lang, raw), raw, "{raw:?}");
         }
@@ -323,4 +325,57 @@ fn an_open_program_says_its_facts_on_one_line_and_the_copy_sentence_once() {
     let facts = format!("1.0 · {} · {}", Lang::En.fmt(Msg::AppProgramsInstalled, &[("date", "Jan 2, 2030")]), Lang::En.t(Msg::AppProgramsThisUser));
     assert!(window.find(&facts).is_some(), "{:#?}", window.widgets);
     assert_eq!(window.all(Lang::En.t(Msg::AppProgramsCopy)).len(), 1);
+}
+
+#[test]
+fn the_lead_on_reported_sizes_is_there_only_when_a_program_has_one() {
+    for (n, size) in [None, Some(1 << 20)].into_iter().enumerate() {
+        let f = Fixture::new(&format!("programs-lead-{n}"));
+        let programs = vec![program("Demo Editor", size), program("Demo Viewer", None)];
+        let window = open(&f, Report { programs, ..Default::default() });
+        assert_eq!(window.find(Lang::En.t(Msg::AppProgramsIntro)).is_some(), size.is_some(), "{:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn the_share_bars_grow_as_the_rows_come_in() {
+    let f = Fixture::new("programs-grow");
+    f.core.platform.replace(Some(crate::platform::Settings { animations: true, contrast: None, software: false }));
+    let programs = vec![program("Demo Editor", Some(4 << 30)), program("Demo Viewer", Some(2 << 30))];
+    f.core.shared.lock().unwrap().programs.report = Some(Arc::new(Report { programs, ..Default::default() }));
+    f.core.set_view(View::Programs);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    // The bars' track and fill are the only rects this low and rounded.
+    let widths = |window: &Window| -> Vec<f32> {
+        let rects = window.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.height() - 6.0).abs() < 0.1 => Some(r.rect.width()),
+            _ => None,
+        });
+        rects.collect()
+    };
+    // The second program is half the first: its fill ends at half the track.
+    let half = |widths: &[f32]| widths.iter().any(|w| (w - 70.0).abs() < 0.5);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    let first = widths(&window);
+    window.draw();
+    let last = widths(&window);
+    assert!(half(&last), "{last:?}");
+    assert!(!first.is_empty() && !half(&first), "{first:?} {last:?}");
+}
+
+#[test]
+fn a_name_cut_on_its_own_is_whole_in_what_the_row_opens_to() {
+    let f = Fixture::new("programs-cut-name");
+    let name = "Demo program with a name far longer than the column of a small window could ever hold in one single line";
+    let demo = Program { publisher: Some("Demo Vendor".into()), ..program(name, Some(1)) };
+    f.core.shared.lock().unwrap().programs.report = Some(Arc::new(Report { programs: vec![demo], ..Default::default() }));
+    f.core.set_view(View::Programs);
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    let line = window.painted.iter().find(|p| p.text == "Demo Vendor").expect("the line");
+    assert!(!line.elided && window.painted.iter().any(|p| p.text == name && p.elided), "{:#?}", window.painted);
+    assert!(window.find(name).is_none());
+    open_row(&mut window, name);
+    assert!(window.find(name).is_some_and(|w| w.role == Role::Label), "{:#?}", window.widgets);
 }

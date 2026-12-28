@@ -154,33 +154,33 @@ impl Drawing<'_> {
         };
         self.row(ui, list, identity(program), row, |ui, cut| {
             if cut {
-                rows::para(ui, density, Text::Open, &name, p.text);
+                rows::para(ui, density, Text::Line, &name, p.text);
                 if !line.is_empty() {
-                    rows::para(ui, density, Text::Open, &line, p.text_2);
+                    rows::para(ui, density, Text::Line, &line, p.text_2);
                 }
             }
             let installed = program.install_date.as_deref().map(|d| lang.fmt(Msg::AppProgramsInstalled, &[("date", &date(lang, d))]));
             let facts: Vec<&str> =
                 [program.version.as_deref(), installed.as_deref(), Some(for_whom(lang, program))].into_iter().flatten().collect();
-            rows::para(ui, density, Text::Open, &shown_path(&facts.join(" · ")), p.text_2);
+            rows::para(ui, density, Text::Line, &shown_path(&facts.join(" · ")), p.text_2);
             let commands = [
                 (&program.uninstall_command, Msg::AppProgramsUninstallLabel),
                 (&program.quiet_uninstall_command, Msg::AppProgramsQuietLabel),
             ];
             if program.uninstall_command.is_none() {
-                rows::para(ui, density, Text::Open, lang.t(Msg::AppProgramsNoCommand), p.text_2);
+                rows::para(ui, density, Text::Line, lang.t(Msg::AppProgramsNoCommand), p.text_2);
             }
             for (command, label) in commands {
                 let Some(command) = command else { continue };
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    rows::para(ui, density, Text::Open, lang.t(label), p.text_2);
+                    rows::para(ui, density, Text::Line, lang.t(label), p.text_2);
                     rows::mono(ui, density, &shown_path(command));
                 });
             }
             if commands.iter().any(|(c, _)| c.is_some()) {
                 rows::apart(ui);
-                rows::para(ui, density, Text::Open, lang.t(Msg::AppProgramsCopy), p.text_2);
+                rows::para(ui, density, Text::Line, lang.t(Msg::AppProgramsCopy), p.text_2);
             }
         });
     }
@@ -217,13 +217,13 @@ impl Drawing<'_> {
         };
         self.row(ui, list, Open::Errors, row, |ui, cut| {
             if cut {
-                rows::para(ui, density, Text::Open, &name, p.text);
+                rows::para(ui, density, Text::Line, &name, p.text);
                 if !line.is_empty() {
-                    rows::para(ui, density, Text::Open, line, p.text_2);
+                    rows::para(ui, density, Text::Line, line, p.text_2);
                 }
             }
             for e in &report.errors {
-                rows::para(ui, density, Text::Open, &lang.fmt(Msg::AppProgramsReadError, &[("error", &shown_path(e))]), p.red);
+                rows::para(ui, density, Text::Line, &lang.fmt(Msg::AppProgramsReadError, &[("error", &shown_path(e))]), p.red);
             }
         });
     }
@@ -252,8 +252,8 @@ impl Drawing<'_> {
         let what = Open::Leftover(first.program.clone(), first.publisher.clone());
         self.row(ui, list, what, row, |ui, cut| {
             if cut {
-                rows::para(ui, density, Text::Open, &name, p.text);
-                rows::para(ui, density, Text::Open, &line, p.text_2);
+                rows::para(ui, density, Text::Line, &name, p.text);
+                rows::para(ui, density, Text::Line, &line, p.text_2);
             }
             let mut reasons: Vec<String> = Vec::new();
             for left in folders {
@@ -263,13 +263,13 @@ impl Drawing<'_> {
                 }
             }
             for why in &reasons {
-                rows::para(ui, density, Text::Open, &shown_path(why), p.text_2);
+                rows::para(ui, density, Text::Line, &shown_path(why), p.text_2);
                 for left in folders.iter().filter(|l| l.why(lang) == *why) {
                     rows::mono(ui, density, &shown_path(&left.folder));
                 }
             }
             rows::apart(ui);
-            rows::para(ui, density, Text::Open, lang.t(Msg::AppProgramsCandidate), p.text_2);
+            rows::para(ui, density, Text::Line, lang.t(Msg::AppProgramsCandidate), p.text_2);
         });
     }
 }
@@ -287,7 +287,8 @@ fn title(lang: Lang, report: &Report) -> String {
             _ => lang.fmt(Msg::AppProgramsCount, &[("n", &count)]),
         };
     }
-    let size = fmt::bytes(lang, report.reported_bytes_total());
+    // The size never breaks between its number and its unit.
+    let size = fmt::bytes(lang, report.reported_bytes_total()).replace(' ', "\u{a0}");
     match n {
         1 => lang.fmt(Msg::AppProgramsTotalOne, &[("size", &size)]),
         _ => lang.fmt(Msg::AppProgramsTotal, &[("n", &count), ("size", &size)]),

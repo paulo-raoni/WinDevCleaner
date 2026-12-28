@@ -265,7 +265,10 @@ pub(in crate::ui) fn finding(
             ui.set_width(words);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(title_top);
-            kit::text::title(ui, density, title, Default::default());
+            // A no-break space only keeps words together: the heading is named without it.
+            let spoken = title.contains('\u{a0}').then(|| title.replace('\u{a0}', " "));
+            let options = kit::text::TitleOptions { spoken: spoken.as_deref(), ..Default::default() };
+            kit::text::title(ui, density, title, options);
             if let Some(lead) = lead {
                 ui.add_space(2.0);
                 para(ui, density, Text::Lead, lead, p.text_2);
@@ -426,6 +429,8 @@ pub(in crate::ui) struct Shown {
     opened: bool,
     /// The name or the line does not fit: what the row opens to begins with it whole.
     pub cut: bool,
+    /// The line does not fit, whether or not the name does.
+    pub line_cut: bool,
 }
 
 fn one_line(ui: &Ui, job: LayoutJob, width: f32) -> Arc<egui::Galley> {
@@ -510,7 +515,8 @@ fn drawn(ui: &mut Ui, list: &mut List, id: egui::Id, density: Density, row: Row<
         let line = line_under.then(|| one_line(ui, line_job(&row, Text::Line.font(density), p.text_2), line_end - text_left));
         (name, line)
     });
-    let cut = texts.as_ref().is_some_and(|(name, line)| name.elided || line.as_ref().is_some_and(|l| l.elided));
+    let line_cut = texts.as_ref().is_some_and(|(_, line)| line.as_ref().is_some_and(|l| l.elided));
+    let cut = line_cut || texts.as_ref().is_some_and(|(name, _)| name.elided);
 
     let mut said = row.said.to_string();
     if let Some(figure) = &row.figure {
@@ -576,7 +582,7 @@ fn drawn(ui: &mut Ui, list: &mut List, id: egui::Id, density: Density, row: Row<
         figure_label(ui, id.with("figure"), at, density, figure);
     }
     let toggled = toggled(ui, &response, id, rect);
-    Shown { response, toggled, cut, opened: open && was == Some(false) }
+    Shown { response, toggled, cut, line_cut, opened: open && was == Some(false) }
 }
 
 /// Whether this frame toggles the row of this response, as `list.rs` has it.
@@ -631,9 +637,9 @@ pub(in crate::ui) fn steps(ui: &mut Ui, density: Density, texts: &[&str]) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             widgets::column(ui, 20.0, Layout::top_down(Align::Min), |ui| {
-                ui.label(Text::Open.rich(density, format!("{}.", n + 1)).color(p.text_2));
+                ui.label(Text::Line.rich(density, format!("{}.", n + 1)).color(p.text_2));
             });
-            ui.vertical(|ui| para(ui, density, Text::Open, text, p.text_2));
+            ui.vertical(|ui| para(ui, density, Text::Line, text, p.text_2));
         });
     }
 }

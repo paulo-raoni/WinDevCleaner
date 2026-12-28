@@ -84,13 +84,27 @@ impl Groups {
 
     /// Whether something that could be freed has no figure, or one that leaves something out.
     fn missing(&self) -> bool {
-        self.rows().any(|r| freeable(r.kind) && (r.more.is_some() || r.none.is_some()))
+        self.short_of(freeable)
+    }
+
+    /// The same of what Windows uses, in whatever group it stands.
+    fn uses_missing(&self) -> bool {
+        self.short_of(used)
+    }
+
+    fn short_of(&self, sort: fn(Kind) -> bool) -> bool {
+        self.rows().any(|r| sort(r.kind) && (r.more.is_some() || r.none.is_some()))
     }
 }
 
 /// Whether what is of this kind can be freed by the person.
 fn freeable(kind: Kind) -> bool {
     matches!(kind, Kind::RecycleBin | Kind::ErrorReports | Kind::CrashDumps | Kind::MemoryDumps | Kind::LiveKernelReports)
+}
+
+/// Whether what is of this kind is what Windows uses.
+fn used(kind: Kind) -> bool {
+    matches!(kind, Kind::PageFile | Kind::SwapFile | Kind::HibernationFile)
 }
 
 /// The figure of one item: none where it was not measured. A partial one of nothing is none.
@@ -174,8 +188,9 @@ fn row_figure(lang: Lang, row: &Merged) -> Figure {
     }
 }
 
-fn group_figure(lang: Lang, group: &[Merged]) -> Option<Figure> {
-    group.iter().any(|r| r.bytes.is_some()).then(|| size_figure(lang, sum(group), group.iter().any(|r| r.more.is_some())))
+/// The sum of a group, only where it adds something: with one figure it is that row's.
+fn group_figure(lang: Lang, group: &[Merged], more: bool) -> Option<Figure> {
+    (group.iter().filter(|r| r.bytes.is_some()).count() >= 2).then(|| size_figure(lang, sum(group), more))
 }
 
 /// A size in a sentence, "at least" where something is left out.
@@ -233,7 +248,7 @@ fn how(ui: &mut Ui, lang: Lang, density: Density, row: &Merged) {
     let p = Palette::of(ui);
     let admin = |why: Option<Why>| why == Some(Why::Admin);
     let note = |ui: &mut Ui, msg: Msg| {
-        rows::para(ui, density, Text::Open, lang.t(msg), p.text_2);
+        rows::para(ui, density, Text::Line, lang.t(msg), p.text_2);
     };
     let steps = |ui: &mut Ui, msgs: &[Msg]| {
         let texts: Vec<&str> = msgs.iter().map(|m| lang.t(*m)).collect();
@@ -300,12 +315,12 @@ fn why(row: &Merged) -> Option<Msg> {
 fn opened(ui: &mut Ui, lang: Lang, density: Density, row: &Merged, cut: bool) {
     let p = Palette::of(ui);
     if cut {
-        rows::para(ui, density, Text::Open, lang.t(name(row.kind)), p.text);
-        rows::para(ui, density, Text::Open, lang.t(line(row.kind)), p.text_2);
+        rows::para(ui, density, Text::Line, lang.t(name(row.kind)), p.text);
+        rows::para(ui, density, Text::Line, lang.t(line(row.kind)), p.text_2);
     }
     how(ui, lang, density, row);
     if let Some(why) = why(row) {
-        rows::para(ui, density, Text::Open, lang.t(why), p.text_2);
+        rows::para(ui, density, Text::Line, lang.t(why), p.text_2);
     }
     // There can be one paging file on each drive: each says its size.
     let sized = row.paths.len() > 1 || row.kind == Kind::PageFile;
@@ -331,9 +346,10 @@ fn nothing_line(lang: Lang, nothing: &[Merged]) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" "))
 }
 
-/// One bar with the two measured parts: what can be freed, then what Windows needs.
+/// One bar with the two measured parts: what can be freed, then what Windows uses. With only one
+/// it would say nothing, so it is not drawn.
 fn bar(ui: &mut Ui, lang: Lang, density: Density, (free, needs): (u64, u64), (free_said, needs_said): (&str, &str), grown: f32) {
-    if free == 0 && needs == 0 {
+    if free == 0 || needs == 0 {
         return;
     }
     let p = Palette::of(ui);
@@ -343,31 +359,23 @@ fn bar(ui: &mut Ui, lang: Lang, density: Density, (free, needs): (u64, u64), (fr
     let said = lang.fmt(Msg::AppSystemBar, &[("free", free_said), ("needs", needs_said)]);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, &said));
     ui.add_space(density.pick(4.0, 2.0, 0.0));
-    let gap = if free > 0 && needs > 0 { 3.0 } else { 0.0 };
+    let gap = 3.0;
     // It grows from the left as it comes in.
     let room = (width - gap) * grown;
     if room < 10.0 {
         return;
     }
     let share = (free as f64 / (free as f64 + needs as f64)) as f32;
-    // Each part that is there is wide enough to be seen.
-    let first = match (free, needs) {
-        (0, _) => 0.0,
-        (_, 0) => room,
-        _ => (room * share).clamp(5.0, room - 5.0),
-    };
+    // Each part is wide enough to be seen.
+    let first = (room * share).clamp(5.0, room - 5.0);
     let left = whole.left();
-    if free > 0 {
-        let part = Rect::from_min_size(egui::pos2(left, whole.top()), vec2(first, height));
-        ui.painter().rect_filled(part, 4.0, p.teal);
-    }
-    if needs > 0 {
-        let part = Rect::from_min_size(egui::pos2(left + first + gap, whole.top()), vec2(room - first, height));
-        if p.high_contrast {
-            ui.painter().rect_stroke(part, 4.0, Stroke::new(1.5, p.segments[0]), StrokeKind::Inside);
-        } else {
-            ui.painter().rect_filled(part, 4.0, p.segments[0]);
-        }
+    let part = Rect::from_min_size(egui::pos2(left, whole.top()), vec2(first, height));
+    ui.painter().rect_filled(part, 4.0, p.teal);
+    let part = Rect::from_min_size(egui::pos2(left + first + gap, whole.top()), vec2(room - first, height));
+    if p.high_contrast {
+        ui.painter().rect_stroke(part, 4.0, Stroke::new(1.5, p.segments[0]), StrokeKind::Inside);
+    } else {
+        ui.painter().rect_filled(part, 4.0, p.segments[0]);
     }
 }
 
@@ -401,17 +409,20 @@ impl Screen {
             Some(groups) => {
                 let (free, needs) = (sum(&groups.free), sum(&groups.needs));
                 let free_said = said_size(lang, free, groups.missing());
+                // In the title the size never breaks between its number and its unit.
+                let size = fmt::bytes(lang, free).replace(' ', "\u{a0}");
+                let titled = if groups.missing() { lang.fmt(Msg::AppAtLeast, &[("size", &size)]) } else { size };
                 let title = match (free, groups.missing()) {
                     (0, false) => lang.t(Msg::AppSystemNothingAtAll).to_string(),
                     (0, true) => lang.t(Msg::AppSystemNothingTitle).to_string(),
-                    _ => lang.fmt(Msg::AppSystemCanFreeTitle, &[("size", &free_said)]),
+                    _ => lang.fmt(Msg::AppSystemCanFreeTitle, &[("size", &titled)]),
                 };
                 let lead = groups.rows().next().map(|_| lang.t(Msg::AppSystemLead));
                 let text = lang.t(if reading { Msg::AppReading } else { Msg::AppReadAgain });
                 let button = Button { large: true, ..Button::new(ButtonKind::Quiet, Icon::Refresh, text, density) };
                 let again = rows::finding(ui, density, &title, lead, None, Some((!reading, button)));
                 read = again.is_some_and(|r| r.clicked());
-                let needs_said = said_size(lang, needs, groups.needs.iter().any(|r| r.more.is_some()));
+                let needs_said = said_size(lang, needs, groups.uses_missing());
                 let grown = clock.map_or(1.0, |c| motion::progress(ui, c.with("grow"), allowed, motion::GROW));
                 bar(ui, lang, density, (free, needs), (&free_said, &needs_said), grown);
             }
@@ -420,7 +431,7 @@ impl Screen {
             let Some(groups) = &groups else { return };
             for (rows_of, colour, ink, outline, title, figure) in [
                 (&groups.free, p.teal, p.teal, false, Msg::AppSystemCanBeFreed, None),
-                (&groups.needs, p.segments[0], p.blue, true, Msg::AppSystemWindowsUses, group_figure(lang, &groups.needs)),
+                (&groups.needs, p.segments[0], p.blue, true, Msg::AppSystemWindowsUses, group_figure(lang, &groups.needs, groups.uses_missing())),
                 (&groups.admin, p.text_3, p.text_3, false, Msg::AppSystemAdminOnly, None),
             ] {
                 if rows_of.is_empty() {

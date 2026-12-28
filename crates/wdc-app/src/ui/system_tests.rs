@@ -939,7 +939,8 @@ fn moving(animations: bool) -> Option<crate::platform::Settings> {
 /// How far under the page's title the text `said` is painted (the page itself comes in too, and
 /// the two move together), and how far the bar of the System screen reaches.
 fn seen(window: &Window, said: &str) -> (f32, f32) {
-    let top = |said: &str| window.painted.iter().find(|p| p.text == said).map_or(f32::NAN, |p| p.ink.top());
+    // A title may join words with a no-break space, which its name leaves out.
+    let top = |said: &str| window.painted.iter().find(|p| p.text.replace('\u{a0}', " ") == said).map_or(f32::NAN, |p| p.ink.top());
     let text = top(said) - top(&window.headings()[0]);
     let bar = window.widgets.iter().find(|w| w.role == Role::Image).map(|w| w.rect);
     let reach = window
@@ -1020,4 +1021,149 @@ fn the_agents_rows_come_in_on_the_first_look_and_a_new_entry_is_just_there() {
     let arrived = seen(&window, r"Look at demo\folder-02").0;
     window.draw();
     assert!((seen(&window, r"Look at demo\folder-02").0 - arrived).abs() < 0.5);
+}
+
+#[test]
+fn what_windows_uses_is_said_as_at_least_when_a_part_in_any_group_was_not_measured() {
+    let page = item(Kind::PageFile, Some(r"C:\pagefile.sys"), Some(8 << 30), ItemStatus::Measured);
+    let bin = item(Kind::RecycleBin, None, Some(3 << 30), ItemStatus::Measured);
+    for lang in [Lang::En, Lang::PtBr] {
+        // Refused, it stands in the administrator's group; unreadable, in the one Windows uses.
+        for (n, status) in [ItemStatus::NeedsAdmin, ItemStatus::Error].into_iter().enumerate() {
+            let f = Fixture::new(&format!("system-uses-{n}-{}", lang.tag()));
+            let hibernation = item(Kind::HibernationFile, Some(r"C:\hiberfil.sys"), None, status);
+            let window = shown_items(&f, lang, vec![bin.clone(), page.clone(), hibernation], None);
+            let needs = lang.fmt(Msg::AppAtLeast, &[("size", &fmt::bytes(lang, 8 << 30))]);
+            let said = lang.fmt(Msg::AppSystemBar, &[("free", &fmt::bytes(lang, 3 << 30)), ("needs", &needs)]);
+            assert!(window.find(&said).is_some(), "{status:?}: {:#?}", window.widgets);
+            // One row with a figure: the group says none of its own.
+            assert!(window.find(&needs).is_none(), "{status:?}: {:#?}", window.widgets);
+            assert_eq!(window.all(&fmt::bytes(lang, 8 << 30)).len(), 1, "{status:?}: {:#?}", window.widgets);
+        }
+    }
+}
+
+#[test]
+fn a_group_says_its_sum_only_over_two_figures_or_more() {
+    let page = item(Kind::PageFile, Some(r"C:\pagefile.sys"), Some(8 << 30), ItemStatus::Measured);
+    let hibernation = |bytes, status| item(Kind::HibernationFile, Some(r"C:\hiberfil.sys"), bytes, status);
+    let swap = item(Kind::SwapFile, Some(r"C:\swapfile.sys"), None, ItemStatus::Error);
+    let size = fmt::bytes(Lang::En, 8 << 30);
+    let both = fmt::bytes(Lang::En, (8u64 << 30) + (6 << 30));
+    let at_least = Lang::En.fmt(Msg::AppAtLeast, &[("size", &both)]);
+
+    let f = Fixture::new("system-sum-one");
+    let window = shown_items(&f, Lang::En, vec![page.clone()], None);
+    assert_eq!(window.all(&size).len(), 1, "the row's figure alone: {:#?}", window.widgets);
+    let f = Fixture::new("system-sum-unmeasured");
+    let window = shown_items(&f, Lang::En, vec![page.clone(), hibernation(None, ItemStatus::Error)], None);
+    assert_eq!(window.all(&size).len(), 1, "{:#?}", window.widgets);
+    let f = Fixture::new("system-sum-two");
+    let window = shown_items(&f, Lang::En, vec![page.clone(), hibernation(Some(6 << 30), ItemStatus::Measured)], None);
+    assert!(window.find(&both).is_some(), "{:#?}", window.widgets);
+    // Two figures, one of them a part: the sum says so.
+    let f = Fixture::new("system-sum-part");
+    let window = shown_items(&f, Lang::En, vec![page, swap, hibernation(Some(6 << 30), ItemStatus::Measured)], None);
+    assert!(window.find(&at_least).is_some(), "{:#?}", window.widgets);
+    assert!(window.painted.iter().any(|p| p.text == format!("{both} +")), "{:#?}", window.painted);
+}
+
+#[test]
+fn no_bar_is_drawn_for_one_part_alone() {
+    let free = item(Kind::RecycleBin, None, Some(3 << 30), ItemStatus::Measured);
+    let needs = item(Kind::PageFile, None, Some(8 << 30), ItemStatus::Measured);
+    let unread = |kind| item(kind, None, None, ItemStatus::Error);
+    for (n, items, drawn) in [
+        (0, vec![free.clone(), unread(Kind::PageFile)], false),
+        (1, vec![unread(Kind::RecycleBin), needs.clone()], false),
+        (2, vec![free, needs], true),
+    ] {
+        let f = Fixture::new(&format!("system-one-part-{n}"));
+        let window = shown_items(&f, Lang::En, items, None);
+        assert_eq!(window.widgets.iter().any(|w| w.role == Role::Image), drawn, "{n}: {:#?}", window.widgets);
+    }
+}
+
+/// The lines the page's heading is drawn on, its no-break spaces as spaces.
+fn title_lines(window: &Window) -> Vec<String> {
+    let title = window.headings()[0].clone();
+    let found = window.shapes.iter().find_map(|s| match &s.shape {
+        Shape::Text(t) if t.galley.job.text.replace('\u{a0}', " ") == title => {
+            Some(t.galley.rows.iter().map(|r| r.text().replace('\u{a0}', " ")).collect())
+        }
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("the title {title:?} is not drawn"))
+}
+
+#[test]
+fn a_title_never_breaks_between_a_sizes_number_and_its_unit() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let mut wrapped = 0;
+        for (n, bytes) in [7u64 << 20, 45 << 20, 120 << 20, 999 << 20, 3 << 30, 61 << 30, 250 << 30].into_iter().enumerate() {
+            let f = Fixture::new(&format!("title-unbroken-{n}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            // Refused dumps: the longer "at least" title too.
+            let mut items = vec![item(Kind::RecycleBin, None, Some(bytes), ItemStatus::Measured)];
+            let size = fmt::bytes(lang, bytes);
+            f.core.shared.lock().unwrap().system.items = Some(Arc::new(items.clone()));
+            f.core.set_view(View::System);
+            let mut window = Window::new(&f, 320.0, 200.0);
+            for partial in [false, true] {
+                if partial {
+                    items.push(item(Kind::MemoryDumps, None, None, ItemStatus::NeedsAdmin));
+                    f.core.shared.lock().unwrap().system.items = Some(Arc::new(items.clone()));
+                }
+                window.draw();
+                let lines = title_lines(&window);
+                wrapped += usize::from(lines.len() > 1);
+                assert!(lines.iter().any(|l| l.contains(&size)), "{lang:?} {bytes}: {lines:?}");
+            }
+            for count in [1, 14, 1500] {
+                let mut report = demo_report();
+                report.programs = vec![Program { reported_size_bytes: Some(bytes / count as u64), ..report.programs[0].clone() }; count];
+                let size = fmt::bytes(lang, report.reported_bytes_total());
+                f.core.shared.lock().unwrap().programs.report = Some(Arc::new(report));
+                f.core.set_view(View::Programs);
+                window.draw();
+                let lines = title_lines(&window);
+                assert!(lines.iter().any(|l| l.contains(&size)), "{lang:?} {bytes} {count}: {lines:?}");
+            }
+        }
+        assert!(wrapped > 0, "{lang:?}: no title ever wrapped");
+    }
+}
+
+#[test]
+fn the_column_stands_in_the_middle_of_a_wide_window() {
+    let f = Fixture::new("rows-middle");
+    fill(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    for view in [View::System, View::Programs, View::Agent] {
+        f.core.set_view(view);
+        window.draw();
+        let row = rows_of(&window)[0].rect;
+        assert!(row.left() > 100.0 && (row.left() - (window.size.x - row.right())).abs() < 1.0, "{view:?}: {row:?}");
+    }
+}
+
+#[test]
+fn closing_a_row_out_of_sight_by_assistive_technology_brings_it_into_view() {
+    use egui::accesskit::{Action, ActionRequest, TreeId};
+    let f = Fixture::new("rows-assisted-close");
+    many(&f);
+    f.core.set_view(View::Programs);
+    let open = crate::core::programs::Open::Program(Scope::User, RegistryView::X64, "demo-12".into());
+    f.core.shared.lock().unwrap().programs.open = Some(open);
+    let mut window = Window::new(&f, 640.0, 400.0);
+    window.draw();
+    let id = super::super::programs::row_id_of("demo-12");
+    let row = row_named(&window, "Demo program 12").rect;
+    assert!(row.top() > 400.0, "{row:?}");
+    let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: id.accesskit_id(), data: None };
+    window.frame(vec![egui::Event::AccessKitActionRequest(click)]);
+    window.draw();
+    assert!(f.core.shared.lock().unwrap().programs.open.is_none(), "closed");
+    let row = row_named(&window, "Demo program 12").rect;
+    assert!(row.top() >= 0.0 && row.bottom() <= 400.0, "{row:?}");
 }

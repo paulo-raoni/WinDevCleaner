@@ -53,11 +53,11 @@ messages! {
         "From uninstalled programs",
         "De programas desinstalados";
     AppProgramsNoLeftovers =>
-        "No folder has the exact name of a program uninstalled since the last look, or of its publisher.",
-        "Nenhuma pasta tem o nome exato de um programa desinstalado desde a última consulta, ou do fabricante.";
+        "Nothing found in AppData that an uninstalled program left.",
+        "Nada encontrado no AppData que um programa desinstalado tenha deixado.";
     AppProgramsCandidate =>
-        "Only a candidate: check it yourself, the app never removes it.",
-        "É só uma candidata: confira você mesmo, o app nunca a remove.";
+        "Matched by name only: check before you delete; the app never removes leftovers.",
+        "Achado só pelo nome: confira antes de apagar; o app nunca remove sobras.";
     AppProgramsQuestion =>
         "What is installed on this PC?",
         "O que está instalado neste PC?";

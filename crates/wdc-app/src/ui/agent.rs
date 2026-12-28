@@ -142,13 +142,13 @@ impl Listed<'_> {
             // Where the target says it anyway, a cut call is not said twice.
             let targeted = matches!(&e.what, What::Call { tool, .. } if [tools::SCAN, tools::TREE, tools::EXPLAIN].contains(&tool.as_str()));
             if shown.cut && !targeted {
-                rows::para(ui, density, Text::Open, &said, p.text);
+                rows::para(ui, density, Text::Line, &said, p.text);
             }
             let client = shown_name(&e.client);
             match &e.what {
                 What::Call { tool, target } => {
                     let who = format!("{client} \u{b7} {}", shown_path(tool));
-                    rows::para(ui, density, Text::Open, &who, p.text_2);
+                    rows::para(ui, density, Text::Line, &who, p.text_2);
                     if tool == tools::REQUEST_APPLY {
                         rows::mono(ui, density, &format!("{} {}", lang.t(Msg::AppDetailPlan), shown_hash(target)));
                     } else if !target.is_empty() {
@@ -156,14 +156,15 @@ impl Listed<'_> {
                     }
                 }
                 _ => {
-                    rows::para(ui, density, Text::Open, &client, p.text_2);
+                    rows::para(ui, density, Text::Line, &client, p.text_2);
                 }
             }
-            if let What::Disconnected { .. } = &e.what {
-                rows::para(ui, density, Text::Open, &line, p.text_2);
+            // What the row's line says whole is not said again.
+            if matches!(e.what, What::Disconnected { .. }) && shown.line_cut {
+                rows::para(ui, density, Text::Line, &line, p.text_2);
             }
-            if let Some(result) = &e.result {
-                rows::para(ui, density, Text::Open, &shown_path(result), p.text_2);
+            if let Some(result) = e.result.as_ref().filter(|_| !call || shown.line_cut) {
+                rows::para(ui, density, Text::Line, &shown_path(result), p.text_2);
             }
         });
     }
@@ -597,5 +598,46 @@ mod tests {
                 assert!((top(&window) - row.rect.top()).abs() < 1.0, "{width} {error:?}: {} {}", row.rect.top(), top(&window));
             }
         }
+    }
+
+    #[test]
+    fn an_open_call_says_again_only_what_its_line_cut() {
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+            let long = format!("demonstration {}end", "of a long result ".repeat(20));
+            let whole = "a demonstration result";
+            for (n, call, said) in [(0, true, whole), (1, true, long.as_str()), (2, false, whole), (3, false, long.as_str())] {
+                let f = Fixture::new(&format!("agent-said-once-{width}-{n}"));
+                let id = if call {
+                    let id = f.core.log.push(AGENT, What::Call { tool: tools::PLAN.into(), target: String::new() }, Status::Running);
+                    f.core.log.update(id, Status::Done, Some(said.into()), None);
+                    id
+                } else {
+                    f.core.log.push(AGENT, What::Disconnected { reason: said.into() }, Status::Info)
+                };
+                f.core.shared.lock().unwrap().agent.open = Some(id);
+                let window = open(&f, width, height);
+                let in_tree = window.widgets.iter().filter(|w| w.text.contains(said)).count();
+                if said == whole {
+                    let drawn = window.painted.iter().filter(|p| p.text.contains(said)).count();
+                    assert_eq!((in_tree, drawn), (1, 1), "{width} {n}: {:#?}", window.widgets);
+                } else {
+                    // In the row's name, and whole in what it opens to.
+                    assert_eq!(in_tree, 2, "{width} {n}: {:#?}", window.widgets);
+                    assert!(window.find(said).is_some(), "{width} {n}: {:#?}", window.widgets);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_longer_than_the_window_still_has_a_clock_for_every_entry() {
+        let f = Fixture::new("agent-clocks");
+        (0..40).for_each(|n| folder(&f, AGENT, n));
+        let window = open(&f, 1120.0, 720.0);
+        let mut clocks: Vec<String> = f.core.log.entries().into_iter().map(|e| e.clock).collect();
+        clocks.sort();
+        clocks.dedup();
+        let found: usize = clocks.iter().map(|c| window.all(c).len()).sum();
+        assert_eq!(found, 40, "{:#?}", window.widgets);
     }
 }

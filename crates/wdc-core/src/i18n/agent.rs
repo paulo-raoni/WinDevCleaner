@@ -83,8 +83,8 @@ messages! {
         "{n} programs, {left} leftover candidates",
         "{n} programas, {left} pastas candidatas";
     AppScreenNoAgent =>
-        "No agent: connect one",
-        "Nenhum agente: conecte um";
+        "No agent right now",
+        "Nenhum agente agora";
     AppScreenNoAgentLead =>
         "Connect Claude Code, Codex or another MCP client to `wdc mcp`.",
         "Conecte o Claude Code, o Codex ou outro cliente MCP ao `wdc mcp`.";
