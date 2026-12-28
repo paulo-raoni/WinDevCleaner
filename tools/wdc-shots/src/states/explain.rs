@@ -2,30 +2,50 @@
 
 use std::sync::Arc;
 
-use wdc_core::act::Verdict;
+use wdc_core::act::{Forbid, Verdict};
 use wdc_core::explain::{Explanation, HardLinked, ManualSteps, RuleInfo, WhyNot};
 use wdc_core::i18n::Lang;
 use wdc_core::rules::{CondResult, Condition, Found, Origin, RuleSet};
 
-use super::{Keep, State};
+use super::{Fill, Keep, State};
 use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
 pub fn states() -> Vec<State> {
     vec![
         State::new("none", none),
-        State::new("actionable", actionable).size(1120.0, 900.0),
-        State::new("conditions-failed", conditions_failed).size(1120.0, 900.0),
-        State::new("report-only", report_only).size(1120.0, 900.0),
+        State::new("actionable", actionable),
+        State::new("actionable-details", |app, lang| opened(app, lang, actionable)).size(1120.0, 800.0),
         State::new("actionable-small", actionable).size(640.0, 400.0),
+        State::new("actionable-320", actionable).scaled(2.0),
+        State::new("conditions-failed", conditions_failed),
+        State::new("conditions-failed-small", conditions_failed).size(640.0, 400.0),
+        State::new("report-only", report_only),
+        State::new("never-touch", never_touch),
         State::new("unknown", unknown),
         State::new("missing", missing),
         State::new("link", link),
-        State::new("hard-links", hard_links).size(1120.0, 900.0),
-        State::new("partial", partial).size(1120.0, 900.0),
-        State::new("manual-steps", manual_steps).size(1120.0, 1000.0),
-        State::new("local-rule", local_rule).size(1120.0, 900.0),
+        State::new("hard-links", hard_links),
+        State::new("hard-links-details", |app, lang| opened(app, lang, hard_links)),
+        State::new("partial", partial),
+        State::new("manual-steps", manual_steps),
+        State::new("local-rule", local_rule),
     ]
+}
+
+/// The same state with its details open.
+fn opened(app: &Arc<AppCore>, lang: Lang, fill: Fill) -> Keep {
+    let keep = fill(app, lang);
+    let mut s = app.shared.lock().unwrap();
+    s.explain.opened = s.explain.explanation.clone();
+    keep
+}
+
+fn never_touch(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let mut e = folder(r"demo-projects\demo-repository");
+    e.why_not = vec![WhyNot::NoRule, WhyNot::Forbidden { forbid: Forbid::GitRepository }];
+    show(app, e);
+    None
 }
 
 fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
@@ -202,7 +222,10 @@ fn manual_steps(app: &Arc<AppCore>, _: Lang) -> Keep {
     e.require_conditions = vec![condition(true, found)];
     let command = format!("Remove-Item -LiteralPath '{}' -Recurse -Force", e.item);
     e.manual = Some(ManualSteps::Remove { command, parent });
-    e.why_not = vec![WhyNot::ReportOnly];
+    // What the engine says of such an artifact: its folder is outside every allowed root.
+    e.act_scope.allowed_root = None;
+    e.act_scope.inside_allowed_root = false;
+    e.why_not = vec![WhyNot::ReportOnly, WhyNot::OutsideAllowedRoots];
     show(app, e);
     None
 }
