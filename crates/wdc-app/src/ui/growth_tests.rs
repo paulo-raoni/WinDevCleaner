@@ -19,6 +19,9 @@ use crate::ui::kit::{Icon, Palette};
 
 const MIB: i64 = 1 << 20;
 const SIZES: [(f32, f32); 5] = [(1120.0, 720.0), (900.0, 600.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)];
+/// What a test that needs motion, or the screen's own colours, puts in place of the machine's
+/// settings: a machine may have animations off, a software renderer or high contrast.
+const MOVING: Settings = Settings { animations: true, contrast: None, software: false };
 
 /// A folder under the demonstration home that went from `old` to `new` MiB.
 fn dir(name: &str, change: Change, old: i64, new: i64) -> DirChange {
@@ -78,8 +81,10 @@ fn window(f: &Fixture, width: f32, height: f32) -> Window {
     window
 }
 
+/// The comparison on screen, with motion and without high contrast, whatever the machine says.
 fn shown(name: &str, d: Diff, width: f32, height: f32) -> (Fixture, Window) {
     let f = Fixture::new(name);
+    f.core.platform.replace(Some(MOVING));
     put(&f, d);
     let window = window(&f, width, height);
     (f, window)

@@ -15,12 +15,16 @@ use wdc_core::scan::{DirNode, Progress, RootReport, ScanReport, Totals, NO_PAREN
 use crate::core::space::{Disk, EntryKind, Item, Level, Reading, Show};
 use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::frame_tests::{scanning, start_scan};
+use crate::platform::Settings;
 use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Widget, Window};
 use crate::ui::kit::disk::{self, Key as Part};
 use crate::ui::kit::Palette;
 
 const GB: u64 = 1 << 30;
 const SIZES: [(f32, f32); 5] = [(1120.0, 720.0), (900.0, 600.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)];
+/// What a test that needs motion, or the screen's own colours, puts in place of the machine's
+/// settings: a machine may have animations off, a software renderer or high contrast.
+const MOVING: Settings = Settings { animations: true, contrast: None, software: false };
 
 fn dir(name: &str, parent: u32, bytes: u64) -> DirNode {
     DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 }
@@ -116,9 +120,11 @@ fn open(f: &Fixture, width: f32, height: f32) -> Window {
     window
 }
 
-/// The demonstration scan on screen, with a volume and nothing held.
+/// The demonstration scan on screen, with a volume and nothing held; with motion and without high
+/// contrast, whatever the machine says.
 fn shown(name: &str, width: f32, height: f32) -> (Fixture, Window) {
     let f = Fixture::new(name);
+    f.core.platform.replace(Some(MOVING));
     load(&f, demo());
     let mut window = open(&f, width, height);
     disk(&f);
@@ -509,6 +515,8 @@ fn what_is_this_folder_asks_about_its_path() {
 #[test]
 fn a_rested_window_asks_for_no_frame() {
     let f = Fixture::new("space-still");
+    // With motion: there is something to come to rest from.
+    f.core.platform.replace(Some(MOVING));
     let mut window = open(&f, 1120.0, 720.0);
     assert_eq!(window.frames_until_still(), 1, "first run");
     load(&f, demo());
@@ -707,6 +715,8 @@ fn unread_painted(window: &Window, track: Color32, ring: egui::Rect) -> f32 {
 #[test]
 fn the_ring_of_a_running_scan_leaves_the_unread_share_empty() {
     let f = Fixture::new("space-unread-share");
+    // Its colours are looked for.
+    f.core.platform.replace(Some(MOVING));
     running_scan(&f, 60, 40);
     let window = open_running(&f);
     let ring = window.widgets.iter().find(|w| w.text.starts_with("Ring of the folders read")).expect("the ring").rect;
@@ -829,6 +839,8 @@ fn the_one_root_that_could_be_read_is_opened() {
 fn the_first_runs_button_stands_under_its_words() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
         let f = Fixture::new(&format!("space-first-{width}"));
+        // The colour of the words is checked.
+        f.core.platform.replace(Some(MOVING));
         let window = open(&f, width, height);
         let lead = window.widget(Lang::En.t(Msg::AppSpaceFirstLead)).rect;
         let button = window.widget(Lang::En.t(Msg::AppScan)).rect;
@@ -1029,6 +1041,8 @@ fn arcs(window: &Window) -> Vec<Color32> {
 #[test]
 fn a_folder_keeps_its_colour_from_the_scan_to_its_result() {
     let f = Fixture::new("space-one-colour");
+    // Colours, and a ring that moves from one list to the next.
+    f.core.platform.replace(Some(MOVING));
     let segments = Palette::dark().segments;
     {
         let mut s = f.core.shared.lock().unwrap();
@@ -1096,6 +1110,7 @@ fn bars(window: &Window) -> Vec<f32> {
 fn rows_and_bars_come_in_once_and_not_at_the_end_of_a_watched_scan() {
     // A result nobody watched come: its bars grow, and again in a folder, but not on the way back.
     let f = Fixture::new("space-comes-in");
+    f.core.platform.replace(Some(MOVING));
     let mut window = open(&f, 1120.0, 720.0);
     load(&f, demo());
     window.frame(Vec::new());
@@ -1113,10 +1128,21 @@ fn rows_and_bars_come_in_once_and_not_at_the_end_of_a_watched_scan() {
     assert_eq!(bars(&window), full, "not replayed");
     // At the end of a scan that was on the screen, all is there in the first frame.
     let f = Fixture::new("space-no-blink");
+    // With motion, or the bars would be there in the first frame whatever the screen did.
+    f.core.platform.replace(Some(MOVING));
     running_scan(&f, 10, 3);
     let mut window = open(&f, 1120.0, 720.0);
     load(&f, demo());
     f.core.shared.lock().unwrap().space.scanning = None;
+    window.frame(Vec::new());
+    let first = bars(&window);
+    window.draw();
+    assert!(first.len() == 6 && first == bars(&window), "{first:?} {:?}", bars(&window));
+    // With animations off, a result nobody watched come is all there in the first frame.
+    let f = Fixture::new("space-comes-at-once");
+    f.core.platform.replace(Some(Settings { animations: false, ..MOVING }));
+    let mut window = open(&f, 1120.0, 720.0);
+    load(&f, demo());
     window.frame(Vec::new());
     let first = bars(&window);
     window.draw();
@@ -1256,6 +1282,8 @@ fn the_bars_are_drawn_for_every_row_or_for_none() {
     ];
     for (width, height, count) in [(1120.0, 720.0, 2), (900.0, 600.0, 0)] {
         let f = Fixture::new(&format!("space-bar-rule-{width}"));
+        // The bars are found by their parts' colours.
+        f.core.platform.replace(Some(MOVING));
         load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs.clone()));
         let window = open(&f, width, height);
         assert_eq!(bars(&window).len(), count, "{width}");
@@ -1369,6 +1397,8 @@ fn the_size_of_nested_roots_is_what_is_left_of_each() {
 #[test]
 fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
     let f = Fixture::new("space-afresh");
+    // With motion, or a ring carried over would show nothing of the old one.
+    f.core.platform.replace(Some(MOVING));
     let segments = Palette::dark().segments;
     let dirs = vec![
         dir(r"C:\Users\demo", NO_PARENT, 60 * GB),
