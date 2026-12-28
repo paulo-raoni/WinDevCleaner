@@ -121,6 +121,7 @@ CASES=(
   "purge-listed|wdc-app|lib|quarantine_tests::only_the_listed_items_are_deleted"
   "purge-unchanged|wdc-app|lib|quarantine_tests::an_entry_that_changes_while_windows_hello_asks_is_not_deleted"
   "restore-once|wdc-app|lib|quarantine_tests::an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button"
+  "restore-still|wdc-app|lib|ui::quarantine::tests::a_restore_button_that_came_or_moved_under_the_pointer_waits_again"
 )
 
 run_test() { # package target name log

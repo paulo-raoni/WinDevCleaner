@@ -1,6 +1,7 @@
 //! "Quarantine": what is held, restore, and a deletion that asks first and covers exactly what
 //! it listed.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,17 +32,19 @@ pub struct Confirm {
     pub hello: bool,
     /// Which items have been on screen.
     pub seen: Seen,
+    /// The person opened what stands under "Details".
+    pub details: bool,
 }
 
 impl Confirm {
     pub fn new(id: u64, items: Arc<Vec<QEntry>>, early: bool, hello: bool) -> Confirm {
         // Path, then size and rule.
         let seen = Seen::new(items.iter().map(|_| 2));
-        Confirm { id, items, early, hello, seen }
+        Confirm { id, items, early, hello, seen, details: false }
     }
 
     pub(crate) fn card(&self) -> ConfirmCard {
-        ConfirmCard { id: self.id, items: self.items.clone(), hello: self.hello, unseen: self.seen.unseen(), total: self.seen.len() }
+        ConfirmCard { id: self.id, items: self.items.clone(), hello: self.hello, unseen: self.seen.unseen(), total: self.seen.len(), details: self.details }
     }
 }
 
@@ -53,6 +56,7 @@ pub(crate) struct ConfirmCard {
     pub hello: bool,
     pub unseen: usize,
     pub total: usize,
+    pub details: bool,
 }
 
 /// What the list of held items is drawn from: when any of it changes, its buttons move or mean
@@ -73,14 +77,22 @@ pub struct Place {
     pub width: f32,
     /// How far it is scrolled.
     pub offset: f32,
+    /// A hash of which Restore button stands where, from the top left of the list's content.
+    pub buttons: u64,
 }
 
 impl Place {
-    /// No measure differs by more than 1 point.
+    /// No measure differs by more than 1 point, and each button stands where it did.
+    #[allow(unused_mut, unused_assignments)]
     fn stood_still(&self, now: &Place) -> bool {
-        [(self.top, now.top), (self.left, now.left), (self.width, now.width), (self.offset, now.offset)]
-            .iter()
-            .all(|(a, b)| (a - b).abs() <= 1.0)
+        let mut same_buttons = true;
+        // GUARD-BEGIN(restore-still)
+        same_buttons = self.buttons == now.buttons;
+        // GUARD-END(restore-still)
+        same_buttons
+            && [(self.top, now.top), (self.left, now.left), (self.width, now.width), (self.offset, now.offset)]
+                .iter()
+                .all(|(a, b)| (a - b).abs() <= 1.0)
     }
 }
 
@@ -163,6 +175,9 @@ pub struct State {
     /// Windows Hello is set up, once that is known.
     pub hello: Option<bool>,
     pub confirm: Option<Confirm>,
+    /// Whether the person left each group or item of the list open; one that is absent has its
+    /// start state. Kept when the screen is left.
+    pub open: BTreeMap<String, bool>,
     /// The confirmation being prepared.
     preparing: Option<u64>,
     /// How many changes have finished and stored their list.
@@ -193,6 +208,19 @@ impl State {
     /// A confirmation is being prepared.
     pub(super) fn preparing(&self) -> bool {
         self.preparing.is_some()
+    }
+
+    /// A change finished elsewhere and left this list and result, for a test of what is drawn.
+    #[cfg(test)]
+    pub(crate) fn test_changed(&mut self, data: &std::path::Path, change: Change) {
+        self.items = Some(Arc::new(wdc_core::quarantine::list(data)));
+        self.last_change = Some(change);
+        self.finished += 1;
+    }
+
+    /// How many changes have finished and stored their list.
+    pub(crate) fn finished(&self) -> u64 {
+        self.finished
     }
 
     /// Stores the list a change left behind.
@@ -374,7 +402,7 @@ impl AppCore {
         self.ctx.request_repaint();
     }
 
-    /// One of the two delete buttons: it asks first.
+    /// The delete button: it asks first.
     pub(crate) fn start_delete(self: &Arc<Self>, early: bool) {
         let Some(id) = self.begin_prepare() else { return };
         let me = self.clone();

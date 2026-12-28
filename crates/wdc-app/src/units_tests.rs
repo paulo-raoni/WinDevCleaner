@@ -162,7 +162,10 @@ fn the_screens_with_made_up_data_write_sizes_and_figures_in_their_language() {
             let mut s = f.core.shared.lock().unwrap();
             let mut e = (**s.explain.explanation.as_ref().unwrap()).clone();
             (e.bytes_on_disk, e.expected_freed_bytes, e.files) = (SIZE, SIZE, 1234);
-            s.explain.explanation = Some(Arc::new(e));
+            let e = Arc::new(e);
+            // The number of files is under Details.
+            s.explain.opened = Some(e.clone());
+            s.explain.explanation = Some(e);
             s.view = View::Explain;
         }
         check(&f, lang, "explain", &[size, said(lang, "1,234", "1.234")]);

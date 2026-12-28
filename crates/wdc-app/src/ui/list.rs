@@ -137,7 +137,7 @@ pub(super) struct Draw<'a> {
 }
 
 /// The icon of an item of this rule.
-fn icon_of(rule_id: &str) -> Icon {
+pub(super) fn icon_of(rule_id: &str) -> Icon {
     if rule_of(rule_id).is_none() {
         return Icon::Help;
     }
@@ -155,7 +155,7 @@ fn icon_of(rule_id: &str) -> Icon {
 }
 
 /// Whether an item of this rule is one of many on a disk, whose name says which it is.
-fn one_of_many(rule_id: &str) -> bool {
+pub(super) fn one_of_many(rule_id: &str) -> bool {
     matches!(rule_id, "playwright-browsers" | "temp-old" | "nvidia-ota-artifacts")
         || matches!(editor_of(rule_id), Some((_, "obsolete-extension" | "staging-folder" | "installed-extension")))
 }
@@ -163,7 +163,7 @@ fn one_of_many(rule_id: &str) -> bool {
 /// For each (name, path, one of many), the shortest end of the path that tells it from the other
 /// paths of the same name: none where the name is alone and not one of many. Sorted by their ends,
 /// each path has only its two neighbours to differ from. Equal paths are given whole.
-fn ends(items: &[(&str, &str, bool)]) -> Vec<Option<String>> {
+pub(super) fn ends(items: &[(&str, &str, bool)]) -> Vec<Option<String>> {
     let parts: Vec<Vec<&str>> = items.iter().map(|(_, path, _)| path.split(['\\', '/']).filter(|p| !p.is_empty()).collect()).collect();
     // From the end, in one case: what Windows takes for one name is one name.
     let keys: Vec<Vec<String>> = parts.iter().map(|p| p.iter().rev().map(|s| s.to_lowercase()).collect()).collect();

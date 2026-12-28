@@ -9,6 +9,7 @@ mod decide;
 mod explain;
 mod frame;
 mod growth;
+mod item;
 pub mod kit;
 mod list;
 mod notice;
@@ -165,7 +166,6 @@ impl WdcApp {
             (s.view, request, confirm, s.entered)
         };
         let on_request = request.is_some();
-        let confirming = confirm.is_some();
         // The decision on screen, of either kind: their ids are counted apart.
         shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
 
@@ -204,12 +204,10 @@ impl WdcApp {
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                // A confirmation's own title scrolls with its list: the one above keeps the list
-                // clear of the strip's tooltips, whoever owns the screen's title. In the
-                // smallest windows the list needs the room.
-                let titled = if confirming { !notice::in_the_list(ui.ctx()) } else { !owns_title(view) };
-                if titled {
-                    kit::text::title(ui, density, lang.t(frame::title(view)), Default::default());
+                // A screen that owns its title draws it, over a confirmation too.
+                if !owns_title(view) {
+                    let title = lang.t(frame::title(view));
+                    kit::text::title(ui, density, title, Default::default());
                     ui.add_space(density.pick(12.0, 4.0, 2.0));
                 }
                 match view {

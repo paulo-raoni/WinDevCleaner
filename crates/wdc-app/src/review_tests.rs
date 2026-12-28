@@ -413,6 +413,10 @@ fn a_path_or_rule_from_outside_is_shown_and_never_obeyed() {
     until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
+    // The path and the rule's id are in what the row opens.
+    let row = window.widgets.iter().find(|w| w.text.starts_with(Lang::En.t(Msg::ItemNameUnknown))).expect("the row").text.clone();
+    window.click(&row);
+    window.draw();
     obeys_nothing(&window, "quarantine");
     f.core.fake.advance(Duration::from_secs(1));
     f.core.start_delete(false);

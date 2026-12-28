@@ -58,7 +58,8 @@ fn listed_only(f: &Fixture, n: usize, explained: bool) {
         stored: format!(r"C:\Users\demo\AppData\Local\WinDevCleaner\quarantine\d3m0\q\{i}"),
         file_id: i.to_string(),
         is_dir: true,
-        rule_id: "vscode-caches".into(),
+        // Of no known rule: each item is a row of its own.
+        rule_id: "demo-unknown".into(),
         class: Class::RegenerableCache,
         bytes_on_disk: 1_000_000,
         expected_freed_bytes: 1_000_000,
@@ -75,6 +76,16 @@ fn open_screen(f: &Fixture) {
     until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
     f.core.refresh_quarantine();
 }
+
+/// Rewrites the index so that no rule knows these items: each is then a row of its own.
+fn apart(f: &Fixture) {
+    let mut entries = quarantine::list(&f.data);
+    entries.iter_mut().for_each(|e| e.rule_id = "demo-unknown".into());
+    std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&entries).unwrap()).unwrap();
+}
+
+/// The button that deletes, where Windows Hello is set up.
+const WITH_HELLO: &str = "Delete for good with Windows Hello";
 
 fn confirm(f: &Fixture) -> Option<Confirm> {
     f.core.shared.lock().unwrap().quarantine.confirm.clone()
@@ -260,6 +271,7 @@ fn an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_butto
     let f = Fixture::new("quarantine-restore-repeated");
     let held = hold(&f, &["CachedData", "GPUCache"], true);
     alter(&f, &held[1].id, |e| e.id = held[0].id.clone());
+    apart(&f);
     f.hello(true);
     open_screen(&f);
     let mut w = Window::new(&f, 1120.0, 720.0);
@@ -353,7 +365,8 @@ fn a_young_explained_cache_is_not_offered_by_the_seven_day_button() {
 fn seven_days_are_over_at_the_second_they_end() {
     let f = Fixture::new("quarantine-boundary");
     listed_only(&f, 1, false);
-    let e = quarantine::list(&f.data).remove(0);
+    // Of a rule whose items wait for their list to have been seen.
+    let e = Entry { rule_id: "vscode-caches".into(), ..quarantine::list(&f.data).remove(0) };
     let ends = e.moved_at + quarantine::PURGE_AFTER_SECS;
     assert!(deletable(&e, false, ends) && !deletable(&e, false, ends - 1));
     assert!(waits_unseen(&e, ends - 1) && !waits_unseen(&e, ends));
@@ -462,6 +475,11 @@ fn an_unseen_list_is_never_deleted_early_and_the_screen_says_why() {
     assert_eq!(held_ids(&f).len(), 1);
 
     let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.shows("Nothing to delete yet"), "{:#?}", window.widgets);
+    // Why it waits is in what its row opens.
+    let row = row_named(&window, "VS Code cache");
+    window.click_at(row.center());
     window.draw();
     assert!(window.shows(Lang::En.t(Msg::AppWaitsUnseen)) && window.shows("Nothing to delete yet"), "{:#?}", window.widgets);
     assert!(f.core.fake.messages().is_empty());
@@ -609,7 +627,7 @@ fn the_small_window_keeps_the_list_and_both_answers_with_notices() {
         let mut window = Window::new(&f, 640.0, 400.0);
         window.draw();
         assert!(window.app.confirm_height() >= 80.0, "{lang:?}: {}", window.app.confirm_height());
-        let (yes, no) = (lang.t(Msg::AppDeleteForGood), lang.t(Msg::AppCancel));
+        let (yes, no) = (lang.t(Msg::AppDeleteHello), lang.t(Msg::AppCancel));
         assert!(inside(&window, yes) && inside(&window, no), "{lang:?}: {:#?}", window.widgets);
         page_through(&f, &mut window);
         // The click counts once the half second is over.
@@ -632,7 +650,7 @@ fn a_double_click_on_a_delete_button_deletes_nothing() {
     open_screen(&f);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let opener = window.widget(Lang::En.t(Msg::AppPurgeOld)).rect.center();
+    let opener = window.widget(Lang::En.t(Msg::AppDeleteReadyOne)).rect.center();
     window.click_at(opener);
     until("the confirmation", || confirm(&f).is_some());
     window.draw();
@@ -682,7 +700,7 @@ fn the_buttons_wait_for_windows_hello_and_the_screen_says_when_a_click_approves(
     f.core.shared.lock().unwrap().view = View::Quarantine;
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    let delete = Lang::En.t(Msg::AppPurgeOld);
+    let delete = Lang::En.t(Msg::AppDeleteReadyOne);
     assert!(window.widget(delete).disabled && window.widget("Restore").disabled);
     assert!(!window.shows("click on Restore"));
     f.core.set_view(View::Quarantine);
@@ -712,7 +730,7 @@ fn a_press_on_one_button_and_a_release_on_another_changes_nothing() {
     let a = ask_to_delete(&f, false);
     window.draw();
     f.core.fake.advance(Duration::from_millis(500));
-    let delete = window.widget("Delete for good").rect.center();
+    let delete = window.widget(WITH_HELLO).rect.center();
     let cancel = window.widget("Cancel").rect.center();
     let untouched = |id: u64| confirm(&f).is_some_and(|c| c.id == id) && !busy(&f);
     window.pointer(delete, true);
@@ -772,6 +790,7 @@ fn a_click_that_approves_a_restore_counts_only_on_a_list_that_stood_still() {
 fn a_double_click_on_restore_restores_one_item_only() {
     let f = Fixture::new("quarantine-restore-double");
     hold(&f, &["CachedData", "GPUCache"], true);
+    apart(&f);
     open_screen(&f);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
@@ -1019,7 +1038,7 @@ fn the_arrow_and_page_keys_scroll_the_confirmation_and_skip_no_row() {
         // Each item is its path with the line of its size and rule below it. A row counts once
         // what was shown of it, over the key presses, covers it without a gap.
         let report = |window: &Window, seen: &mut Seen| {
-            let mut list: Vec<_> = window.widgets.iter().filter(|w| w.text.contains("demo-cache-") || w.text.contains("  \u{b7}  ")).collect();
+            let mut list: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(r"C:\") || w.text.starts_with("Unknown item")).collect();
             list.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
             assert_eq!(list.len(), 96);
             for (i, w) in list.iter().enumerate() {
@@ -1056,7 +1075,7 @@ fn up_and_down_scroll_the_confirmation_and_leave_the_focus_on_the_answer() {
     see_all(&f, c.id);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    arrows_scroll_and_keep_the_focus(&mut window, ["Delete for good", "Cancel"], "name-00");
+    arrows_scroll_and_keep_the_focus(&mut window, [WITH_HELLO, "Cancel"], "name-00");
     assert!(f.core.fake.messages().is_empty());
 }
 
@@ -1183,7 +1202,7 @@ fn a_move_of_more_than_one_point_restarts_the_wait_and_less_does_not() {
     let held = hold(&f, &["CachedData"], true);
     open_screen(&f);
     let listing = f.core.shared.lock().unwrap().quarantine.listing();
-    let base = Place { top: 100.0, left: 10.0, width: 300.0, offset: 0.0 };
+    let base = Place { top: 100.0, left: 10.0, width: 300.0, offset: 0.0, ..Default::default() };
     let untouched = || !busy(&f) && last(&f).is_none() && PathBuf::from(&held[0].stored).exists();
     let moved = [
         Place { top: 101.5, ..base },
@@ -1463,7 +1482,7 @@ fn a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_af
         see_all(&f, a.id);
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        let at = window.widget("Delete for good").rect.center();
+        let at = window.widget(WITH_HELLO).rect.center();
         if matches!(by, By::Enter | By::Space) {
             window.tab_to(at);
         }
@@ -1474,10 +1493,7 @@ fn a_press_on_delete_that_began_before_it_counts_does_not_count_when_released_af
 
 #[test]
 fn a_confirmation_of_one_item_is_said_in_the_singular() {
-    for (lang, title, sign) in [
-        (Lang::En, "Delete 1 item for good (", "The item was not shown yet."),
-        (Lang::PtBr, "Apagar de vez 1 item (", "O item ainda não apareceu."),
-    ] {
+    for (lang, sign) in [(Lang::En, "The item was not shown yet."), (Lang::PtBr, "O item ainda não apareceu.")] {
         let f = Fixture::new(&format!("quarantine-one-{}", lang.tag()));
         *f.core.lang.lock().unwrap() = lang;
         listed_only(&f, 1, true);
@@ -1487,8 +1503,10 @@ fn a_confirmation_of_one_item_is_said_in_the_singular() {
         // Nothing counts as seen without the focus, so the sign stays.
         window.focused = false;
         window.draw();
-        assert!(window.widgets.iter().any(|w| w.text.starts_with(title)), "{lang:?}: {:#?}", window.widgets);
-        assert!(window.widgets.iter().any(|w| w.text.starts_with(sign)), "{lang:?}: {:#?}", window.widgets);
+        let title = lang.fmt(Msg::AppConfirmDelete, &[("size", &wdc_core::fmt::bytes(lang, 1_000_000))]);
+        for text in [title.as_str(), lang.t(Msg::AppConfirmNoUndoOne), sign] {
+            assert!(window.widgets.iter().any(|w| w.text.starts_with(text)), "{lang:?}: {text}: {:#?}", window.widgets);
+        }
     }
 }
 
@@ -1512,7 +1530,7 @@ fn the_smallest_confirmation_with_notices_keeps_two_lines_of_list_and_is_read_to
         window.draw();
         // Two lines of the list's text are 34 points.
         assert!(window.app.confirm_height() >= 34.0, "{lang:?}: {}", window.app.confirm_height());
-        let yes = lang.t(Msg::AppDeleteForGood);
+        let yes = lang.t(Msg::AppDeleteHello);
         assert!(inside(&window, yes) && inside(&window, lang.t(Msg::AppCancel)), "{lang:?}: {:#?}", window.widgets);
         // The notices are there, at the start of what scrolls.
         assert!(window.find(lang.t(Msg::NoticeDismiss)).is_some(), "{lang:?}: {:#?}", window.widgets);
@@ -1521,4 +1539,226 @@ fn the_smallest_confirmation_with_notices_keeps_two_lines_of_list_and_is_read_to
         window.draw();
         assert!(!window.widget(yes).disabled, "{lang:?}");
     }
+}
+
+/// The folders the VS Code caches rule knows.
+const CACHES: [&str; 5] = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache"];
+
+/// The row of the list whose name starts with `name`.
+fn row_named(window: &Window, name: &str) -> egui::Rect {
+    let row = |w: &&crate::testing::Widget| w.role == egui::accesskit::Role::Button && w.text.starts_with(name) && w.text.contains(',');
+    window.widgets.iter().find(row).unwrap_or_else(|| panic!("no row {name:?} in {:#?}", window.widgets)).rect
+}
+
+fn wheel(window: &mut Window, down: f32) {
+    let at = egui::pos2(window.size.x / 2.0, window.size.y * 0.6);
+    window.frame(vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -down),
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]);
+    window.draw();
+}
+
+/// Whether this text is painted whole where it shows.
+fn painted_whole(window: &Window, text: &str) -> bool {
+    window.painted.iter().any(|p| p.text == text && p.clip.expand(0.5).contains_rect(p.ink))
+}
+
+/// Where the navigation begins.
+fn nav_top(window: &Window) -> f32 {
+    let tabs = window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Tab);
+    tabs.map(|w| w.rect.top()).fold(window.size.y, f32::min)
+}
+
+/// Scrolls down until this text is painted whole where it shows. A text taller than what shows
+/// never is: there every part of it, top to bottom without a gap, has to have shown.
+fn brought_on_screen(window: &mut Window, text: &str) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+    // How far down from its top a taller text has shown.
+    let mut seen = 0.0_f32;
+    for _ in 0..200 {
+        if painted_whole(window, text) {
+            return;
+        }
+        for p in window.painted.iter().filter(|p| p.text == text) {
+            let shows = p.clip.intersect(screen).expand(0.5);
+            let taller = p.ink.height() > shows.height();
+            if taller && shows.x_range().contains(p.ink.left()) && shows.x_range().contains(p.ink.right()) {
+                if shows.top() - p.ink.top() <= seen {
+                    seen = seen.max(shows.bottom() - p.ink.top());
+                }
+                if seen >= p.ink.height() {
+                    return;
+                }
+            }
+        }
+        wheel(window, 10.0);
+    }
+    panic!("{text:?} is never all shown ({seen} from its top): {:#?}", window.widgets);
+}
+
+#[test]
+fn a_group_header_opens_and_closes_and_does_nothing_else() {
+    let f = Fixture::new("quarantine-header");
+    let held = hold(&f, &CACHES, true);
+    // Five more, of no rule the app has: each is a row of its own, with its button.
+    listed_only(&f, 5, true);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    // The row of the VS Code caches starts closed: the only buttons are the other rows'.
+    let title = "VS Code cache";
+    let id = window.tab_to(row_named(&window, title).center());
+    let mut open = false;
+    for key in [None, Some(Key::Enter), Some(Key::Space), None] {
+        match key {
+            None => window.click_at(row_named(&window, title).center()),
+            Some(key) => window.key(key),
+        }
+        window.draw();
+        open = !open;
+        assert_eq!(window.all("Restore").len(), if open { 10 } else { 5 }, "{key:?}");
+        assert!(!busy(&f) && confirm(&f).is_none() && last(&f).is_none() && !f.core.shared.lock().unwrap().held(), "{key:?}");
+        assert!(f.core.fake.messages().is_empty(), "{key:?}");
+    }
+    assert_eq!(window.focused(), Some(id), "the header keeps the focus");
+    assert_eq!(quarantine::list(&f.data).len(), 10);
+    assert!(held.iter().all(|e| PathBuf::from(&e.stored).exists() && !PathBuf::from(&e.original).exists()));
+}
+
+#[test]
+fn a_restore_refused_because_the_folder_exists_again_says_so_with_both_paths() {
+    for (lang, width, height) in [(Lang::En, 1120.0, 720.0), (Lang::PtBr, 640.0, 400.0), (Lang::En, 320.0, 200.0), (Lang::PtBr, 320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-exists-{width}-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        let held = hold(&f, &["CachedData"], true);
+        let again = f.cache("CachedData");
+        std::fs::write(again.join("new.bin"), b"new").unwrap();
+        open_screen(&f);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        f.core.fake.advance(Duration::from_millis(500));
+        let restore = lang.t(Msg::AppRestore);
+        for _ in 0..200 {
+            let at = window.widget(restore).rect;
+            if at.bottom() <= nav_top(&window) && at.top() >= 60.0 {
+                break;
+            }
+            wheel(&mut window, 10.0);
+        }
+        f.core.fake.advance(Duration::from_millis(500));
+        window.click(restore);
+        assert!(matches!(done(&f), Change::RestoreRefused(_)), "{width} {:?}", last(&f));
+        window.draw();
+        assert!(window.shows(lang.t(Msg::AppExistsAgain)), "{width}: {:#?}", window.widgets);
+        for path in [&held[0].original, &held[0].stored] {
+            // Scrolled back up first.
+            wheel(&mut window, -10_000.0);
+            brought_on_screen(&mut window, path);
+        }
+        assert!(again.join("new.bin").exists() && PathBuf::from(&held[0].stored).join("data.bin").exists());
+    }
+}
+
+#[test]
+fn a_restore_gives_the_item_back_and_says_so() {
+    let f = Fixture::new("quarantine-given-back");
+    let held = hold(&f, &["CachedData"], true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.click("Restore");
+    assert_eq!(done(&f), Change::Restored(held[0].original.clone()));
+    window.draw();
+    assert!(PathBuf::from(&held[0].original).join("data.bin").exists());
+    assert!(window.find("Restore").is_none(), "the row is gone");
+    assert!(window.shows(&Lang::En.fmt(Msg::AppRestored, &[("path", &held[0].original)])), "{:#?}", window.widgets);
+    assert!(window.shows(Lang::En.t(Msg::AppHeldEmpty)));
+}
+
+#[test]
+fn a_refusal_in_a_scrolled_small_window_is_on_screen() {
+    let f = Fixture::new("quarantine-refusal-top");
+    hold(&f, &CACHES, true);
+    for n in &CACHES {
+        f.cache(n);
+    }
+    apart(&f);
+    open_screen(&f);
+    let mut window = Window::new(&f, 320.0, 200.0);
+    window.draw();
+    for _ in 0..100 {
+        wheel(&mut window, 100.0);
+    }
+    f.core.fake.advance(Duration::from_millis(500));
+    let below = nav_top(&window);
+    let at = window.all("Restore").into_iter().map(|w| w.rect).rfind(|r| r.top() >= 60.0 && r.bottom() <= below).expect("a button").center();
+    window.click_at(at);
+    assert!(matches!(done(&f), Change::RestoreRefused(_)), "{:?}", last(&f));
+    window.draw();
+    assert!(painted_whole(&window, Lang::En.t(Msg::AppExistsAgain)), "{:#?}", window.painted);
+}
+
+#[test]
+fn a_row_cut_by_the_end_of_the_list_is_not_seen_until_it_is_scrolled_whole_into_view() {
+    let f = Fixture::new("quarantine-half-row");
+    listed_only(&f, 12, true);
+    f.hello(true);
+    open_screen(&f);
+    ask_to_delete(&f, false);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    // Measured without focus, so that nothing counts as seen.
+    window.focused = false;
+    window.draw();
+    let under = window.size.y - window.app.confirm_visible().bottom();
+    let last = window.widgets.iter().find(|w| w.text.ends_with("-11")).expect("the last path").rect;
+    window.size.y = (last.center().y + under).round();
+    window.draw();
+    let visible = window.app.confirm_visible();
+    let last = window.widgets.iter().find(|w| w.text.ends_with("-11")).expect("the last path").rect;
+    assert!(last.top() < visible.bottom() - 2.0 && last.bottom() > visible.bottom() + 2.0, "{last:?} {visible:?}");
+    window.focused = true;
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert_eq!(unseen(&f), 1, "only the row in half is left");
+    assert!(window.widget(WITH_HELLO).disabled);
+    window.key(Key::End);
+    assert_eq!(unseen(&f), 0);
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    assert!(!window.widget(WITH_HELLO).disabled);
+}
+
+#[test]
+fn restore_in_an_opened_row_brings_back_that_folder_only() {
+    let f = Fixture::new("quarantine-second-folder");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    window.click_at(row_named(&window, "VS Code cache").center());
+    window.draw();
+    let second = window.all("Restore")[1].rect;
+    // The folder whose path spans the button's middle line, however many lines it wraps to.
+    let on_line = |e: &&Entry| window.widgets.iter().any(|w| w.text == e.original && w.rect.y_range().contains(second.center().y));
+    let beside: Vec<&Entry> = held.iter().filter(on_line).collect();
+    assert_eq!(beside.len(), 1, "one path beside the button: {:#?}", window.widgets);
+    let of = beside[0].clone();
+    let other = held.iter().find(|e| e.id != of.id).expect("two").clone();
+    window.click_at(second.center());
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, true);
+    assert_eq!(done(&f), Change::Restored(of.original.clone()));
+    assert!(PathBuf::from(&of.original).exists() && !PathBuf::from(&other.original).exists());
+    assert_eq!(held_ids(&f), [other.id]);
 }

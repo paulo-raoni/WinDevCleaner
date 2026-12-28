@@ -1,8 +1,8 @@
 # WinDevCleaner rebuild plan
 
 Status: **section 11 (interface redesign) approved by the owner on 2026-12-23, together with the
-start of slice 9.** What slice 10 decided is recorded in section 11.4. Plan first written on
-2026-11-07.
+start of slice 9.** What slices 10, 11 and 13 decided is recorded in section 11.4. Plan first
+written on 2026-11-07.
 
 ## 1. Why rebuild
 
@@ -735,7 +735,7 @@ stand under "Details".
 | 10. **An answer means exactly what I saw** | the guarantees of 11.3 in the present look: the answer bound to its request, the time left, Windows Hello's text naming the act, evidence recorded as seen only when it was, lasting messages, a view that stays while a request is open, a deletion from the quarantine that asks first | tests with a replaceable Windows Hello: an answer to one request never approves another, also after a time-out and after a disconnection; Approve disabled until the list was seen when deleting; an unseen list is not recorded as explained; only listed ids are deleted; an expired, refused or failed request leaves its message. The binding and the seen evidence are guards in `ci/guard-check.sh` |
 | 11. **Decide with confidence** | the new look (colours, fonts, components, motion, navigation, both themes, high contrast, reduced motion) with the plan, approval and result screens; the other screens keep their content inside the new frame | the order of 11.3 at 1120x720; both answers and the unseen sign inside 640x400 with a list longer than the window; Pause, Disconnect and the last call on every screen; with no request, scan or Hello prompt open, zero frames are drawn after the motion ends; with reduced motion, no motion frame; the budget check; with the software renderer, no motion frame |
 | 12. **Where is my space, and what grew?** | the disk screen, the first run, the scan as it advances, and growth | the segments add up to the scan's total less the quarantine; the ring works by keyboard and has names for a screen reader; the budget tool measures the app's CPU during a scan for this version and for 1.0.0 in the same run, and this version uses no more; at most 4 frames per second while scanning |
-| 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or from which day; restore gives the item back, seen in the app |
+| 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or in how many days; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
 | 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
 
@@ -870,12 +870,12 @@ runs it.
   distance of the click that opened or left a request or a confirmation does not approve, confirm,
   reject, cancel, put off, pause or disconnect, and neither does a press that follows such an ignored one as closely. A press after
   that time, or elsewhere, counts. The keyboard is not affected.
-- **In the quarantine's confirmation the title gives way** in a window below 480x300, as
-  the notices do, so that the list has room. The confirmation's own title, in the list, is then the
-  page's heading.
+- **In the quarantine's confirmation the title and its red line stand above the list** where that
+  leaves the list its least height, else in it, and always in it below 480x300, after the notices.
+  It is the page's one heading at every size; the generic title is never drawn over it.
 - **A row under an open menu or a tooltip does not count as seen.**
-- **The quarantine screen got only what its safety needs** (its own messages, its list scrolling
-  under the head); its redesign is slice 13's.
+- **The quarantine screen got only what its safety needed** (its own messages, a list that
+  scrolls); its redesign was left to slice 13.
 
 Known limits:
 
@@ -890,8 +890,9 @@ Known limits:
   plan that names it otherwise gets the ring of the plan alone.
 - While a tooltip lies over the list, no row counts as seen: with the pointer resting on a button of
   the strip in a very small window, the confirmation of a deletion from the quarantine stays off
-  until the pointer moves and the list is paged again (a request's list starts below its title, out
-  of those tooltips' reach). It fails on the safe side.
+  until the pointer moves and the list is paged again. There its title scrolls with its list, which
+  starts right under the strip (a request's list starts below its title, out of those tooltips'
+  reach). It fails on the safe side.
 
 **What a small window shows** (below 900x600; a larger one did not change).
 
@@ -929,8 +930,39 @@ Known limits of it:
 - A row's sentence and what it opens stay whole, however long.
 - Where an edge would cut a line, the list leaves that room blank, so a low list shows somewhat
   less than its height.
-- At 320x200 the confirmation of a deletion from the quarantine keeps its present texts; they are
-  shortened with that screen's own slice.
+- At 320x200 the title and the red line of the quarantine's confirmation are whole, not shortened,
+  and scroll with its list; only its sign and its deleting answer have short forms.
+
+**What slice 13 decided.**
+
+- **The held quarantine** has a title with the total, one sentence, and one delete button where
+  something may be deleted now.
+- **Two sections, by `deletable` alone:** what may be deleted now, then what still waits.
+- **One row per kind, in a list of any length,** all closed at first; what the person opened stays
+  open. The row of one item has its Restore. A row of several has none and opens to a line for each
+  item, with its own.
+- **A click in the Restore column of a row that has one never opens the row,** also while the
+  button is off.
+- **Where the click on Restore is the proof, a button that came or moved waits again,** whatever
+  moved it (guard `restore-still`), and while the rows come in no Restore counts. Where Windows
+  Hello is set up, it asks instead.
+- **The confirmation has one row per kind, always open,** with every whole path and size on disk.
+  Where less is expected to be freed, the red line says up to how much.
+- **What counts as seen there:** for a row of one, its name with its size, and its path; for a row
+  of several, its head, and each item's line with path and size.
+- **A restore refused because the folder exists again** keeps both paths and what to do in sight.
+- **Explain says the verdict, one sentence where there is one, and one row** with the item and its
+  whole path, then amber notes (a partial reading, less freed). Steps stand open where the item is
+  the person's to remove, or why to keep it where the rule gives that; "Details" starts closed.
+- **Empty pages are centred and scroll where they do not fit.** They and the held list start at
+  their top when the screen is opened again.
+- **The keys scroll the held list and its empty page as every page,** not under an open menu. Up
+  and Down never take the focus off a row or a button there.
+- **`ui/item.rs` holds the head of a row** for the held list, the confirmation and Explain, with
+  the measures of `ui/list.rs`, pinned by a test. `ui/list.rs` shares its icons, names, path ends
+  and toggle; `Scroll::area` in `ui/decide.rs` gives a screen's own scroll area the keys.
+- **Motion:** the rows come in when the screen is opened; the ring travels only after a change made
+  here.
 
 **Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
 with its card: the plan screen makes it again for each frame.
@@ -963,9 +995,9 @@ What the shared files give a screen, without editing them:
   screen's file; `ui/mod.rs` then draws neither the page's title nor the space under it. A page has
   exactly one heading, drawn with `kit::text::title` (`title_height` measures it; both take
   `TitleOptions`, where `plain` keeps the backticks of a name).
-- **A confirmation's heading:** where `notice::in_the_list` is false, the generic title stays above
-  the confirmation and is the heading. Where it is true the generic title is not drawn and the
-  confirmation's own title is the heading; `ui/quarantine.rs` gives it that role.
+- **A confirmation's heading:** its own title is the page's heading at every size, and the generic
+  title is never drawn over it: `ui/mod.rs` leaves it to the screen that owns its title
+  (`OWNS_TITLE`), and `ui/quarantine.rs` gives its confirmation's title that role.
 - **A column without a ring:** `kit::widgets::centred`.
 - **Buttons:** `Kind::Outlined` asks before deleting (a filled `Danger` deletes); `Kind::Secondary`
   stands beside a primary one.
@@ -988,14 +1020,10 @@ What keeps each slice inside its files, and what it needs from outside:
   `scan_figures` of `ui/space.rs`. The scan button's messages are in `i18n/frame.rs`: new wording
   takes new keys in `i18n/space.rs`. `space::Loaded` and `ScanProgress` are built field by field in
   shared files, so the slice adds state in `space::State` only.
-- **13.** `ui/mod.rs` reads the confirmation's height, scroll bars and visible part from the
-  quarantine's `Screen`, and the confirmation is drawn by `ui/decide.rs`. Replacing the Restore
-  button leaves `keep_button_whole` of `ui/decide.rs` unused: removing it is a shared line. The
-  title and the navigation of the quarantine's confirmation are drawn by `ui/mod.rs`: the slice asks
-  the coordinating session for any change to them, saying what the confirmation is to show. When it
-  redraws the confirmation, its own title stays the one heading where `notice::in_the_list` is true,
-  tested at 320x200. The
-  ring is the kit's with `lit`: `held` is what stays, `slices` what a purge or restore takes.
+- **13** (done). The slice changed shared files: `ui/mod.rs` now leaves the confirmation's title to
+  the quarantine's screen, `ui/decide.rs` lost the unused `keep_button_whole` and gained
+  `Scroll::area`, and `ui/list.rs` shares what `ui/item.rs` uses. The ring is the kit's with `lit`:
+  `held` is what stays, `slices` what a purge or restore takes.
 - **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
 
