@@ -247,7 +247,7 @@ fn every_entry_is_in_one_part_and_has_its_colour() {
     }
     let names: Vec<_> = window.widgets.iter().filter(|w| w.text.ends_with(" of 6")).collect();
     assert_eq!(names.len(), 6, "{:#?}", window.widgets);
-    assert!(names.iter().any(|w| w.text.starts_with("Other 3 items, ")), "{names:?}");
+    assert!(names.iter().any(|w| w.text.starts_with("3 other items, ")), "{names:?}");
 }
 
 #[test]
@@ -770,7 +770,7 @@ fn a_running_scans_figures_stand_under_the_ring_and_the_path_only_without_an_ord
             window.frame(Vec::new());
         }
         // The file count alone is drawn; its name is the whole sentence.
-        assert!(window.painted.iter().any(|p| p.text == "1 files"), "{width}: {:#?}", window.painted);
+        assert!(window.painted.iter().any(|p| p.text == "1 file"), "{width}: {:#?}", window.painted);
         let figures = starting(&window, "Scanning in background mode")[0].rect;
         let title = window.widget("Scanning...").rect;
         assert_eq!(figures.right() < title.left(), under_ring, "{width}: {figures:?} {title:?}");
@@ -864,7 +864,7 @@ fn many() -> ScanReport {
 }
 
 fn others_row(window: &Window) -> &Widget {
-    starting(window, "Other ").into_iter().find(|w| w.text.contains(" items, ")).unwrap_or_else(|| panic!("{:#?}", window.widgets))
+    window.widgets.iter().find(|w| w.text.contains(" other items, ")).unwrap_or_else(|| panic!("{:#?}", window.widgets))
 }
 
 #[test]
@@ -972,7 +972,7 @@ fn a_row_that_opens_in_place_is_told_open_or_closed_and_a_folder_row_is_not() {
     load(&f, many());
     let mut window = open(&f, 1120.0, 2000.0);
     // The row, not the ring's part of the same name.
-    let others = row("Other 4 items", 10 * GB, "10%");
+    let others = row("4 other items", 10 * GB, "10%");
     let opening = [others, Lang::En.t(Msg::AppSpaceAbout).to_string()];
     let folder = named(&window, "demo-big, ");
     let state = |found: &[(String, Option<bool>)], name: &str| {
@@ -1162,11 +1162,89 @@ fn a_window_without_the_ring_says_its_figure_under_the_title() {
     let mut large = open(&f, 1120.0, 720.0);
     large.draw();
     assert!(large.find(&read).is_none(), "{:#?}", large.widgets);
-    // Compact: a short word in the centre, the whole in the image's name.
-    let (_f, window) = shown("space-short-under", 640.0, 400.0);
-    assert!(window.painted.iter().any(|p| p.text == "free"), "{:#?}", window.painted);
-    assert!(!window.painted.iter().any(|p| p.text.starts_with("free on")));
-    assert!(window.shows("free on C:"));
+}
+
+#[test]
+fn a_compact_ring_holds_its_figure_alone_and_the_words_stand_under_it() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("space-compact-ring-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        load(&f, demo());
+        let mut window = open(&f, 640.0, 400.0);
+        disk(&f);
+        window.draw();
+        let free = lang.fmt(Msg::AppSpaceFreeOn, &[("volume", "C:")]);
+        let held_line = lang.fmt(Msg::AppSpaceQuarantine, &[("size", &fmt::bytes(lang, 5 * GB))]);
+        let centre = fmt::bytes(lang, 52 * GB);
+        let name = lang.fmt(Msg::AppSpaceRingName, &[("centre", &centre), ("under", &free)]);
+        // The words are whole, under the ring and within its column of 190.
+        let under_ring = |window: &Window, text: &str| {
+            let ring = window.widget(&name).rect;
+            let said = painted_at(window, text);
+            assert!(said.top() >= ring.bottom() && said.bottom() <= 400.0, "{lang:?} {text}: {said:?} {ring:?}");
+            assert!(said.center().x - ring.center().x < 1.0 && ring.center().x - said.center().x < 1.0, "{said:?} {ring:?}");
+            assert!(said.width() <= 190.0 && !window.painted.iter().any(|p| p.text == text && p.elided), "{text}");
+            said
+        };
+        // Nothing but the figure is painted on the ring.
+        let ring = window.widget(&name).rect;
+        let on_it: Vec<_> = window.painted.iter().filter(|p| ring.contains(p.ink.center()) && !p.text.is_empty()).collect();
+        assert!(on_it.len() == 1 && on_it[0].text == centre, "{lang:?}: {on_it:#?}");
+        let words = under_ring(&window, &free);
+        assert!(painted_at(&window, &centre).bottom() < words.top());
+        assert!(!window.painted.iter().any(|p| p.text == held_line), "no amber, no line: {:#?}", window.painted);
+        f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
+        window.draw();
+        assert!(under_ring(&window, &held_line).top() >= under_ring(&window, &free).bottom());
+        // Without a volume the centre's figure is what was read, and the word stands under it.
+        f.core.shared.lock().unwrap().space.disk = None;
+        window.draw();
+        assert!(window.painted.iter().any(|p| p.text == lang.t(Msg::AppSpaceReadWord)), "{:#?}", window.painted);
+        // Drilled in, nothing.
+        disk(&f);
+        f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
+        window.draw();
+        window.draw();
+        let in_folder = lang.t(Msg::AppSpaceInFolder);
+        assert!(!window.painted.iter().any(|p| p.text == in_folder || p.text == free || p.text == held_line), "{:#?}", window.painted);
+    }
+}
+
+fn painted_at(window: &Window, text: &str) -> egui::Rect {
+    window.painted.iter().find(|p| p.text == text).unwrap_or_else(|| panic!("no {text}: {:#?}", window.painted)).ink
+}
+
+#[test]
+fn counts_of_one_read_well_and_loose_files_are_named_so() {
+    for (lang, file, ready, waiting, summary, loose, sentence) in [
+        (Lang::En, "1 file", "0 of 1 folder. Nothing changes on your disk.", "1 still to read", "in 1 file and 1 folder (", "Loose files", "1 file, "),
+        (Lang::PtBr, "1 arquivo", "0 de 1 pasta. Nada muda no disco.", "Falta 1", "em 1 arquivo e 1 pasta (", "Arquivos soltos", "1 arquivo, "),
+    ] {
+        let f = Fixture::new(&format!("space-one-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        running_scan(&f, 1, 0);
+        let window = open_running(&f);
+        assert!(window.painted.iter().any(|p| p.text == file), "{file}: {:#?}", window.painted);
+        assert!(window.shows(ready) && window.shows(sentence), "{ready}: {:#?}", window.widgets);
+        let f = Fixture::new(&format!("space-one-waiting-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        running_scan(&f, 2, 0);
+        let window = open_running(&f);
+        assert!(window.shows(waiting), "{waiting}: {:#?}", window.widgets);
+        let f = Fixture::new(&format!("space-one-result-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        let mut one = report(vec![root(r"C:\Users\demo", Some(0))], vec![dir(r"C:\Users\demo", NO_PARENT, GB)]);
+        one.totals.files = 1;
+        load(&f, one);
+        let mut window = open(&f, 1120.0, 900.0);
+        // The row, not the ring's part of the same name, nor the title.
+        assert!(window.find(&format!("{loose}, {}, 100%", fmt::bytes(lang, GB))).is_some(), "{loose}: {:#?}", window.widgets);
+        window.click(lang.t(Msg::AppSpaceAbout));
+        window.draw();
+        assert!(window.shows(summary), "{summary}: {:#?}", window.widgets);
+    }
+    assert_eq!(Lang::En.t(Msg::AppSpaceOtherOne), "1 other item");
+    assert_eq!(Lang::PtBr.t(Msg::AppSpaceOtherOne), "Mais 1 item");
 }
 
 #[test]

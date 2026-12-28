@@ -91,7 +91,7 @@ fn some_dirs() -> Vec<DirChange> {
         dir(r"demo-projects\demo-build", Change::New, 0, 3 * GIB),
         known("pip-cache", r"AppData\Local\pip\Cache", Change::Grown, GIB, 3 * GIB + 120 * MIB),
         known("playwright-browsers", r"AppData\Local\ms-playwright\chromium-demo", Change::New, 0, 700 * MIB),
-        known("playwright-browsers", r"AppData\Local\ms-playwright\firefox-demo", Change::New, 0, 300 * MIB),
+        known("playwright-browsers", r"AppData\Local\ms-playwright\firefox-demo", Change::New, 0, 340 * MIB),
         dir(r"AppData\Local\Yarn\Cache", Change::Grown, 200 * MIB, 1100 * MIB),
         dir(r".cargo\registry", Change::Shrunk, 2 * GIB, 2 * GIB - 640 * MIB),
         dir(r"demo-projects\demo-old", Change::Removed, 300 * MIB, 0),
@@ -150,9 +150,14 @@ fn error(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
-    let dirs = (0..30u64)
+    show(app, 20 * GIB as i64, many_dirs(), vec![], 3);
+    None
+}
+
+fn many_dirs() -> Vec<DirChange> {
+    (0..30u64)
         .map(|i| {
-            let size = (3000 - 90 * i) * MIB;
+            let size = (3000 - 89 * i) * MIB;
             // A folder that holds another, and two of one name.
             let path = match i {
                 0 => r"demo-projects\web".into(),
@@ -166,7 +171,27 @@ fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
                 _ => dir(&path, Change::Shrunk, size + 100 * MIB, 100 * MIB),
             }
         })
-        .collect();
-    show(app, 20 * GIB as i64, dirs, vec![], 3);
-    None
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wdc_core::fmt;
+
+    /// From 1000 to 1023 of a unit is written "1,000 MB" and the like, which reads as a mistake.
+    #[test]
+    fn no_size_of_the_demonstration_reads_as_a_thousand_megabytes() {
+        for dirs in [some_dirs(), many_dirs()] {
+            let mut sizes: Vec<u64> = dirs.iter().flat_map(|d| [d.old_bytes, d.new_bytes, d.delta_bytes.unsigned_abs()]).collect();
+            // A rule's row says the sum of its folders.
+            let ruled = dirs.iter().filter_map(|d| d.rule.as_deref()).map(|rule| {
+                dirs.iter().filter(|d| d.rule.as_deref() == Some(rule)).map(|d| d.delta_bytes.unsigned_abs()).sum::<u64>()
+            });
+            sizes.extend(ruled);
+            for bytes in sizes {
+                assert!(!(1000 * MIB..1024 * MIB).contains(&bytes), "{}", fmt::bytes(Lang::En, bytes));
+            }
+        }
+    }
 }

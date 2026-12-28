@@ -5,8 +5,11 @@ messages! {
         "Scanning in background mode... {files} files, {size}",
         "Analisando em segundo plano... {files} arquivos, {size}";
     AppScanSummary =>
-        "{size} on disk in {files} files and {dirs} folders ({secs} s)",
-        "{size} em disco em {files} arquivos e {dirs} pastas ({secs} s)";
+        "{size} on disk in {files} and {dirs} ({secs} s)",
+        "{size} em disco em {files} e {dirs} ({secs} s)";
+    AppScanningOne =>
+        "Scanning in background mode... 1 file, {size}",
+        "Analisando em segundo plano... 1 arquivo, {size}";
     AppMoreItems =>
         "... and {n} more",
         "... e mais {n}";
@@ -59,11 +62,14 @@ messages! {
         "Uma pasta não pôde ser lida.";
 
     AppSpaceLoose =>
-        "Files",
+        "Loose files",
         "Arquivos soltos";
     AppSpaceOther =>
-        "Other {n} items",
+        "{n} other items",
         "Mais {n} itens";
+    AppSpaceOtherOne =>
+        "1 other item",
+        "Mais 1 item";
     AppSpaceSegmentName =>
         "{name}, {size}, {percent}, {i} of {n}",
         "{name}, {size}, {percent}, {i} de {n}";
@@ -77,12 +83,12 @@ messages! {
     AppSpaceFreeOn =>
         "free on {volume}",
         "livres em {volume}";
-    AppSpaceFreeWord =>
-        "free",
-        "livres";
     AppSpaceAmber =>
         "In amber, the quarantine: {size}",
         "Em âmbar, a quarentena: {size}";
+    AppSpaceQuarantine =>
+        "Quarantine: {size}",
+        "Quarentena: {size}";
     AppSpaceReadWord =>
         "read",
         "lidos";
@@ -128,6 +134,12 @@ messages! {
     AppSpaceReadyUnchanged =>
         "{done} of {n} folders. Nothing changes on your disk.",
         "{done} de {n} pastas. Nada muda no disco.";
+    AppSpaceReadyOne =>
+        "{done} of 1 folder",
+        "{done} de 1 pasta";
+    AppSpaceReadyUnchangedOne =>
+        "{done} of 1 folder. Nothing changes on your disk.",
+        "{done} de 1 pasta. Nada muda no disco.";
     AppSpaceReading =>
         "reading",
         "lendo";
@@ -137,6 +149,15 @@ messages! {
     AppSpaceFiles =>
         "{n} files",
         "{n} arquivos";
+    AppSpaceFileOne =>
+        "1 file",
+        "1 arquivo";
+    AppSpaceFolders =>
+        "{n} folders",
+        "{n} pastas";
+    AppSpaceFolderOne =>
+        "1 folder",
+        "1 pasta";
     AppSpaceAboutSize =>
         "{name}, about {size}",
         "{name}, cerca de {size}";
@@ -146,6 +167,9 @@ messages! {
     AppSpaceStillToRead =>
         "{n} still to read",
         "Faltam {n}";
+    AppSpaceStillToReadOne =>
+        "1 still to read",
+        "Falta 1";
 
     AppSpacePersonal =>
         "Personal folders not read:",

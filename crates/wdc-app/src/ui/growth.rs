@@ -32,6 +32,11 @@ const SHOWN: usize = 6;
 /// The width of a row's bar.
 const BAR: f32 = 160.0;
 
+/// The side of a row's tile, small enough that its mark is not lost in it.
+fn tile_side(d: Density) -> f32 {
+    d.pick(32.0, 28.0, 0.0)
+}
+
 /// How far a folder inside another of its row stands in.
 const STEP: f32 = 16.0;
 
@@ -100,6 +105,8 @@ struct Said {
     up: bool,
     /// The bar's share of its track, and whether it is only an outline.
     bar: Option<(f32, bool)>,
+    /// There is something to show under it.
+    opens: bool,
     /// Its accessible name.
     label: String,
 }
@@ -213,7 +220,10 @@ impl Screen {
             }
             Page::Changes { diff, listed } => {
                 title(ui, d, &finding(lang, diff.delta_bytes), options);
-                let under = if listed.grew.is_empty() && listed.shrank.is_empty() {
+                // "No folder changed" only where nothing at all is listed: a large file or a count
+                // of folders not shown would make it untrue.
+                let rows = !listed.grew.is_empty() || !listed.shrank.is_empty();
+                let under = if !rows && listed.files.is_empty() && diff.more == 0 {
                     lang.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(lang, diff.min_bytes))])
                 } else {
                     let from = date(lang, &diff.from.created, self.clock.offset_minutes, self.clock.year);
@@ -329,7 +339,7 @@ impl Screen {
         let p = Palette::of(ui);
         super::approval::separator(ui, p.border);
         let width = ui.available_width();
-        let tile = d.pick(48.0_f32, 38.0, 0.0);
+        let tile = tile_side(d);
         let gap = d.pick(12.0_f32, 8.0, 6.0);
         let chevron = d.pick(16.0_f32, 14.0, 12.0);
         let pad = d.pick(10.0_f32, 7.0, 3.0);
@@ -347,10 +357,16 @@ impl Screen {
         let (rect, _) = ui.allocate_exact_size(vec2(width, pad + head + pad), egui::Sense::hover());
         let id = egui::Id::unique(("growth-row", group as u8, i));
         let open = self.open == Some((group, i));
-        let response = button(ui, id, rect, open, &said.label);
+        let response = if said.opens {
+            button(ui, id, rect, open, &said.label)
+        } else {
+            let response = ui.interact(rect, id, egui::Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said.label));
+            response
+        };
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
-            if response.hovered() {
+            if said.opens && response.hovered() {
                 painter.rect_filled(rect, d.pick(10.0, 8.0, 6.0), p.card);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -359,7 +375,7 @@ impl Screen {
             let level = first + cap_middle(painter, Text::Name.font(d));
             let colour = if said.up { p.blue } else { p.teal };
             if tile > 0.0 {
-                let at = Rect::from_min_size(pos2(rect.left(), top), vec2(tile, tile));
+                let at = Rect::from_min_size(pos2(rect.left(), top + ((head - tile) / 2.0).floor()), vec2(tile, tile));
                 painter.rect_filled(at, d.pick(10.0, 8.0, 6.0), p.raised);
                 trend(painter, at.center(), said.up, colour);
             }
@@ -374,12 +390,14 @@ impl Screen {
                 let track = Rect::from_min_size(pos2(rect.left() + bar_x, level - 6.0), vec2(bar, 12.0));
                 share_bar(painter, &p, track, share * grown, colour, outlined);
             }
-            let mark = if open { Icon::ChevronDown } else { Icon::ChevronRight };
-            mark.paint(painter, pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
+            if said.opens {
+                let mark = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+                mark.paint(painter, pos2(rect.right() - chevron / 2.0, level), chevron, p.text_3);
+            }
             focus_ring(ui, &response);
         }
         self.follow(ui, id, rect);
-        if toggled(ui, &response, id, rect) {
+        if said.opens && toggled(ui, &response, id, rect) {
             self.open = (!open).then_some((group, i));
             self.reveal = !open;
             ui.ctx().request_repaint();
@@ -391,7 +409,7 @@ impl Screen {
     fn detail(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, item: &Item) {
         let p = Palette::of(ui);
         let width = ui.available_width();
-        let tile = d.pick(48.0_f32, 38.0, 0.0);
+        let tile = tile_side(d);
         let gap = d.pick(12.0_f32, 8.0, 6.0);
         let text_x = if tile > 0.0 { tile + gap } else { 0.0 };
         // Where the row's own size ends.
@@ -566,7 +584,10 @@ fn said(lang: Lang, item: &Item, scale: u64) -> Said {
     label.push(size.clone());
     label.retain(|part| !part.is_empty());
     let share = (item.delta.unsigned_abs() as f64 / scale.max(1) as f64) as f32;
-    Said { name, sentence, size, up, bar: (!new_file).then_some((share, item.change == Change::Removed)), label: label.join(", ") }
+    let bar = (!new_file).then_some((share, item.change == Change::Removed));
+    // The quarantine's row has no folders: without its two sizes there is nothing under it.
+    let opens = !item.folders.is_empty() || item.old > 0 || item.new > 0;
+    Said { name, sentence, size, up, bar, opens, label: label.join(", ") }
 }
 
 /// The size a row says: signed, but for a file that is new among the largest, of which only its

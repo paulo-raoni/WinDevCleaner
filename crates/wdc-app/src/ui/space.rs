@@ -199,13 +199,15 @@ struct Picture {
     list: Vec<(Key, u64)>,
     tones: Vec<usize>,
     centre: String,
-    /// The words under the centre's figure, and their short form for a small window.
+    /// The words under the centre's figure, and what a compact window says of them under the
+    /// ring instead.
     under: String,
-    short: String,
+    beneath: String,
     /// The accessible name of each part that can be chosen; none for a ring that is only seen.
     names: Vec<String>,
-    /// What the quarantine holds, its accessible name and the line under the ring.
-    held: Option<(u64, String, String)>,
+    /// What the quarantine holds, its accessible name and the line under the ring, whole and
+    /// compact.
+    held: Option<(u64, String, String, String)>,
     pace: Pace,
 }
 
@@ -216,7 +218,7 @@ impl Default for Picture {
             tones: Vec::new(),
             centre: String::new(),
             under: String::new(),
-            short: String::new(),
+            beneath: String::new(),
             names: Vec::new(),
             held: None,
             pace: Pace::Smooth,
@@ -415,18 +417,18 @@ impl Screen {
         }
 
         // The ring.
-        let (centre, under, short_under) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
+        let (centre, under, beneath) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
             (Some(_), _) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceInFolder).to_string(), String::new()),
             (None, Some((volume, free))) => {
                 let under = lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]);
-                (fmt::bytes(lang, free), under, lang.t(Msg::AppSpaceFreeWord).to_string())
+                (fmt::bytes(lang, free), under.clone(), under)
             }
             (None, None) => {
                 let read = lang.t(Msg::AppSpaceReadWord).to_string();
                 (fmt::bytes(lang, level.bytes), read.clone(), read)
             }
         };
-        page.ring = Picture { centre, under, short: short_under, ..Picture::default() };
+        page.ring = Picture { centre, under, beneath, ..Picture::default() };
 
         // The colours: of the top by folder, of a folder's contents by their order.
         let opened_path = opened.map(|o| report.dir_path(o)).unwrap_or_default();
@@ -456,6 +458,7 @@ impl Screen {
                     held,
                     lang.fmt(Msg::AppSpaceHeldName, &[("size", &size)]),
                     lang.fmt(Msg::AppSpaceAmber, &[("size", &size)]),
+                    lang.fmt(Msg::AppSpaceQuarantine, &[("size", &size)]),
                 ));
             }
         }
@@ -487,8 +490,8 @@ impl Screen {
         for (i, segment) in segments.iter().enumerate() {
             let at = segment.entries.start;
             if segment.others {
-                let n = fmt::count(lang, segment.entries.len() as u64);
-                let mut other = Row::new("others", lang.fmt(Msg::AppSpaceOther, &[("n", &n)]));
+                let said = counted(lang, segment.entries.len() as u64, Msg::AppSpaceOtherOne, Msg::AppSpaceOther);
+                let mut other = Row::new("others", said);
                 other.size = fmt::bytes(lang, segment.bytes);
                 (other.colour, other.segment) = (Some(tones[i]), Some(i));
                 other.act = Some(Act::Others);
@@ -540,13 +543,13 @@ impl Screen {
                 tones: vec![0],
                 centre: size.clone(),
                 under: read.clone(),
-                short: read,
+                beneath: read,
                 pace: Pace::Scan,
                 ..Picture::default()
             },
             title: lang.t(Msg::AppSpaceScanningTitle).into(),
             figure: Some(lang.fmt(Msg::AppSpaceSizeRead, &[("size", &size)])),
-            files: Some((lang.fmt(Msg::AppSpaceFiles, &[("n", &fmt::count(lang, sp.progress.files))]), scan_figures(lang, sp))),
+            files: Some((counted(lang, sp.progress.files, Msg::AppSpaceFileOne, Msg::AppSpaceFiles), scan_figures(lang, sp))),
             ..Page::default()
         };
         let Some(reading) = reading.filter(|r| r.known()) else {
@@ -558,8 +561,12 @@ impl Screen {
         let (ready, n) = (reading.ready(), reading.folders.len());
         let counts = [("done", fmt::count(lang, ready as u64)), ("n", fmt::count(lang, n as u64))];
         let counts: Vec<(&str, &str)> = counts.iter().map(|(name, value)| (*name, value.as_str())).collect();
-        page.lead = lang.fmt(Msg::AppSpaceReadyUnchanged, &counts);
-        page.lead_tiny = Some(lang.fmt(Msg::AppSpaceReady, &counts));
+        let (unchanged, alone) = match n {
+            1 => (Msg::AppSpaceReadyUnchangedOne, Msg::AppSpaceReadyOne),
+            _ => (Msg::AppSpaceReadyUnchanged, Msg::AppSpaceReady),
+        };
+        page.lead = lang.fmt(unchanged, &counts);
+        page.lead_tiny = Some(lang.fmt(alone, &counts));
 
         let done = reading.list();
         let folders: Vec<String> = done.named.iter().map(|&(f, _)| reading.folders[f].key().to_string()).collect();
@@ -608,8 +615,8 @@ impl Screen {
         }
         let waiting = reading.pending().len();
         if waiting > 0 {
-            let n = fmt::count(lang, waiting as u64);
-            page.rows.push(Row::line("to-read", lang.fmt(Msg::AppSpaceStillToRead, &[("n", &n)])));
+            let said = counted(lang, waiting as u64, Msg::AppSpaceStillToReadOne, Msg::AppSpaceStillToRead);
+            page.rows.push(Row::line("to-read", said));
         }
         page
     }
@@ -622,8 +629,8 @@ fn about(lang: Lang, report: &ScanReport) -> Vec<Fact> {
         Msg::AppScanSummary,
         &[
             ("size", &fmt::bytes(lang, t.bytes_on_disk)),
-            ("files", &fmt::count(lang, t.files)),
-            ("dirs", &fmt::count(lang, t.dirs)),
+            ("files", &counted(lang, t.files, Msg::AppSpaceFileOne, Msg::AppSpaceFiles)),
+            ("dirs", &counted(lang, t.dirs, Msg::AppSpaceFolderOne, Msg::AppSpaceFolders)),
             ("secs", &fmt::seconds(lang, report.duration_ms)),
         ],
     ))];
@@ -731,7 +738,7 @@ fn first_page(lang: Lang, disk: Option<&Disk>) -> Page {
     if let Some((volume, free)) = disk.and_then(|d| d.free.map(|free| (volume_name(&d.volume), free))) {
         ring.centre = fmt::bytes(lang, free);
         ring.under = lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume))]);
-        ring.short = lang.t(Msg::AppSpaceFreeWord).into();
+        ring.beneath = ring.under.clone();
     }
     Page {
         ring,
@@ -750,13 +757,22 @@ pub(super) fn scan_figures(lang: Lang, sp: &ScanProgress) -> String {
     };
     let figures = [("files", fmt::count(lang, sp.progress.files)), ("size", fmt::bytes(lang, sp.progress.bytes_on_disk))];
     let figures: Vec<(&str, &str)> = figures.iter().map(|(name, value)| (*name, value.as_str())).collect();
-    format!("{} ({who})", lang.fmt(Msg::AppScanning, &figures))
+    let msg = if sp.progress.files == 1 { Msg::AppScanningOne } else { Msg::AppScanning };
+    format!("{} ({who})", lang.fmt(msg, &figures))
+}
+
+/// `n` of a thing: `one` for a single one, else `many` with the figure.
+fn counted(lang: Lang, n: u64, one: Msg, many: Msg) -> String {
+    match n {
+        1 => lang.t(one).to_string(),
+        n => lang.fmt(many, &[("n", &fmt::count(lang, n))]),
+    }
 }
 
 // Drawing.
 
 /// Words in at most `rows` lines of the room's width, whole in their accessible name.
-pub(super) fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, centred: bool) -> egui::Response {
+fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, centred: bool) -> egui::Response {
     let width = ui.available_width();
     let mut job = LayoutJob::simple(text.to_string(), font, colour, width);
     job.wrap.max_rows = rows;
@@ -773,16 +789,10 @@ pub(super) fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows
 }
 
 /// One line of `text` at most `width` wide.
-pub(super) fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
+fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f32) -> Arc<egui::Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_string(), font, colour);
     job.wrap = egui::text::TextWrapping { max_width: width.max(1.0), max_rows: 1, break_anywhere: true, ..Default::default() };
     ui.painter().layout_job(job)
-}
-
-/// The chevron of a row that opens: the kit's icons do not have one yet.
-pub(super) fn chevron(painter: &egui::Painter, centre: egui::Pos2, down: bool, colour: Color32) {
-    let at = |x: f32, y: f32| centre + if down { vec2(y, x) } else { vec2(x, y) };
-    painter.add(Shape::line(vec![at(-2.0, -4.0), at(2.0, 0.0), at(-2.0, 4.0)], Stroke::new(1.5, colour)));
 }
 
 /// One line with the accessible name `said`, in the middle where `centred`.
@@ -943,15 +953,20 @@ impl Screen {
         })
         .inner;
 
-        // The ring, after the list in the order of Tab. Under it, where there is room: the
-        // running scan's file count, or what the amber arc is.
+        // The ring, after the list in the order of Tab. Under it, the running scan's file count
+        // where there is room, or what a compact window's centre has no room to say; and what
+        // the amber arc is.
         let regular = d == Density::Regular;
         let files = page.files.as_ref().filter(|_| regular);
-        let amber = page.ring.held.as_ref().filter(|_| regular).map(|h| h.2.clone());
+        let beneath = Some(page.ring.beneath.clone()).filter(|w| !regular && !w.is_empty());
+        let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
         let line_font = Text::Line.font(d);
         let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, left_width).size().y;
-        let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0) + amber.as_ref().map_or(0.0, |a| height(ui, a) + 4.0);
-        let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { area.height().min(180.0) }.min(left_width).max(1.0);
+        let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
+            + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
+        let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { (area.height() - caption).min(180.0) }
+            .min(left_width)
+            .max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
         let square = Rect::from_min_size(pos2(area.left() + (left_width - side) / 2.0, from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
@@ -964,8 +979,8 @@ impl Screen {
             if let Some((shown, said)) = files {
                 said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
             }
-            if let Some(amber) = &amber {
-                words(&mut ui, line_font.clone(), p.text_2, amber, 2, true);
+            for said in beneath.iter().chain(&amber) {
+                words(&mut ui, line_font.clone(), p.text_2, said, 2, true);
             }
         }
         let p = Palette::of(ui);
@@ -999,9 +1014,10 @@ impl Screen {
         data: &Picture,
         marked: Option<usize>,
     ) -> (Option<usize>, Option<(usize, bool)>) {
-        let under = if d == Density::Regular { &data.under } else { &data.short };
+        // A compact centre is the figure alone: its words would touch it.
+        let under = if d == Density::Regular { data.under.clone() } else { String::new() };
         let name = lang.fmt(Msg::AppSpaceRingName, &[("centre", &data.centre), ("under", &data.under)]);
-        let mut ring = Ring { centre: data.centre.clone(), under: under.clone(), large: true, name, ..Default::default() };
+        let mut ring = Ring { centre: data.centre.clone(), under, large: true, name, ..Default::default() };
         if !data.list.is_empty() {
             for (&(key, _), &tone) in data.list.iter().zip(&data.tones) {
                 self.tones.insert(key, tone);

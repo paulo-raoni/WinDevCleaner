@@ -15,7 +15,7 @@ use crate::core::growth::{date, listed, Clock, Listed};
 use crate::core::View;
 use crate::platform::{Settings, SystemColors};
 use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Window};
-use crate::ui::kit::Palette;
+use crate::ui::kit::{Icon, Palette};
 
 const MIB: i64 = 1 << 20;
 const SIZES: [(f32, f32); 5] = [(1120.0, 720.0), (900.0, 600.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)];
@@ -604,15 +604,84 @@ fn named(name: &str, kib: i64) -> (String, i64) {
 
 #[test]
 fn an_item_moved_into_the_quarantine_does_not_say_it_held_nothing_before() {
+    // The quarantine's own folder was there both times, so its row has both figures.
     let f = Fixture::new("growth-held");
-    let d = compared(&f, [200 * K, 100 * K, 100 * K, 100 * K, 0, K], [208 * K, 108 * K, 108 * K, 100 * K, 8 * K, K]);
+    let d = compared(&f, [200 * K, 100 * K, 100 * K, 90 * K, 0, K], [208 * K, 108 * K, 108 * K, 90 * K, 0, K]);
     let got = listed(&d, &f.data);
     assert_eq!(told(&got.grew), [named("quarantine", 8 * 1024)]);
+    assert!(got.grew[0].old > 0, "{:#?}", got.grew);
     put(&f, d);
     let mut window = window_of(&f);
     window.click(&moved_row(8));
     window.draw();
+    let [old, new] = [100, 108].map(|m| fmt::bytes(Lang::En, m * MIB as u64));
+    let before = Lang::En.fmt(Msg::AppGrowthBeforeNow, &[("old", &old), ("new", &new)]);
+    assert!(window.find(&before).is_some(), "{:#?}", window.widgets);
+}
+
+/// The chevrons painted, pointing either way.
+fn chevrons(window: &Window) -> usize {
+    let marks = [Icon::ChevronRight, Icon::ChevronDown].map(|i| i.glyph().to_string());
+    window.painted.iter().filter(|p| marks.contains(&p.text)).count()
+}
+
+#[test]
+fn a_row_with_nothing_under_it_is_no_button_and_has_no_chevron() {
+    // Known only from inside: the row has no figures of before and now.
+    let f = Fixture::new("growth-held-shut");
+    let d = compared(&f, [200 * K, 100 * K, 100 * K, 100 * K, 0, K], [208 * K, 108 * K, 108 * K, 100 * K, 8 * K, K]);
+    put(&f, d);
+    let mut window = window_of(&f);
+    let row = window.widget(&moved_row(8)).clone();
+    assert_eq!((row.role, row.expanded), (egui::accesskit::Role::Label, None));
+    assert_eq!(chevrons(&window), 0, "{:#?}", window.painted);
+    window.click_at(row.rect.center());
+    window.draw();
     assert!(!window.shows("before"), "{:#?}", window.widgets);
+    // A row with a folder under it has its chevron.
+    let (_f, window) = shown("growth-shut-other", four(), 1120.0, 720.0);
+    assert_eq!(chevrons(&window), 4, "{:#?}", window.painted);
+}
+
+#[test]
+fn each_row_has_a_small_tile_with_its_mark_in_the_middle() {
+    for (width, height, side) in [(1120.0, 720.0, 32.0), (640.0, 400.0, 28.0)] {
+        let (_f, window) = shown(&format!("growth-tile-{width}"), four(), width, height);
+        let p = Palette::dark();
+        let tiles: Vec<Rect> = window
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) if r.fill == p.raised && r.rect.width() == r.rect.height() => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert!(!tiles.is_empty() && tiles.iter().all(|t| t.width() == side), "{width}: {tiles:?}");
+        let marks: Vec<Rect> = window
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Path(p) if p.closed && p.points.len() == 3 => Some(Rect::from_points(&p.points)),
+                _ => None,
+            })
+            .collect();
+        for mark in marks {
+            assert!(tiles.iter().any(|t| t.center().distance(mark.center()) < 0.6), "{mark:?} {tiles:?}");
+        }
+        let name = painted(&window, "fresh").left();
+        assert!(name > tiles[0].right() && name - tiles[0].right() < 14.0, "{name} {tiles:?}");
+    }
+}
+
+#[test]
+fn no_folder_changed_is_said_only_where_nothing_is_listed() {
+    let nothing = Lang::En.fmt(Msg::AppGrowthNothing, &[("min", &fmt::bytes(Lang::En, MIB as u64))]);
+    let large = vec![file("large.bin", Change::New, 0, 700)];
+    for (i, (files, more, said)) in [(vec![], 0, true), (large, 0, false), (vec![], 3, false)].into_iter().enumerate() {
+        let (_f, window) = shown(&format!("growth-line-{i}"), diff(700 * MIB, vec![], files, more), 1120.0, 720.0);
+        assert_eq!(window.find(&nothing).is_some(), said, "{i}: {:#?}", window.widgets);
+        assert_eq!(window.find("Since 1 January, 03:04").is_some(), !said, "{i}: {:#?}", window.widgets);
+    }
 }
 
 #[test]
@@ -628,7 +697,9 @@ fn a_folder_that_holds_the_quarantine_is_listed_without_what_the_quarantine_took
     let window = window_of(&f);
     // The largest first, and the folder that held the quarantine with what remains of it.
     let base = f.base.file_name().unwrap().to_string_lossy().into_owned();
-    assert_eq!(rows(&window), [Lang::En.t(Msg::AppGrowthQuarantine), "other", "data"]);
+    // The quarantine's row has nothing to open: it is no button.
+    assert_eq!(rows(&window), ["other", "data"]);
+    assert!(window.widget(&moved_row(8)).rect.bottom() <= painted(&window, "other").top(), "{:#?}", window.widgets);
     assert!(window.find(&row_in(Lang::En, "data", &base, Msg::AppGrowthGrown, &plus(2))).is_some(), "{:#?}", window.widgets);
 
     // It grew 8.5: what remains is under the smallest change listed.
@@ -1113,7 +1184,7 @@ fn the_folders_left_out_are_said_at_the_end() {
 #[test]
 fn a_small_window_has_no_bar_and_the_smallest_no_tile() {
     let tiles = |window: &Window| {
-        window.shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.rect.width() == r.rect.height() && r.rect.width() >= 30.0)).count()
+        window.shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.rect.width() == r.rect.height() && r.rect.width() >= 28.0)).count()
     };
     for (width, height, with_tiles, with_bars) in [(1120.0, 1000.0, 4, 4), (640.0, 800.0, 4, 4), (640.0, 400.0, 1, 0), (427.0, 267.0, 0, 0)] {
         let (_f, window) = shown(&format!("growth-densities-{width}-{height}"), four(), width, height);
