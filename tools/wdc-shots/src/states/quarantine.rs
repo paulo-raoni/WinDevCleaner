@@ -16,6 +16,8 @@ use crate::demo::{self, GIB, MIB};
 pub fn states() -> Vec<State> {
     vec![
         State::new("empty", empty),
+        State::new("empty-left-small", empty_left).size(640.0, 400.0),
+        State::new("empty-left-320", empty_left).size(320.0, 200.0),
         State::new("held", held),
         State::new("held-many", held_many),
         State::new("held-many-open", held_many_open),
@@ -97,6 +99,13 @@ fn confirm_notice(app: &Arc<AppCore>, lang: Lang) -> Keep {
     confirm_unseen_small(app, lang);
     let who = Who::Agent(demo::AGENT.into());
     app.shared.lock().unwrap().notice.push(who, Asked::Plan("d3m0".into()), Why::Expired);
+    None
+}
+
+/// Nothing held any more, after a deletion that left two items where they were.
+fn empty_left(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let left = entries().into_iter().take(2).map(|e| (e.original, Left::NotAsListed)).collect();
+    show(app, Vec::new(), Some(Change::Deleted { deleted: 0, bytes: 0, left }), false);
     None
 }
 

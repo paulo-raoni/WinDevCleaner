@@ -1721,3 +1721,26 @@ fn a_row_cut_by_the_end_of_the_list_is_not_seen_until_it_is_scrolled_whole_into_
     window.draw();
     assert!(!window.widget(WITH_HELLO).disabled);
 }
+
+#[test]
+fn restore_in_an_opened_row_brings_back_that_folder_only() {
+    let f = Fixture::new("quarantine-second-folder");
+    let held = hold(&f, &["CachedData", "GPUCache"], true);
+    f.hello(true);
+    open_screen(&f);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    window.click_at(row_named(&window, "VS Code cache").center());
+    window.draw();
+    let second = window.all("Restore")[1].rect;
+    // The folder whose path stands on the button's line.
+    let on_line = |e: &&Entry| window.widgets.iter().any(|w| w.text == e.original && (w.rect.center().y - second.center().y).abs() < 12.0);
+    let of = held.iter().find(on_line).expect("a path beside the button").clone();
+    let other = held.iter().find(|e| e.id != of.id).expect("two").clone();
+    window.click_at(second.center());
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, true);
+    assert_eq!(done(&f), Change::Restored(of.original.clone()));
+    assert!(PathBuf::from(&of.original).exists() && !PathBuf::from(&other.original).exists());
+    assert_eq!(held_ids(&f), [other.id]);
+}

@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -122,17 +122,28 @@ pub(super) struct Row<'a> {
 
 /// The rows of these items, the largest first and equal ones by name.
 pub(super) fn rows_of<'a>(items: &[&'a Entry], lang: Lang) -> Vec<Row<'a>> {
-    let words: Vec<String> = items
-        .iter()
-        .map(|e| item_words(lang, &e.rule_id).map_or_else(|| lang.t(Msg::ItemNameUnknown).to_string(), |(name, _)| name))
-        .collect();
+    rows_with(items, lang, &ends_among(items, lang))
+}
+
+/// What an item of this rule is called.
+fn name_of(lang: Lang, rule: &str) -> String {
+    item_words(lang, rule).map_or_else(|| lang.t(Msg::ItemNameUnknown).to_string(), |(name, _)| name)
+}
+
+/// For each item, the end of its path that tells it from the others of its name among these.
+fn ends_among(items: &[&Entry], lang: Lang) -> Vec<Option<String>> {
+    let words: Vec<String> = items.iter().map(|e| name_of(lang, &e.rule_id)).collect();
     let named: Vec<(&str, &str, bool)> = items
         .iter()
         .zip(&words)
         // An item of no known rule always says which it is.
         .map(|(e, name)| (name.as_str(), e.original.as_str(), rule_of(&e.rule_id).is_none() || one_of_many(&e.rule_id)))
         .collect();
-    let ends = ends(&named);
+    ends(&named)
+}
+
+/// The rows of these items, a single one called by its end of `ends`.
+fn rows_with<'a>(items: &[&'a Entry], lang: Lang, ends: &[Option<String>]) -> Vec<Row<'a>> {
     let grouped: Vec<Grouped<'_>> = items
         .iter()
         .map(|e| Grouped {
@@ -152,7 +163,7 @@ pub(super) fn rows_of<'a>(items: &[&'a Entry], lang: Lang) -> Vec<Row<'a>> {
             let mut of: Vec<&Entry> = g.of.iter().map(|&k| items[k]).collect();
             // Stable: equal sizes keep the index's order.
             of.sort_by_key(|e| Reverse(e.bytes_on_disk));
-            let name = many.then(|| several(lang, &items[n].rule_id)).flatten().unwrap_or_else(|| words[n].clone());
+            let name = many.then(|| several(lang, &items[n].rule_id)).flatten().unwrap_or_else(|| name_of(lang, &items[n].rule_id));
             let end = ends[n].as_ref().filter(|_| !many).map(|end| shown_path(end));
             Row { name, end, bytes: sum(of.iter().map(|e| e.bytes_on_disk)), items: of }
         })
@@ -170,20 +181,15 @@ pub(super) struct Section<'a> {
 
 /// The section of what may be deleted now, then the one of what waits.
 pub(super) fn arrange(held: &[Entry], lang: Lang, now: u64) -> [Section<'_>; 2] {
-    // Named over all that is held, so that no two sections call two items alike.
+    // The ends are worked out over all that is held: two single items of one name are told apart
+    // also where one is in each section.
     let all: Vec<&Entry> = held.iter().collect();
-    let names: HashMap<*const Entry, Option<String>> =
-        rows_of(&all, lang).into_iter().filter(|r| r.items.len() == 1).map(|r| (std::ptr::from_ref(r.items[0]), r.end)).collect();
+    let ends = ends_among(&all, lang);
     [true, false].map(|may| {
-        let items: Vec<&Entry> = held.iter().filter(|e| deletable(e, true, now) == may).collect();
+        let (items, ends): (Vec<&Entry>, Vec<Option<String>>) =
+            all.iter().zip(&ends).filter(|(e, _)| deletable(e, true, now) == may).map(|(e, end)| (*e, end.clone())).unzip();
         let bytes = sum(items.iter().map(|e| e.bytes_on_disk));
-        let mut rows = rows_of(&items, lang);
-        for r in rows.iter_mut().filter(|r| r.items.len() == 1) {
-            if let Some(Some(end)) = names.get(&std::ptr::from_ref(r.items[0])) {
-                r.end = Some(end.clone());
-            }
-        }
-        Section { now: may, bytes, rows }
+        Section { now: may, bytes, rows: rows_with(&items, lang, &ends) }
     })
 }
 
@@ -208,6 +214,16 @@ fn days_here_text(lang: Lang, days: u64) -> String {
         0 => lang.t(Msg::AppDaysHereToday).to_string(),
         1 => lang.t(Msg::AppDaysHereOne).to_string(),
         n => lang.fmt(Msg::AppDaysHere, &[("n", &n.to_string())]),
+    }
+}
+
+/// How long the items of one row have been here, from the latest to arrive to the first.
+fn days_range_text(lang: Lang, from: u64, to: u64) -> String {
+    match (from, to) {
+        (a, b) if a == b => days_here_text(lang, a),
+        (0, 1) => lang.t(Msg::AppDaysHereUpToOne).to_string(),
+        (0, b) => lang.fmt(Msg::AppDaysHereUpTo, &[("b", &b.to_string())]),
+        (a, b) => lang.fmt(Msg::AppDaysHereRange, &[("a", &a.to_string()), ("b", &b.to_string())]),
     }
 }
 
@@ -371,12 +387,26 @@ impl Screen {
         let rows_in = motion::progress(ui, enter, allowed, all_in) >= 1.0;
         let clip = ui.clip_rect().intersect(area.expand(4.0));
         let mut place = Place::default();
+        // A new result, or the end of a change, is shown from the top.
+        let changed = self.topped != held.listing.last_change || (self.was_busy && !held.busy);
+        self.topped = held.listing.last_change.clone();
         if items.is_empty() {
             #[cfg(test)]
             {
                 self.held = Some((area, 0.0));
             }
-            self.nothing(ui, lang, core, d, &held, area);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                ui.set_clip_rect(clip);
+                whole_lines(ui, d);
+                let mut scroll = egui::ScrollArea::vertical().id_salt("held-empty").auto_shrink([false, false]);
+                if changed {
+                    scroll = scroll.vertical_scroll_offset(0.0);
+                }
+                kit::scroll(ui, scroll.min_scrolled_height(area.height()), |ui| {
+                    let page = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), area.height()));
+                    self.nothing(ui, lang, core, d, &held, page);
+                });
+            });
         } else {
             let mut right = area;
             if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
@@ -389,16 +419,11 @@ impl Screen {
             ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                 ui.set_clip_rect(clip);
                 ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-                if d != Density::Regular {
-                    // In a small window a line is drawn in its own colour, or not at all.
-                    ui.spacing_mut().scroll.fade.strength = 0.0;
-                }
+                whole_lines(ui, d);
                 // Above everything that scrolls: it is on screen whenever a Restore button is.
                 if held.listing.hello == Some(false) {
                     click_line(ui, lang, d);
                 }
-                let changed = self.topped != held.listing.last_change || (self.was_busy && !held.busy);
-                self.topped = held.listing.last_change.clone();
                 let low = ui.available_rect_before_wrap();
                 let shown = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
@@ -620,7 +645,9 @@ fn confirm_header<'a>(
             ui.add_space(air.above);
             ui.horizontal_top(|ui| {
                 let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), Sense::hover());
-                Icon::Trash.paint(ui.painter(), slot.center(), icon, p.red);
+                // Level with the capitals of the title's first line.
+                let level = slot.top() + kit::widgets::cap_middle(ui.painter(), Text::Head.font(d));
+                Icon::Trash.paint(ui.painter(), pos2(slot.center().x, level), icon, p.red);
                 ui.vertical(|ui| {
                     kit::text::title(ui, d, &heading, large);
                     ui.add_space(air.under);
@@ -645,11 +672,14 @@ fn listed(ui: &mut egui::Ui, lang: Lang, d: Density, items: &[Entry], rows: &mut
         approval::separator(ui, p.border);
         // Never past what shows: a row beyond the list's edge would never count as seen.
         let width = ui.available_width().min(ui.clip_rect().right() - ui.cursor().left());
+        // A single item's path stands under its name, and its size is the head's.
+        let single = (row.items.len() == 1).then(|| row.items[0]);
         let head = Head {
             icon: icon_of(&row.items[0].rule_id),
             name: row.name,
             end: row.end,
-            line: (row.items.len() > 1).then(|| count_text(lang, &row.items)),
+            line: Some(single.map_or_else(|| count_text(lang, &row.items), |e| shown_path(&e.original))),
+            line_is_path: single.is_some(),
             size: Some(fmt::bytes(lang, row.bytes)),
             steps: None,
             path: None,
@@ -661,13 +691,23 @@ fn listed(ui: &mut egui::Ui, lang: Lang, d: Density, items: &[Entry], rows: &mut
         let (rect, what) = ui.allocate_exact_size(vec2(width, laid.height), Sense::hover());
         let said = laid.said.clone();
         what.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
-        let header = laid.header(rect);
+        let header = match single {
+            Some(_) => laid.name_and_size(ui.painter(), rect),
+            None => laid.header(rect),
+        };
+        let path = laid.line_at(rect).filter(|_| single.is_some());
         if let Some(tile) = laid.tile(rect).filter(|_| d != Density::Regular) {
             keep_whole(ui, tile);
         }
         laid.paint(ui, rect, None);
         rows.extend(row.items.iter().map(|e| (at(e), 1, header)));
-        for (k, e) in row.items.iter().enumerate() {
+        if let (Some(e), Some(path)) = (single, path) {
+            let said = shown_path(&e.original);
+            let label = ui.interact(path, egui::Id::unique(("confirm-line", n, 0, 0)), Sense::hover());
+            label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+            rows.push((at(e), 0, path));
+        }
+        for (k, e) in row.items.iter().enumerate().filter(|_| single.is_none()) {
             let size = ui.painter().layout_no_wrap(fmt::bytes(lang, e.bytes_on_disk), Text::Line.font(d), p.text);
             let wide = (width - m.text_x - size.size().x - m.gap).max(1.0);
             let path = ui.painter().layout(shown_path(&e.original), Text::OpenPath.font(d), p.text_2, wide);
@@ -691,6 +731,18 @@ fn listed(ui: &mut egui::Ui, lang: Lang, d: Density, items: &[Entry], rows: &mut
 
 // ---------------------------------------------------------------- the head
 
+/// The air a section heading has above it.
+fn section_air(d: Density) -> f32 {
+    d.pick(16.0, 10.0, 6.0)
+}
+
+/// In a small window a line is drawn in its own colour, or not at all.
+fn whole_lines(ui: &mut egui::Ui, d: Density) {
+    if d != Density::Regular {
+        ui.spacing_mut().scroll.fade.strength = 0.0;
+    }
+}
+
 /// That the click on Restore is the proof.
 fn click_line(ui: &mut egui::Ui, lang: Lang, d: Density) {
     const ICON_ROOM: f32 = 24.0;
@@ -709,21 +761,18 @@ fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &H
     let bytes = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
     plan::head(ui, d, &lang.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(lang, bytes))]));
     plan::under_head(ui, d, lang.t(Msg::AppHeldLead));
-    ui.add_space(d.pick(8.0, 4.0, 2.0));
     // In the smallest window the result comes first: below the button it would be out of sight.
     if d == Density::Tiny {
         result_line(ui, lang, d, held);
     }
     if may > 0 || held.asking || changing.is_some() {
+        ui.add_space(d.pick(8.0, 4.0, 2.0));
         ui.horizontal_wrapped(|ui| {
             delete_button(ui, lang, core, d, held, may);
             goes_on(ui, lang, d, held, changing);
         });
     }
     if d != Density::Tiny {
-        if held.listing.last_change.is_some() {
-            ui.add_space(d.pick(8.0, 4.0, 2.0));
-        }
         result_line(ui, lang, d, held);
     }
     left_lines(ui, lang, d, held);
@@ -776,6 +825,7 @@ fn result_line(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
     };
     let (icon, ink) = if good { (Icon::Check, p.teal) } else { (Icon::Warning, p.amber) };
     let m = Measures::of(d);
+    plan::gap(ui, section_air(d));
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let font = Text::Line.font(d);
@@ -797,10 +847,22 @@ fn result_line(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
                 None => Msg::AppExistsAgainAny,
             };
             line(ui, lang.t(what), p.text);
+            // Each path beside its label where both fit on one line, else under it.
             for (label, path) in [(Msg::AppExistsAgainOld, original), (Msg::AppExistsAgainHeld, stored)] {
                 ui.add_space(4.0);
-                line(ui, lang.t(label), p.text_2);
-                ui.add(egui::Label::new(Text::OpenPath.rich(d, shown_path(path)).color(p.text)).wrap());
+                let (label, path) = (lang.t(label), shown_path(path));
+                let width = |text: &str, font: Text| ui.painter().layout_no_wrap(text.to_string(), font.font(d), p.text).size().x;
+                let held_path = Text::OpenPath.rich(d, path.as_str()).color(p.text);
+                if width(label, Text::Line) + m.gap + width(&path, Text::OpenPath) <= ui.available_width() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = m.gap;
+                        ui.add(egui::Label::new(Text::Line.rich(d, label).color(p.text_2)).extend());
+                        ui.add(egui::Label::new(held_path).extend());
+                    });
+                } else {
+                    line(ui, label, p.text_2);
+                    ui.add(egui::Label::new(held_path).wrap());
+                }
             }
             ui.add_space(4.0);
             line(ui, lang.t(Msg::AppExistsAgainDo), p.text);
@@ -850,7 +912,7 @@ impl Drawing<'_> {
         let mut first = true;
         for section in sections.iter().filter(|s| !s.rows.is_empty()) {
             if !first {
-                ui.add_space(d.pick(16.0, 10.0, 6.0));
+                ui.add_space(section_air(d));
             }
             first = false;
             let msg = if section.now { Msg::AppSectionNow } else { Msg::AppSectionWaiting };
@@ -887,6 +949,7 @@ impl Drawing<'_> {
             name: row.name.clone(),
             end: row.end.clone(),
             line: Some(sentence_of(lang, &row.items, may, self.now)),
+            line_is_path: false,
             size: Some(fmt::bytes(lang, row.bytes)),
             steps: one.filter(|_| !may).map(|e| 7_u64.saturating_sub(days_left(e, self.now))),
             path: None,
@@ -898,7 +961,7 @@ impl Drawing<'_> {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), laid.height), Sense::hover());
         let id = egui::Id::unique(("held-row", &salted));
         let response = item::target(ui, id, rect, open, &laid.said);
-        let at = laid.button_at(rect, self.restore);
+        let at = laid.button_at(ui.painter(), rect, self.restore);
         laid.paint(ui, rect, Some(&response));
         // A click meant for the Restore button, also a disabled one, is not the row's. Keys and
         // assistive technology aim at the row itself.
@@ -911,7 +974,8 @@ impl Drawing<'_> {
             ui.ctx().request_repaint();
         }
         if let Some(e) = one {
-            self.restore(ui, e, at, &salted, &row.name);
+            let called = row.end.as_ref().map_or_else(|| row.name.clone(), |end| format!("{}: {end}", row.name));
+            self.restore(ui, e, at, &salted, &called);
         }
         if open {
             self.opened(ui, row, may);
@@ -977,9 +1041,15 @@ impl Drawing<'_> {
                 }
             }
             None => {
+                // Only where the days left differ does each folder say its own.
+                let left = days_left(first, self.now);
+                let each = !may && row.items.iter().any(|e| days_left(e, self.now) != left);
                 for e in &row.items {
-                    self.folder(ui, e, may);
+                    self.folder(ui, e, each);
                 }
+                let here = row.items.iter().map(|e| days_here(e, self.now));
+                let (from, to) = here.fold((u64::MAX, 0), |(a, b), n| (a.min(n), b.max(n)));
+                text(ui, plain(days_range_text(lang, from, to)));
             }
         }
         if !may {
@@ -1012,8 +1082,9 @@ impl Drawing<'_> {
         ui.add_space(m.pad);
     }
 
-    /// The line of one folder of a row of several: its path, its days, its size and its Restore.
-    fn folder(&mut self, ui: &mut egui::Ui, e: &Entry, may: bool) {
+    /// The line of one folder of a row of several: its path, its size and its Restore, and with
+    /// `left` the days it still waits, beside the size where they fit, else under the path.
+    fn folder(&mut self, ui: &mut egui::Ui, e: &Entry, left: bool) {
         let p = Palette::of(ui);
         let (lang, d) = (self.lang, self.d);
         let m = Measures::of(d);
@@ -1025,18 +1096,34 @@ impl Drawing<'_> {
         let size = ui.painter().layout_no_wrap(fmt::bytes(lang, e.bytes_on_disk), Text::Line.font(d), p.text);
         // The button and the sizes keep the columns of the rows.
         let button_left = width - m.gap - m.chevron - self.restore.x;
-        let size_right = button_left - m.gap;
-        let wide = (size_right - size.size().x - m.gap - m.text_x).max(40.0);
-        let days = if may { days_here_text(lang, days_here(e, self.now)) } else { days_left_text(lang, days_left(e, self.now)) };
-        let path = ui.painter().layout(shown_path(&e.original), Text::OpenPath.font(d), p.text_2, wide);
-        let days = ui.painter().layout(days, Text::Open.font(d), p.text_2, wide);
-        let high = (path.size().y + 2.0 + days.size().y).max(self.restore.y).ceil();
+        let size_left = button_left - m.gap - size.size().x;
+        let room = size_left - m.gap - m.text_x;
+        let days = left.then(|| ui.painter().layout_no_wrap(days_left_text(lang, days_left(e, self.now)), Text::Line.font(d), p.text_2));
+        let shown = shown_path(&e.original);
+        let one_line = ui.painter().layout_no_wrap(shown.clone(), Text::OpenPath.font(d), p.text_2).size().x;
+        let beside = days.as_ref().is_some_and(|g| one_line + m.gap + g.size().x <= room);
+        let taken = days.as_ref().filter(|_| beside).map_or(0.0, |g| g.size().x + m.gap);
+        let path = ui.painter().layout(shown, Text::OpenPath.font(d), p.text_2, (room - taken).max(40.0));
+        // Size and button stand on the centre line of the path's first line.
+        let middle = kit::widgets::cap_middle(ui.painter(), Text::OpenPath.font(d));
+        let line_middle = kit::widgets::cap_middle(ui.painter(), Text::Line.font(d));
+        let over = (self.restore.y / 2.0 - middle).max(0.0).ceil();
+        let under = days.as_ref().filter(|_| !beside).map_or(0.0, |g| 2.0 + g.size().y);
+        let high = (over + (path.size().y + under).max(middle + self.restore.y / 2.0)).ceil();
         let (rect, _) = ui.allocate_exact_size(vec2(width, high + 8.0), Sense::hover());
-        let left = rect.left() + m.text_x;
-        let path_at = Rect::from_min_size(pos2(left, rect.top()), path.size());
-        let days_at = Rect::from_min_size(pos2(left, path_at.bottom() + 2.0), days.size());
-        let size_at = Rect::from_min_size(pos2(rect.left() + size_right - size.size().x, rect.top()), size.size());
-        for (part, at, galley) in [(0, path_at, path), (1, days_at, days), (2, size_at, size)] {
+        let (left, top) = (rect.left() + m.text_x, rect.top() + over);
+        let level = top + middle;
+        let path_at = Rect::from_min_size(pos2(left, top), path.size());
+        let size_at = Rect::from_min_size(pos2(rect.left() + size_left, level - line_middle), size.size());
+        let days = days.map(|g| {
+            let at = if beside {
+                pos2(size_at.left() - m.gap - g.size().x, level - line_middle)
+            } else {
+                pos2(left, path_at.bottom() + 2.0)
+            };
+            (1, Rect::from_min_size(at, g.size()), g)
+        });
+        for (part, at, galley) in [Some((0, path_at, path)), days, Some((2, size_at, size))].into_iter().flatten() {
             let said = galley.job.text.clone();
             let label = ui.interact(at, egui::Id::unique(("held-folder", &salted, part)), Sense::hover());
             label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
@@ -1044,7 +1131,7 @@ impl Drawing<'_> {
                 ui.painter().galley(at.min, galley, p.text);
             }
         }
-        let at = Rect::from_min_size(pos2(rect.left() + button_left, rect.top()), self.restore);
+        let at = Rect::from_min_size(pos2(rect.left() + button_left, (level - self.restore.y / 2.0).round()), self.restore);
         self.restore(ui, e, at, &salted, &shown_path(&e.original));
     }
 }

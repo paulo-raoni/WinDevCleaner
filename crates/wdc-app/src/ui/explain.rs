@@ -199,6 +199,10 @@ impl Screen {
         let area = ui.available_rect_before_wrap();
         // Another explanation starts at its top.
         let at = e.as_ref().map_or(0, |e| Arc::as_ptr(e) as usize as u64);
+        if d != Density::Regular {
+            // In a small window a line is drawn in its own colour, or not at all.
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         let height = &mut self.empty;
         self.scroll.list(ui, at, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
@@ -232,10 +236,7 @@ fn page(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, e: &Arc<
     let p = Palette::of(ui);
     let v = verdict(e);
     let gap = d.pick(14.0, 6.0, 4.0);
-    heading(ui, d, v, lang.t(headline(v)));
-    if let Some(said) = says(lang, v, e) {
-        under_head(ui, d, &said);
-    }
+    heading(ui, d, v, lang.t(headline(v)), says(lang, v, e).as_deref());
     ui.add_space(gap);
     row(ui, lang, d, v, e);
     if !matches!(v, Verdict::Gone | Verdict::Link) {
@@ -265,8 +266,8 @@ fn page(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, e: &Arc<
     details(ui, lang, core, d, v, e, open);
 }
 
-/// The verdict, with an icon that only repeats it.
-fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str) {
+/// The verdict, with an icon that only repeats it, and under its words the sentence.
+fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str, said: Option<&str>) {
     let p = Palette::of(ui);
     let (icon, ink) = match v {
         Verdict::Cleanable => (Icon::Check, p.teal),
@@ -283,7 +284,12 @@ fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str) {
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;
         let (slot, _) = ui.allocate_exact_size(vec2(size, line), Sense::hover());
         icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + cap_middle(ui.painter(), font)), size, ink);
-        ui.vertical(|ui| kit::text::title(ui, d, text, large));
+        ui.vertical(|ui| {
+            kit::text::title(ui, d, text, large);
+            if let Some(said) = said {
+                under_head(ui, d, said);
+            }
+        });
     });
 }
 
@@ -302,7 +308,8 @@ fn row(ui: &mut egui::Ui, lang: Lang, d: Density, v: Verdict, e: &Explanation) {
     };
     let line = match (&e.rule, words) {
         _ if gone => None,
-        (None, _) => Some(lang.t(Msg::AppExplainNotKnown).to_string()),
+        // Not where the page's own title and sentence already say that.
+        (None, _) => (v != Verdict::Unknown).then(|| lang.t(Msg::AppExplainNoRule).to_string()),
         _ if cost_withheld(v, e) => Some(lang.t(Msg::AppExplainNotSafe).to_string()),
         (Some(r), words) => Some(match words.filter(|_| local.is_none()) {
             // What only moves keeps its contents.
@@ -316,6 +323,7 @@ fn row(ui: &mut egui::Ui, lang: Lang, d: Density, v: Verdict, e: &Explanation) {
         name,
         end: None,
         line,
+        line_is_path: false,
         size: (!gone).then(|| fmt::bytes(lang, e.bytes_on_disk)),
         steps: None,
         path: Some(shown_path(&e.item)),

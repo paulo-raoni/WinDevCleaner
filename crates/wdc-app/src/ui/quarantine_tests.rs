@@ -6,13 +6,15 @@ use std::time::Duration;
 use eframe::egui::{self, accesskit::Role};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::quarantine::{self, Entry};
+use wdc_core::quarantine::{self, Entry, RestoreRefusal};
 use wdc_core::rules::Class;
 use wdc_testkit::guard_assert;
 
-use super::super::kit::Icon;
+use super::super::kit::widgets::cap_middle;
+use super::super::kit::{Density, Icon, Text};
 use super::super::shared::item_words;
 use super::{arrange, days_here, days_left, rows_of, sentence_of, Section};
+use crate::core::act::Act;
 use crate::core::quarantine::{Change, Left};
 use crate::core::View;
 use crate::testing::{until, Fixture, Widget, Window};
@@ -226,7 +228,7 @@ fn the_one_sentence_of_a_row_says_how_long() {
     let item = |n, age| entry(n, "vscode-caches", 1, age);
     let said = |items: &[Entry], may| sentence_of(Lang::En, &items.iter().collect::<Vec<_>>(), may, at);
     let pt = |items: &[Entry], may| sentence_of(Lang::PtBr, &items.iter().collect::<Vec<_>>(), may, at);
-    assert_eq!(said(&[item(0, 0)], true), "Arrived today");
+    assert_eq!(said(&[item(0, 0)], true), "Less than 1 day here");
     assert_eq!(said(&[item(0, week)], true), "7 days here");
     assert_eq!(said(&[item(0, week), item(1, week)], true), "2 folders");
     assert_eq!(said(&[item(0, DAY + 60)], false), "6 days left");
@@ -773,12 +775,27 @@ fn a_confirmation_reports_exactly_what_it_paints_of_every_item_and_its_row() {
             for text in &head_says {
                 assert!(inside(head, text), "{width} {i}: {text} not in the head {head:?}: {:#?}", window.painted);
             }
-            for text in &[e.original.clone(), fmt::bytes(Lang::En, e.bytes_on_disk)] {
+            let size = fmt::bytes(Lang::En, e.bytes_on_disk);
+            // A row of several says each item's size on its line; a single one, in the head alone.
+            let on_line: Vec<String> = if group { vec![e.original.clone(), size.clone()] } else { vec![e.original.clone()] };
+            for text in &on_line {
                 assert!(inside(line, text), "{width} {i}: {text} not in the line {line:?}: {:#?}", window.painted);
+            }
+            if !group {
+                assert_eq!(window.painted.iter().filter(|p| p.text == size).count(), 1, "{width} {i}: {:#?}", window.painted);
+                // Under the name, where other rows have their sentence.
+                let at = |text: &str| window.painted.iter().find(|p| p.text == text && rect_of_item(head, line).contains(p.ink.center()));
+                let (name, path) = (at(&head_says[0]).expect("the name").ink, at(&e.original).expect("the path").ink);
+                assert!((name.left() - path.left()).abs() <= 2.0 && path.top() >= name.bottom() - 1.0, "{width}: {name:?} {path:?}");
             }
             assert!(!head.expand(-1.0).intersects(line), "{width}: {head:?} {line:?}");
         }
     }
+}
+
+/// What an item's two rectangles cover together.
+fn rect_of_item(head: egui::Rect, line: egui::Rect) -> egui::Rect {
+    head.union(line)
 }
 
 #[test]
@@ -943,4 +960,419 @@ fn a_row_is_measured_as_the_row_of_a_list_at_every_density() {
             assert!((a - b).abs() <= 1.0, "{width}: {what}: {a} under a request, {b} here");
         }
     }
+}
+
+#[test]
+fn up_and_down_leave_the_focus_on_a_row() {
+    let f = Fixture::new("quarantine-row-arrows");
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let id = window.tab_to(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
+    for key in [egui::Key::ArrowDown, egui::Key::ArrowUp] {
+        window.key(key);
+        assert_eq!(window.focused(), Some(id), "{key:?} left the row");
+    }
+}
+
+// ---------------------------------------------------------------- after the review
+
+/// Scrolls from the top until this text is painted whole where it shows.
+fn whole_on_screen(window: &mut Window, text: &str) -> bool {
+    let at = egui::pos2(window.size.x / 2.0, window.size.y * 0.55);
+    let scroll = |window: &mut Window, by: f32| {
+        let (unit, phase, source) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move, egui::MouseWheelSource::Wheel);
+        let delta = egui::vec2(0.0, by);
+        window.frame(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit, delta, modifiers: Default::default(), phase, source }]);
+        window.draw();
+    };
+    scroll(window, 10_000.0);
+    for _ in 0..200 {
+        if window.painted.iter().any(|p| p.text == text && p.clip.expand(0.5).contains_rect(p.ink)) {
+            return true;
+        }
+        scroll(window, -10.0);
+    }
+    false
+}
+
+/// Shows this result on the screen over these entries.
+fn result(f: &Fixture, change: Change) {
+    f.core.shared.lock().unwrap().quarantine.test_changed(&f.data, change);
+}
+
+const LONG: &str = r"C:\Users\demo\AppData\Roaming\Code\a-rather-long-folder-name-for-a-demonstration\and-another-one-under-it\cache";
+
+#[test]
+fn every_line_of_a_result_on_the_empty_page_can_be_brought_on_screen() {
+    for (width, height) in [(640.0, 400.0), (480.0, 300.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("quarantine-empty-scroll-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            show(&f, &[], true);
+            let mut window = Window::new(&f, width, height);
+            let left = (0..6).map(|n| (format!(r"{LONG}-{n}"), Left::NotAsListed)).collect();
+            let failed = Change::Deleted { deleted: 0, bytes: 0, left };
+            let refused = Change::RestoreRefused(RestoreRefusal::OriginalExists { original: LONG.into(), stored: format!("{LONG}-held") });
+            for change in [failed, refused] {
+                let mut texts = change.details(lang);
+                match &change {
+                    Change::RestoreRefused(RestoreRefusal::OriginalExists { original, stored }) => {
+                        let said = [Msg::AppExistsAgainAny, Msg::AppExistsAgainOld, Msg::AppExistsAgainHeld, Msg::AppExistsAgainDo];
+                        texts.extend(said.map(|m| lang.t(m).to_string()));
+                        texts.extend([original.clone(), stored.clone()]);
+                    }
+                    _ => texts.push(change.text(lang)),
+                }
+                result(&f, change);
+                window.draw();
+                for text in texts {
+                    assert!(whole_on_screen(&mut window, &text), "{width} {lang:?}: {text:?}: {:#?}", window.painted);
+                }
+            }
+        }
+    }
+}
+
+/// The accessible descriptions of the Restore buttons.
+fn descriptions(f: &Fixture, window: &mut Window, lang: Lang) -> Vec<String> {
+    let all = nodes(f, window);
+    let restore = all.iter().filter(|n| n.label() == Some(lang.t(Msg::AppRestore)));
+    let mut said: Vec<String> = restore.filter_map(|n| n.description().map(str::to_string)).collect();
+    said.sort();
+    said
+}
+
+#[test]
+fn restore_is_described_by_the_name_with_its_end() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("quarantine-described-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        show(&f, &[entry(0, "demo-unknown", 2, DAY), entry(1, "demo-unknown", 1, DAY)], true);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let unknown = lang.t(Msg::ItemNameUnknown);
+        let expected = [format!("{unknown}: demo-demo-unknown-00"), format!("{unknown}: demo-demo-unknown-01")];
+        assert_eq!(descriptions(&f, &mut window, lang), expected);
+    }
+}
+
+#[test]
+fn two_single_items_of_one_rule_in_two_sections_are_told_apart() {
+    let waits = Entry { explained: false, ..entry(1, "vscode-caches", 1, DAY) };
+    let items = [entry(0, "vscode-caches", 2, 9 * DAY), waits];
+    let [may, waiting] = arrange(&items, Lang::En, now());
+    let ends = [may.rows[0].end.as_deref(), waiting.rows[0].end.as_deref()];
+    assert_eq!(ends, [Some("demo-vscode-caches-00"), Some("demo-vscode-caches-01")]);
+    let f = Fixture::new("quarantine-sections-apart");
+    show(&f, &items, true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let name = named(Lang::En, "vscode-caches");
+    let expected = [format!("{name}: demo-vscode-caches-00"), format!("{name}: demo-vscode-caches-01")];
+    assert_eq!(descriptions(&f, &mut window, Lang::En), expected);
+    for said in &expected {
+        assert!(window.painted.iter().any(|p| &p.text == said), "{said}: {:#?}", window.painted);
+    }
+}
+
+/// The highest painted text that is `text`.
+fn painted(window: &Window, text: &str) -> egui::Rect {
+    let found = window.painted.iter().filter(|p| p.text == text).map(|p| p.ink).min_by(|a, b| a.top().total_cmp(&b.top()));
+    found.unwrap_or_else(|| panic!("{text:?} is not painted: {:#?}", window.painted))
+}
+
+fn glyph(window: &Window, icon: Icon) -> egui::Rect {
+    painted(window, &icon.glyph().to_string())
+}
+
+#[test]
+fn the_size_restore_and_chevron_of_a_row_share_the_names_centre_line() {
+    for (width, height) in [(1120.0, 1000.0), (640.0, 1400.0), (440.0, 1400.0)] {
+        let f = Fixture::new(&format!("quarantine-level-{width}"));
+        show(&f, &[entry(0, "vscode-caches", 1, DAY)], true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let chevron = glyph(&window, Icon::ChevronRight).center().y;
+        // The row's own size: the one furthest right, not the ring's or the title's.
+        let sizes = window.painted.iter().filter(|p| p.text == fmt::bytes(Lang::En, MIB)).map(|p| p.ink);
+        let size = sizes.max_by(|a, b| a.right().total_cmp(&b.right())).expect("the size");
+        let button = window.all("Restore")[0].rect.center().y;
+        assert!((size.center().y - chevron).abs() <= 1.5, "{width}: size {size:?}, chevron {chevron}");
+        assert!((button - chevron).abs() <= 1.0, "{width}: button {button}, chevron {chevron}");
+    }
+    // In an opened folder's line: the first line of its path.
+    let f = Fixture::new("quarantine-level-folder");
+    // A path of one line.
+    let short = Entry { original: r"C:\demo\one".into(), ..entry(0, "vscode-caches", 9, DAY) };
+    show(&f, &[short.clone(), entry(1, "vscode-caches", 1, DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 1000.0);
+    window.draw();
+    window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
+    window.draw();
+    let path = painted(&window, &short.original).center().y;
+    let size = painted(&window, &fmt::bytes(Lang::En, 9 * MIB)).center().y;
+    let button = window.all("Restore")[0].rect.center().y;
+    assert!((size - button).abs() <= 1.5 && (path - button).abs() <= 2.5, "path {path}, size {size}, button {button}");
+}
+
+#[test]
+fn an_opened_row_of_several_says_once_how_long_they_are_here() {
+    let week = quarantine::PURGE_AFTER_SECS;
+    let count = |window: &Window, text: &str| window.painted.iter().filter(|p| p.text == text).count();
+    let here = [
+        ((9 * DAY, 12 * DAY), "Here for 9 to 12 days", "Aqui há de 9 a 12 dias"),
+        ((60, 3 * DAY + 60), "Here for up to 3 days", "Aqui há até 3 dias"),
+        ((60, DAY + 60), "Here for up to 1 day", "Aqui há até 1 dia"),
+        ((60, 120), "Less than 1 day here", "Aqui há menos de 1 dia"),
+        ((8 * DAY, 8 * DAY), "8 days here", "Aqui há 8 dias"),
+    ];
+    for (n, ((a, b), en, pt)) in here.into_iter().enumerate() {
+        for (lang, said) in [(Lang::En, en), (Lang::PtBr, pt)] {
+            let f = Fixture::new(&format!("quarantine-once-{n}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            show(&f, &[entry(0, "vscode-caches", 9, a), entry(1, "vscode-caches", 8, b)], true);
+            let mut window = Window::new(&f, 1120.0, 1000.0);
+            window.draw();
+            window.click_at(row_of(&window, &named(lang, "vscode-caches")).rect.center());
+            window.draw();
+            assert_eq!(count(&window, said), 1, "{lang:?}: {said}: {:#?}", window.painted);
+        }
+    }
+    // Waiting, all with the same days left: the closed row said it.
+    let f = Fixture::new("quarantine-once-same");
+    let young = |n| Entry { explained: false, ..entry(n, "vscode-caches", 1, DAY + 60) };
+    show(&f, &[young(0), young(1)], true);
+    let mut window = Window::new(&f, 1120.0, 1000.0);
+    window.draw();
+    window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
+    window.draw();
+    assert_eq!(count(&window, "1 day here"), 1);
+    assert_eq!(count(&window, "6 days left"), 0, "{:#?}", window.painted);
+    assert_eq!(week, 7 * DAY);
+    // With different days left, each folder says its own: beside the size, else under the path.
+    for (width, height, beside) in [(1120.0, 1000.0, true), (320.0, 1400.0, false)] {
+        let f = Fixture::new(&format!("quarantine-once-differ-{width}"));
+        // A path that leaves room for the days beside it, and one that does not.
+        let folder = if beside { r"C:\demo" } else { r"C:\Users\demo\AppData\Roaming\Code\a-demo-cache" };
+        let at = |n, age| Entry { explained: false, original: format!(r"{folder}\{n}"), ..entry(n, "vscode-caches", 9 - n as u64, age) };
+        show(&f, &[at(0, DAY + 60), at(1, week - 60)], true);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
+        window.draw();
+        assert_eq!((count(&window, "6 days left"), count(&window, "1 day left")), (1, 1), "{:#?}", window.painted);
+        assert_eq!(count(&window, "Here for 1 to 6 days"), 1, "{:#?}", window.painted);
+        let days = painted(&window, "6 days left");
+        let size = painted(&window, &fmt::bytes(Lang::En, 9 * MIB));
+        let path = painted(&window, &at(0, DAY).original);
+        if beside {
+            assert!((days.center().y - size.center().y).abs() <= 2.0 && days.right() < size.left(), "{days:?} {size:?}");
+        } else {
+            assert!(days.top() >= path.bottom() - 1.0, "{days:?} {path:?}");
+        }
+    }
+}
+
+#[test]
+fn a_result_line_has_the_air_of_a_section_heading() {
+    let f = Fixture::new("quarantine-result-air");
+    let waits = Entry { explained: false, ..entry(1, "pip-cache", 1, DAY) };
+    show(&f, &[entry(0, "vscode-caches", 9, 9 * DAY), waits], true);
+    result(&f, Change::NotAsListed);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let button = window.widget(Lang::En.t(Msg::AppDeleteReadyOne)).rect;
+    let line = window.widget(&Change::NotAsListed.text(Lang::En)).rect;
+    let above_line = line.top() - button.bottom();
+    let row = row_of(&window, &named(Lang::En, "vscode-caches")).rect;
+    let heading = window.widget(&Lang::En.fmt(Msg::AppSectionWaiting, &[("size", &fmt::bytes(Lang::En, MIB))])).rect;
+    let above_heading = heading.top() - row.bottom();
+    assert!((above_line - above_heading).abs() <= 1.0, "{above_line} above the result, {above_heading} above a heading");
+}
+
+#[test]
+fn a_refusal_has_each_path_beside_its_label_where_both_fit() {
+    for (width, height, beside) in [(1120.0, 720.0, true), (320.0, 1400.0, false)] {
+        let f = Fixture::new(&format!("quarantine-refusal-lean-{width}"));
+        show(&f, &[entry(0, "vscode-caches", 1, DAY)], true);
+        let (original, stored) = (r"C:\demo\the-old-place\of-a-cache\cache".to_string(), r"C:\demo\the-quarantine\of-a-cache\cache".to_string());
+        result(&f, Change::RestoreRefused(RestoreRefusal::OriginalExists { original: original.clone(), stored: stored.clone() }));
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        for (label, path) in [(Msg::AppExistsAgainOld, &original), (Msg::AppExistsAgainHeld, &stored)] {
+            let (label, path) = (painted(&window, Lang::En.t(label)), painted(&window, path));
+            if beside {
+                assert!((label.center().y - path.center().y).abs() <= 4.0 && path.left() > label.right(), "{label:?} {path:?}");
+            } else {
+                assert!(path.top() >= label.bottom() - 1.0, "{label:?} {path:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_confirmations_icon_stands_on_the_middle_of_the_titles_capitals() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = Fixture::new(&format!("quarantine-title-icon-{width}"));
+        show(&f, &[entry(0, "vscode-caches", 1, 9 * DAY)], true);
+        f.core.start_delete(false);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let title = Lang::En.fmt(Msg::AppConfirmDelete, &[("size", &fmt::bytes(Lang::En, MIB))]);
+        let at = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == title => Some(t.pos.y),
+            _ => None,
+        });
+        let d = Density::of(width, height);
+        let painter = f.core.context().debug_painter();
+        let level = at.expect("the title") + cap_middle(&painter, Text::Head.font(d));
+        let icon = glyph(&window, Icon::Trash).center().y;
+        assert!((icon - level).abs() <= 1.5, "{width}: icon {icon}, capitals {level}");
+    }
+}
+
+#[test]
+fn a_click_in_an_opened_row_restores_that_folder_of_two_alike() {
+    // Two entries of one id and different stored paths open apart.
+    let f = Fixture::new("quarantine-one-id");
+    let other = Entry { id: "demo-0".into(), ..entry(1, "pip-cache", 1, DAY) };
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), other], true);
+    let mut window = Window::new(&f, 1120.0, 1000.0);
+    window.draw();
+    window.click_at(row_of(&window, &named(Lang::En, "vscode-caches")).rect.center());
+    window.draw();
+    let open: Vec<bool> = window.widgets.iter().filter_map(|w| w.expanded).collect();
+    assert_eq!(open.iter().filter(|o| **o).count(), 1, "{:#?}", window.widgets);
+}
+
+#[test]
+fn a_press_or_a_release_in_the_restore_column_alone_opens_no_row() {
+    let f = Fixture::new("quarantine-column-drag");
+    show(&f, &[entry(0, "vscode-caches", 9, DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let button = window.all("Restore")[0].rect;
+    let at = |left: f32| egui::pos2(button.left() - left, button.center().y);
+    // 5 points left of the button is in its column, 8 points is not; 3 apart is one click.
+    for (press, release) in [(5.0, 8.0), (8.0, 5.0)] {
+        window.frame(vec![egui::Event::PointerMoved(at(press))]);
+        window.pointer(at(press), true);
+        window.pointer(at(release), false);
+        window.draw();
+        assert!(open_keys(&f).is_empty() && idle(&f), "pressed {press}, released {release} left of the button");
+        window.wait(1.0);
+    }
+    window.click_at(at(8.0));
+    window.draw();
+    assert_eq!(open_keys(&f).len(), 1, "a click beside the column opens the row");
+}
+
+#[test]
+fn what_frees_less_than_its_size_is_still_named_by_its_size_on_disk() {
+    let f = Fixture::new("quarantine-frees-less");
+    let less = |n, mib| Entry { expected_freed_bytes: MIB, ..entry(n, "vscode-caches", mib, 9 * DAY) };
+    show(&f, &[less(0, 9), less(1, 8)], true);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    let size = fmt::bytes(Lang::En, 17 * MIB);
+    let heading = Lang::En.fmt(Msg::AppSectionNow, &[("size", &size)]);
+    assert!(window.widgets.iter().any(|w| w.text == heading), "{heading}: {:#?}", window.widgets);
+    f.core.start_delete(true);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    window.draw();
+    let title = Lang::En.fmt(Msg::AppConfirmDelete, &[("size", &size)]);
+    assert!(window.widgets.iter().any(|w| w.text == title), "{title}: {:#?}", window.widgets);
+    let frees = Lang::En.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(Lang::En, 2 * MIB))]);
+    assert!(window.shows(&format!("{frees}.")), "{frees}: {:#?}", window.widgets);
+    window.open_details(Lang::En);
+    let act = Act::DeleteHeld { items: 2, bytes: 17 * MIB }.text(Lang::En);
+    let asks = Lang::En.fmt(Msg::AppHelloWillShow, &[("act", &act)]);
+    assert!(window.shows(&asks), "{asks}: {:#?}", window.widgets);
+}
+
+#[test]
+fn what_windows_hello_will_show_stands_under_details() {
+    let f = Fixture::new("quarantine-hello-words");
+    show(&f, &[entry(0, "vscode-caches", 9, 9 * DAY)], true);
+    f.core.start_delete(false);
+    until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    let act = Act::DeleteHeld { items: 1, bytes: 9 * MIB }.text(Lang::En);
+    let asks = Lang::En.fmt(Msg::AppHelloWillShow, &[("act", &act)]);
+    assert!(!window.shows(&asks), "closed at first");
+    window.open_details(Lang::En);
+    assert!(window.shows(&asks), "{asks}: {:#?}", window.widgets);
+}
+
+#[test]
+fn a_waiting_row_says_once_opened_why_it_waits() {
+    let f = Fixture::new("quarantine-why-waits");
+    let unseen = |n| Entry { explained: false, ..entry(n, "vscode-caches", 9, DAY) };
+    show(&f, &[unseen(0), unseen(1), entry(2, "demo-unknown", 1, DAY)], true);
+    let mut window = Window::new(&f, 1120.0, 1400.0);
+    window.draw();
+    let some = Lang::En.fmt(Msg::AppWaitsUnseenSome, &[("n", "2")]);
+    let always = Lang::En.t(Msg::AppWaitsAlways);
+    for (row, said, unsaid) in [(named(Lang::En, "vscode-caches"), some.as_str(), always), (Lang::En.t(Msg::ItemNameUnknown).to_string(), always, some.as_str())] {
+        window.click_at(row_of(&window, &row).rect.center());
+        window.draw();
+        assert!(window.shows(said) && !window.shows(unsaid), "{row}: {:#?}", window.widgets);
+        window.click_at(row_of(&window, &row).rect.center());
+        window.draw();
+        assert!(!window.shows(said), "{row} closed");
+    }
+}
+
+#[test]
+fn the_lines_of_what_was_not_deleted_stand_on_the_page_held_or_empty() {
+    for items in [vec![entry(0, "vscode-caches", 9, DAY)], Vec::new()] {
+        let f = Fixture::new(&format!("quarantine-left-{}", items.len()));
+        show(&f, &items, true);
+        let change = Change::Deleted { deleted: 1, bytes: MIB, left: vec![(r"C:\demo\one".into(), Left::NotAsListed)] };
+        result(&f, change.clone());
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let line = &change.details(Lang::En)[0];
+        assert!(window.painted.iter().any(|p| &p.text == line), "{} held: {:#?}", items.len(), window.painted);
+    }
+}
+
+#[test]
+fn the_ring_does_not_travel_for_a_list_that_changed_by_itself() {
+    let f = Fixture::new("quarantine-travel-itself");
+    show(&f, &[entry(0, "vscode-caches", 9, DAY), entry(1, "pip-cache", 1, DAY)], true);
+    result(&f, Change::Restored("demo".into()));
+    animate(&f, true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    f.core.fake.advance(Duration::from_millis(500));
+    window.draw();
+    std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&[entry(1, "pip-cache", 1, DAY)]).unwrap()).unwrap();
+    f.core.refresh_quarantine();
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert_eq!(window.all("Restore").len(), 1);
+    assert_eq!(window.frame(Vec::new()), Duration::MAX, "the ring moved");
+}
+
+#[test]
+fn the_seven_day_bar_has_a_step_lit_for_each_day_passed() {
+    let f = Fixture::new("quarantine-steps");
+    // Not explained: it waits.
+    show(&f, &[Entry { explained: false, ..entry(0, "vscode-caches", 1, 2 * DAY + 60) }], true);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let amber = window.ink(&Icon::Code.glyph().to_string());
+    let steps: Vec<bool> = window
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.height() - 6.0).abs() < 0.1 && r.rect.width() < 20.0 => Some(r.fill == amber),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, [true, true, false, false, false, false, false]);
 }

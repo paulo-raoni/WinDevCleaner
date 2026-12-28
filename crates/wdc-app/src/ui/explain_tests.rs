@@ -580,7 +580,7 @@ fn each_verdict_has_one_row_with_what_is_true_of_it() {
         ("cleanable", folder(), pip.0.clone(), Some(pip.1.clone()), true),
         ("gone", gone, pip.0.clone(), None, false),
         ("link", link, pip.0.clone(), None, false),
-        ("unknown", unruled, unknown.to_string(), Some(Lang::En.t(Msg::AppExplainNotKnown).to_string()), true),
+        ("unknown", unruled, unknown.to_string(), Some(Lang::En.t(Msg::AppExplainNoRule).to_string()), true),
     ];
     for (case, e, name, line, sized) in cases {
         let path = e.item.clone();
@@ -593,5 +593,38 @@ fn each_verdict_has_one_row_with_what_is_true_of_it() {
             None => assert!(!painted(&pip.1), "{case}: {:#?}", window.painted),
         }
         assert_eq!(window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Heading).count(), 1, "{case}");
+    }
+}
+
+#[test]
+fn a_cleanable_old_temporary_item_is_said_to_move() {
+    let e = Explanation { rule: Some(rule("temp-old")), ..folder() };
+    let (_f, window) = open("explain-temp", Lang::En, e, 1120.0, 900.0);
+    let painted = |m| window.painted.iter().any(|p| p.text == Lang::En.t(m));
+    assert!(painted(Msg::ItemLineTempMove) && !painted(Msg::ItemLineTemp), "{:#?}", window.painted);
+}
+
+#[test]
+fn the_sentence_starts_where_the_titles_text_does() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let (_f, window) = open(&format!("explain-under-{width}-{}", lang.tag()), lang, folder(), width, height);
+            let left = |m| window.painted.iter().find(|p| p.text == lang.t(m)).unwrap_or_else(|| panic!("{:#?}", window.painted)).ink.left();
+            let (title, said) = (left(Msg::AppExplainCleanTitle), left(Msg::AppExplainActionable));
+            assert!((title - said).abs() <= 2.0, "{width} {lang:?}: title {title}, sentence {said}");
+        }
+    }
+}
+
+#[test]
+fn an_item_of_no_rule_is_said_so_once() {
+    let unruled = |why_not| Explanation { rule: None, ..against(why_not) };
+    for lang in [Lang::En, Lang::PtBr] {
+        let line = lang.t(Msg::AppExplainNoRule);
+        // The page's title and sentence say that the app does not know it.
+        let (f, mut window) = open(&format!("explain-norule-{}", lang.tag()), lang, unruled(vec![WhyNot::NoRule]), 1120.0, 900.0);
+        assert!(!window.painted.iter().any(|p| p.text == line), "{:#?}", window.painted);
+        show(&f, &mut window, unruled(vec![WhyNot::NoRule, forbidden(Forbid::Secrets)]));
+        assert!(window.painted.iter().any(|p| p.text == line), "{:#?}", window.painted);
     }
 }

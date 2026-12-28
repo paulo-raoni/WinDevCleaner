@@ -133,9 +133,9 @@ messages! {
     AppExplainNotSafe =>
         "Not safe to say: a condition is not met.",
         "Não dá para garantir: falta uma condição.";
-    AppExplainNotKnown =>
-        "Not known.",
-        "Não se sabe.";
+    AppExplainNoRule =>
+        "No rule knows this item.",
+        "Nenhuma regra conhece este item.";
     AppExplainRestore =>
         "Restore it from the quarantine, until you delete it for good.",
         "Restaure pela quarentena, até você apagar de vez.";

@@ -41,8 +41,17 @@ messages! {
         "1 day here",
         "Aqui há 1 dia";
     AppDaysHereToday =>
-        "Arrived today",
-        "Chegou hoje";
+        "Less than 1 day here",
+        "Aqui há menos de 1 dia";
+    AppDaysHereRange =>
+        "Here for {a} to {b} days",
+        "Aqui há de {a} a {b} dias";
+    AppDaysHereUpTo =>
+        "Here for up to {b} days",
+        "Aqui há até {b} dias";
+    AppDaysHereUpToOne =>
+        "Here for up to 1 day",
+        "Aqui há até 1 dia";
     AppDeleteReady =>
         "Delete {n} items…",
         "Apagar {n} itens…";

@@ -20,6 +20,8 @@ pub(super) struct Head {
     pub end: Option<String>,
     /// The one short sentence; a rule's words may write commands between backticks.
     pub line: Option<String>,
+    /// The line is a path: monospace, as it is written, and named by whoever draws it.
+    pub line_is_path: bool,
     pub size: Option<String>,
     /// The 7 days as steps beside the sentence: how many are over.
     pub steps: Option<u64>,
@@ -104,7 +106,9 @@ pub(super) fn lay(ui: &egui::Ui, d: Density, head: Head, width: f32) -> Laid {
     let steps = head.steps.map_or(0.0, |_| steps_width(d) + m.gap);
     let line_width = (width - m.text_x - aside - column - steps).max(40.0);
     let line = head.line.as_ref().map(|line| {
-        if line.contains('`') {
+        if head.line_is_path {
+            lay(line.clone(), Text::OpenPath, p.text_2, line_width)
+        } else if line.contains('`') {
             let mut job = code(line, Text::Line.font(d), p.text_2);
             job.wrap.max_width = line_width;
             ui.painter().layout_job(job)
@@ -122,7 +126,7 @@ pub(super) fn lay(ui: &egui::Ui, d: Density, head: Head, width: f32) -> Laid {
     if let Some(end) = &head.end {
         said = format!("{said}: {end}");
     }
-    if let Some(line) = &head.line {
+    if let Some(line) = head.line.as_ref().filter(|_| !head.line_is_path) {
         said = format!("{said}, {}", line.replace('`', "").trim_end_matches('.'));
     }
     if let Some(size) = &head.size {
@@ -165,9 +169,42 @@ impl Laid {
         (self.m.tile > 0.0).then(|| Rect::from_min_size(pos2(rect.left(), rect.top() + self.m.pad), vec2(self.m.tile, self.m.tile)))
     }
 
-    /// Where a button of this size stands: left of the chevron, and at the same place in every row.
-    pub(super) fn button_at(&self, rect: Rect, size: egui::Vec2) -> Rect {
-        let top = rect.top() + self.m.pad + ((self.m.tile - size.y) / 2.0).max(0.0).round();
+    fn names_height(&self) -> f32 {
+        self.names.iter().map(|g| g.size().y).sum()
+    }
+
+    fn between(&self) -> f32 {
+        self.d.pick(5.0, 3.0, 1.0)
+    }
+
+    /// The top of the texts: where they are lower than the tile, they stand in its middle.
+    fn first(&self, rect: Rect) -> f32 {
+        let texts = self.names_height() + self.line.as_ref().map_or(0.0, |l| l.size().y + self.between());
+        rect.top() + self.m.pad + ((self.head - texts) / 2.0).floor().max(0.0)
+    }
+
+    /// The row's centre line: the middle of the capitals of the name.
+    fn level(&self, painter: &egui::Painter, rect: Rect) -> f32 {
+        self.first(rect) + cap_middle(painter, Text::Name.font(self.d))
+    }
+
+    /// Where the line under the name is, where there is one.
+    pub(super) fn line_at(&self, rect: Rect) -> Option<Rect> {
+        let top = self.first(rect) + self.names_height() + self.between();
+        self.line.as_ref().map(|l| Rect::from_min_size(pos2(rect.left() + self.m.text_x, top), l.size()))
+    }
+
+    /// The head down to the name and the size, over the line under them.
+    pub(super) fn name_and_size(&self, painter: &egui::Painter, rect: Rect) -> Rect {
+        let name = self.first(rect) + self.names_height();
+        let size = self.size.as_ref().map_or(name, |s| self.level(painter, rect) - cap_middle(painter, Text::Size.font(self.d)) + s.size().y);
+        Rect::from_min_max(self.header(rect).min, pos2(rect.right(), name.max(size)))
+    }
+
+    /// Where a button of this size stands: on the name's centre line, left of the chevron, and at
+    /// the same place in every row.
+    pub(super) fn button_at(&self, painter: &egui::Painter, rect: Rect, size: egui::Vec2) -> Rect {
+        let top = (self.level(painter, rect) - size.y / 2.0).round();
         Rect::from_min_size(pos2(rect.right() - self.column - size.x, top), size)
     }
 
@@ -183,11 +220,9 @@ impl Laid {
         }
         let painter = ui.painter();
         let top = rect.top() + m.pad;
-        let between = d.pick(5.0, 3.0, 1.0);
-        let texts = self.names.iter().map(|g| g.size().y).sum::<f32>() + self.line.as_ref().map_or(0.0, |l| l.size().y + between);
-        // Where the texts are lower than the tile, they stand in its middle.
-        let first = top + ((self.head - texts) / 2.0).floor().max(0.0);
-        let level = first + cap_middle(painter, Text::Name.font(d));
+        let between = self.between();
+        let first = self.first(rect);
+        let level = self.level(painter, rect);
         if let Some(at) = self.tile(rect) {
             painter.rect_filled(at, d.pick(10.0, 8.0, 6.0), p.raised);
             self.icon.paint(painter, at.center(), m.icon, p.amber);
@@ -256,6 +291,8 @@ pub(super) fn target(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: 
     if response.gained_focus() {
         ui.scroll_to_rect(rect.expand(4.0), None);
     }
+    // As the rows of a list: Up and Down never take the focus off it. Tab does.
+    keep_focus(ui, &response);
     response
 }
 
