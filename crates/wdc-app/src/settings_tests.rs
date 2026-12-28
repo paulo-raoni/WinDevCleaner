@@ -277,10 +277,14 @@ fn a_request_takes_the_screen_from_settings_and_decide_later_returns_there() {
 fn an_agents_call_switches_the_screen_from_settings_too() {
     let f = fixture("settings-follow", Lang::En);
     f.core.open_settings();
-    let _agent = Agent::connect(&f);
-    f.core.call_tool("programs", &serde_json::json!({}), &std::sync::atomic::AtomicBool::new(false)).ok();
-    f.core.shared.lock().unwrap().follow(View::Growth, crate::core::notice::Who::You);
-    assert!(view(&f) == View::Growth);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let mut agent = Agent::connect(&f);
+    agent.call("quarantine", serde_json::json!({}));
+    assert!(agent.result().is_ok());
+    window.draw();
+    assert!(view(&f) == View::Quarantine);
+    assert_eq!(heading(&window), Lang::En.t(Msg::AppTabQuarantine));
 }
 
 #[test]
