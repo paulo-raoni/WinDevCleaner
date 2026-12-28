@@ -22,6 +22,7 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, ServerInitializeError};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use wdc_core::link::{CallOutcome, Client, LineConn};
 use wdc_core::scan::ScanReport;
@@ -94,22 +95,24 @@ struct Shared {
     /// Held for the whole of a call, so never taken on the async thread.
     backend: Mutex<Backend>,
     /// The mode last published, `None` until the backend is chosen. Written only while
-    /// `backend` is held (lock order: backend, then this) and never held for long, so
-    /// `server/discover` and `initialize` answer while a call runs or waits.
-    published: Mutex<Option<AppMode>>,
+    /// `backend` is held, and read without that lock (a read is a momentary borrow, cloned
+    /// out at once, and `backend` is never taken during it), so `server/discover` and
+    /// `initialize` answer while a call runs or waits. Being watched, it also wakes a request
+    /// that arrived during the first choice as soon as that choice is made.
+    published: watch::Sender<Option<AppMode>>,
 }
 
 impl Shared {
     fn new() -> Arc<Shared> {
-        Arc::new(Shared { backend: Mutex::new(Backend::Pending), published: Mutex::new(None) })
+        Arc::new(Shared { backend: Mutex::new(Backend::Pending), published: watch::Sender::new(None) })
     }
 
     fn published(&self) -> Option<AppMode> {
-        self.published.lock().unwrap().clone()
+        self.published.borrow().clone()
     }
 
     fn publish(&self, mode: AppMode) {
-        *self.published.lock().unwrap() = Some(mode);
+        self.published.send_replace(Some(mode));
     }
 }
 
@@ -191,19 +194,25 @@ impl WdcServer {
     }
 
     /// The published mode, or the one found by choosing now, off the async runtime (connecting
-    /// may wait for the app to start).
+    /// may wait for the app to start). The choice may have to queue for the backend behind a
+    /// call that is making it, so the first mode published answers, whoever published it; a
+    /// choice left behind then finds the backend chosen and does nothing.
     async fn chosen_mode(&self, name: String) -> AppMode {
         if let Some(mode) = self.shared.published() {
             return mode;
         }
+        // Subscribed before the choice starts, so that no publication is missed.
+        let mut published = self.shared.published.subscribe();
         let (shared, choose, show) = (self.shared.clone(), self.choose.clone(), self.show);
-        tokio::task::spawn_blocking(move || {
+        let choice = tokio::task::spawn_blocking(move || {
             let mut backend = shared.backend.lock().unwrap();
             choose_once(&mut backend, &shared, &name, show, &*choose);
             backend.mode()
-        })
-        .await
-        .unwrap_or_else(|e| AppMode { label: "blocked", reason: Some(e.to_string()) })
+        });
+        tokio::select! {
+            chosen = choice => chosen.unwrap_or_else(|e| AppMode { label: "blocked", reason: Some(e.to_string()) }),
+            Some(mode) = async { published.wait_for(Option::is_some).await.ok().and_then(|m| m.clone()) } => mode,
+        }
     }
 }
 
@@ -231,7 +240,12 @@ fn try_app(_client_name: &str) -> Result<Option<Client<Box<dyn LineConn + Send>>
 fn open_app_and_wait(client_name: &str) -> Result<Option<Client<Box<dyn LineConn + Send>>>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = exe.with_file_name(if cfg!(windows) { "WinDevCleaner.exe" } else { "WinDevCleaner" });
+    // `wdc`'s standard streams carry the protocol, and the server may be reading stdin while
+    // the app starts: the app gets none of them.
     std::process::Command::new(&app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("could not open {}: {e}", app.display()))?;
     for _ in 0..150 {
@@ -644,6 +658,8 @@ mod tests {
             control: Arc<LinkControl>,
             record: Arc<Record>,
             choices: AtomicUsize,
+            /// Locked by a test to keep a choice of the backend from finishing.
+            hold: Mutex<()>,
             dead: Mutex<Vec<Arc<AtomicBool>>>,
         }
 
@@ -731,6 +747,7 @@ mod tests {
                     shared: Shared::new(),
                     choose: Arc::new(move |name: &str, _| {
                         chooser.choices.fetch_add(1, Ordering::SeqCst);
+                        drop(chooser.hold.lock());
                         backend_from(chooser.probe(name), name)
                     }),
                     probe: Arc::new(move |name: &str| prober.probe(name)),
@@ -896,15 +913,56 @@ mod tests {
         }
         both!(a_paused_call, a_paused_call_waits_while_discover_answers, a_paused_call_waits_while_initialize_answers);
 
+        /// Nothing has been published while the first call is still choosing: what arrives then
+        /// is answered when the choice is made, not when that call ends.
+        #[test]
+        fn requests_sent_while_the_first_call_chooses_do_not_wait_for_that_call() {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            *app.record.pause_on_connect.lock().unwrap() = Some(app.control.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("together"));
+            let held = app.hold.lock().unwrap();
+            let call = s.send_call(tools::QUARANTINE);
+            wait_for("the choice to start", || app.choices.load(Ordering::SeqCst) == 1);
+            let discover = s.send("server/discover", json!({}));
+            let unknown = s.send_call("nothing");
+            // Its answer says the server has taken up the two requests before it.
+            let list = s.send("tools/list", json!({}));
+            s.response(list);
+            drop(held);
+            let found = s.response(discover);
+            let instructions = found["instructions"].as_str().unwrap();
+            assert!(instructions.contains("watches every call live"), "{found}");
+            let unknown = s.response(unknown);
+            assert_eq!((unknown["isError"].as_bool(), mode(&unknown)), (Some(true), "connected"), "{unknown}");
+            assert!(!s.read.contains_key(&call), "the paused call has no answer yet");
+            assert!(s.rx.try_recv().is_err(), "the paused call has no answer yet");
+            // The app pauses after it welcomes: resume only once it holds the call.
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            app.control.resume();
+            let r = s.response(call);
+            assert!(ran_in_app(&r), "{r}");
+            assert_eq!(app.choices.load(Ordering::SeqCst), 1, "one choice");
+            assert_eq!(s.close(), Ok(()));
+        }
+
         fn a_disconnected_agent(p: Protocol) {
             let app = FakeApp::new(true);
             let _release = Release(app.clone());
             let mut s = Session::start(p, &app, named("disconnected"));
             s.hello();
             assert!(ran_in_app(&s.call(tools::QUARANTINE)));
+            // Disconnected while the agent waits in a pause, with its call already in the app:
+            // the app cannot close before the server has sent it.
+            app.control.pause();
+            let mut waiting = Some(s.send_call(tools::QUARANTINE));
+            wait_for("the call to reach the app", || app.calls().len() == 2);
             app.control.disconnect();
             for _ in 0..3 {
-                let r = s.call(tools::QUARANTINE);
+                let r = match waiting.take() {
+                    Some(id) => s.response(id),
+                    None => s.call(tools::QUARANTINE),
+                };
                 assert!(refused(&r), "{r}");
                 assert!(r["structuredContent"]["app_reason"].as_str().unwrap().contains("disconnected"), "{r}");
             }
@@ -936,6 +994,21 @@ mod tests {
             });
             assert_eq!((label(&b), shared.published().map(|m| m.label)), ("blocked", Some("blocked")));
         }
+
+        /// What a single call finds is published when it ends, not only when a later one starts.
+        fn a_dropped_call(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("dropped"));
+            assert!(s.hello().contains("watches every call live"));
+            app.close();
+            let r = s.call(tools::QUARANTINE);
+            assert!(refused(&r), "{r}");
+            let instructions = s.hello();
+            assert!(instructions.contains("refused this agent"), "{instructions}");
+            assert_eq!(s.close(), Ok(()));
+        }
+        both!(a_dropped_call, a_dropped_call_is_told_at_the_next_discover, a_dropped_call_is_told_at_the_next_initialize);
 
         fn a_refusing_app(p: Protocol) {
             for busy in [true, false] {

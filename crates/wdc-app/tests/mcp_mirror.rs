@@ -346,7 +346,7 @@ fn disconnected(protocol: Protocol, tag: &str) {
     let data = fresh_dir(&format!("{tag}-data"));
     let suffix = format!("-{tag}-test-{}", std::process::id());
     let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
-    let EchoApp { control, server, .. } = echo_app(&pipe);
+    let EchoApp { control, arrived, server } = echo_app(&pipe);
     let env: Vec<(&str, &OsStr)> =
         vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
     let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
@@ -355,9 +355,19 @@ fn disconnected(protocol: Protocol, tag: &str) {
     let r = mcp.call("quarantine", serde_json::json!({}));
     guard_assert!("mcp-app-field", r["structuredContent"]["app"] == "connected", "{r}");
 
+    // Disconnected while the agent waits in a pause, with its call already in the app: the app
+    // cannot close before `wdc` has sent it.
+    assert_eq!(arrived.recv_timeout(Duration::from_secs(60)), Ok(false), "the first call reached the app");
+    control.pause();
+    let mut waiting =
+        Some(mcp.send_request("tools/call", serde_json::json!({ "name": "quarantine", "arguments": {} })));
+    assert_eq!(arrived.recv_timeout(Duration::from_secs(60)), Ok(true), "the call reached the app, waiting");
     control.disconnect();
     for _ in 0..3 {
-        let r = mcp.call("quarantine", serde_json::json!({}));
+        let r = match waiting.take() {
+            Some(id) => mcp.response(id).expect("a result"),
+            None => mcp.call("quarantine", serde_json::json!({})),
+        };
         assert_eq!(r["isError"], true, "a disconnected agent gets an error: {r}");
         guard_assert!("mcp-app-field", r["structuredContent"]["app"] == "blocked", "{r}");
         assert!(r["structuredContent"]["app_reason"].as_str().unwrap().contains("disconnected"), "{r}");
@@ -491,12 +501,24 @@ impl Drop for KillTree {
 #[test]
 #[ignore]
 fn show_opens_the_app_for_a_current_client() {
-    let data = fresh_dir("show-data");
-    let suffix = format!("-show-test-{}", std::process::id());
+    show("show", true);
+}
+
+/// The same for a client whose first request is a call: the app starts while `wdc` may be
+/// reading its standard input.
+#[test]
+#[ignore]
+fn show_opens_the_app_for_a_current_client_that_calls_first() {
+    show("show-call", false);
+}
+
+fn show(tag: &str, discover_first: bool) {
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
     let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
     // `wdc` waits only 15 s for the app: the first start on a fresh runner may take longer, so
     // it happens here, on a pipe of its own.
-    let warm_suffix = format!("-show-warm-test-{}", std::process::id());
+    let warm_suffix = format!("-{tag}-warm-test-{}", std::process::id());
     let warm_pipe = wdc_core::link::pipe::pipe_name_with_suffix(&warm_suffix).unwrap();
     let warm_env: Vec<(&str, &OsStr)> =
         vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&warm_suffix))];
@@ -507,11 +529,16 @@ fn show_opens_the_app_for_a_current_client() {
     let mut mcp = McpClient::start(&target_bin("wdc"), &["--show"], &env);
     // Declared after the client, so it is dropped first, also on a failed assertion.
     let tree = KillTree(mcp.pid());
-    let instructions = greet(&mut mcp, Protocol::Current, info("wdc-show-client"));
-    assert!(instructions.contains("watches every call live"), "`--show` did not attach to the app: {instructions}");
-    assert!(wait_for_pipe(&pipe, Duration::from_secs(60)), "no app listens on the test's pipe");
+    mcp.use_current_protocol(Some(info("wdc-show-client")));
+    if discover_first {
+        let found = mcp.discover();
+        let instructions = found["instructions"].as_str().unwrap();
+        assert!(instructions.contains("watches every call live"), "`--show` did not attach to the app: {instructions}");
+        assert!(wait_for_pipe(&pipe, Duration::from_secs(60)), "no app listens on the test's pipe");
+    }
     let r = mcp.call("quarantine", serde_json::json!({}));
     assert_eq!(r["structuredContent"]["app"], "connected", "{r}");
+    assert!(wait_for_pipe(&pipe, Duration::from_secs(60)), "no app listens on the test's pipe");
     drop(tree);
     drop(mcp);
     wdc_testkit::remove_tree(&data);

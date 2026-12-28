@@ -260,6 +260,26 @@ fn a_client_that_only_discovers_and_leaves_ends_cleanly() {
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
 }
 
+/// Without a request that needs the backend there was no session to serve.
+#[test]
+fn a_client_that_asks_nothing_and_leaves_ends_as_an_error() {
+    for (name, ping) in [("silent", false), ("ping-only", true)] {
+        let data = fresh_dir(&format!("mcp-current-{name}"));
+        let suffix = format!("-current-{name}-test-{}", std::process::id());
+        let mut c = McpClient::start_capturing_stderr(
+            wdc(),
+            &[],
+            &[("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))],
+        );
+        if ping {
+            c.request("ping", json!({}));
+        }
+        let (code, stderr) = c.close_with_stderr();
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+        assert!(stderr.starts_with("wdc mcp: "), "{name}: {stderr}");
+    }
+}
+
 #[test]
 fn a_current_request_without_its_metadata_is_refused_and_the_next_one_works() {
     let mut c = start("no-meta");
