@@ -1733,9 +1733,11 @@ fn restore_in_an_opened_row_brings_back_that_folder_only() {
     window.click_at(row_named(&window, "VS Code cache").center());
     window.draw();
     let second = window.all("Restore")[1].rect;
-    // The folder whose path stands on the button's line.
-    let on_line = |e: &&Entry| window.widgets.iter().any(|w| w.text == e.original && (w.rect.center().y - second.center().y).abs() < 12.0);
-    let of = held.iter().find(on_line).expect("a path beside the button").clone();
+    // The folder whose path spans the button's middle line, however many lines it wraps to.
+    let on_line = |e: &&Entry| window.widgets.iter().any(|w| w.text == e.original && w.rect.y_range().contains(second.center().y));
+    let beside: Vec<&Entry> = held.iter().filter(on_line).collect();
+    assert_eq!(beside.len(), 1, "one path beside the button: {:#?}", window.widgets);
+    let of = beside[0].clone();
     let other = held.iter().find(|e| e.id != of.id).expect("two").clone();
     window.click_at(second.center());
     until("the question", || !f.core.fake.messages().is_empty());
