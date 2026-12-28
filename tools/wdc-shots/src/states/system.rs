@@ -10,7 +10,7 @@ use crate::core::{AppCore, View};
 use crate::demo::{self, GIB, MIB};
 
 pub fn states() -> Vec<State> {
-    vec![State::new("not-read", not_read), State::new("items", items).size(1120.0, 900.0)]
+    vec![State::new("not-read", not_read), State::new("items", items).size(1120.0, 900.0), State::new("items-small", items).size(640.0, 400.0)]
 }
 
 fn not_read(app: &Arc<AppCore>, _: Lang) -> Keep {

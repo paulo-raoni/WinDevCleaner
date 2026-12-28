@@ -60,6 +60,129 @@ fn a_list_not_on_screen_is_not_recorded_as_explained() {
 }
 
 #[test]
+fn a_closed_row_explains_a_deletion_and_not_a_move() {
+    for (purge_now, open) in [(false, false), (false, true), (true, false)] {
+        let f = Fixture::new(&format!("app-row-explains-{purge_now}-{open}"));
+        let (one, two) = (f.cache("CachedData"), f.cache("GPUCache"));
+        let plan = f.plan(&[&one, &two]);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, purge_now);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 2400.0);
+        window.draw();
+        let rows: Vec<String> = window.widgets.iter().filter(|w| w.expanded.is_some() && w.text != Lang::En.t(Msg::AppDetails)).map(|w| w.text.clone()).collect();
+        assert_eq!(rows.len(), 1, "two folders of one rule are one row: {rows:?}");
+        assert_eq!(f.card().unwrap().seen.unseen(), 0, "the row is in sight");
+        assert!(!f.card().unwrap().seen.all(), "its folders are not");
+        if open {
+            window.click(&rows[0]);
+            window.draw();
+        }
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.approve(id);
+        let result = agent.result().expect("approved");
+        assert_eq!(result["status"], "approved");
+        if purge_now {
+            // The engine deletes early only what was explained.
+            assert_eq!(result["purged_bytes"], result["moved_bytes"], "{result}");
+            assert!(quarantine::list(&f.data).is_empty());
+        } else {
+            let held = quarantine::list(&f.data);
+            assert_eq!(held.len(), 2);
+            assert!(held.iter().all(|e| e.explained == open), "{open}: {:?}", held.iter().map(|e| e.explained).collect::<Vec<_>>());
+        }
+    }
+}
+
+/// Windows Hello may take long, and the window goes on being read: what a move records is what
+/// was seen when Approve was clicked, neither more nor less.
+#[test]
+fn what_a_move_records_as_explained_is_what_was_seen_at_the_click_not_at_the_answer() {
+    for seen_at_click in [false, true] {
+        let f = Fixture::new(&format!("app-explained-at-click-{seen_at_click}"));
+        f.hello(true);
+        let cache = f.cache("CachedData");
+        let plan = f.plan(&[&cache]);
+        let mut agent = Agent::connect(&f);
+        agent.apply(&plan, false);
+        let id = f.open_id();
+        let mut window = Window::new(&f, 1120.0, 2400.0);
+        window.draw();
+        let row = window.rows()[0].text.clone();
+        if seen_at_click {
+            window.click(&row);
+            window.draw();
+        }
+        assert_eq!(f.card().unwrap().seen.all(), seen_at_click);
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.approve(id);
+        until("the question", || !f.core.fake.messages().is_empty());
+        if seen_at_click {
+            // What is seen is lost while Windows Hello asks.
+            f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().seen = crate::core::Seen::new([4]);
+        } else {
+            window.click(&row);
+            window.draw();
+        }
+        assert_eq!(f.card().unwrap().seen.all(), !seen_at_click);
+        f.core.fake.answer(0, true);
+        assert_eq!(status(&mut agent), "approved");
+        let held = quarantine::list(&f.data);
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].explained, seen_at_click);
+    }
+}
+
+/// A request to delete `n` old temporary items, open.
+fn temporary(name: &str, n: usize, purge_now: bool) -> (Fixture, Agent, u64) {
+    let f = Fixture::new(name);
+    let plan = f.long_plan(n);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, purge_now);
+    let id = f.open_id();
+    let mut items = plan.items.clone();
+    items.iter_mut().for_each(|i| i.rule_id = "temp-old".into());
+    f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().ask(Arc::new(Plan::new(items, 0)), purge_now);
+    (f, agent, id)
+}
+
+#[test]
+fn a_deletion_of_temporary_items_waits_for_every_name() {
+    let (f, mut agent, id) = temporary("app-temp-names", 2, true);
+    let at = |y: f32| eframe::egui::Rect::from_min_size(eframe::egui::pos2(0.0, y), eframe::egui::vec2(100.0, 40.0));
+    let window = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(200.0, 100.0));
+    // The head whole, the names half under the edge.
+    f.core.rows_shown(id, Lang::En, &[(0, 0, at(0.0)), (0, 1, at(80.0))], window);
+    f.core.request_drawn(id);
+    f.core.fake.advance(Duration::from_millis(500));
+    f.core.approve(id);
+    let still_open = f.card().is_some_and(|c| c.id == id && !c.busy);
+    guard_assert!("approval-temp-names", still_open, "a deletion was approved with a name off screen");
+    f.core.rows_shown(id, Lang::En, &[(0, 1, at(40.0))], window);
+    f.core.approve(id);
+    until("the answer", || f.card().is_none());
+    assert_eq!(status(&mut agent), "approved");
+}
+
+/// The list draws what the request waits for.
+#[test]
+fn the_names_of_temporary_items_stand_open_in_a_deletion_alone() {
+    for purge_now in [true, false] {
+        let (f, agent, _) = temporary(&format!("app-temp-open-{purge_now}"), 48, purge_now);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let closed = window.widgets.iter().any(|w| w.expanded == Some(false) && w.text.starts_with("Old temporary items"));
+        assert!(closed, "{:#?}", window.widgets);
+        assert_eq!(window.widgets.iter().any(|w| w.text.ends_with("-47")), purge_now, "{:#?}", window.widgets);
+        assert_eq!(f.card().unwrap().seen.unseen(), usize::from(purge_now), "the last name is below the edge");
+        (0..60).for_each(|_| window.key(eframe::egui::Key::PageDown));
+        assert_eq!(f.card().unwrap().seen.unseen(), 0, "all names were on screen");
+        f.core.disconnect_agent();
+        drop(agent);
+    }
+}
+
+#[test]
 fn a_click_before_the_request_was_drawn_long_enough_does_nothing() {
     let f = Fixture::new("app-settle");
     let plan = f.long_plan(1);
@@ -103,7 +226,7 @@ fn windows_hello_is_asked_once_and_told_the_act() {
     assert_eq!(status(&mut agent), "approved");
     let asked = f.core.fake.messages();
     assert_eq!(asked.len(), 2, "{asked:?}");
-    assert!(asked[0].starts_with("Move 1 items") && asked[0].contains(plan.short_hash()), "{asked:?}");
+    assert!(asked[0].starts_with("Move 1 item (") && asked[0].contains(plan.short_hash()), "{asked:?}");
     assert!(!cache.exists());
 }
 
@@ -264,7 +387,7 @@ fn a_second_request_is_refused_and_both_sides_are_told() {
     // The person's second request, the same way.
     f.core.start_human_apply(true);
     until("the message", || f.messages().len() == 2);
-    assert!(f.messages()[1].starts_with("You asked: Delete 1 items"), "{:?}", f.messages());
+    assert!(f.messages()[1].starts_with("You asked: Delete 1 item ("), "{:?}", f.messages());
     f.core.reject(id);
     until("the rejection", || f.messages().len() == 3);
     assert!(cache.exists());
@@ -280,7 +403,7 @@ fn a_move_of_the_persons_that_cannot_start_leaves_a_message() {
     f.core.start_human_apply(false);
     let messages = f.messages();
     assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].starts_with("You asked: Move 1 items"), "{messages:?}");
+    assert!(messages[0].starts_with("You asked: Move 1 item ("), "{messages:?}");
     assert!(messages[0].ends_with("It could not start (no more threads). Nothing was changed."), "{messages:?}");
     assert!(f.card().is_none() && cache.exists());
 }
@@ -577,4 +700,107 @@ fn an_agent_is_always_called_an_agent_and_its_name_hides_nothing() {
     let messages = f.core.shared.lock().unwrap().notice.messages().to_vec();
     assert!(messages[0].text(Lang::En).starts_with("The agent You asked: "), "{messages:?}");
     assert!(messages[0].text(Lang::PtBr).starts_with("O agente You pediu: "), "{messages:?}");
+}
+
+#[test]
+fn a_rejection_while_windows_hello_asks_says_its_window_can_be_closed() {
+    let f = Fixture::new("app-reject-at-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    let said = || {
+        let s = f.core.shared.lock().unwrap();
+        let last = s.notice.messages().last().expect("a message");
+        (last.text(Lang::En), last.text(Lang::PtBr))
+    };
+    let closable = |(en, pt): (String, String)| {
+        en.ends_with("nothing was changed. If a Windows Hello window is still open, you can close it: its answer is not used.")
+            && pt.ends_with("nada foi alterado. Se uma janela do Windows Hello ainda estiver aberta, você pode fechá-la: a resposta dela não é usada.")
+    };
+    let ordinary = |(en, pt): (String, String)| en.ends_with("You rejected it: nothing was changed.") && pt.ends_with("Você recusou: nada foi alterado.");
+    let mut asked = 0;
+    let mut reject_after = |answered: Option<bool>| {
+        agent.apply(&plan, false);
+        let id = f.settle();
+        if let Some(failed) = answered {
+            f.core.approve(id);
+            asked += 1;
+            until("the question", || f.core.fake.messages().len() == asked);
+            if failed {
+                f.core.fake.answer(asked - 1, false);
+                until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+            }
+        }
+        f.core.reject(id);
+        assert_eq!(status(&mut agent), "rejected");
+        said()
+    };
+    // Never asked.
+    let message = reject_after(None);
+    assert!(ordinary(message.clone()), "{message:?}");
+    // Asked and not answered.
+    let message = reject_after(Some(false));
+    assert!(closable(message.clone()), "{message:?}");
+    f.core.fake.answer(0, true);
+    // Asked, and already answered with no proof: no window is left.
+    let message = reject_after(Some(true));
+    assert!(ordinary(message.clone()), "{message:?}");
+}
+
+#[test]
+fn a_request_that_ends_in_any_way_while_windows_hello_asks_says_its_window_can_be_closed() {
+    for end in ["expired", "withdrawn", "own"] {
+        for asked in [true, false] {
+            let f = Fixture::new(&format!("app-ends-at-hello-{end}-{asked}"));
+            let plan = f.long_plan(1);
+            f.hello(true);
+            let mut agent = Agent::connect(&f);
+            if end == "own" {
+                f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(wdc_core::plan::Draft { plan, not_included: vec![] })));
+                f.core.start_human_apply(false);
+            } else {
+                agent.apply(&plan, false);
+            }
+            let id = f.settle();
+            if asked {
+                f.core.approve(id);
+                until("the question", || !f.core.fake.messages().is_empty());
+            }
+            if end == "withdrawn" {
+                f.core.disconnect_agent();
+            } else {
+                f.core.fake.advance(Duration::from_secs(300));
+            }
+            until("the message", || !f.messages().is_empty());
+            let (en, pt) = {
+                let s = f.core.shared.lock().unwrap();
+                let m = &s.notice.messages()[0];
+                (m.text(Lang::En), m.text(Lang::PtBr))
+            };
+            let said = (en.ends_with(Lang::En.t(Msg::NoticeHelloStillOpen)), pt.ends_with(Lang::PtBr.t(Msg::NoticeHelloStillOpen)));
+            assert_eq!(said, (asked, asked), "{end} {asked}: {en} / {pt}");
+            let ending = if end == "withdrawn" { "Withdrawn" } else { "No answer in time" };
+            assert!(en.contains(ending), "{end}: {en}");
+            if asked {
+                f.core.fake.answer(0, false);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_request_that_ends_after_windows_hello_answered_says_nothing_of_its_window() {
+    let f = Fixture::new("app-ends-after-hello");
+    let plan = f.long_plan(1);
+    f.hello(true);
+    let mut agent = Agent::connect(&f);
+    agent.apply(&plan, false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the question", || !f.core.fake.messages().is_empty());
+    f.core.fake.answer(0, false);
+    until("the error", || f.card().is_some_and(|c| !c.busy && c.error.is_some()));
+    f.core.fake.advance(Duration::from_secs(300));
+    assert_eq!(status(&mut agent), TIMED_OUT);
+    assert!(f.messages()[0].ends_with("nothing was changed."), "{:?}", f.messages());
 }

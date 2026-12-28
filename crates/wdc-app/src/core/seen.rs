@@ -3,6 +3,8 @@
 
 use eframe::egui::{Rect, Vec2};
 
+use wdc_core::i18n::Lang;
+
 /// How far a row may stick out sideways and still count as inside the visible rectangle.
 const SIDE: f32 = 1.0;
 /// Rounding allowed between two shown parts of a row, and at its ends.
@@ -17,16 +19,32 @@ struct Row {
     seen: bool,
 }
 
-/// The rows of a list of items, and which of them have been on screen whole.
+/// The rows of a list of items, and which of them have been on screen whole. All of them are
+/// kept; [`Seen::unseen`] may count only the first ones of each item.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     items: Vec<Vec<Row>>,
+    /// How many rows of each item [`Seen::unseen`] counts: an item not named counts all.
+    counted: Vec<usize>,
+    /// The language the rows were last drawn in.
+    words: Option<Lang>,
 }
 
 impl Seen {
     /// One entry per item: how many rows it has.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Seen {
-        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect() }
+        Seen { items: rows.into_iter().map(|n| vec![Row::default(); n]).collect(), counted: Vec::new(), words: None }
+    }
+
+    /// The same rows, of which [`Seen::unseen`] counts only the first `rows` of each item.
+    pub fn counting(self, rows: usize) -> Seen {
+        let counted = vec![rows; self.items.len()];
+        Seen { counted, ..self }
+    }
+
+    /// The same rows, of which [`Seen::unseen`] counts the first `rows[i]` of item `i`.
+    pub fn counting_each(self, rows: Vec<usize>) -> Seen {
+        Seen { counted: rows, ..self }
     }
 
     pub fn len(&self) -> usize {
@@ -37,9 +55,23 @@ impl Seen {
         self.items.is_empty()
     }
 
-    /// How many items have a row that was not shown whole yet.
+    /// How many items have a counted row that was not shown whole yet.
     pub fn unseen(&self) -> usize {
-        self.items.iter().filter(|rows| !rows.iter().all(|r| r.seen)).count()
+        let counted = |n: usize| self.counted.get(n).copied().unwrap_or(usize::MAX);
+        self.items.iter().enumerate().filter(|(n, rows)| !rows.iter().take(counted(*n)).all(|r| r.seen)).count()
+    }
+
+    /// Whether every row of every item was shown whole.
+    pub fn all(&self) -> bool {
+        self.items.iter().flatten().all(|r| r.seen)
+    }
+
+    /// The rows reported from now on are written in `lang`. In a new language a row is other
+    /// text: what was shown of it in part is forgotten. A seen row stays seen.
+    pub fn drawn_in(&mut self, lang: Lang) {
+        if self.words.replace(lang).is_some_and(|before| before != lang) {
+            self.items.iter_mut().flatten().filter(|r| !r.seen).for_each(|r| *r = Row::default());
+        }
     }
 
     /// Row `row` of item `item` was drawn at `rect`, with `visible` the part of the window that
@@ -126,6 +158,39 @@ mod tests {
         s.report(0, 0, row(0.0, 0.0, 150.0), area());
         s.report(0, 0, row(0.0, -90.0, 180.0), area());
         assert_eq!(s.unseen(), 1);
+    }
+
+    #[test]
+    fn a_change_of_language_forgets_what_was_shown_in_part() {
+        let mut s = Seen::new([1, 1]);
+        s.drawn_in(Lang::En);
+        // One row whole, and the top of another.
+        s.report(0, 0, row(0.0, 0.0, 20.0), area());
+        s.report(1, 0, row(0.0, 0.0, 150.0), area());
+        // The same language again: what was shown is kept.
+        s.drawn_in(Lang::En);
+        let mut kept = s.clone();
+        kept.report(1, 0, row(0.0, -50.0, 150.0), area());
+        assert_eq!(kept.unseen(), 0);
+        // Another one: the bottom alone does not complete the row, at the same size.
+        s.drawn_in(Lang::PtBr);
+        s.report(1, 0, row(0.0, -50.0, 150.0), area());
+        assert_eq!(s.unseen(), 1, "the part shown in the other language counts");
+        s.report(1, 0, row(0.0, 0.0, 150.0), area());
+        assert_eq!(s.unseen(), 0, "and the row seen whole stayed seen");
+    }
+
+    #[test]
+    fn one_row_alone_cut_sideways_is_not_seen() {
+        // Out at the right, then out at the left: whole in height both times.
+        for x in [60.0, -2.0] {
+            let mut s = Seen::new([1]);
+            s.report(0, 0, row(x, 0.0, 20.0), area());
+            assert_eq!(s.unseen(), 1, "{x}");
+        }
+        let mut s = Seen::new([1]);
+        s.report(0, 0, row(0.0, 0.0, 20.0), area());
+        assert_eq!(s.unseen(), 0);
     }
 
     #[test]

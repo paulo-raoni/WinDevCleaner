@@ -1,29 +1,63 @@
 //! "Plan": the drafted plan, with what was left out.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use wdc_core::explain::WhyNot;
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::{Draft, NotIncluded, Plan};
 
 use super::{Keep, State};
-use crate::core::{AppCore, View};
+use crate::core::act::Act;
+use crate::core::{AppCore, Running, Snapshot, View};
 use crate::demo;
 
 pub fn states() -> Vec<State> {
     vec![
         State::new("none", none),
+        State::new("none-small", none).size(640.0, 400.0),
+        State::new("none-scanned", none_scanned),
+        State::new("none-scanned-small", none_scanned).size(640.0, 400.0),
+        State::new("drafting", drafting),
+        State::new("drafting-small", drafting).size(640.0, 400.0),
         State::new("drafted", drafted),
+        State::new("drafted-small", drafted).size(640.0, 400.0),
+        State::new("drafted-tiny", drafted).scaled(2.0),
         State::new("left-out", left_out).size(1120.0, 900.0),
         State::new("left-out-many", left_out_many).size(1120.0, 1400.0),
+        State::new("left-out-many-first", left_out_many),
+        State::new("left-out-many-small", left_out_many).size(640.0, 400.0),
         State::new("nothing-to-clean", nothing_to_clean),
+        State::new("applying", applying),
+        State::new("applying-small", applying).size(640.0, 400.0),
         State::new("error", error),
+        State::new("error-small", error).size(640.0, 400.0),
+        State::new("open", drafted).size(1120.0, 900.0).open(Msg::ItemNameUv),
+        State::new("open-small", drafted).size(640.0, 800.0).open(Msg::ItemNameUv),
+        State::new("open-tiny", drafted).size(320.0, 900.0).open(Msg::ItemNameUv),
+        State::new("many", many).size(1120.0, 1000.0),
+        State::new("many-tiny", many).size(320.0, 1000.0),
+        State::new("held", drafted).held(),
+        State::new("held-scan-alone", none_scanned).held(),
     ]
 }
 
 fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
     demo::mark(app);
     app.shared.lock().unwrap().view = View::Plan;
+    None
+}
+
+/// No plan, with a scan loaded.
+fn none_scanned(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    none(app, lang);
+    app.shared.lock().unwrap().space.loaded = Some(demo::loaded());
+    None
+}
+
+fn drafting(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    none(app, lang);
+    app.shared.lock().unwrap().plan.drafting = 1;
     None
 }
 
@@ -51,6 +85,11 @@ fn drafted(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
+fn many(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: demo::many_plan(), not_included: vec![] }));
+    None
+}
+
 fn left_out(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, Ok(Draft { plan: demo::plan(), not_included: reasons() }));
     None
@@ -65,6 +104,21 @@ fn left_out_many(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn nothing_to_clean(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, Ok(Draft { plan: Plan::new(vec![], demo::T0), not_included: reasons() }));
+    None
+}
+
+/// An approved deletion that has not ended.
+fn applying(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    drafted(app, lang);
+    let plan = demo::plan();
+    let act = Act::for_plan(&plan, true);
+    // What the request's card held when it was approved.
+    let snapshot = Arc::new(Snapshot::of(&plan, None, Some(&demo::loaded()), &[]));
+    let plan = Arc::new(plan);
+    // It starts later than any image is taken, so the seconds it says are always 0: a start that
+    // has passed would count the machine's own time.
+    let since = Instant::now() + Duration::from_secs(3600);
+    app.shared.lock().unwrap().approval.running = vec![Running { id: 1, act, since, plan, purge_now: true, snapshot }];
     None
 }
 

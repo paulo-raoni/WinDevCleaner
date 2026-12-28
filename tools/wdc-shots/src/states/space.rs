@@ -1,4 +1,4 @@
-//! "Where is my space?": the tree of the scan, and the status line while a scan runs.
+//! "Where is my space?": the tree of the scan, and the figures of a scan that runs.
 
 use std::sync::Arc;
 
@@ -15,6 +15,9 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("no-scan", no_scan),
         State::new("loaded", loaded),
+        State::new("loaded-small", loaded).size(640.0, 400.0),
+        State::new("no-scan-small", no_scan).size(640.0, 400.0),
+        State::new("scan-by-agent-small", scan_by_agent).size(640.0, 400.0),
         State::new("follows-agent", follows_agent),
         State::new("unreadable-root", unreadable_root),
         State::new("many-children", many_children),

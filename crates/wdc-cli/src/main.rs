@@ -201,18 +201,18 @@ fn print_human(lang: Lang, args: &ScanArgs, report: &wdc_core::scan::ScanReport,
         lang.fmt(
             Msg::CliScanDone,
             &[
-                ("files", &fmt::count(t.files)),
-                ("dirs", &fmt::count(t.dirs)),
-                ("secs", &format!("{:.1}", report.duration_ms as f64 / 1000.0)),
+                ("files", &fmt::count(lang, t.files)),
+                ("dirs", &fmt::count(lang, t.dirs)),
+                ("secs", &fmt::seconds(lang, report.duration_ms)),
             ]
         )
     );
-    println!("{}", lang.fmt(Msg::CliSizeOnDisk, &[("size", &fmt::bytes(t.bytes_on_disk))]));
+    println!("{}", lang.fmt(Msg::CliSizeOnDisk, &[("size", &fmt::bytes(lang, t.bytes_on_disk))]));
     for r in &report.roots {
         if let Some(e) = &r.error {
             println!("  {}: {e}", r.path);
         } else {
-            println!("  {:>10}  {}", fmt::bytes(r.bytes_on_disk), r.path);
+            println!("  {:>10}  {}", fmt::bytes(lang, r.bytes_on_disk), r.path);
         }
     }
 
@@ -220,7 +220,7 @@ fn print_human(lang: Lang, args: &ScanArgs, report: &wdc_core::scan::ScanReport,
     if !dirs.is_empty() {
         println!("\n{}", lang.t(Msg::CliLargestFolders));
         for (path, bytes, _) in dirs {
-            println!("  {:>10}  {path}", fmt::bytes(bytes));
+            println!("  {:>10}  {path}", fmt::bytes(lang, bytes));
         }
     }
     if !report.top_files.is_empty() {
@@ -231,11 +231,11 @@ fn print_human(lang: Lang, args: &ScanArgs, report: &wdc_core::scan::ScanReport,
             } else {
                 String::new()
             };
-            println!("  {:>10}  {}{note}", fmt::bytes(f.bytes_on_disk), f.path);
+            println!("  {:>10}  {}{note}", fmt::bytes(lang, f.bytes_on_disk), f.path);
         }
     }
     println!();
-    let n = |v: u64| fmt::count(v);
+    let n = |v: u64| fmt::count(lang, v);
     if t.links > 0 {
         println!("{}", lang.fmt(Msg::CliLinks, &[("n", &n(t.links))]));
     }
@@ -254,7 +254,7 @@ fn print_human(lang: Lang, args: &ScanArgs, report: &wdc_core::scan::ScanReport,
     if let Some(list) = summary.get("unknown_large").and_then(|v| v.as_array()).filter(|l| !l.is_empty()) {
         println!("\n{}", lang.t(Msg::CliUnknownLarge));
         for d in list {
-            println!("  {:>10}  {}", fmt::bytes(d["bytes_on_disk"].as_u64().unwrap_or(0)), d["path"].as_str().unwrap_or_default());
+            println!("  {:>10}  {}", fmt::bytes(lang, d["bytes_on_disk"].as_u64().unwrap_or(0)), d["path"].as_str().unwrap_or_default());
         }
     }
     if let Some(items) = summary.get("system_items").and_then(|v| v.as_array()) {
@@ -270,7 +270,7 @@ fn print_human(lang: Lang, args: &ScanArgs, report: &wdc_core::scan::ScanReport,
                 &[
                     ("path", s["path"].as_str().unwrap_or_default()),
                     ("kept", &s["kept"].to_string()),
-                    ("size", &fmt::bytes(s["total_bytes"].as_u64().unwrap_or(0))),
+                    ("size", &fmt::bytes(lang, s["total_bytes"].as_u64().unwrap_or(0))),
                 ]
             )
         ),
@@ -329,12 +329,12 @@ fn programs_command(args: &[String], lang: Lang) -> ExitCode {
 
 fn print_programs(lang: Lang, report: &wdc_core::programs::Report) {
     use wdc_core::programs::Scope;
-    println!("{}", lang.fmt(Msg::CliProgramsHeader, &[("n", &fmt::count(report.programs.len() as u64))]));
+    println!("{}", lang.fmt(Msg::CliProgramsHeader, &[("n", &fmt::count(lang, report.programs.len() as u64))]));
     if report.programs.is_empty() {
         println!("{}", lang.t(Msg::CliProgramsNone));
     }
     for p in &report.programs {
-        let size = p.reported_size_bytes.map(fmt::bytes).unwrap_or_else(|| lang.t(Msg::CliProgramsNoSize).to_string());
+        let size = p.reported_size_bytes.map(|b| fmt::bytes(lang, b)).unwrap_or_else(|| lang.t(Msg::CliProgramsNoSize).to_string());
         let scope = lang.t(match p.scope {
             Scope::User => Msg::ProgScopeUser,
             Scope::Machine => Msg::ProgScopeMachine,
@@ -445,12 +445,6 @@ fn diff_command(args: &[String], lang: Lang) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Signed size: "+1.50 GiB", "-20.0 MiB".
-fn signed(delta: i64) -> String {
-    let sign = if delta < 0 { "-" } else { "+" };
-    format!("{sign}{}", fmt::bytes(delta.unsigned_abs()))
-}
-
 fn change_text(lang: Lang, c: wdc_core::diff::Change) -> &'static str {
     use wdc_core::diff::Change;
     lang.t(match c {
@@ -464,10 +458,10 @@ fn change_text(lang: Lang, c: wdc_core::diff::Change) -> &'static str {
 fn print_diff(lang: Lang, d: &wdc_core::diff::Diff) {
     println!(
         "{}",
-        lang.fmt(Msg::CliDiffHeader, &[("from", &d.from.created), ("to", &d.to.created), ("delta", &signed(d.delta_bytes))])
+        lang.fmt(Msg::CliDiffHeader, &[("from", &d.from.created), ("to", &d.to.created), ("delta", &fmt::signed(lang, d.delta_bytes))])
     );
     if d.dirs.is_empty() {
-        println!("{}", lang.fmt(Msg::CliDiffNone, &[("min", &fmt::bytes(d.min_bytes))]));
+        println!("{}", lang.fmt(Msg::CliDiffNone, &[("min", &fmt::bytes(lang, d.min_bytes))]));
     }
     for c in &d.dirs {
         let tag = match (&c.rule, c.unknown) {
@@ -475,7 +469,7 @@ fn print_diff(lang: Lang, d: &wdc_core::diff::Diff) {
             (None, true) => format!("  [{}]", lang.t(Msg::DiffUnknownTag)),
             _ => String::new(),
         };
-        println!("  {:>11}  {:<9} {}{tag}", signed(c.delta_bytes), change_text(lang, c.change), c.path);
+        println!("  {:>11}  {:<9} {}{tag}", fmt::signed(lang, c.delta_bytes), change_text(lang, c.change), c.path);
     }
     if d.more > 0 {
         println!("{}", lang.fmt(Msg::CliDiffMore, &[("n", &d.more.to_string())]));
@@ -483,7 +477,7 @@ fn print_diff(lang: Lang, d: &wdc_core::diff::Diff) {
     if !d.files.is_empty() {
         println!("\n{}", lang.t(Msg::CliDiffFiles));
         for f in &d.files {
-            println!("  {:>11}  {:<9} {}", signed(f.delta_bytes), change_text(lang, f.change), f.path);
+            println!("  {:>11}  {:<9} {}", fmt::signed(lang, f.delta_bytes), change_text(lang, f.change), f.path);
         }
     }
 }
@@ -532,12 +526,12 @@ pub fn print_explanation(lang: Lang, e: &wdc_core::explain::Explanation) {
         if let Some(partial) = e.partial_line(lang) {
             println!("  {partial}");
         }
-        println!("  {}", lang.fmt(Msg::ExplainFreed, &[("size", &fmt::bytes(e.expected_freed_bytes))]));
+        println!("  {}", lang.fmt(Msg::ExplainFreed, &[("size", &fmt::bytes(lang, e.expected_freed_bytes))]));
     }
     for h in &e.hard_links {
         println!(
             "  {}",
-            lang.fmt(Msg::ExplainLinked, &[("size", &fmt::bytes(h.bytes_on_disk)), ("n", &h.links.to_string())])
+            lang.fmt(Msg::ExplainLinked, &[("size", &fmt::bytes(lang, h.bytes_on_disk)), ("n", &h.links.to_string())])
         );
         for n in &h.names {
             let out = if h.names_outside.contains(n) { format!("  {}", lang.t(Msg::ExplainOutside)) } else { String::new() };

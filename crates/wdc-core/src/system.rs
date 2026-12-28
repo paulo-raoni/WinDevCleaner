@@ -138,11 +138,11 @@ pub fn total_is_lower_bound(items: &[SystemItem]) -> bool {
 pub fn size_text(lang: Lang, it: &SystemItem) -> String {
     match (it.kind, it.status, it.bytes) {
         (_, Status::PartialNeedsAdmin, Some(b)) => {
-            lang.fmt(Msg::SysStatusPartial, &[("size", &crate::fmt::bytes(b))])
+            lang.fmt(Msg::SysStatusPartial, &[("size", &crate::fmt::bytes(lang, b))])
         }
         (Kind::HibernationFile, Status::Absent, _) => lang.t(Msg::SysHibernationOff).to_string(),
         (_, _, bytes) => match (bytes, it.status.note()) {
-            (Some(b), None) => crate::fmt::bytes(b),
+            (Some(b), None) => crate::fmt::bytes(lang, b),
             (_, Some(note)) => lang.t(note).to_string(),
             (None, None) => String::new(),
         },

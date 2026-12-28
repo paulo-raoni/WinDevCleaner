@@ -1,4 +1,4 @@
-//! The frame around every screen: toolbar, agent banner, status line, the smallest window.
+//! The frame around every screen: agent strip, notices, navigation, the smallest window.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use wdc_core::i18n::Lang;
 use wdc_core::tools;
 
 use super::{Keep, State};
-use crate::core::{AppCore, View};
+use crate::core::{AppCore, ScanBy, ScanProgress, View};
 use crate::demo;
 
 pub fn states() -> Vec<State> {
@@ -19,6 +19,9 @@ pub fn states() -> Vec<State> {
         State::new("link-error", link_error),
         State::new("minimum-window", connected).size(640.0, 400.0),
         State::new("wide-window", wide_window).size(1600.0, 720.0),
+        State::new("enlarged", connected).scaled(2.0),
+        State::new("scan-elsewhere", scan_elsewhere),
+        State::new("scan-elsewhere-small", scan_elsewhere).size(640.0, 400.0),
     ]
 }
 
@@ -27,7 +30,7 @@ fn no_agent(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-/// Wide enough that the whole tab row is drawn, with its last tab selected.
+/// A wide window, with a destination other than the first in use.
 fn wide_window(app: &Arc<AppCore>, lang: Lang) -> Keep {
     demo::mark(app);
     no_agent(app, lang);
@@ -61,4 +64,15 @@ fn link_error(app: &Arc<AppCore>, lang: Lang) -> Keep {
     no_agent(app, lang);
     app.shared.lock().unwrap().link_error = Some("demonstration: the named pipe could not be opened".into());
     None
+}
+
+/// A scan that runs while another screen is open.
+fn scan_elsewhere(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = connected(app, lang);
+    let progress = wdc_core::scan::Progress { dirs: 1_024, files: 123_456, bytes_on_disk: 9 * demo::GIB, current: String::new() };
+    let mut s = app.shared.lock().unwrap();
+    s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: demo::HOME.into(), progress });
+    s.view = View::Growth;
+    drop(s);
+    agent
 }

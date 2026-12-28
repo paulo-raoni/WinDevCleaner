@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use wdc_core::activity::{Status, What};
 use wdc_core::link::{self, AgentHandler, LineConn, LinkControl};
 use wdc_core::plan::{Plan, PlanItem};
+use wdc_core::quarantine::Entry;
 use wdc_core::rules::Class;
 use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
 
@@ -65,7 +66,7 @@ impl Tree {
             large_files: vec![],
         };
         let children = report.children_index();
-        Loaded { report: Arc::new(report), children: Arc::new(children) }
+        Loaded { report: Arc::new(report), children: Arc::new(children), real: Default::default() }
     }
 }
 
@@ -109,6 +110,83 @@ pub fn long_plan(n: usize) -> Plan {
         plan_item(&path, "vscode-caches", "VS Code caches", 64 * MIB)
     };
     Plan::new((1..=n).map(item).collect(), T0)
+}
+
+/// Several items of one rule, and of those of which there are many on a disk.
+pub fn many_plan() -> Plan {
+    let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    Plan::new(
+        vec![
+            item(r"AppData\Local\ms-playwright\chromium-1148", "playwright-browsers", 540 * MIB),
+            item(r"AppData\Local\ms-playwright\firefox-1466", "playwright-browsers", 310 * MIB),
+            item(r"AppData\Local\Microsoft\Edge\User Data\Default\Cache", "edge-cache", 870 * MIB),
+            item(r"AppData\Local\Microsoft\Edge\User Data\Profile 1\Cache", "edge-cache", 214 * MIB),
+            item(r"AppData\Local\Temp\demo-installer-7f3a9c2e-with-a-name-that-goes-on-and-on-to-the-end", "temp-old", 95 * MIB),
+            item(r".vscode\extensions\demo-publisher.demo-extension-with-a-long-name-1.0.0-win32-x64", "vscode-obsolete-extension", 41 * MIB),
+        ],
+        T0,
+    )
+}
+
+/// A group of two folders, single items, an old temporary folder and an item of an unknown rule.
+pub fn mixed_plan() -> Plan {
+    let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    Plan::new(
+        vec![
+            item(r"AppData\Local\ms-playwright\chromium-1148", "playwright-browsers", 540 * MIB),
+            item(r"AppData\Local\pip\Cache", "pip-cache", 2 * GIB + 310 * MIB),
+            item(r"AppData\Local\ms-playwright\firefox-1466", "playwright-browsers", 310 * MIB),
+            item(r"AppData\Local\Temp\demo-installer-7f3a9c2e", "temp-old", 95 * MIB),
+            item(r"demo-projects\build-output", "demo-unknown-rule", 412 * MIB),
+        ],
+        T0,
+    )
+}
+
+/// A deletion's plan with twelve old temporary items among others.
+pub fn temp_plan() -> Plan {
+    let item = |path: String, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    let mut items = vec![item(r"AppData\Local\pip\Cache".into(), "pip-cache", 2 * GIB + 310 * MIB)];
+    let names = [
+        "demo-installer-7f3a9c2e", "demo-build-0412", "demo-unpack-a81f", "demo-setup-with-a-name-that-goes-on-and-on-to-the-very-end-2030",
+        "demo-logs", "demo-render-cache", "demo-update-9921", "demo-extract-3b7d", "demo-session-55", "demo-report-export",
+        "demo-crash-dump-17", "demo-scratch",
+    ];
+    items.extend(names.iter().zip(1u64..).map(|(name, n)| item(format!(r"AppData\Local\Temp\{name}"), "temp-old", n * 17 * MIB)));
+    items.push(item(r"AppData\Roaming\Code\CachedData".into(), "vscode-caches", 412 * MIB));
+    Plan::new(items, T0)
+}
+
+/// An item no act touches, one of a rule this version does not have and one that moves.
+pub fn untouched_plan() -> Plan {
+    let item = |path: &str, rule: &str, bytes| plan_item(&format!(r"{HOME}\{path}"), rule, rule, bytes);
+    Plan::new(
+        vec![
+            item(r"AppData\Roaming\Claude", "claude-desktop-data", 3 * GIB),
+            item(r"demo-projects\build-output", "demo-unknown-rule", 412 * MIB),
+            item(r"AppData\Roaming\Code\CachedData", "vscode-caches", 264 * MIB),
+        ],
+        T0,
+    )
+}
+
+/// What a quarantine holds, as the ring shows it.
+pub fn held() -> Vec<Entry> {
+    let entry = |n: u32, bytes| Entry {
+        id: format!("demo-{n}"),
+        plan_hash: String::new(),
+        original: format!(r"{HOME}\AppData\Local\demo-held-{n}"),
+        stored: format!(r"C:\demo-quarantine\{n}"),
+        file_id: "0:0".into(),
+        is_dir: true,
+        rule_id: "pip-cache".into(),
+        class: Class::RegenerableCache,
+        bytes_on_disk: bytes,
+        expected_freed_bytes: bytes,
+        moved_at: T0,
+        explained: true,
+    };
+    vec![entry(1, 9 * GIB), entry(2, 3 * GIB)]
 }
 
 /// Waits, for a limited time, for something a worker thread does.

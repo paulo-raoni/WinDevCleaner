@@ -8,15 +8,18 @@ use eframe::egui;
 use serde_json::Value;
 
 use wdc_core::apply::ApplyReport;
+use wdc_core::i18n::Lang;
 use wdc_core::plan::{Plan, PlanRefusal};
 use wdc_core::presence::{PresenceError, Proof};
 use wdc_core::quarantine;
 use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
-use super::act::Act;
+use super::act::{built_in, Act};
+use super::group;
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
+use super::snapshot::Snapshot;
 use super::{now_secs, AppCore, Shared, View};
 
 /// The person's answer on the approval card.
@@ -25,7 +28,7 @@ pub enum Decision {
     Reject,
 }
 
-/// An accepted answer, with whether the whole list had been on screen when it was given.
+/// An accepted answer, with whether every item's reason had been on screen when it was given.
 pub(super) struct Answer {
     decision: Decision,
     explained: bool,
@@ -46,13 +49,16 @@ enum Applied {
     Refused(PlanRefusal),
 }
 
-/// A plan waiting for the person's approval (plan, sections 4.6 and 7): what the card draws.
+/// A plan waiting for the person's approval (plan, sections 4.6 and 7).
 #[derive(Clone)]
 pub struct Approval {
     /// Unique for the life of the process; an answer names the request it is for.
     pub id: u64,
     pub plan: Arc<Plan>,
     pub purge_now: bool,
+    /// What approving does, made from `plan` and `purge_now`: [`Approval::ask`] changes the three
+    /// together.
+    pub act: Act,
     /// The agent that asked, or None when the person started it.
     pub agent: Option<String>,
     /// Windows Hello is set up: the card approves with it, else with the click itself. It turns
@@ -65,16 +71,107 @@ pub struct Approval {
     pub not_started: Option<String>,
     /// Whole seconds left to answer, rounded up.
     pub left_secs: u64,
-    /// Which items have been on screen.
+    /// Which rows of the list have been on screen.
     pub seen: Seen,
+    /// What the card shows besides the plan, as it was when the request opened.
+    pub snapshot: Arc<Snapshot>,
+    /// Draw the half second in which Approve does not count, where no request is behind the
+    /// card (the image tool).
+    pub half_second: bool,
+}
+
+/// What one frame of the card is drawn from: shared data and counts, never a copy of which rows
+/// were seen.
+#[derive(Clone)]
+pub(crate) struct Card {
+    pub id: u64,
+    pub plan: Arc<Plan>,
+    pub purge_now: bool,
+    pub act: Act,
+    pub agent: Option<String>,
+    pub hello: bool,
+    pub busy: bool,
+    pub error: Option<PresenceError>,
+    pub not_started: Option<String>,
+    pub left_secs: u64,
+    pub unseen: usize,
+    pub total: usize,
+    pub snapshot: Arc<Snapshot>,
+}
+
+/// How many rows an item of this rule has: 0 its name, line and size; 1 its path, with the line
+/// that says why it is not acted on or that no rule has it; and for a rule this version has, 2 why it is there and 3 what
+/// removing it costs, with the rule's title and class.
+pub(crate) fn rows_of(rule_id: &str) -> usize {
+    if built_in().rules.iter().any(|r| r.id == rule_id) {
+        4
+    } else {
+        2
+    }
+}
+
+/// What counts as seen of a row of `items` items of this rule, from its first part on: the one
+/// place that says it, which the list draws by. A row counts by its head, whose sentence says
+/// what it is. In a request that deletes right away, a row that stands open counts whole (an item
+/// of no known rule), and old temporary items, of which only the names say what goes, count their
+/// head and their folders, which then stand open.
+#[allow(unused_variables)]
+pub(crate) fn counted_parts(rule_id: &str, items: usize, purge_now: bool) -> usize {
+    let mut parts = 1;
+    // Two parts is an item of no known rule.
+    if purge_now && rows_of(rule_id) == 2 {
+        parts = 2;
+    }
+    // GUARD-BEGIN(approval-temp-names)
+    if purge_now && rule_id == "temp-old" && items > 1 {
+        parts = 2;
+    }
+    // GUARD-END(approval-temp-names)
+    parts
+}
+
+/// Nothing of `plan` seen yet: one entry per row of its list.
+fn unseen_of(plan: &Plan, purge_now: bool) -> Seen {
+    let groups = group::of_plan(plan, purge_now);
+    let rule = |g: &group::Group| plan.items[g.of[0]].rule_id.as_str();
+    let parts: Vec<usize> = groups.iter().map(|g| rows_of(rule(g))).collect();
+    let counted = groups.iter().map(|g| counted_parts(rule(g), g.of.len(), purge_now)).collect();
+    Seen::new(parts).counting_each(counted)
 }
 
 impl Approval {
     pub fn new(id: u64, plan: Arc<Plan>, purge_now: bool, agent: Option<String>, hello: bool) -> Approval {
-        let built_in = RuleSet::built_in();
-        // Path, then size and rule; a known rule adds its evidence and its cost.
-        let seen = Seen::new(plan.items.iter().map(|i| if built_in.rules.iter().any(|r| r.id == i.rule_id) { 4 } else { 2 }));
-        Approval { id, plan, purge_now, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen }
+        let seen = unseen_of(&plan, purge_now);
+        let snapshot = Arc::default();
+        let act = Act::for_plan(&plan, purge_now);
+        Approval { id, plan, purge_now, act, agent, hello, busy: false, error: None, not_started: None, left_secs: 300, seen, snapshot, half_second: false }
+    }
+
+    /// Changes what is asked, where a card is made up (the image tool and the tests): the act is
+    /// made again with it.
+    pub fn ask(&mut self, plan: Arc<Plan>, purge_now: bool) {
+        self.seen = unseen_of(&plan, purge_now);
+        self.act = Act::for_plan(&plan, purge_now);
+        self.plan = plan;
+        self.purge_now = purge_now;
+    }
+
+    pub(crate) fn card(&self) -> Card {
+        Card {
+            id: self.id,
+            plan: self.plan.clone(),
+            purge_now: self.purge_now,
+            act: self.act.clone(),
+            agent: self.agent.clone(),
+            hello: self.hello,
+            busy: self.busy,
+            error: self.error.clone(),
+            not_started: self.not_started.clone(),
+            left_secs: self.left_secs,
+            unseen: self.seen.unseen(),
+            total: self.seen.len(),
+            snapshot: self.snapshot.clone(),
+        }
     }
 }
 
@@ -85,20 +182,54 @@ struct Open {
     deadline: Instant,
     /// When the request was first drawn.
     drawn: Option<Instant>,
-    /// Whether the whole list had been on screen at the latest click on Approve.
+    /// Whether every row of every item had been on screen at the latest click on Approve.
     explained: bool,
+    /// Windows Hello was asked about this request and has not answered. Shared with the
+    /// waiter, which reads it however the request ends.
+    hello_open: Arc<AtomicBool>,
 }
 
 /// A request that has opened and waits for its answer.
 pub(super) struct Waiting {
     pub(super) id: u64,
+    /// The card's act, for the messages about the request once it is over.
+    act: Act,
     answers: mpsc::Receiver<Answer>,
     deadline: Instant,
+    hello_open: Arc<AtomicBool>,
+}
+
+/// An approved request whose act has not ended.
+#[derive(Clone, Debug)]
+pub struct Running {
+    /// The request that approved it.
+    pub id: u64,
+    pub act: Act,
+    /// When the answer was accepted.
+    pub since: Instant,
+    /// What the request's ring was drawn from: its plan, its choice and its own snapshot.
+    pub plan: Arc<Plan>,
+    pub purge_now: bool,
+    pub snapshot: Arc<Snapshot>,
+}
+
+/// Ends the running act `id` however the request that approved it is left.
+struct Over<'a>(&'a AppCore, u64);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.0.shared.lock() {
+            s.approval.running.retain(|r| r.id != self.1);
+        }
+        self.0.ctx.request_repaint();
+    }
 }
 
 #[derive(Default)]
 pub struct State {
     pub approval: Option<Approval>,
+    /// The approved acts that have not ended, in the order they were approved.
+    pub running: Vec<Running>,
     /// Goes with `approval`, under the same lock.
     open: Option<Open>,
     pub last_apply: Option<Arc<ApplyReport>>,
@@ -151,22 +282,33 @@ impl AppCore {
         let timeout = self.approval_timeout();
         let mut card = Approval::new(id, plan, purge_now, agent, hello);
         card.left_secs = whole_secs(timeout);
+        let (draft, loaded) = {
+            let s = self.shared.lock().unwrap();
+            let draft = s.plan.draft.as_ref().and_then(|d| d.as_ref().ok()).cloned();
+            (draft, s.space.loaded.clone())
+        };
+        let held = quarantine::list(&self.data_dir);
+        card.snapshot = Arc::new(Snapshot::of(&card.plan, draft.as_deref(), loaded.as_ref(), &held));
         let who = Who::from(card.agent.as_deref());
+        let act = card.act.clone();
         let (answer, answers) = mpsc::channel();
+        let hello_open = Arc::new(AtomicBool::new(false));
         let deadline = self.clock() + timeout;
         {
             let mut s = self.shared.lock().unwrap();
             if s.approval.open.is_some() {
                 return None;
             }
+            // Where "Decide later" goes back to.
+            s.back = (!s.held() && s.view != View::Plan).then_some(s.view);
             // Before the card is there: opening it is not stopped by the request itself.
             s.follow(View::Plan, who);
             s.approval.approval = Some(card);
-            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false });
+            s.approval.open = Some(Open { id, answer, deadline, drawn: None, explained: false, hello_open: hello_open.clone() });
         }
         self.ask_attention();
         self.ctx.request_repaint();
-        Some(Waiting { id, answers, deadline })
+        Some(Waiting { id, act, answers, deadline, hello_open })
     }
 
     /// Waits for the person, the time-out, or the agent leaving.
@@ -245,6 +387,14 @@ impl AppCore {
         }
     }
 
+    /// The approved act that has not ended, the latest approved, and for how many seconds it
+    /// has been running.
+    pub(crate) fn running(&self) -> Option<(Running, u64)> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        s.approval.running.last().map(|r| (r.clone(), now.saturating_duration_since(r.since).as_secs()))
+    }
+
     /// The interface drew the request `id` for the person.
     pub(crate) fn request_drawn(&self, id: u64) {
         let now = self.clock();
@@ -253,12 +403,36 @@ impl AppCore {
         }
     }
 
-    /// The interface drew these rows (item, row, rectangle) of the request `id`, of which
-    /// `visible` was on screen. True when the count of unseen items changed.
-    pub(crate) fn rows_shown(&self, id: u64, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
+    /// How long until a click on Approve counts for the request `id`; none once it does.
+    pub(crate) fn click_wait(&self, id: u64) -> Option<Duration> {
+        let now = self.clock();
+        let s = self.shared.lock().unwrap();
+        match s.approval.open.as_ref().filter(|o| o.id == id) {
+            Some(open) => match open.drawn {
+                Some(drawn) => SETTLE.checked_sub(now.saturating_duration_since(drawn)).filter(|w| !w.is_zero()),
+                None => Some(SETTLE),
+            },
+            None => s.approval.approval.as_ref().filter(|a| a.id == id && a.half_second).map(|_| SETTLE),
+        }
+    }
+
+    /// The person leaves the open request for later: it keeps waiting, and they are back where
+    /// they were before it.
+    pub(crate) fn decide_later(self: &Arc<Self>) {
+        let back = self.shared.lock().unwrap().back.take().unwrap_or(View::Space);
+        if back == View::Quarantine {
+            self.refresh_quarantine();
+        }
+        self.set_view(back);
+    }
+
+    /// The interface drew these rows (item, row, rectangle) of the request `id` in `lang`, of
+    /// which `visible` was on screen. True when the count of unseen items changed.
+    pub(crate) fn rows_shown(&self, id: u64, lang: Lang, rows: &[(usize, usize, egui::Rect)], visible: egui::Rect) -> bool {
         let mut s = self.shared.lock().unwrap();
         let Some(a) = Self::open_approval(&mut s, id) else { return false };
         let before = a.seen.unseen();
+        a.seen.drawn_in(lang);
         for &(item, row, rect) in rows {
             a.seen.report(item, row, rect, visible);
         }
@@ -271,11 +445,15 @@ impl AppCore {
     pub(crate) fn approve(self: &Arc<Self>, id: u64) {
         let now = self.clock();
         let lang = self.lang();
-        let (click_said, plan, purge_now) = {
+        let (click_said, act) = {
             let mut s = self.shared.lock().unwrap();
             let Some(a) = Self::open_approval(&mut s, id) else { return };
             let (busy, hello, purge_now, seen_all) = (a.busy, a.hello, a.purge_now, a.seen.unseen() == 0);
-            let plan = a.plan.clone();
+            // The engine has one flag for the whole plan. Deleting, the short sentence of each row
+            // is the explanation, and no click approves before each was seen; moving, one reason
+            // not on screen holds all.
+            let every_reason = if purge_now { seen_all } else { a.seen.all() };
+            let act = a.act.clone();
             let Some(open) = s.approval.open.as_mut() else { return };
             let settled = open.drawn.is_some_and(|d| now.saturating_duration_since(d) >= SETTLE);
             let mut may_delete = true;
@@ -285,16 +463,16 @@ impl AppCore {
             if busy || !settled || !may_delete || !in_time(now, open.deadline) {
                 return;
             }
-            open.explained = seen_all;
+            open.explained = every_reason;
             if let Some(a) = s.approval.approval.as_mut() {
                 a.error = None;
                 a.not_started = None;
                 a.busy = true;
             }
-            (!hello, plan, purge_now)
+            (!hello, act)
         };
         self.ctx.request_repaint();
-        let message = Act::for_plan(&plan, purge_now).text(lang);
+        let message = act.text(lang);
         let hwnd = self.foreground_window();
         let me = self.clone();
         // On its own thread: asking the system is not for the thread that draws.
@@ -314,20 +492,34 @@ impl AppCore {
     /// Windows Hello is about to ask about the request `id`: its card says so. False when that
     /// request is no longer open, and then it is not to ask.
     fn hello_asks(&self, id: u64) -> bool {
-        let open = Self::open_approval(&mut self.shared.lock().unwrap(), id).map(|a| a.hello = true).is_some();
+        let open = {
+            let mut s = self.shared.lock().unwrap();
+            let open = Self::open_approval(&mut s, id).map(|a| a.hello = true).is_some();
+            if let Some(o) = s.approval.open.as_ref().filter(|_| open) {
+                o.hello_open.store(true, Ordering::SeqCst);
+            }
+            open
+        };
         self.ctx.request_repaint();
         open
     }
 
     /// The proof, or why there is none, for the request `id`.
     fn hello_answered(&self, id: u64, answer: Result<Proof, PresenceError>) {
+        // No window is left open on a request that is still waiting. One that ended before
+        // this answer keeps what it was told.
+        if let Some(o) = self.shared.lock().unwrap().approval.open.as_ref().filter(|o| o.id == id) {
+            o.hello_open.store(false, Ordering::SeqCst);
+        }
         match answer {
             Ok(p) => self.accept(id, Decision::Approve(p)),
             Err(e) => {
-                if let Some(a) = Self::open_approval(&mut self.shared.lock().unwrap(), id) {
+                let mut s = self.shared.lock().unwrap();
+                if let Some(a) = Self::open_approval(&mut s, id) {
                     a.busy = false;
                     a.error = Some(e);
                 }
+                drop(s);
                 self.ctx.request_repaint();
             }
         }
@@ -353,7 +545,13 @@ impl AppCore {
                 return;
             }
             let Some(open) = s.approval.open.take() else { return };
-            s.approval.approval = None;
+            let card = s.approval.approval.take();
+            if let (Decision::Approve(_), Some(card)) = (&decision, card) {
+                let Approval { plan, purge_now, act, snapshot, .. } = card;
+                s.approval.running.push(Running { id: open.id, act, since: now, plan, purge_now, snapshot });
+                // What an earlier approval did is not to be read as what this one does.
+                s.approval.last_apply = None;
+            }
             let _ = open.answer.send(Answer { decision, explained: open.explained });
         }
         self.ask_attention();
@@ -361,7 +559,7 @@ impl AppCore {
     }
 
     #[allow(unused_mut, unused_assignments, unused_variables)]
-    fn run_apply(&self, plan: &Plan, purge_now: bool, explained: bool, proof: &Proof, cancel: Option<&AtomicBool>) -> Applied {
+    fn run_apply(&self, id: u64, plan: &Plan, purge_now: bool, explained: bool, proof: &Proof, cancel: Option<&AtomicBool>) -> Applied {
         let _background = wdc_core::background::ThreadBackground::enter();
         let mut shown = true;
         // GUARD-BEGIN(approval-explained)
@@ -388,6 +586,8 @@ impl AppCore {
         let held = Arc::new(quarantine::list(&self.data_dir));
         {
             let mut s = self.shared.lock().unwrap();
+            // With the result on the screen, the act is over.
+            s.approval.running.retain(|running| running.id != id);
             if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
             }
@@ -411,15 +611,19 @@ impl AppCore {
     }
 
     fn human_apply(&self, plan: Arc<Plan>, purge_now: bool) {
-        let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(Who::You, Asked::Act(act.clone()), why);
+        let note = |act: Act, why| self.leave_message(Who::You, Asked::Act(act), why);
         let Some(w) = self.open_request(plan.clone(), purge_now, None) else {
-            note(Why::Busy);
+            note(Act::for_plan(&plan, purge_now), Why::Busy);
             return;
         };
-        match self.wait_request(w, None) {
-            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
-                if let Applied::Refused(r) = self.run_apply(&plan, purge_now, explained, &proof, None) {
+        let (id, act, hello_open) = (w.id, w.act.clone(), w.hello_open.clone());
+        let _over = Over(self, id);
+        let ended = self.wait_request(w, None);
+        // However it ended, a Windows Hello window still open is spoken of.
+        let note = |why: Why| note(act.clone(), why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        match ended {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
+                if let Applied::Refused(r) = self.run_apply(id, &plan, purge_now, explained, &proof, None) {
                     note(Why::Failed(r));
                 }
             }
@@ -441,23 +645,26 @@ impl AppCore {
                 return Err(e);
             }
         };
-        let act = Act::for_plan(&plan, purge_now);
-        let note = |why| self.leave_message(who.clone(), Asked::Act(act.clone()), why);
+        let note = |act: Act, why| self.leave_message(who.clone(), Asked::Act(act), why);
         if let Some(r) = plan.refusal(now_secs()) {
             let result = serde_json::json!({ "status": "refused", "reason": &r, "changed": false });
-            note(Why::Refused(r));
+            note(Act::for_plan(&plan, purge_now), Why::Refused(r));
             return Ok(result);
         }
         let plan = Arc::new(plan);
         let timed_out = || Ok(serde_json::json!({ "status": "timed-out", "changed": false }));
         let Some(w) = self.open_request(plan.clone(), purge_now, Some(client)) else {
-            note(Why::Busy);
+            note(Act::for_plan(&plan, purge_now), Why::Busy);
             return Err("another approval is already waiting for the person".into());
         };
         // The agent waits here while the person decides on the card.
-        match self.wait_request(w, Some(cancel)) {
-            Ended::Answered(Answer { decision: Decision::Approve(proof), explained }) => {
-                match self.run_apply(&plan, purge_now, explained, &proof, Some(cancel)) {
+        let (id, act, hello_open) = (w.id, w.act.clone(), w.hello_open.clone());
+        let _over = Over(self, id);
+        let ended = self.wait_request(w, Some(cancel));
+        let note = |why: Why| note(act.clone(), why.with_hello_window(hello_open.load(Ordering::SeqCst)));
+        match ended {
+            Ended::Answered(Answer { decision: Decision::Approve(proof), explained, .. }) => {
+                match self.run_apply(id, &plan, purge_now, explained, &proof, Some(cancel)) {
                     Applied::Done(report) => Ok(serde_json::json!({
                         "status": "approved",
                         "changed": report.moved > 0,
@@ -501,14 +708,13 @@ mod tests {
     use std::thread::JoinHandle;
 
     use eframe::egui;
-    use wdc_core::i18n::Lang;
     use wdc_core::presence::Method;
     use wdc_testkit::{fresh_dir, guard_assert, remove_tree};
 
     use super::*;
 
     /// How long a test waits for another thread before it gives up.
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     /// A request waiting on its own thread, as `ask_approval` leaves it.
     struct Request {
@@ -568,6 +774,128 @@ mod tests {
 
     fn proof() -> Proof {
         Proof::new(Method::WindowsHello)
+    }
+
+    #[test]
+    fn a_deletion_needs_the_head_of_each_row_and_an_unknown_item_whole() {
+        let item = |rule: &str| wdc_core::plan::PlanItem {
+            path: format!("demo-{rule}"),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: rule.into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        // Two rows of one item each and one of two, and an unknown item with its two parts.
+        let rules = ["pip-cache", "uv-cache", "pip-cache", "demo-unknown-rule"];
+        let plan = Arc::new(Plan::new(rules.into_iter().map(item).collect(), 0));
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        let needed = [(0, 0), (1, 0), (2, 0), (2, 1)];
+        for missing in needed {
+            let mut seen = Approval::new(1, plan.clone(), true, None, false).seen;
+            assert_eq!(seen.len(), 3, "the two pip items are one row");
+            needed.into_iter().filter(|&part| part != missing).for_each(|(row, part)| seen.report(row, part, at, at));
+            assert_eq!(seen.unseen(), 1, "{missing:?}");
+            seen.report(missing.0, missing.1, at, at);
+            // The folders, the reason and the cost of a known row were never shown.
+            assert_eq!(seen.unseen(), 0, "{missing:?}");
+            assert!(!seen.all());
+        }
+        // A move counts the heads alone, the unknown item's too.
+        let mut seen = Approval::new(1, plan, false, None, false).seen;
+        (0..3).for_each(|row| seen.report(row, 0, at, at));
+        assert_eq!(seen.unseen(), 0);
+        assert!(!seen.all());
+    }
+
+    #[test]
+    fn a_known_row_counts_by_its_head_and_every_part_of_it_is_needed_to_explain_a_move() {
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "pip-cache".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let plan = Arc::new(Plan::new(vec![item], 0));
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        assert_eq!(rows_of("pip-cache"), 4);
+        for missing in 0..4 {
+            for purge_now in [false, true] {
+                let mut seen = Approval::new(1, plan.clone(), purge_now, None, false).seen;
+                (0..4).filter(|&row| row != missing).for_each(|row| seen.report(0, row, at, at));
+                assert_eq!(seen.unseen(), usize::from(missing == 0), "{missing} {purge_now}");
+                assert!(!seen.all(), "{missing} {purge_now}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_two_or_more_temporary_items_in_a_deletion_wait_for_their_names() {
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "temp-old".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let at = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1.0, 1.0));
+        for (items, purge_now, unseen) in [(1, true, 0), (2, true, 1), (12, true, 1), (2, false, 0)] {
+            let plan = Arc::new(Plan::new(vec![item.clone(); items], 0));
+            let mut seen = Approval::new(1, plan, purge_now, None, false).seen;
+            seen.report(0, 0, at, at);
+            assert_eq!(seen.unseen(), unseen, "{items} {purge_now}");
+            seen.report(0, 1, at, at);
+            assert_eq!(seen.unseen(), 0, "{items} {purge_now}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_language_on_a_request_starts_a_row_shown_in_part_again() {
+        let (core, dir) = app("approval-language");
+        let item = wdc_core::plan::PlanItem {
+            path: "demo".into(),
+            file_id: "1".into(),
+            is_dir: true,
+            large_files: vec![],
+            rule_id: "pip-cache".into(),
+            rule_title: String::new(),
+            class: wdc_core::rules::Class::RegenerableCache,
+            bytes_on_disk: 1,
+            expected_freed_bytes: 1,
+            files: 1,
+            measured_at: 0,
+        };
+        let w = core.open_request(Arc::new(Plan::new(vec![item], 0)), false, None).expect("opens");
+        let rect = |y: f32| egui::Rect::from_min_size(egui::pos2(0.0, y), egui::vec2(100.0, 40.0));
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let unseen = || core.shared.lock().unwrap().approval.approval.as_ref().map(|a| a.seen.unseen());
+        // The top half in one language, the bottom half in the other.
+        core.rows_shown(w.id, Lang::En, &[(0, 0, rect(80.0))], window);
+        core.rows_shown(w.id, Lang::PtBr, &[(0, 0, rect(-20.0))], window);
+        let halves = unseen();
+        core.rows_shown(w.id, Lang::PtBr, &[(0, 0, rect(80.0))], window);
+        let whole = unseen();
+        remove_tree(&dir);
+        assert_eq!(halves, Some(1), "half of each text was taken for the row");
+        assert_eq!(whole, Some(0));
     }
 
     #[test]

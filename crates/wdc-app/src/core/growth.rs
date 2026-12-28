@@ -14,6 +14,13 @@ pub struct State {
     pub diff: Option<Result<Arc<wdc_core::diff::Diff>, String>>,
 }
 
+impl State {
+    /// Takes the comparison a finished scan brings.
+    pub(super) fn scan_finished(&mut self, diff: Result<Arc<wdc_core::diff::Diff>, String>) {
+        self.diff = Some(diff);
+    }
+}
+
 impl AppCore {
     /// The agent's `diff` call.
     pub(super) fn agent_diff(&self, args: &Value) -> Result<Value, String> {

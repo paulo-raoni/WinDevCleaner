@@ -2,8 +2,13 @@
 //! binary only calls [`run`].
 
 pub mod core;
+pub mod platform;
 pub mod ui;
 
+#[cfg(test)]
+mod frame_tests;
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod quarantine_tests;
 #[cfg(test)]
@@ -11,7 +16,11 @@ mod scenarios;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
+mod small_tests;
+#[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod units_tests;
 
 use std::sync::Arc;
 
@@ -76,6 +85,9 @@ pub fn run() -> eframe::Result {
         Box::new(move |cc| {
             let data_dir = wdc_core::scope::data_dir();
             let app = Arc::new(core::AppCore::new(cc.egui_ctx.clone(), data_dir, lang));
+            if let Some(render) = cc.wgpu_render_state.as_ref() {
+                app.platform.set_software(render.adapter.get_info().device_type == wgpu::DeviceType::Cpu);
+            }
             core::start_agent_link(&app);
             Ok(Box::new(ui::WdcApp::new(app)))
         }),

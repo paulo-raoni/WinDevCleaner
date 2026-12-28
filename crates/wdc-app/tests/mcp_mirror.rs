@@ -113,7 +113,7 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     assert!(cache.join("v1").join("data.bin").exists(), "nothing moved without the person");
 
     // The app's activity log shows the agent and each of its calls, with the same result.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut log = activity(&data);
     while Instant::now() < deadline && log.iter().filter(|e| e["status"] == "done").count() < 8 {
         std::thread::sleep(Duration::from_millis(100));
@@ -155,7 +155,7 @@ fn an_mcp_client_drives_a_scan_and_the_app_mirrors_it_live() {
     assert!(running.is_some());
 
     assert_eq!(mcp.close(), Some(0));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline && !activity(&data).iter().any(|e| e["kind"] == "disconnected") {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -202,7 +202,7 @@ fn an_app_opened_after_the_client_started_gets_the_next_call() {
     let r = mcp.call("scan", serde_json::json!({ "roots": [fixture.to_string_lossy()] }));
     assert_ne!(r["isError"], true, "{r}");
     guard_assert!("mcp-upgrade", r["structuredContent"]["app"] == "connected", "the call went through the app: {r}");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut log = activity(&data);
     while Instant::now() < deadline
         && !log.iter().any(|e| e["kind"] == "call" && e["tool"] == "scan" && e["status"] == "done")

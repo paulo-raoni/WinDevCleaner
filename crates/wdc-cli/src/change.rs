@@ -31,7 +31,7 @@ pub fn held_line(lang: Lang, data_dir: &Path) -> String {
         return lang.t(Msg::CliQuarantineEmpty).into();
     }
     let held: u64 = items.iter().map(|e| e.bytes_on_disk).sum();
-    lang.fmt(Msg::CliQuarantineHeld, &[("size", &fmt::bytes(held)), ("n", &items.len().to_string())])
+    lang.fmt(Msg::CliQuarantineHeld, &[("size", &fmt::bytes(lang, held)), ("n", &items.len().to_string())])
 }
 
 fn rule_title(lang: Lang, id: &str) -> String {
@@ -51,8 +51,8 @@ fn print_plan(lang: Lang, plan: &Plan) {
             &[
                 ("hash", plan.short_hash()),
                 ("n", &plan.items.len().to_string()),
-                ("size", &fmt::bytes(plan.bytes_on_disk())),
-                ("freed", &fmt::bytes(plan.expected_freed_bytes())),
+                ("size", &fmt::bytes(lang, plan.bytes_on_disk())),
+                ("freed", &fmt::bytes(lang, plan.expected_freed_bytes())),
                 ("at", &wdc_core::time::rfc3339(plan.created_at * 1000)),
             ]
         )
@@ -60,8 +60,8 @@ fn print_plan(lang: Lang, plan: &Plan) {
     for i in &plan.items {
         println!(
             "  {:>10}  {}  {}",
-            fmt::bytes(i.bytes_on_disk),
-            lang.fmt(Msg::CliPlanFrees, &[("size", &fmt::bytes(i.expected_freed_bytes))]),
+            fmt::bytes(lang, i.bytes_on_disk),
+            lang.fmt(Msg::CliPlanFrees, &[("size", &fmt::bytes(lang, i.expected_freed_bytes))]),
             i.path
         );
         println!("              {} ({})", rule_title(lang, &i.rule_id), i.class.text(lang));
@@ -218,17 +218,17 @@ fn print_moved_volumes(lang: Lang, report: &wdc_core::apply::ApplyReport) {
 fn print_volume(lang: Lang, v: &VolumeMeasure, msg: Msg, expected: u64) {
     let (Some(b), Some(a)) = (v.free_before, v.free_after) else { return };
     let delta = a as i64 - b as i64;
-    let measured = if delta < 0 { format!("-{}", fmt::bytes(delta.unsigned_abs())) } else { format!("+{}", fmt::bytes(delta as u64)) };
+    let measured = fmt::signed(lang, delta);
     println!(
         "{}",
         lang.fmt(
             msg,
             &[
                 ("volume", &v.volume),
-                ("before", &fmt::bytes(b)),
-                ("after", &fmt::bytes(a)),
+                ("before", &fmt::bytes(lang, b)),
+                ("after", &fmt::bytes(lang, a)),
                 ("measured", &measured),
-                ("expected", &fmt::bytes(expected)),
+                ("expected", &fmt::bytes(lang, expected)),
             ]
         )
     );
@@ -287,7 +287,7 @@ pub fn apply_command(args: &[String], lang: Lang) -> ExitCode {
     eprintln!("{}", lang.t(if purge_now { Msg::CliApplyAskPurge } else { Msg::CliApplyAsk }));
     let what = lang.fmt(
         Msg::CliApplyWhat,
-        &[("n", &plan.items.len().to_string()), ("size", &fmt::bytes(plan.bytes_on_disk())), ("hash", plan.short_hash())],
+        &[("n", &plan.items.len().to_string()), ("size", &fmt::bytes(lang, plan.bytes_on_disk())), ("hash", plan.short_hash())],
     );
     let proof = match proof_or_refuse(lang, json, &what) {
         Ok(p) => p,
@@ -305,7 +305,7 @@ pub fn apply_command(args: &[String], lang: Lang) -> ExitCode {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
         return ExitCode::SUCCESS;
     }
-    println!("{}", lang.fmt(Msg::CliApplyMoved, &[("n", &report.moved.to_string()), ("size", &fmt::bytes(report.moved_bytes))]));
+    println!("{}", lang.fmt(Msg::CliApplyMoved, &[("n", &report.moved.to_string()), ("size", &fmt::bytes(lang, report.moved_bytes))]));
     for it in &report.items {
         if let Some(s) = &it.skipped {
             println!("  {}", lang.fmt(Msg::CliSkipped, &[("path", &it.path), ("why", &s.text(lang))]));
@@ -317,7 +317,7 @@ pub fn apply_command(args: &[String], lang: Lang) -> ExitCode {
     if let Some(p) = &report.purge {
         print_purge(lang, p);
     } else if report.moved > 0 {
-        println!("{}", lang.fmt(Msg::CliApplyNext, &[("size", &fmt::bytes(report.expected_freed_bytes))]));
+        println!("{}", lang.fmt(Msg::CliApplyNext, &[("size", &fmt::bytes(lang, report.expected_freed_bytes))]));
     }
     println!("{}", held_line(lang, &data_dir));
     ExitCode::SUCCESS
@@ -325,7 +325,7 @@ pub fn apply_command(args: &[String], lang: Lang) -> ExitCode {
 
 fn print_purge(lang: Lang, r: &quarantine::PurgeReport) {
     let n = r.items.iter().filter(|i| i.purged).count();
-    println!("{}", lang.fmt(Msg::CliPurged, &[("n", &n.to_string()), ("size", &fmt::bytes(r.purged_bytes))]));
+    println!("{}", lang.fmt(Msg::CliPurged, &[("n", &n.to_string()), ("size", &fmt::bytes(lang, r.purged_bytes))]));
     for i in r.items.iter().filter(|i| !i.purged) {
         if let Some(why) = &i.refused {
             println!("  {}", lang.fmt(Msg::CliSkipped, &[("path", &format!("{} ({})", i.original, i.id)), ("why", &why.text(lang))]));
@@ -352,7 +352,7 @@ pub fn quarantine_command(args: &[String], lang: Lang) -> ExitCode {
     let now = now_secs();
     for e in quarantine::list(&data_dir) {
         let days = now.saturating_sub(e.moved_at) / 86_400;
-        println!("  {}  {:>10}  {}", e.id, fmt::bytes(e.bytes_on_disk), e.original);
+        println!("  {}  {:>10}  {}", e.id, fmt::bytes(lang, e.bytes_on_disk), e.original);
         println!(
             "      {}",
             lang.fmt(Msg::CliQuarantineLine, &[("rule", &rule_title(lang, &e.rule_id)), ("days", &days.to_string()), ("stored", &e.stored)])
@@ -428,7 +428,7 @@ pub fn purge_command(args: &[String], lang: Lang) -> ExitCode {
     if !json {
         println!("{}", held_line(lang, &data_dir));
     }
-    let what = lang.fmt(Msg::CliPurgeWhat, &[("size", &fmt::bytes(held.iter().map(|e| e.bytes_on_disk).sum()))]);
+    let what = lang.fmt(Msg::CliPurgeWhat, &[("size", &fmt::bytes(lang, held.iter().map(|e| e.bytes_on_disk).sum()))]);
     let proof = match proof_or_refuse(lang, json, &what) {
         Ok(p) => p,
         Err(c) => return c,

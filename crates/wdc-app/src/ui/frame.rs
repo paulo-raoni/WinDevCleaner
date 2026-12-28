@@ -1,117 +1,338 @@
-//! The frame around every screen: toolbar, agent banner and tab row.
+//! The frame around every screen: the agent strip, the navigation and each page's title.
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, vec2, RichText};
 
+use wdc_core::activity::{Status, What};
 use wdc_core::i18n::{Lang, Msg};
 
+use super::agent::{agent_asks, describe, status_of};
+use super::kit::widgets::{cap_middle, Button, Destination, Kind};
+use super::kit::{Density, Icon, Palette, Text};
+use super::shared::second_click;
+use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
-#[derive(Default)]
-pub(super) struct Screen {
-    /// The "Scan faster" switch: off at every start, not saved.
-    scan_faster: bool,
+/// Under this width the strip's buttons are icons with a name.
+const ICONS_UNDER: f32 = 520.0;
+
+/// A button of the strip: with its text where there is room, else the icon alone; its name says
+/// the whole of it either way.
+fn strip_button<'a>(icon: Icon, text: &'a str, name: &'a str, narrow: bool, d: Density) -> Button<'a> {
+    Button { name: Some(name), ..Button::new(Kind::Quiet, icon, if narrow { "" } else { text }, d) }
 }
 
-impl Screen {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-        let link = core.control.state();
-
-        // Toolbar.
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.heading("WinDevCleaner");
-                ui.separator();
-                let scanning = core.shared.lock().unwrap().space.scanning.is_some();
-                if ui.add_enabled(!scanning, egui::Button::new(lang.t(Msg::AppScan))).clicked() {
-                    core.start_human_scan(self.scan_faster);
-                }
-                ui.checkbox(&mut self.scan_faster, lang.t(Msg::AppScanFaster))
-                    .on_hover_text(lang.t(Msg::AppScanFasterHint));
-                ui.label(RichText::new(lang.t(Msg::AppReadOnlyNote)).weak());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut chosen = lang;
-                    egui::ComboBox::from_id_salt("lang")
-                        .selected_text(chosen.tag())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut chosen, Lang::En, "English");
-                            ui.selectable_value(&mut chosen, Lang::PtBr, "Português (Brasil)");
-                        });
-                    ui.label(lang.t(Msg::AppLanguage));
-                    if chosen != lang {
-                        *core.lang.lock().unwrap() = chosen;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-        });
-
-        // Agent banner with the human's controls, always visible.
-        egui::Panel::top("agent").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                match &link.client {
-                    Some(client) => {
-                        ui.label(
-                            RichText::new(lang.fmt(Msg::AppAgentConnected, &[("client", client)]))
-                                .strong()
-                                .color(Color32::from_rgb(0x2f, 0x80, 0xed)),
-                        );
-                    }
-                    None if link.refusing => {
-                        ui.label(RichText::new(lang.t(Msg::AppAgentsRefused)).color(Color32::from_rgb(0xd9, 0x8c, 0x00)));
-                    }
-                    None => {
-                        ui.label(RichText::new(lang.t(Msg::AppNoAgent)).weak());
-                    }
-                }
-                let connected = link.client.is_some();
-                if link.paused {
-                    if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppResumeAgent))).clicked() {
-                        core.resume_agent();
-                    }
-                } else if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppPauseAgent))).clicked() {
-                    core.pause_agent();
-                }
-                if ui.add_enabled(connected, egui::Button::new(lang.t(Msg::AppDisconnectAgent))).clicked() {
-                    core.disconnect_agent();
-                }
-                if link.refusing && !connected && ui.button(lang.t(Msg::AppAllowAgents)).clicked() {
-                    core.allow_agents();
-                }
-                if link.paused {
-                    ui.label(RichText::new(lang.t(Msg::AppAgentPausedBanner)).color(Color32::from_rgb(0xd9, 0x8c, 0x00)));
-                }
-                if let Some(err) = &core.shared.lock().unwrap().link_error {
-                    ui.label(RichText::new(lang.fmt(Msg::AppLinkUnavailable, &[("error", err)])).color(Color32::from_rgb(0xeb, 0x57, 0x57)));
-                }
-            });
-            ui.add_space(4.0);
-        });
-    }
+/// A line of the strip that shortens with an ellipsis; the whole of it is in its name and, unless
+/// `quiet`, in its tooltip.
+fn line(ui: &mut egui::Ui, text: RichText, rows: usize, quiet: bool) -> egui::Response {
+    let label = egui::Label::new(text).show_tooltip_when_elided(!quiet);
+    ui.add(if rows == 1 { label.truncate() } else { label.wrap() })
 }
 
-/// The row of tabs at the top of the central panel.
-pub(super) fn tabs(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, view: View) {
-    ui.horizontal(|ui| {
-        for (v, label) in [
-            (View::Space, Msg::AppWhereIsMySpace),
-            (View::Growth, Msg::AppTabGrowth),
-            (View::System, Msg::AppTabSystem),
-            (View::Programs, Msg::AppTabPrograms),
-            (View::Explain, Msg::AppTabExplain),
-            (View::Plan, Msg::AppTabPlan),
-            (View::Quarantine, Msg::AppTabQuarantine),
-        ] {
-            if ui.selectable_label(view == v, RichText::new(lang.t(label)).heading()).clicked() {
-                if v == View::Quarantine {
-                    core.refresh_quarantine();
+/// The least width of the words that has room for a second line in a narrow window.
+const SECOND_LINE_FROM: f32 = 90.0;
+
+/// Draws a button of the strip at its own size: its text never wraps.
+fn show(ui: &mut egui::Ui, enabled: bool, mut button: Button<'_>) -> egui::Response {
+    button.size = Some(button.measure(ui, f32::INFINITY));
+    ui.add_enabled(enabled, button)
+}
+
+/// The agent strip at the top of every screen: who is connected and what it does, the person's
+/// controls over it, the theme and the language, and on a request "Decide later".
+pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_request: bool) {
+    let window = ui.ctx().viewport_rect().size();
+    let d = Density::of(window.x, window.y);
+    let narrow = window.x < ICONS_UNDER;
+    // A request in a small window: icons alone, and nothing but a button has a tooltip.
+    let small_request = on_request && d != Density::Regular;
+    let icons = narrow || small_request;
+    let p = Palette::of(ui);
+    let margin = egui::Margin::symmetric(d.pick(20, 10, 6), 0);
+    let panel = egui::Panel::top("agent")
+        .frame(egui::Frame::new().fill(p.bg).inner_margin(margin))
+        .exact_size(d.pick(44.0, 32.0, 28.0))
+        .resizable(false);
+    panel.show(ui, |ui| {
+        let p = Palette::of(ui);
+        ui.spacing_mut().item_spacing = vec2(d.pick(8.0, 6.0, 4.0), 0.0);
+        let room = ui.available_size();
+        ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.set_min_size(room);
+            if on_request {
+                let text = lang.t(Msg::AppDecideLater);
+                let button = strip_button(Icon::Back, text, text, icons, d);
+                let later = show(ui, true, button).on_hover_text(text);
+                if later.clicked() && !second_click(ui, &later) {
+                    core.decide_later();
                 }
-                core.set_view(v);
+            }
+            language(ui, lang, core, d, icons);
+            theme(ui, lang, d);
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                agent(ui, lang, core, d, (narrow, small_request), window.x, &p);
+            });
+        });
+    });
+}
+
+fn language(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow: bool) {
+    let in_use = match lang {
+        Lang::En => "English",
+        Lang::PtBr => "Português (Brasil)",
+    };
+    let name = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
+    let tag = lang.tag();
+    let button = show(ui, true, strip_button(Icon::Languages, tag, &name, narrow, d)).on_hover_text(&name);
+    egui::Popup::menu(&button).show(|ui| {
+        for (to, label) in [(Lang::En, "English"), (Lang::PtBr, "Português (Brasil)")] {
+            if ui.selectable_label(lang == to, label).clicked() {
+                *core.lang.lock().unwrap() = to;
             }
         }
     });
-    ui.separator();
+}
+
+/// The theme follows Windows until it is changed here.
+fn theme(ui: &mut egui::Ui, lang: Lang, d: Density) {
+    let dark = ui.ctx().theme() == egui::Theme::Dark;
+    let (icon, msg, to) = if dark { (Icon::Sun, Msg::AppThemeToLight, egui::Theme::Light) } else { (Icon::Moon, Msg::AppThemeToDark, egui::Theme::Dark) };
+    let name = lang.t(msg);
+    if show(ui, true, strip_button(icon, "", name, false, d)).on_hover_text(name).clicked() {
+        ui.ctx().set_theme(to);
+    }
+}
+
+fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow, small_request): (bool, bool), window: f32, p: &Palette) {
+    let link = core.control.state();
+    let connected = link.client.is_some();
+    let error = core.shared.lock().unwrap().link_error.clone();
+
+    let last = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+    let name = match &link.client {
+        Some(client) => {
+            let client = shown_name(client);
+            if window >= 900.0 {
+                lang.fmt(Msg::AppAgentConnected, &[("client", &client)])
+            } else {
+                client
+            }
+        }
+        None if link.refusing => lang.t(Msg::AppAgentsRefused).into(),
+        None => lang.t(Msg::AppNoAgent).into(),
+    };
+    // In a small window a request on screen says for itself that it is asked: a last call that
+    // is only that is said by the name alone.
+    let asks = small_request && agent_asks(core);
+    let this_request = last.as_ref().is_some_and(|e| {
+        asks && e.status == Status::Running && matches!(&e.what, What::Call { tool, .. } if tool == wdc_core::tools::REQUEST_APPLY)
+    });
+    // What matters most about it, under or beside the name.
+    let second = if let Some(error) = &error {
+        Some((lang.fmt(Msg::AppLinkUnavailable, &[("error", error)]), p.red))
+    } else if link.paused {
+        Some((lang.t(Msg::AppAgentPausedBanner).into(), p.amber))
+    } else {
+        last.as_ref().map(|e| {
+            let (status, ..) = status_of(lang, e, agent_asks(core), p);
+            (lang.fmt(Msg::AppLastCall, &[("call", &describe(lang, e)), ("status", status)]), p.text_2)
+        })
+    };
+
+    // Only what is paused or wrong, or another call, has a second line.
+    let drawn = !(this_request && error.is_none() && !link.paused);
+
+    let mut buttons = Vec::new();
+    let resume = if link.paused { (Icon::Play, Msg::AppResume, Msg::AppResumeAgent) } else { (Icon::Pause, Msg::AppPause, Msg::AppPauseAgent) };
+    if connected || !link.refusing {
+        buttons.push((resume.0, lang.t(resume.1), lang.t(resume.2)));
+        buttons.push((Icon::Close, lang.t(Msg::AppDisconnect), lang.t(Msg::AppDisconnectAgent)));
+    } else {
+        buttons.push((Icon::Plug, lang.t(Msg::AppAllow), lang.t(Msg::AppAllowAgents)));
+    }
+    // "Allow agents" keeps its words.
+    let icons = |icon: Icon| narrow || (small_request && icon != Icon::Plug);
+    let taken: f32 = buttons
+        .iter()
+        .map(|(icon, text, name)| strip_button(*icon, text, name, icons(*icon), d).measure(ui, f32::INFINITY).x + ui.spacing().item_spacing.x)
+        .sum();
+
+    let (mark, colour) = match (connected, link.paused) {
+        (true, false) => (Icon::Plug, p.teal),
+        (true, true) => (Icon::Pause, p.amber),
+        _ => (Icon::Unplug, p.text_3),
+    };
+    let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+
+    // The words get what the buttons leave.
+    let width = (ui.available_width() - taken - 8.0).max(0.0);
+    let height = ui.available_height();
+    let small = if d == Density::Regular { Density::Compact } else { d };
+    let words = ui.allocate_ui_with_layout(vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Where there is no room for the second line, the name says it too.
+        let (second, unsaid) = match second {
+            Some((text, colour)) if drawn && (!narrow || width >= SECOND_LINE_FROM) => (Some((text, colour)), None),
+            other => (None, other.map(|(text, _)| text)),
+        };
+        let whole = unsaid.map(|text| format!("{name}. {text}"));
+        let name = Text::Strong.rich(small, name).color(p.text);
+        match second {
+            Some((text, colour)) => {
+                let row = ui.fonts_mut(|f| f.row_height(&Text::Small.font(small)));
+                ui.add_space(((height - 2.0 * row - 2.0) / 2.0).max(0.0));
+                let first = line(ui, name, 1, small_request);
+                let below = line(ui, Text::Small.rich(small, text).color(colour), 1, small_request);
+                (first, Some(below))
+            }
+            None => {
+                let row = ui.fonts_mut(|f| f.row_height(&Text::Strong.font(small)));
+                let rows = if link.refusing && !small_request { 2 } else { 1 };
+                ui.add_space(((height - rows as f32 * row) / 2.0).max(0.0));
+                let response = line(ui, name, rows, small_request);
+                let response = match whole {
+                    Some(whole) => {
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &whole));
+                        if small_request {
+                            response
+                        } else {
+                            response.on_hover_text(whole)
+                        }
+                    }
+                    None => response,
+                };
+                (response, None)
+            }
+        }
+    });
+    // In the middle of both lines; with one line, level with the capitals of the name.
+    // Never against the window's top edge, where the two lines fill a low strip.
+    let level = match &words.inner {
+        (first, Some(below)) => (first.rect.top() + below.rect.bottom()) / 2.0,
+        (first, None) => first.rect.top() + cap_middle(ui.painter(), Text::Strong.font(small)),
+    };
+    let level = level.max(words.response.rect.top() + 9.0);
+    mark.paint(ui.painter(), egui::pos2(slot.center().x, level), 16.0, colour);
+
+    for (icon, text, name) in buttons {
+        let response = show(ui, connected || icon == Icon::Plug, strip_button(icon, text, name, icons(icon), d)).on_hover_text(name);
+        if response.clicked() && !second_click(ui, &response) {
+            match icon {
+                Icon::Play => core.resume_agent(),
+                Icon::Pause => core.pause_agent(),
+                Icon::Close => core.disconnect_agent(),
+                _ => core.allow_agents(),
+            }
+        }
+    }
+}
+
+/// The destinations of the navigation in their order: the screen, its icon, its name there and
+/// the title of its page.
+const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
+    (View::Space, Icon::Pie, Msg::NavSpace, Msg::AppWhereIsMySpace),
+    (View::Growth, Icon::Trend, Msg::NavGrowth, Msg::AppTabGrowth),
+    (View::Explain, Icon::Help, Msg::NavExplain, Msg::AppTabExplain),
+    (View::Plan, Icon::List, Msg::NavPlan, Msg::AppTabPlan),
+    (View::Quarantine, Icon::Package, Msg::NavQuarantine, Msg::AppTabQuarantine),
+    (View::System, Icon::Grid, Msg::NavSystem, Msg::AppTabSystem),
+    (View::Programs, Icon::Programs, Msg::NavPrograms, Msg::AppTabPrograms),
+    (View::Agent, Icon::Plug, Msg::NavAgent, Msg::AppActivity),
+];
+
+/// The title of a screen's page.
+pub(super) fn title(view: View) -> Msg {
+    DESTINATIONS.iter().find(|d| d.0 == view).map_or(Msg::AppTabPlan, |d| d.3)
+}
+
+fn destination_id(view: View) -> egui::Id {
+    egui::Id::unique(("destination", view as u8))
+}
+
+/// The person opens a screen from the navigation.
+fn open(core: &Arc<AppCore>, view: View) {
+    if view == View::Quarantine {
+        core.refresh_quarantine();
+    }
+    core.set_view(view);
+}
+
+/// The navigation at the bottom of every screen but an open request's. Tab stops on the screen
+/// in use; Left and Right go to its neighbours.
+pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View) {
+    let at = DESTINATIONS.iter().position(|d| d.0 == view).unwrap_or(0);
+    if ui.memory(|m| m.focused()) == Some(destination_id(view)) {
+        let count = DESTINATIONS.len();
+        let step = ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1)
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(count - 1)
+            } else {
+                None
+            }
+        });
+        if let Some(step) = step {
+            view = DESTINATIONS[(at + step) % count].0;
+            open(core, view);
+            ui.memory_mut(|m| m.request_focus(destination_id(view)));
+        }
+    }
+
+    let window = ui.ctx().viewport_rect().size();
+    let d = Density::of(window.x, window.y);
+    let (height, pad, gap) = (d.pick(50.0, 38.0, 30.0), d.pick(5.0, 3.0, 2.0), d.pick(4.0, 2.0, 2.0));
+    let (above, below) = (d.pick(6.0, 4.0, 2.0), d.pick(14.0, 6.0, 2.0));
+    let p = Palette::of(ui);
+    egui::Panel::bottom("navigation")
+        .frame(egui::Frame::new().fill(p.bg))
+        .exact_size(above + height + 2.0 * pad + below)
+        .resizable(false)
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            let area = ui.max_rect();
+            // A floating panel where there is room around it.
+            let width = if d == Density::Regular { (area.width() - 24.0).min(900.0) } else { area.width() - 12.0 };
+            let top = area.top() + above;
+            let dock = egui::Rect::from_min_size(egui::pos2(area.center().x - width / 2.0, top), vec2(width, height + 2.0 * pad));
+            ui.painter().rect(dock, d.pick(18.0, 12.0, 10.0), p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+
+            let room = width - 2.0 * pad - gap * (DESTINATIONS.len() as f32 - 1.0);
+            // What each needs with its name whole, in the heavier weight.
+            let needs: Vec<f32> = DESTINATIONS
+                .iter()
+                .map(|d_| {
+                    let name = lang.t(d_.2).to_string();
+                    ui.painter().layout_no_wrap(name, Destination::font(true, d), p.text).size().x.max(16.0) + 6.0
+                })
+                .collect();
+            let total: f32 = needs.iter().sum();
+            let labelled = d != Density::Tiny && total <= room;
+            let even = room / DESTINATIONS.len() as f32;
+            let widths: Vec<f32> = if !labelled || needs.iter().all(|n| *n <= even) {
+                vec![even; needs.len()]
+            } else {
+                needs.iter().map(|n| n + (room - total) / needs.len() as f32).collect()
+            };
+
+            ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
+            let mut left = dock.left() + pad;
+            for (&(to, icon, name, _), width) in DESTINATIONS.iter().zip(widths) {
+                let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
+                left += width + gap;
+                let destination = Destination { icon, label: lang.t(name), current: to == view, labelled, density: d };
+                let response = destination.show(ui, rect, destination_id(to));
+                // The arrows are the navigation's while the focus is on it.
+                if response.has_focus() {
+                    let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+                    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+                }
+                if response.clicked() {
+                    open(core, to);
+                }
+            }
+        });
 }

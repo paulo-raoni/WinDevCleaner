@@ -243,11 +243,11 @@ fn check_names(
 impl Explanation {
     /// "Size on disk: ... in N files." (singular for one file).
     pub fn size_line(&self, lang: Lang) -> String {
-        let size = crate::fmt::bytes(self.bytes_on_disk);
+        let size = crate::fmt::bytes(lang, self.bytes_on_disk);
         if self.files == 1 {
             lang.fmt(Msg::ExplainSizeOne, &[("size", &size)])
         } else {
-            lang.fmt(Msg::ExplainSize, &[("size", &size), ("files", &crate::fmt::count(self.files))])
+            lang.fmt(Msg::ExplainSize, &[("size", &size), ("files", &crate::fmt::count(lang, self.files))])
         }
     }
 
@@ -256,7 +256,7 @@ impl Explanation {
         match self.errors {
             0 => None,
             1 => Some(lang.t(Msg::ExplainPartialOne).into()),
-            n => Some(lang.fmt(Msg::ExplainPartial, &[("n", &crate::fmt::count(n))])),
+            n => Some(lang.fmt(Msg::ExplainPartial, &[("n", &crate::fmt::count(lang, n))])),
         }
     }
 }

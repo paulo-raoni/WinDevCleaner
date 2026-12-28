@@ -9,13 +9,22 @@ mod decide;
 mod explain;
 mod frame;
 mod growth;
+pub mod kit;
+mod list;
 mod notice;
 mod plan;
 mod programs;
 mod quarantine;
+mod result;
 mod shared;
 mod space;
 mod system;
+mod zoom;
+
+#[cfg(test)]
+pub(crate) use kit::gutter;
+#[cfg(test)]
+pub(crate) use shared::{item_words, uncovered};
 
 use std::sync::Arc;
 
@@ -23,10 +32,45 @@ use eframe::egui;
 
 use crate::core::{AppCore, View};
 
+/// How long a screen takes to rise into place, in seconds, and from how far below.
+const ENTRANCE: f64 = 0.2;
+const RISE: f32 = 8.0;
+
+/// Whether a screen draws the page's title itself. It does not until its file says so:
+///
+/// ```ignore
+/// impl Screen {
+///     pub(in crate::ui) const OWNS_TITLE: bool = true;
+/// }
+/// ```
+///
+/// A type's own associated constant shadows the trait's, which is every screen's default.
+// Once every screen opts in, the default is used by none.
+#[allow(dead_code)]
+trait GenericTitle {
+    const OWNS_TITLE: bool = false;
+}
+
+impl<T> GenericTitle for T {}
+
+/// Whether the screen of `view` draws its own title. Each path names its type: in a generic
+/// function the default would be taken for all.
+pub(crate) fn owns_title(view: View) -> bool {
+    match view {
+        View::Space => space::Screen::OWNS_TITLE,
+        View::Growth => growth::Screen::OWNS_TITLE,
+        View::Explain => explain::Screen::OWNS_TITLE,
+        View::Plan => plan::Screen::OWNS_TITLE,
+        View::Quarantine => quarantine::Screen::OWNS_TITLE,
+        View::System => system::Screen::OWNS_TITLE,
+        View::Programs => programs::Screen::OWNS_TITLE,
+        View::Agent => agent::Screen::OWNS_TITLE,
+    }
+}
+
 pub struct WdcApp {
     core: Arc<AppCore>,
     // One per screen, so that a screen can keep interface state without editing this file.
-    frame: frame::Screen,
     space: space::Screen,
     growth: growth::Screen,
     explain: explain::Screen,
@@ -39,9 +83,16 @@ pub struct WdcApp {
 
 impl WdcApp {
     pub fn new(core: Arc<AppCore>) -> WdcApp {
+        let ctx = core.context();
+        kit::install(&ctx);
+        // The app's own zoom keeps the window at 320x200 points at least.
+        let double_click = crate::platform::double_click_delay();
+        ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.input_options.max_double_click_delay = double_click;
+        });
         WdcApp {
             core,
-            frame: Default::default(),
             space: Default::default(),
             growth: Default::default(),
             explain: Default::default(),
@@ -59,6 +110,11 @@ impl WdcApp {
     /// The height the open request's list was drawn with.
     pub(crate) fn list_height(&self) -> f32 {
         self.plan.list_height()
+    }
+
+    /// The part of the open request's list the latest frame showed.
+    pub(crate) fn request_visible(&self) -> egui::Rect {
+        self.plan.list_visible()
     }
 
     /// The height the open confirmation's list was drawn with.
@@ -98,31 +154,92 @@ impl WdcApp {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
+        kit::apply(ui, core.platform.read());
+        zoom::handle(ui.ctx());
 
-        // Toolbar and agent banner.
-        self.frame.show(ui, lang, &core);
+        // An open request has the window to itself: the strip, the notices and the request.
+        let (view, request, confirm, entered) = {
+            let s = core.shared.lock().unwrap();
+            let request = s.approval.approval.as_ref().map(|a| a.id).filter(|_| s.view == View::Plan);
+            let confirm = s.quarantine.confirm.as_ref().map(|c| c.id).filter(|_| s.view == View::Quarantine);
+            (s.view, request, confirm, s.entered)
+        };
+        let on_request = request.is_some();
+        let confirming = confirm.is_some();
+        // The decision on screen, of either kind: their ids are counted apart.
+        shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
+
+        frame::strip(ui, lang, &core, on_request);
         notice::show(ui, lang, &core);
 
-        // Status line.
-        egui::Panel::bottom("status").show(ui, |ui| space::status_line(ui, lang, &core));
+        // The entrance of a screen the person just opened; a request has none.
+        let motion = !on_request && entered > 0 && core.platform.read().motion();
+        let arrived = kit::motion::progress(ui, egui::Id::unique(("entrance", entered)), motion, ENTRANCE);
 
-        // Activity panel.
-        self.agent.show(ui, lang, &core);
+        let window = ui.ctx().viewport_rect().size();
+        let density = kit::Density::of(window.x, window.y);
+        let p = kit::Palette::of(ui);
+        if on_request {
+            let margin = match density {
+                kit::Density::Regular => egui::Margin { left: 28, right: 28, top: 4, bottom: 12 },
+                kit::Density::Compact => egui::Margin { left: 10, right: 10, top: 2, bottom: 8 },
+                // At the right, room for the scroll bar.
+                kit::Density::Tiny => egui::Margin { left: 8, right: 8, top: 0, bottom: 4 },
+            };
+            let frame = egui::Frame::new().fill(p.bg).inner_margin(margin);
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                let area = ui.max_rect();
+                self.plan.show(ui, lang, &core, area);
+            });
+            return;
+        }
 
-        // Where is my space?
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            let view = core.shared.lock().unwrap().view;
-            let area = ui.max_rect();
-            frame::tabs(ui, lang, &core, view);
-            match view {
-                View::Growth => self.growth.show(ui, lang, &core),
-                View::System => self.system.show(ui, lang, &core),
-                View::Programs => self.programs.show(ui, lang, &core),
-                View::Explain => self.explain.show(ui, lang, &core),
-                View::Plan => self.plan.show(ui, lang, &core, area),
-                View::Quarantine => self.quarantine.show(ui, lang, &core, area),
-                View::Space => self.space.show(ui, lang, &core),
-            }
+        frame::navigation(ui, lang, &core, view);
+
+        // The same edges as the strip above.
+        let side = density.pick(20, 10, 6);
+        let margin = egui::Margin { left: side, right: side, top: density.pick(12, 4, 2), bottom: 0 };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(margin)).show(ui, |ui| {
+            let mut area = ui.max_rect();
+            // It rises into place; all of it is readable on the way.
+            area.min.y += (1.0 - arrived) * RISE;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                // A confirmation's own title scrolls with its list: the one above keeps the list
+                // clear of the strip's tooltips, whoever owns the screen's title. In the
+                // smallest windows the list needs the room.
+                let titled = if confirming { !notice::in_the_list(ui.ctx()) } else { !owns_title(view) };
+                if titled {
+                    kit::text::title(ui, density, lang.t(frame::title(view)), Default::default());
+                    ui.add_space(density.pick(12.0, 4.0, 2.0));
+                }
+                match view {
+                    View::Growth => self.growth.show(ui, lang, &core),
+                    View::System => self.system.show(ui, lang, &core),
+                    View::Programs => self.programs.show(ui, lang, &core),
+                    View::Explain => self.explain.show(ui, lang, &core),
+                    View::Plan => self.plan.show(ui, lang, &core, area),
+                    View::Quarantine => self.quarantine.show(ui, lang, &core, area),
+                    View::Space => self.space.show(ui, lang, &core),
+                    View::Agent => self.agent.show(ui, lang, &core),
+                }
+            });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GenericTitle;
+
+    struct Drawn;
+    struct Owns;
+
+    impl Owns {
+        const OWNS_TITLE: bool = true;
+    }
+
+    #[test]
+    fn a_screen_owns_its_title_only_where_it_says_so() {
+        assert_eq!((Drawn::OWNS_TITLE, Owns::OWNS_TITLE), (false, true));
     }
 }
