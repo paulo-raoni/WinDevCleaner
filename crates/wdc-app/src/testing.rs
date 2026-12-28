@@ -389,8 +389,8 @@ impl Window {
         let menu = self.menu;
         self.menu.1 = false;
         let out = self.ctx.run_ui(input, |ui| {
-            app.draw(ui);
-            *declared = crate::ui::kit::text::declared(ui);
+            // Before the app, as a menu of the strip is before what is under it: what is drawn
+            // after it knows in the same pass that a popup is open.
             if menu.0 {
                 let id = egui::Id::unique("test-menu");
                 let at = egui::PopupAnchor::Position(egui::pos2(4.0, 4.0));
@@ -398,6 +398,8 @@ impl Window {
                     .open_memory(menu.1.then_some(egui::SetOpenCommand::Bool(true)))
                     .show(|ui| ui.label(MENU_ENTRY));
             }
+            app.draw(ui);
+            *declared = crate::ui::kit::text::declared(ui);
             if let Some(r) = cover {
                 let area = egui::Area::new(egui::Id::unique("cover")).order(egui::Order::Tooltip).fixed_pos(r.min);
                 area.show(ui.ctx(), |ui| ui.allocate_space(r.size()));

@@ -108,6 +108,8 @@ fn the_gear_opens_and_closes_settings_and_says_so() {
             assert_eq!(heading(&window), lang.t(Msg::SettingsTitle), "{said}");
             let button = gear(&window, lang);
             assert_eq!((button.selected, button.checked), (Some(true), Some(true)), "{said}");
+            // Not the second of a double click.
+            window.wait(1.0);
             window.click_at(button.rect.center());
             window.draw();
             assert!(view(&f) == View::Growth, "{said}");
@@ -172,7 +174,10 @@ fn every_way_back_leads_to_the_screen_left_with_the_focus_on_the_gear() {
                 assert!(view(&f) == View::Settings, "{width} {from:?} {way:?}");
                 match way {
                     Way::Back => window.click(lang.t(Msg::SettingsBack)),
-                    Way::Gear => window.click_at(at),
+                    Way::Gear => {
+                        window.wait(1.0);
+                        window.click_at(at);
+                    }
                     Way::Escape => window.key(Key::Escape),
                 }
                 window.draw();
@@ -284,7 +289,7 @@ fn an_agents_call_switches_the_screen_from_settings_too() {
     assert!(agent.result().is_ok());
     window.draw();
     assert!(view(&f) == View::Quarantine);
-    assert_eq!(heading(&window), Lang::En.t(Msg::AppTabQuarantine));
+    assert_eq!(heading(&window), Lang::En.t(Msg::AppHeldEmpty));
 }
 
 #[test]
@@ -341,6 +346,102 @@ fn a_double_click_on_decide_later_does_not_press_the_gear_that_comes_under_it() 
         f.core.disconnect_agent();
         assert!(agent.result().is_err());
     }
+}
+
+#[test]
+fn a_double_click_on_the_gear_opens_settings_once_and_closes_it_once() {
+    let lang = Lang::En;
+    for (width, height) in SIZES {
+        let f = fixture(&format!("settings-gear-double-{width}"), lang);
+        f.core.set_view(View::Growth);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let at = gear(&window, lang).rect.center();
+        for (clicks, expected) in [(2, View::Settings), (2, View::Growth), (3, View::Settings), (4, View::Growth)] {
+            window.wait(1.0);
+            for _ in 0..clicks {
+                window.click_at(at);
+            }
+            window.draw();
+            assert!(view(&f) == expected, "{width}: {clicks} fast clicks");
+        }
+    }
+}
+
+#[test]
+fn a_request_that_arrives_between_the_frame_and_the_gear_keeps_the_screen() {
+    for from in [View::Growth, View::Settings] {
+        let f = fixture(&format!("settings-race-{}", from == View::Settings), Lang::En);
+        f.core.set_view(View::Growth);
+        if from == View::Settings {
+            f.core.open_settings();
+        }
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        // The gear is drawn; the request arrives before it acts.
+        let mut agent = Agent::connect(&f);
+        agent.apply(&f.long_plan(1), false);
+        f.open_id();
+        if from == View::Settings {
+            f.core.close_settings();
+        } else {
+            f.core.open_settings();
+        }
+        assert!(view(&f) == View::Plan, "{from:?}: the request lost the screen");
+        // Its way back is untouched.
+        f.core.decide_later();
+        assert!(view(&f) == from, "{from:?}: Decide later");
+        f.core.disconnect_agent();
+        assert!(agent.result().is_err());
+    }
+}
+
+#[test]
+fn a_choice_by_keyboard_leaves_the_focus_on_it() {
+    // The narrow one changes where the controls stand as the language does.
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0), (250.0, 600.0)] {
+        for by in [By::Enter, By::Space] {
+            for unwritable in [false, true] {
+                let f = fixture(&format!("settings-focus-{width}-{by:?}-{unwritable}"), Lang::En);
+                if unwritable {
+                    // The line that says so appears above the options with the first choice.
+                    std::fs::create_dir(f.data.join(TEMPORARY)).unwrap();
+                }
+                f.core.open_settings();
+                let mut window = Window::new(&f, width, height);
+                window.draw();
+                for (role, name) in [
+                    (Role::RadioButton, "Português (Brasil)"),
+                    (Role::RadioButton, "English"),
+                    (Role::RadioButton, "Português (Brasil)"),
+                    (Role::RadioButton, "Escuro"),
+                    (Role::Switch, "Animar as dicas"),
+                    (Role::Switch, "Animar as dicas"),
+                ] {
+                    // The first press reaches it by Tab; a second on the same has no Tab.
+                    press(&mut window, by, role, name);
+                    window.draw();
+                    let on = window.focused().map(|id| window.rect_of(id));
+                    // The words of the one pressed may be of the language it chose.
+                    assert_eq!(on, Some(control(&window, role, name).rect), "{width} {by:?} {unwritable} {name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn choosing_the_same_value_again_retries_a_write_that_failed() {
+    let data = wdc_testkit::fresh_dir("settings-retry");
+    let app = open(&data, None);
+    std::fs::create_dir(data.join(TEMPORARY)).unwrap();
+    app.set_animate_tips(false);
+    assert!(app.prefs_not_saved() && !data.join(FILE).exists());
+    std::fs::remove_dir(data.join(TEMPORARY)).unwrap();
+    app.set_animate_tips(false);
+    assert!(!app.prefs_not_saved());
+    assert_eq!(Prefs::read(&data), Prefs { animate_tips: false, ..Prefs::default() });
+    wdc_testkit::remove_tree(&data);
 }
 
 #[test]

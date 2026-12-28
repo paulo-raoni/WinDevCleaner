@@ -933,9 +933,20 @@ fn the_strip_stays_on_every_screen_with_its_controls_inside_and_named() {
                 for name in names {
                     assert!(inside(&window, name), "{width} {lang:?} {view:?} {name}: {:#?}", window.widgets);
                 }
+                // What Settings holds is whole on screen too.
+                if view == View::Settings {
+                    let languages = ["English", "Português (Brasil)"];
+                    let words = [Msg::SettingsBack, Msg::SettingsThemeWindows, Msg::SettingsThemeLight, Msg::SettingsThemeDark, Msg::SettingsAnimateTips];
+                    for name in languages.into_iter().chain(words.map(|m| lang.t(m))) {
+                        assert!(inside(&window, name), "{width} {lang:?} {name}: {:#?}", window.widgets);
+                    }
+                }
                 assert!(window.shows("Demo Agent"), "{width} {lang:?}");
                 let later = window.find(lang.t(Msg::AppDecideLater));
                 assert_eq!(later.is_some(), view == View::Plan, "{width} {lang:?} {view:?}");
+                if view == View::Plan {
+                    assert!(inside(&window, lang.t(Msg::AppDecideLater)), "{width} {lang:?}: {:#?}", window.widgets);
+                }
                 // What the agent did last.
                 assert!(window.shows(" · "), "{width} {lang:?} {view:?}");
             }

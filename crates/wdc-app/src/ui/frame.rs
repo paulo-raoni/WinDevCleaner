@@ -95,8 +95,10 @@ fn gear(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, focus: b
     if focus {
         response.request_focus();
     }
-    // Where "Decide later" was a moment ago: the second click of a double click opens nothing.
-    if response.clicked() && !second_click(ui, &response) {
+    // Neither where "Decide later" was a moment ago nor on the gear itself does the second click
+    // of a double click do anything: it opens nothing and does not close what the first opened.
+    let again = response.double_clicked() || response.triple_clicked();
+    if response.clicked() && !again && !second_click(ui, &response) {
         if open {
             leave_settings(ui.ctx(), core);
         } else {
@@ -105,17 +107,11 @@ fn gear(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, focus: b
     }
 }
 
-/// Leaves Settings by any of its ways back, with the focus on the gear; where that leads to an
-/// open request, which has no gear, the focus is not moved.
+/// Leaves Settings by any of its ways back, with the focus on the gear. The next frame's strip
+/// takes the wish, so that where it has no gear, as on an open request, the focus is not moved.
 pub(super) fn leave_settings(ctx: &egui::Context, core: &Arc<AppCore>) {
     core.close_settings();
-    let request = {
-        let s = core.shared.lock().unwrap();
-        s.view == View::Plan && s.approval.approval.is_some()
-    };
-    if !request {
-        ctx.data_mut(|d| d.insert_temp(gear_focus(), true));
-    }
+    ctx.data_mut(|d| d.insert_temp(gear_focus(), true));
 }
 
 fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow, small_request): (bool, bool), window: f32, p: &Palette) {

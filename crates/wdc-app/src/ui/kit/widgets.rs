@@ -255,8 +255,9 @@ pub fn segments_size(ui: &Ui, options: &[&str], d: Density) -> egui::Vec2 {
 /// A choice of one of two or three, side by side, `name` naming the choice: radio buttons to
 /// assistive technology, the one in use checked, and marked by fill, outline and weight. Returns
 /// the response of the one with the focus, else of the track, and the one pressed now, by
-/// pointer, Space or Enter.
-pub fn segments(ui: &mut Ui, name: &str, options: &[&str], on: usize, d: Density) -> (Response, Option<usize>) {
+/// pointer, Space or Enter. `id` is the choice's own, whatever language names it, so that the
+/// focus stays where it is when the words change.
+pub fn segments(ui: &mut Ui, id: egui::Id, name: &str, options: &[&str], on: usize, d: Density) -> (Response, Option<usize>) {
     let p = Palette::of(ui);
     let widths = segment_widths(ui, options, d);
     let size = segments_size(ui, options, d);
@@ -275,7 +276,7 @@ pub fn segments(ui: &mut Ui, name: &str, options: &[&str], on: usize, d: Density
         for (n, (text, width)) in options.iter().zip(widths).enumerate() {
             let at = egui::Rect::from_min_size(pos2(left, rect.top() + inset), vec2(width, rect.height() - 2.0 * inset));
             left += width;
-            let response = ui.interact(at, ui.scope_id().with(("segment", name, n)), Sense::click());
+            let response = ui.interact(at, id.with(n), Sense::click());
             response.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), n == on, *text));
             let painter = ui.painter();
             let ink = if n == on {
@@ -309,10 +310,12 @@ pub fn switch_size(d: Density) -> egui::Vec2 {
 }
 
 /// A switch that is on or off, named `name`. Its state is the knob's side and the track's fill,
-/// and is said to assistive technology. A press, Space or Enter is in `clicked`.
-pub fn switch(ui: &mut Ui, name: &str, on: bool, d: Density) -> Response {
+/// and is said to assistive technology. A press, Space or Enter is in `clicked`. `id` is its
+/// own, as in [`segments`].
+pub fn switch(ui: &mut Ui, id: egui::Id, name: &str, on: bool, d: Density) -> Response {
     let p = Palette::of(ui);
-    let (rect, response) = ui.allocate_exact_size(switch_size(d), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(switch_size(d), Sense::hover());
+    let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), on, name));
     let (fill, edge, knob) = if on { (p.primary, p.primary, p.on_primary) } else { (p.track, p.outline, p.outline) };
     let edge = if response.hovered() { Stroke::new(2.0, p.focus) } else { Stroke::new(1.5, edge) };

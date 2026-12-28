@@ -134,7 +134,7 @@ fn app(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
         let words = ["English", "Português (Brasil)"];
         let size = segments_size(options.ui, &words, d);
         let on = usize::from(lang == Lang::PtBr);
-        if let Some(n) = options.option(name, None, size, |ui| segments(ui, name, &words, on, d)) {
+        if let Some(n) = options.option(name, None, size, |ui| segments(ui, egui::Id::unique("settings-language"), name, &words, on, d)) {
             core.choose_language(languages[n]);
         }
         let name = lang.t(Msg::SettingsTheme);
@@ -144,13 +144,13 @@ fn app(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
         // The choice, not the theme in use.
         let chosen = core.prefs().theme;
         let on = themes.iter().position(|t| *t == chosen).unwrap_or(0);
-        if let Some(n) = options.option(name, None, size, |ui| segments(ui, name, &words, on, d)) {
+        if let Some(n) = options.option(name, None, size, |ui| segments(ui, egui::Id::unique("settings-theme"), name, &words, on, d)) {
             core.choose_theme(themes[n]);
         }
         let name = lang.t(Msg::SettingsAnimateTips);
         let on = core.prefs().animate_tips;
         let pressed = options.option(name, still, switch_size(d), |ui| {
-            let response = switch(ui, name, on, d);
+            let response = switch(ui, egui::Id::unique("settings-tips"), name, on, d);
             let pressed = response.clicked();
             (response, pressed)
         });
@@ -161,8 +161,10 @@ fn app(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
 }
 
 pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
-    // An open menu has Escape first.
-    if !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    // An open menu has Escape first: one still open, or one drawn before this that the same
+    // press has just closed.
+    let menu = ui.ctx().any_popup_open() || egui::Popup::is_any_open(ui.ctx());
+    if !menu && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         leave_settings(ui.ctx(), core);
     }
     let window = ui.ctx().viewport_rect();
@@ -209,7 +211,7 @@ mod tests {
                     for name in ["One", "Two"] {
                         section(ui, d, Icon::Programs, name, |options| {
                             for label in ["first", "second"] {
-                                options.option(label, None, switch_size(d), |ui| (switch(ui, label, true, d), ()));
+                                options.option(label, None, switch_size(d), |ui| (switch(ui, egui::Id::unique((name, label)), label, true, d), ()));
                             }
                         });
                     }

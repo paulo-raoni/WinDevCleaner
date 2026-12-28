@@ -187,23 +187,38 @@ impl AppCore {
         self.ctx.request_repaint();
     }
 
-    /// The person presses the gear: Settings opens over the screen they are on.
+    /// The person presses the gear: Settings opens over the screen they are on. Not where a
+    /// request has taken the screen since the gear was drawn: it stays.
     pub(crate) fn open_settings(self: &Arc<Self>) {
         {
             let mut s = self.shared.lock().unwrap();
+            if s.view == View::Plan && s.approval.approval.is_some() {
+                return;
+            }
             if s.view != View::Settings {
                 s.settings_from = s.view;
             }
+            s.open_screen(View::Settings);
         }
-        self.set_view(View::Settings);
+        self.ctx.request_repaint();
     }
 
-    /// The person leaves Settings, back to the screen it was opened from.
+    /// The person leaves Settings, back to the screen it was opened from. Where Settings no
+    /// longer has the screen, what took it keeps it.
     pub(crate) fn close_settings(self: &Arc<Self>) {
-        let from = self.shared.lock().unwrap().settings_from;
+        let from = {
+            let mut s = self.shared.lock().unwrap();
+            if s.view != View::Settings {
+                return;
+            }
+            let from = s.settings_from;
+            s.open_screen(from);
+            from
+        };
         if from == View::Quarantine {
+            self.start_learning_hello();
             self.refresh_quarantine();
         }
-        self.set_view(from);
+        self.ctx.request_repaint();
     }
 }
