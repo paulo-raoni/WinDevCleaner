@@ -1083,8 +1083,10 @@ What keeps each slice inside its files, and what it needs from outside:
 - **The ring's plate starts on the left edge,** with its glow in the margin, and what is beside it
   starts 28 points after the plate. Where the margin is narrower than the glow, the Space screen's
   ring is smaller, but never under the size at which its figure is 14 points. The ring of a plan,
-  a request and a confirmation keeps its size, so that the words in its centre fit. Where a ring
-  cannot be smaller, the glow's faded rim passes the window's edge.
+  a request and a confirmation keeps its size, so that the words in its centre fit; where the
+  margin is narrower than its glow, the glow's faded rim passes the window's edge. One place
+  does not yet meet the rule: the compact Space ring keeps its 180 points, for its figure to stay
+  at 14, and whole in the window, so its plate starts under 3 points inside the edge.
 - **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
   plan being drafted or that failed included, so that moving between screens never changes what a
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that

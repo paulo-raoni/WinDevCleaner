@@ -354,7 +354,10 @@ fn every_screen_starts_and_ends_on_the_docks_edges() {
         // Where a list reserves the bar, a smaller window ends one gutter before the edge.
         let end = if regular || screen == Screen::Settings { end } else { end - gutter() };
         let (left, right) = extent(window);
-        if (left - start).abs() > 1.0 {
+        // The one place short of the rule (plan, "One grid"): the compact Space ring stays whole
+        // in a margin narrower than its glow, so its plate starts under 3 points inside.
+        let inside = if screen == Screen::Space && !regular { 3.0 } else { 1.0 };
+        if left - start < -1.0 || left - start > inside {
             wrong.push(format!("{said}: left {left}, not {start}"));
         }
         // A plan being drafted has nothing that spans its width.

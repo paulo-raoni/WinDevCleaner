@@ -41,9 +41,10 @@ const MAX_CHILDREN: usize = 300;
 /// How far a row's highlight reaches left of what is in it.
 const REACH: f32 = 6.0;
 
-/// The smallest square the ring is narrowed to for its glow: under it the figure in its centre is
-/// under 14 points, so there the glow's faded rim passes the window's edge instead.
-const LEAST_RING: f32 = 148.0;
+/// The smallest square the ring is narrowed to for its glow, the compact ring's own: under it the
+/// figure in its centre is under 14 points. Where the margin is narrower than the glow of that
+/// square, it stays in the window and the plate starts a little inside the edge.
+const LEAST_RING: f32 = 180.0;
 
 /// The widest a name is beside a bar, and the narrowest a bar is drawn.
 const NAME_MOST: f32 = 240.0;
@@ -983,7 +984,7 @@ impl Screen {
             .min(glow_fits(area.left()).max(LEAST_RING))
             .max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
-        let square = Rect::from_min_size(pos2(area.left() - glow(side).round(), from), vec2(side, side));
+        let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
         let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
         if caption > 0.0 {
