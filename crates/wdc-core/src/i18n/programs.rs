@@ -2,14 +2,14 @@
 
 messages! {
     AppProgramsQuietLabel =>
-        "To uninstall without questions:",
-        "Para desinstalar sem perguntas:";
+        "Without questions:",
+        "Sem perguntas:";
     AppReadPrograms =>
         "Read installed programs",
         "Ler programas instalados";
     AppProgramsNotRead =>
-        "WinDevCleaner only reads the list. It never uninstalls.",
-        "O WinDevCleaner só lê a lista. Nunca desinstala.";
+        "WinDevCleaner only reads the list, never uninstalls.",
+        "O WinDevCleaner só lê a lista, nunca desinstala.";
     AppProgramsCountOne =>
         "1 installed program.",
         "1 programa instalado.";
@@ -17,8 +17,8 @@ messages! {
         "{n} installed programs.",
         "{n} programas instalados.";
     AppProgramsIntro =>
-        "Sizes are what each installer reports, not measured. The largest comes first.",
-        "Os tamanhos são os que cada instalador informa, sem medir. O maior vem primeiro.";
+        "Sizes reported by the installers, not measured.",
+        "Tamanhos informados pelos instaladores, não medidos.";
     AppProgramsNone =>
         "Windows lists no installed program.",
         "O Windows não lista nenhum programa instalado.";
@@ -35,8 +35,8 @@ messages! {
         "for all users",
         "para todos os usuários";
     AppProgramsUninstallLabel =>
-        "To uninstall:",
-        "Para desinstalar:";
+        "Uninstall:",
+        "Desinstalar:";
     AppProgramsNoCommand =>
         "Windows has no uninstall command for it.",
         "O Windows não tem um comando de desinstalação para ele.";
@@ -44,23 +44,20 @@ messages! {
         "Something could not be read or saved: {error}.",
         "Não foi possível ler ou salvar algo: {error}.";
     AppProgramsUnreadableOne =>
-        "1 uninstall key could not be read, so folders left behind were not checked this time.",
-        "1 chave de desinstalação não pôde ser lida, então as pastas deixadas para trás não foram verificadas desta vez.";
-    AppProgramsUnreadable =>
-        "{n} uninstall keys could not be read, so folders left behind were not checked this time.",
-        "{n} chaves de desinstalação não puderam ser lidas, então as pastas deixadas para trás não foram verificadas desta vez.";
+        "Folders left behind were not checked.",
+        "As pastas deixadas para trás não foram verificadas.";
     AppProgramsFirstLook =>
-        "This is the first look, so the list was saved. Read the programs again after an uninstall to see what it left behind.",
-        "Esta é a primeira consulta, então a lista foi salva. Leia os programas de novo depois de uma desinstalação para ver o que ficou para trás.";
+        "First look: read again after an uninstall to see what it left.",
+        "Primeira consulta: leia de novo depois de desinstalar algo para ver o que sobrou.";
     AppProgramsLeftovers =>
-        "Folders left by uninstalled programs",
-        "Pastas deixadas por programas desinstalados";
+        "From uninstalled programs",
+        "De programas desinstalados";
     AppProgramsNoLeftovers =>
-        "No program uninstalled since the last look left a folder named exactly like it or its publisher.",
-        "Nenhum programa desinstalado desde a última consulta deixou uma pasta com exatamente o nome dele ou do fabricante.";
+        "No folder has the exact name of a program uninstalled since the last look, or of its publisher.",
+        "Nenhuma pasta tem o nome exato de um programa desinstalado desde a última consulta, ou do fabricante.";
     AppProgramsCandidate =>
-        "Only a candidate. Check it yourself before doing anything: the app never removes it.",
-        "É só uma candidata. Confira antes de fazer qualquer coisa: o app nunca a remove.";
+        "Only a candidate: check it yourself, the app never removes it.",
+        "É só uma candidata: confira você mesmo, o app nunca a remove.";
     AppProgramsQuestion =>
         "What is installed on this PC?",
         "O que está instalado neste PC?";
@@ -85,19 +82,55 @@ messages! {
     AppProgramsNotSaved =>
         "{n} things could not be read or saved",
         "{n} coisas não puderam ser lidas ou salvas";
-    AppProgramsThisUserLine =>
-        "For you only",
-        "Só para você";
-    AppProgramsAllUsersLine =>
-        "For all users",
-        "Para todos os usuários";
     AppProgramsInstalledGroup =>
         "Installed programs",
         "Programas instalados";
-    AppProgramsNoSizeGroup =>
-        "No size reported ({n})",
-        "Sem tamanho informado ({n})";
-    AppProgramsFrom =>
-        "From {program}",
-        "De {program}";
+    AppProgramsLeftoverOne =>
+        "1 folder that may be left over",
+        "1 pasta que pode ser dele";
+    AppProgramsLeftoverMany =>
+        "{n} folders that may be left over",
+        "{n} pastas que podem ser dele";
+    AppDate =>
+        "{month} {day}, {year}",
+        "{day} de {month} de {year}";
+    AppDateFirst =>
+        "{month} 1, {year}",
+        "1º de {month} de {year}";
+    AppMonthJan =>
+        "Jan",
+        "jan.";
+    AppMonthFeb =>
+        "Feb",
+        "fev.";
+    AppMonthMar =>
+        "Mar",
+        "mar.";
+    AppMonthApr =>
+        "Apr",
+        "abr.";
+    AppMonthMay =>
+        "May",
+        "mai.";
+    AppMonthJun =>
+        "Jun",
+        "jun.";
+    AppMonthJul =>
+        "Jul",
+        "jul.";
+    AppMonthAug =>
+        "Aug",
+        "ago.";
+    AppMonthSep =>
+        "Sep",
+        "set.";
+    AppMonthOct =>
+        "Oct",
+        "out.";
+    AppMonthNov =>
+        "Nov",
+        "nov.";
+    AppMonthDec =>
+        "Dec",
+        "dez.";
 }

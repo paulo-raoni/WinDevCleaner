@@ -1,4 +1,5 @@
-//! System items: what Windows itself keeps, only shown, in three groups.
+//! System items: what Windows itself keeps, only shown, in three groups. A kind measured as
+//! nothing, whole, has no row: a line under the list says so.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::system::{is_listed, Kind, Status, SystemItem};
 
 use super::kit::widgets::{Button, Kind as ButtonKind};
-use super::kit::{Density, Icon, Palette};
+use super::kit::{motion, Density, Icon, Palette, Text};
 use crate::core::notice::shown_path;
 use crate::core::AppCore;
 
@@ -19,7 +20,10 @@ pub(super) mod rows;
 use rows::{Figure, Row};
 
 #[derive(Default)]
-pub(super) struct Screen {}
+pub(super) struct Screen {
+    /// The items last drawn, kept so that their address names one showing of them.
+    shown: Option<Arc<Vec<SystemItem>>>,
+}
 
 /// Every kind, in the order of the enum: it breaks ties.
 const KINDS: [Kind; 9] = [
@@ -57,11 +61,36 @@ struct Merged {
     off: bool,
 }
 
+impl Merged {
+    /// Measured as nothing, all of it, or not there at all.
+    fn nothing(&self) -> bool {
+        self.off || (self.bytes == Some(0) && self.more.is_none())
+    }
+}
+
 #[derive(Debug, Default)]
 struct Groups {
     free: Vec<Merged>,
     needs: Vec<Merged>,
     admin: Vec<Merged>,
+    /// Measured as nothing, whole: no row.
+    nothing: Vec<Merged>,
+}
+
+impl Groups {
+    fn rows(&self) -> impl Iterator<Item = &Merged> {
+        self.free.iter().chain(&self.needs).chain(&self.admin)
+    }
+
+    /// Whether something that could be freed has no figure, or one that leaves something out.
+    fn missing(&self) -> bool {
+        self.rows().any(|r| freeable(r.kind) && (r.more.is_some() || r.none.is_some()))
+    }
+}
+
+/// Whether what is of this kind can be freed by the person.
+fn freeable(kind: Kind) -> bool {
+    matches!(kind, Kind::RecycleBin | Kind::ErrorReports | Kind::CrashDumps | Kind::MemoryDumps | Kind::LiveKernelReports)
 }
 
 /// The figure of one item: none where it was not measured. A partial one of nothing is none.
@@ -96,17 +125,20 @@ fn merged(kind: Kind, items: &[&SystemItem]) -> Merged {
     }
 }
 
-/// One row per kind, each in its group, largest first and then those without a figure.
+/// One row per kind, each in its group, largest first and then those without a figure. The
+/// paging and the swap file are one row, the paging file's.
 fn groups(items: &[SystemItem]) -> Groups {
     let mut groups = Groups::default();
-    for kind in KINDS {
-        let of_kind: Vec<&SystemItem> = items.iter().filter(|it| it.kind == kind && is_listed(it)).collect();
+    for kind in KINDS.into_iter().filter(|k| *k != Kind::SwapFile) {
+        let is_of = |it: &SystemItem| it.kind == kind || (kind == Kind::PageFile && it.kind == Kind::SwapFile);
+        let of_kind: Vec<&SystemItem> = items.iter().filter(|it| is_of(it) && is_listed(it)).collect();
         if of_kind.is_empty() {
             continue;
         }
         let row = merged(kind, &of_kind);
         let refused = row.none == Some(Why::Admin);
         let group = match kind {
+            _ if row.nothing() => &mut groups.nothing,
             Kind::SystemRestore => &mut groups.admin,
             _ if refused => &mut groups.admin,
             Kind::PageFile | Kind::SwapFile | Kind::HibernationFile => &mut groups.needs,
@@ -146,11 +178,20 @@ fn group_figure(lang: Lang, group: &[Merged]) -> Option<Figure> {
     group.iter().any(|r| r.bytes.is_some()).then(|| size_figure(lang, sum(group), group.iter().any(|r| r.more.is_some())))
 }
 
+/// A size in a sentence, "at least" where something is left out.
+fn said_size(lang: Lang, bytes: u64, more: bool) -> String {
+    let size = fmt::bytes(lang, bytes);
+    if more {
+        lang.fmt(Msg::AppAtLeast, &[("size", &size)])
+    } else {
+        size
+    }
+}
+
 fn name(kind: Kind) -> Msg {
     match kind {
         Kind::RecycleBin => Msg::AppItemRecycleBin,
-        Kind::PageFile => Msg::AppItemPageFile,
-        Kind::SwapFile => Msg::AppItemSwapFile,
+        Kind::PageFile | Kind::SwapFile => Msg::AppItemVirtualMemory,
         Kind::HibernationFile => Msg::AppItemHibernation,
         Kind::ErrorReports => Msg::AppItemErrorReports,
         Kind::CrashDumps => Msg::AppItemCrashDumps,
@@ -160,12 +201,10 @@ fn name(kind: Kind) -> Msg {
     }
 }
 
-fn line(row: &Merged) -> Msg {
-    match row.kind {
+fn line(kind: Kind) -> Msg {
+    match kind {
         Kind::RecycleBin => Msg::AppLineRecycleBin,
-        Kind::PageFile => Msg::AppLinePageFile,
-        Kind::SwapFile => Msg::AppLineSwapFile,
-        Kind::HibernationFile if row.off => Msg::AppLineHibernationOff,
+        Kind::PageFile | Kind::SwapFile => Msg::AppLineVirtualMemory,
         Kind::HibernationFile => Msg::AppLineHibernation,
         Kind::ErrorReports => Msg::AppLineErrorReports,
         Kind::CrashDumps => Msg::AppLineCrashDumps,
@@ -179,59 +218,81 @@ fn icon(kind: Kind) -> Icon {
     match kind {
         Kind::RecycleBin => Icon::Trash,
         Kind::ErrorReports | Kind::LiveKernelReports => Icon::Warning,
-        Kind::CrashDumps | Kind::MemoryDumps => Icon::Alert,
-        Kind::PageFile | Kind::SwapFile => Icon::Disk,
+        Kind::CrashDumps => Icon::Bug,
+        Kind::MemoryDumps => Icon::Alert,
+        Kind::PageFile | Kind::SwapFile => Icon::Memory,
         Kind::HibernationFile => Icon::Moon,
         Kind::SystemRestore => Icon::Undo,
     }
 }
 
 /// How the person can deal with it, in Windows. Nothing here runs anything: a command is a text
-/// to select and copy.
+/// to select and copy. Where the figure lacks an administrator, the sentence that says so is the
+/// one that says who can do it.
 fn how(ui: &mut Ui, lang: Lang, density: Density, row: &Merged) {
     let p = Palette::of(ui);
+    let admin = |why: Option<Why>| why == Some(Why::Admin);
     let note = |ui: &mut Ui, msg: Msg| {
-        rows::para(ui, density, lang.t(msg), p.text_2);
+        rows::para(ui, density, Text::Open, lang.t(msg), p.text_2);
     };
     let steps = |ui: &mut Ui, msgs: &[Msg]| {
         let texts: Vec<&str> = msgs.iter().map(|m| lang.t(*m)).collect();
         rows::steps(ui, density, &texts);
         rows::apart(ui);
     };
-    let command = |ui: &mut Ui, command: &str, does: Msg| {
+    let command = |ui: &mut Ui, command: &str, does: Option<Msg>| {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             rows::mono(ui, density, command);
-            note(ui, does);
+            if let Some(does) = does {
+                note(ui, does);
+            }
         });
         rows::apart(ui);
     };
-    // Measured as nothing, all of it.
-    if row.off || (row.bytes == Some(0) && row.more.is_none()) {
-        note(ui, Msg::AppNothingToDo);
-        return;
-    }
     match row.kind {
         Kind::RecycleBin => steps(ui, &[Msg::AppHowRecycleBin1, Msg::AppHowRecycleBin2, Msg::AppHowRecycleBin3]),
         Kind::ErrorReports => steps(ui, &[Msg::AppHowReports1, Msg::AppHowReports2, Msg::AppHowReports3]),
-        Kind::CrashDumps => {
-            note(ui, Msg::AppHowCrashKeep);
-            steps(ui, &[Msg::AppHowCrash1, Msg::AppHowCrash2]);
+        Kind::CrashDumps => steps(ui, &[Msg::AppHowCrash1, Msg::AppHowCrash2]),
+        Kind::MemoryDumps | Kind::LiveKernelReports => {
+            let last = if row.kind == Kind::MemoryDumps { Msg::AppHowDumps } else { Msg::AppHowKernel };
+            steps(ui, &[Msg::AppHowCleanup, last]);
+            if !admin(row.none) && !admin(row.more) {
+                note(ui, Msg::AppHowCleanupAdmin);
+            }
         }
-        Kind::MemoryDumps => steps(ui, &[Msg::AppHowCleanup, Msg::AppHowDumps]),
-        Kind::LiveKernelReports => steps(ui, &[Msg::AppHowCleanup, Msg::AppHowKernel]),
-        Kind::PageFile => note(ui, Msg::AppHowPageFile),
-        Kind::SwapFile => note(ui, Msg::AppHowSwapFile),
+        Kind::PageFile | Kind::SwapFile => note(ui, Msg::AppHowVirtualMemory),
         Kind::HibernationFile => {
-            note(ui, Msg::AppHowHibernation);
-            command(ui, "powercfg /h /type reduced", Msg::AppHowHibernationReduced);
-            command(ui, "powercfg /h off", Msg::AppHowHibernationOff);
-            command(ui, "powercfg /h on", Msg::AppHowHibernationOn);
+            note(ui, if admin(row.none) { Msg::AppHowHibernationNeverRuns } else { Msg::AppHowHibernation });
+            command(ui, "powercfg /h /type reduced", Some(Msg::AppHowHibernationReduced));
+            command(ui, "powercfg /h off", Some(Msg::AppHowHibernationOff));
+            command(ui, "powercfg /h on", Some(Msg::AppHowHibernationOn));
         }
         Kind::SystemRestore => {
             steps(ui, &[Msg::AppHowRestore1, Msg::AppHowRestore2]);
-            command(ui, "vssadmin list shadowstorage", Msg::AppHowRestoreSize);
+            if admin(row.none) {
+                note(ui, Msg::AppWhyAdminRestore);
+            }
+            command(ui, "vssadmin list shadowstorage", (!admin(row.none)).then_some(Msg::AppHowRestoreSize));
         }
+    }
+}
+
+/// Why a figure is missing or partial, where `how` has not said it.
+fn why(row: &Merged) -> Option<Msg> {
+    let cleanup = matches!(row.kind, Kind::MemoryDumps | Kind::LiveKernelReports);
+    match (row.none, row.more) {
+        (Some(Why::Admin), _) => match row.kind {
+            Kind::SystemRestore => None,
+            Kind::HibernationFile => Some(Msg::AppWhyAdminHibernation),
+            _ if cleanup => Some(Msg::AppWhyAdminCleanup),
+            _ => Some(Msg::AppWhyAdmin),
+        },
+        (Some(Why::Unread), _) => Some(Msg::AppWhyUnread),
+        (None, Some(Why::Admin)) if cleanup => Some(Msg::AppMoreAdminCleanup),
+        (None, Some(Why::Admin)) => Some(Msg::AppMoreAdmin),
+        (None, Some(Why::Unread)) => Some(Msg::AppMoreUnread),
+        (None, None) => None,
     }
 }
 
@@ -239,35 +300,39 @@ fn how(ui: &mut Ui, lang: Lang, density: Density, row: &Merged) {
 fn opened(ui: &mut Ui, lang: Lang, density: Density, row: &Merged, cut: bool) {
     let p = Palette::of(ui);
     if cut {
-        rows::para(ui, density, lang.t(name(row.kind)), p.text);
-        rows::para(ui, density, lang.t(line(row)), p.text_2);
+        rows::para(ui, density, Text::Open, lang.t(name(row.kind)), p.text);
+        rows::para(ui, density, Text::Open, lang.t(line(row.kind)), p.text_2);
     }
     how(ui, lang, density, row);
-    let why = match (row.none, row.more) {
-        (Some(Why::Admin), _) => Some(Msg::AppWhyAdmin),
-        (Some(Why::Unread), _) => Some(Msg::AppWhyUnread),
-        (None, Some(Why::Admin)) => Some(Msg::AppMoreAdmin),
-        (None, Some(Why::Unread)) => Some(Msg::AppMoreUnread),
-        (None, None) => None,
-    };
-    if let Some(why) = why {
-        rows::para(ui, density, lang.t(why), p.text_2);
+    if let Some(why) = why(row) {
+        rows::para(ui, density, Text::Open, lang.t(why), p.text_2);
     }
+    // There can be one paging file on each drive: each says its size.
+    let sized = row.paths.len() > 1 || row.kind == Kind::PageFile;
     for (path, bytes, partial) in &row.paths {
-        rows::value(ui, density, lang.t(Msg::AppWhereItIs), &shown_path(path));
-        if row.paths.len() > 1 {
-            let size = match bytes {
-                Some(b) if *partial => lang.fmt(Msg::AppAtLeast, &[("size", &fmt::bytes(lang, *b))]),
-                Some(b) => fmt::bytes(lang, *b),
-                None => lang.t(Msg::AppNotMeasured).into(),
-            };
-            rows::para(ui, density, &size, p.text_2);
+        if !sized {
+            rows::mono(ui, density, &shown_path(path));
+            continue;
         }
+        let size = match bytes {
+            Some(b) => said_size(lang, *b, *partial),
+            None => lang.t(Msg::AppNotMeasured).into(),
+        };
+        rows::sized_path(ui, density, &shown_path(path), &size);
     }
 }
 
+/// The line under the list: the kinds that hold nothing, and that hibernation is off.
+fn nothing_line(lang: Lang, nothing: &[Merged]) -> Option<String> {
+    let names: Vec<&str> = nothing.iter().filter(|r| !r.off).map(|r| lang.t(name(r.kind))).collect();
+    let empty = (!names.is_empty()).then(|| lang.fmt(Msg::AppSystemEmpty, &[("names", &names.join(", "))]));
+    let off = nothing.iter().any(|r| r.off).then(|| lang.t(Msg::AppSystemHibernationOff).to_string());
+    let said: Vec<String> = empty.into_iter().chain(off).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// One bar with the two measured parts: what can be freed, then what Windows needs.
-fn bar(ui: &mut Ui, lang: Lang, density: Density, free: u64, needs: u64) {
+fn bar(ui: &mut Ui, lang: Lang, density: Density, (free, needs): (u64, u64), (free_said, needs_said): (&str, &str), grown: f32) {
     if free == 0 && needs == 0 {
         return;
     }
@@ -275,10 +340,15 @@ fn bar(ui: &mut Ui, lang: Lang, density: Density, free: u64, needs: u64) {
     let width = ui.available_width();
     let height = density.pick(16.0, 12.0, 10.0);
     let (whole, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let said = lang.fmt(Msg::AppSystemBar, &[("free", &fmt::bytes(lang, free)), ("needs", &fmt::bytes(lang, needs))]);
+    let said = lang.fmt(Msg::AppSystemBar, &[("free", free_said), ("needs", needs_said)]);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, &said));
+    ui.add_space(density.pick(4.0, 2.0, 0.0));
     let gap = if free > 0 && needs > 0 { 3.0 } else { 0.0 };
-    let room = width - gap;
+    // It grows from the left as it comes in.
+    let room = (width - gap) * grown;
+    if room < 10.0 {
+        return;
+    }
     let share = (free as f64 / (free as f64 + needs as f64)) as f32;
     // Each part that is there is wide enough to be seen.
     let first = match (free, needs) {
@@ -299,10 +369,11 @@ fn bar(ui: &mut Ui, lang: Lang, density: Density, free: u64, needs: u64) {
             ui.painter().rect_filled(part, 4.0, p.segments[0]);
         }
     }
-    ui.add_space(density.pick(4.0, 2.0, 0.0));
 }
 
 impl Screen {
+    pub(in crate::ui) const OWNS_TITLE: bool = true;
+
     /// System items: always report-only, each saying how to deal with it in Windows.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let window = ui.ctx().viewport_rect().size();
@@ -312,9 +383,10 @@ impl Screen {
             let s = core.shared.lock().unwrap();
             (s.system.items.clone(), s.system.open, s.system.reading)
         };
+        let allowed = core.platform.read().motion();
+        self.shown = items.clone();
+        let clock = items.as_ref().map(|items| egui::Id::unique(("system-enter", Arc::as_ptr(items) as usize)));
         let groups = items.as_ref().map(|items| groups(items));
-        let all = |g: &Groups| [&g.free, &g.needs, &g.admin].into_iter().flatten().map(|r| row_figure(lang, r)).collect::<Vec<_>>();
-        let figure_width = rows::figure_width(ui, density, &groups.as_ref().map(all).unwrap_or_default());
 
         let mut read = false;
         let mut toggled = None;
@@ -323,27 +395,32 @@ impl Screen {
                 let lead = lang.t(Msg::AppSystemNeverChanges);
                 rows::finding(ui, density, lang.t(Msg::AppSystemQuestion), Some(lead), None, None);
                 let text = lang.t(if reading { Msg::AppReading } else { Msg::AppReadSystem });
-                read = ui.add_enabled(!reading, Button::new(ButtonKind::Primary, Icon::Disk, text, density)).clicked();
+                let button = Button { large: true, ..Button::new(ButtonKind::Primary, Icon::Disk, text, density) };
+                read = ui.add_enabled(!reading, button).clicked();
             }
             Some(groups) => {
-                let free = sum(&groups.free);
-                let title = if free == 0 {
-                    lang.t(Msg::AppSystemNothingTitle).to_string()
-                } else {
-                    lang.fmt(Msg::AppSystemCanFreeTitle, &[("size", &fmt::bytes(lang, free))])
+                let (free, needs) = (sum(&groups.free), sum(&groups.needs));
+                let free_said = said_size(lang, free, groups.missing());
+                let title = match (free, groups.missing()) {
+                    (0, false) => lang.t(Msg::AppSystemNothingAtAll).to_string(),
+                    (0, true) => lang.t(Msg::AppSystemNothingTitle).to_string(),
+                    _ => lang.fmt(Msg::AppSystemCanFreeTitle, &[("size", &free_said)]),
                 };
+                let lead = groups.rows().next().map(|_| lang.t(Msg::AppSystemLead));
                 let text = lang.t(if reading { Msg::AppReading } else { Msg::AppReadAgain });
-                let button = Button::new(ButtonKind::Quiet, Icon::Disk, text, density);
-                let again = rows::finding(ui, density, &title, Some(lang.t(Msg::AppSystemLead)), None, Some((!reading, button)));
+                let button = Button { large: true, ..Button::new(ButtonKind::Quiet, Icon::Refresh, text, density) };
+                let again = rows::finding(ui, density, &title, lead, None, Some((!reading, button)));
                 read = again.is_some_and(|r| r.clicked());
-                bar(ui, lang, density, free, sum(&groups.needs));
+                let needs_said = said_size(lang, needs, groups.needs.iter().any(|r| r.more.is_some()));
+                let grown = clock.map_or(1.0, |c| motion::progress(ui, c.with("grow"), allowed, motion::GROW));
+                bar(ui, lang, density, (free, needs), (&free_said, &needs_said), grown);
             }
         };
-        let list = |ui: &mut Ui| {
+        let list = |ui: &mut Ui, rows_list: &mut rows::List| {
             let Some(groups) = &groups else { return };
             for (rows_of, colour, ink, outline, title, figure) in [
-                (&groups.free, p.teal, p.teal, false, Msg::AppSystemCanBeFreed, group_figure(lang, &groups.free)),
-                (&groups.needs, p.segments[0], p.blue, true, Msg::AppSystemWindowsNeeds, group_figure(lang, &groups.needs)),
+                (&groups.free, p.teal, p.teal, false, Msg::AppSystemCanBeFreed, None),
+                (&groups.needs, p.segments[0], p.blue, true, Msg::AppSystemWindowsUses, group_figure(lang, &groups.needs)),
                 (&groups.admin, p.text_3, p.text_3, false, Msg::AppSystemAdminOnly, None),
             ] {
                 if rows_of.is_empty() {
@@ -355,6 +432,7 @@ impl Screen {
                     let title = lang.t(name(row.kind));
                     let shown = rows::row(
                         ui,
+                        rows_list,
                         egui::Id::unique(("system-row", row.kind as u32)),
                         density,
                         Row {
@@ -362,14 +440,14 @@ impl Screen {
                             colour: ink,
                             name: title,
                             said: title,
-                            line: lang.t(line(row)),
+                            line: lang.t(line(row.kind)),
+                            status: None,
                             figure: Some(row_figure(lang, row)),
-                            figure_width,
                             share: None,
                             open: is_open,
                         },
                     );
-                    if shown.response.clicked() {
+                    if shown.toggled {
                         toggled = Some((!is_open).then_some(row.kind));
                     }
                     if is_open {
@@ -377,8 +455,13 @@ impl Screen {
                     }
                 }
             }
+            if let Some(said) = nothing_line(lang, &groups.nothing) {
+                ui.add_space(density.pick(14.0, 8.0, 4.0));
+                rows::para(ui, density, Text::Line, &said, p.text_2);
+                ui.add_space(density.pick(8.0, 4.0, 2.0));
+            }
         };
-        rows::column(ui, density, "system", None, head, list);
+        rows::column(ui, density, "system", None, clock.map(|c| (c, allowed)), head, list);
         if let Some(open) = toggled {
             core.shared.lock().unwrap().system.open = open;
             ui.ctx().request_repaint();

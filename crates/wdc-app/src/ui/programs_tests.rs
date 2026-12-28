@@ -41,7 +41,7 @@ fn open(f: &Fixture, report: Report) -> Window {
 
 /// Opens the row whose name starts with `name`.
 fn open_row(window: &mut Window, name: &str) {
-    let row = window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with(name));
+    let row = window.rows().into_iter().chain(window.widgets.iter().filter(|w| w.role == Role::Button).cloned()).find(|w| w.text.starts_with(name));
     let at = row.unwrap_or_else(|| panic!("no row {name}: {:#?}", window.widgets)).rect.center();
     window.click_at(at);
     window.draw();
@@ -95,7 +95,7 @@ fn a_leftover_folder_is_a_candidate_with_no_command_line_to_run() {
 
 #[test]
 fn why_the_leftovers_were_not_checked_is_a_sentence_for_the_window() {
-    for (unreadable, message) in [(0, Msg::AppProgramsFirstLook), (1, Msg::AppProgramsUnreadableOne), (2, Msg::AppProgramsUnreadable)] {
+    for (unreadable, message) in [(0, Msg::AppProgramsFirstLook), (1, Msg::AppProgramsUnreadableOne), (2, Msg::AppProgramsUnreadableOne)] {
         let f = Fixture::new(&format!("programs-unchecked-{unreadable}"));
         let errors = (0..unreadable).map(|i| format!("demonstration key {i}")).collect();
         let report = Report { unreadable, errors, first_look: unreadable == 0, ..Default::default() };
@@ -105,7 +105,9 @@ fn why_the_leftovers_were_not_checked_is_a_sentence_for_the_window() {
         assert!(!window.shows("(s)") && !window.shows("Run it"));
         if unreadable > 0 {
             open_row(&mut window, &unreadable.to_string());
-            assert!(window.find(&sentence).is_some(), "{:#?}", window.widgets);
+            // The row's line says why; what it opens to does not say it again.
+            let row = window.rows().into_iter().find(|w| w.text.ends_with(&sentence));
+            assert!(row.is_some(), "{:#?}", window.widgets);
             assert!(window.shows("demonstration key 0"));
             assert!(!window.shows("(s)") && !window.shows("Run it"));
         }
@@ -142,10 +144,10 @@ fn what_the_registry_says_is_shown_and_never_obeyed() {
         ..Default::default()
     };
     let mut window = open(&f, report);
-    shows_and_never_obeys(&window, &["program", "publisher", "folder", "gone"]);
+    shows_and_never_obeys(&window, &["program", "publisher", "gone"]);
     open_row(&mut window, "demo-program");
     shows_and_never_obeys(&window, &["program", "publisher", "version", "date", "uninstall", "quiet"]);
-    open_row(&mut window, "demo-folder");
+    open_row(&mut window, "demo-gone");
     shows_and_never_obeys(&window, &["folder", "gone"]);
     open_row(&mut window, "1 thing");
     shows_and_never_obeys(&window, &["error"]);
@@ -161,7 +163,11 @@ fn the_largest_comes_first_those_without_a_size_last_and_what_failed_above_all()
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     let total = Lang::En.fmt(Msg::AppProgramsTotal, &[("n", "4"), ("size", &fmt::bytes(Lang::En, (9 << 30) + 1))]);
     assert!(window.find(&total).is_some(), "{:#?}", window.widgets);
-    assert!(window.find(&Lang::En.fmt(Msg::AppProgramsNoSizeGroup, &[("n", "2")])).is_some());
+    // One list: those without a size say so, under no head of their own.
+    for name in ["demo A", "Demo b"] {
+        assert!(window.rows().iter().any(|r| r.text == format!("{name}, {}", Lang::En.t(Msg::AppProgramsNoSize))), "{:#?}", window.widgets);
+    }
+    assert!(!window.shows("No size reported"), "{:#?}", window.widgets);
 }
 
 #[test]
@@ -220,4 +226,101 @@ fn the_error_row_says_read_or_saved_when_more_than_keys_failed() {
             assert!(row.is_some(), "{said}: {:#?}", window.widgets);
         }
     }
+}
+
+fn left(program: &str, publisher: Option<&str>, folder: &str, matched: Field) -> Leftover {
+    Leftover {
+        explain: String::new(),
+        folder: folder.into(),
+        program: program.into(),
+        publisher: publisher.map(str::to_string),
+        matched,
+        class: Class::InstallLeftover,
+        candidate: true,
+        actionable: false,
+        note: "demonstration".into(),
+    }
+}
+
+#[test]
+fn each_uninstalled_program_is_one_row_that_says_each_reason_and_the_warning_once() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = Fixture::new(&format!("programs-leftover-rows-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        let leftovers = vec![
+            left("Demo Player", Some("Demo Vendor"), r"C:\demo\a", Field::Name),
+            left("Demo Player", Some("Demo Vendor"), r"C:\demo\b", Field::Name),
+            left("Demo Player", Some("Demo Vendor"), r"C:\demo\c", Field::Publisher),
+            left("Demo Player", None, r"C:\demo\d", Field::Name),
+        ];
+        let mut window = open(&f, Report { leftovers: leftovers.clone(), leftovers_checked: true, ..Default::default() });
+        let three = lang.fmt(Msg::AppProgramsLeftoverMany, &[("n", "3")]);
+        let one = lang.t(Msg::AppProgramsLeftoverOne);
+        let said: Vec<String> = window.rows().into_iter().map(|w| w.text).collect();
+        let unmeasured = lang.t(Msg::AppNotMeasured);
+        assert_eq!(said, [format!("Demo Player, {unmeasured}. {three}"), format!("Demo Player, {unmeasured}. {one}")]);
+        open_row(&mut window, "Demo Player");
+        let open = f.core.shared.lock().unwrap().programs.open.clone();
+        assert_eq!(open, Some(crate::core::programs::Open::Leftover("Demo Player".into(), Some("Demo Vendor".into()))));
+        for folder in [r"C:\demo\a", r"C:\demo\b", r"C:\demo\c"] {
+            assert!(window.find(folder).is_some(), "{folder}: {:#?}", window.widgets);
+        }
+        assert!(window.find(r"C:\demo\d").is_none());
+        // Each reason once, over its folders.
+        for k in [0, 2] {
+            let why = leftovers[k].why(lang);
+            assert_eq!(window.all(&why).len(), 1, "{why}: {:#?}", window.widgets);
+            assert!(window.widget(&why).rect.bottom() <= window.widget(&leftovers[k].folder).rect.top() + 0.5);
+        }
+        assert_eq!(window.all(lang.t(Msg::AppProgramsCandidate)).len(), 1);
+    }
+}
+
+#[test]
+fn an_install_date_is_said_in_words_and_anything_else_as_it_came() {
+    let months = [
+        ("Jan", "jan."),
+        ("Feb", "fev."),
+        ("Mar", "mar."),
+        ("Apr", "abr."),
+        ("May", "mai."),
+        ("Jun", "jun."),
+        ("Jul", "jul."),
+        ("Aug", "ago."),
+        ("Sep", "set."),
+        ("Oct", "out."),
+        ("Nov", "nov."),
+        ("Dec", "dez."),
+    ];
+    for (n, (en, pt)) in months.iter().enumerate() {
+        let raw = format!("2030-{:02}-02", n + 1);
+        assert_eq!(super::date(Lang::En, &raw), format!("{en} 2, 2030"));
+        assert_eq!(super::date(Lang::PtBr, &raw), format!("2 de {pt} de 2030"));
+        let first = format!("2030-{:02}-01", n + 1);
+        assert_eq!(super::date(Lang::En, &first), format!("{en} 1, 2030"));
+        assert_eq!(super::date(Lang::PtBr, &first), format!("1º de {pt} de 2030"));
+    }
+    assert_eq!(super::date(Lang::En, "2028-02-29"), "Feb 29, 2028");
+    for raw in ["", "demo", "2030-02-29", "2030-13-01", "2030-00-10", "2030-01-00", "2030-04-31", "2030-1-2", "20300102", "2030-01-02 x", "+030-01-02"] {
+        for lang in [Lang::En, Lang::PtBr] {
+            assert_eq!(super::date(lang, raw), raw, "{raw:?}");
+        }
+    }
+}
+
+#[test]
+fn an_open_program_says_its_facts_on_one_line_and_the_copy_sentence_once() {
+    let f = Fixture::new("programs-facts");
+    let demo = Program {
+        version: Some("1.0".into()),
+        install_date: Some("2030-01-02".into()),
+        uninstall_command: Some("demo-uninstall".into()),
+        quiet_uninstall_command: Some("demo-uninstall /S".into()),
+        ..program("Demo Editor", Some(1))
+    };
+    let mut window = open(&f, Report { programs: vec![demo], ..Default::default() });
+    open_row(&mut window, "Demo Editor");
+    let facts = format!("1.0 · {} · {}", Lang::En.fmt(Msg::AppProgramsInstalled, &[("date", "Jan 2, 2030")]), Lang::En.t(Msg::AppProgramsThisUser));
+    assert!(window.find(&facts).is_some(), "{:#?}", window.widgets);
+    assert_eq!(window.all(Lang::En.t(Msg::AppProgramsCopy)).len(), 1);
 }

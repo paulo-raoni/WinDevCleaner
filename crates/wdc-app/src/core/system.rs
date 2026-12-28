@@ -12,7 +12,8 @@ use super::{AppCore, View};
 #[derive(Default)]
 pub struct State {
     pub items: Option<Arc<Vec<wdc_core::system::SystemItem>>>,
-    /// The kind whose row is open on the screen.
+    /// The kind whose row is open on the screen. The paging and the swap file are one row, and
+    /// its kind is [`wdc_core::system::Kind::PageFile`].
     pub open: Option<wdc_core::system::Kind>,
     /// The person's read is running.
     pub reading: bool,

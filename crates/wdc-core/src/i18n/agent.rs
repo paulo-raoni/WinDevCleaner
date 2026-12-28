@@ -83,8 +83,8 @@ messages! {
         "{n} programs, {left} leftover candidates",
         "{n} programas, {left} pastas candidatas";
     AppScreenNoAgent =>
-        "No agent connected",
-        "Nenhum agente conectado";
+        "No agent: connect one",
+        "Nenhum agente: conecte um";
     AppScreenNoAgentLead =>
         "Connect Claude Code, Codex or another MCP client to `wdc mcp`.",
         "Conecte o Claude Code, o Codex ou outro cliente MCP ao `wdc mcp`.";
@@ -92,32 +92,14 @@ messages! {
         "Agents cannot connect",
         "Agentes não conseguem conectar";
     AppScreenPaused =>
-        "{client} is paused",
-        "{client}: pausado";
-    AppScreenPausedLead =>
-        "Its calls wait until you resume it.",
-        "As chamadas esperam até você retomar.";
+        "Paused: calls wait until you resume",
+        "Pausado: as chamadas esperam você retomar";
     AppScreenConnected =>
-        "{client} is connected",
-        "{client}: conectado";
-    AppScreenConnectedLead =>
-        "It can look and draft plans. Only you approve.",
-        "Pode olhar e montar planos. Só você aprova.";
+        "It looks and plans. Only you approve.",
+        "O agente olha e planeja. Só você aprova.";
     AppScreenRefused =>
-        "Agents are refused",
-        "Agentes recusados";
-    AppScreenRefusedLead =>
-        "No agent can connect until you allow it.",
-        "Nenhum agente conecta até você permitir.";
-    AppScreenNow =>
-        "Now",
-        "Agora";
-    AppScreenLastCall =>
-        "Last call",
-        "Última chamada";
-    AppScreenList =>
-        "Activity",
-        "Atividade";
+        "Agents are refused until you allow them",
+        "Agentes recusados até você permitir";
     AppCallScan =>
         "Scan {roots}",
         "Analisar {roots}";
@@ -157,22 +139,7 @@ messages! {
     AppEventResumed =>
         "{client} resumed by you",
         "{client}: retomado por você";
-    AppDetailAgent =>
-        "Agent",
-        "Agente";
-    AppDetailTool =>
-        "Tool",
-        "Ferramenta";
-    AppDetailTarget =>
-        "Target",
-        "Alvo";
-    AppDetailResult =>
-        "Result",
-        "Resultado";
     AppDetailPlan =>
         "Plan",
         "Plano";
-    AppDetailReason =>
-        "Reason",
-        "Motivo";
 }

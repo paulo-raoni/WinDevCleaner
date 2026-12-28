@@ -1,5 +1,5 @@
-//! The Agent screen: who is connected and in what state, its current or last call, then every
-//! other entry, newest first, in words.
+//! The Agent screen: what the state of the agent means, then every entry of the log, newest
+//! first, in words. The strip above names the agent, its state and its last call.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use wdc_core::tools;
 use crate::core::notice::{shown_hash, shown_name, shown_path};
 use crate::core::AppCore;
 
-use super::kit::{Density, Icon, Palette};
+use super::kit::{Density, Icon, Palette, Text};
 use super::system::rows::{self, Figure, Row};
 
 #[derive(Default)]
@@ -21,8 +21,6 @@ pub(super) struct Screen {
     /// The list's scroll offset and the newest entry, as last drawn.
     offset: f32,
     newest: u64,
-    /// The height of the head of the "Now" or "Last call" group, when it was last drawn.
-    group: Option<f32>,
     /// The height of the finding, where it scrolls with the list, when it was last drawn.
     finding: Option<f32>,
 }
@@ -81,20 +79,15 @@ fn plain(lang: Lang, e: &Entry, short: bool) -> String {
 fn state(lang: Lang, core: &AppCore) -> (String, Option<String>, Option<String>) {
     let link = core.control.state();
     let error = core.shared.lock().unwrap().link_error.clone().map(|e| shown_path(&e));
-    let client = link.client.as_deref().map(shown_name);
-    let say = |title: Msg, lead: Msg, error: Option<String>| (lang.t(title).to_string(), Some(lang.t(lead).to_string()), error);
-    match client {
-        Some(client) => {
-            let (title, lead) = if link.paused {
-                (Msg::AppScreenPaused, Msg::AppScreenPausedLead)
-            } else {
-                (Msg::AppScreenConnected, Msg::AppScreenConnectedLead)
-            };
-            (lang.fmt(title, &[("client", &client)]), Some(lang.t(lead).to_string()), error)
+    let say = |title: Msg| lang.t(title).to_string();
+    match link.client {
+        Some(_) => {
+            let title = if link.paused { Msg::AppScreenPaused } else { Msg::AppScreenConnected };
+            (say(title), None, error)
         }
-        None if error.is_some() => (lang.t(Msg::AppScreenLinkError).to_string(), None, error),
-        None if link.refusing => say(Msg::AppScreenRefused, Msg::AppScreenRefusedLead, None),
-        None => say(Msg::AppScreenNoAgent, Msg::AppScreenNoAgentLead, None),
+        None if error.is_some() => (say(Msg::AppScreenLinkError), None, error),
+        None if link.refusing => (say(Msg::AppScreenRefused), None, None),
+        None => (say(Msg::AppScreenNoAgent), Some(say(Msg::AppScreenNoAgentLead)), None),
     }
 }
 
@@ -102,32 +95,29 @@ fn state(lang: Lang, core: &AppCore) -> (String, Option<String>, Option<String>)
 struct Listed<'a> {
     lang: Lang,
     density: Density,
-    figure_width: f32,
     asked: bool,
     open: Option<u64>,
     toggled: &'a mut Option<Option<u64>>,
 }
 
 impl Listed<'_> {
-    /// The row of an entry. `headed` when its status word already stands at its group's head.
-    fn entry(&mut self, ui: &mut Ui, e: &Entry, headed: bool) {
+    fn entry(&mut self, ui: &mut Ui, list: &mut rows::List, e: &Entry) {
         let (lang, density) = (self.lang, self.density);
         let p = Palette::of(ui);
         let (status, colour, icon) = status_of(lang, e, self.asked, &p);
         let is_open = self.open == Some(e.id);
         // Out of view only the whole form is composed, for assistive technology.
         let said = plain(lang, e, false);
-        let name = if is_open || rows::next_in_view(ui, density) { plain(lang, e, true) } else { String::new() };
+        let name = if is_open || rows::next_in_view(ui, density) { plain(lang, e, true) } else { said.clone() };
+        let call = matches!(e.what, What::Call { .. });
         let line = match &e.what {
-            What::Call { .. } => {
-                let parts = [(!headed).then(|| status.to_string()), e.result.as_deref().map(shown_path)];
-                parts.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
-            }
+            What::Call { .. } => e.result.as_deref().map(shown_path).unwrap_or_default(),
             What::Disconnected { reason } => shown_path(&gone_reason(lang, reason)),
             _ => String::new(),
         };
         let shown = rows::row(
             ui,
+            list,
             egui::Id::unique(("agent-entry", e.id)),
             density,
             Row {
@@ -136,115 +126,92 @@ impl Listed<'_> {
                 name: &name,
                 said: &said,
                 line: &line,
+                status: call.then_some((status, colour)),
                 figure: Some(Figure::words(e.clock.clone())),
-                figure_width: self.figure_width,
                 share: None,
                 open: is_open,
             },
         );
-        if shown.response.clicked() {
+        if shown.toggled {
             *self.toggled = Some((!is_open).then_some(e.id));
         }
         if !is_open {
             return;
         }
         rows::details(ui, density, &shown, |ui| {
-            if shown.cut {
-                rows::para(ui, density, &said, p.text);
-                if !line.is_empty() {
-                    rows::para(ui, density, &line, p.text_2);
-                }
+            // Where the target says it anyway, a cut call is not said twice.
+            let targeted = matches!(&e.what, What::Call { tool, .. } if [tools::SCAN, tools::TREE, tools::EXPLAIN].contains(&tool.as_str()));
+            if shown.cut && !targeted {
+                rows::para(ui, density, Text::Open, &said, p.text);
             }
-            rows::value(ui, density, lang.t(Msg::AppDetailAgent), &shown_name(&e.client));
+            let client = shown_name(&e.client);
             match &e.what {
                 What::Call { tool, target } => {
-                    rows::value(ui, density, lang.t(Msg::AppDetailTool), &shown_path(tool));
+                    let who = format!("{client} \u{b7} {}", shown_path(tool));
+                    rows::para(ui, density, Text::Open, &who, p.text_2);
                     if tool == tools::REQUEST_APPLY {
-                        rows::value(ui, density, lang.t(Msg::AppDetailPlan), &shown_hash(target));
+                        rows::mono(ui, density, &format!("{} {}", lang.t(Msg::AppDetailPlan), shown_hash(target)));
                     } else if !target.is_empty() {
-                        rows::value(ui, density, lang.t(Msg::AppDetailTarget), &shown_path(target));
+                        rows::mono(ui, density, &shown_path(target));
                     }
                 }
-                What::Disconnected { reason } => {
-                    rows::value(ui, density, lang.t(Msg::AppDetailReason), &shown_path(&gone_reason(lang, reason)));
+                _ => {
+                    rows::para(ui, density, Text::Open, &client, p.text_2);
                 }
-                _ => {}
+            }
+            if let What::Disconnected { .. } = &e.what {
+                rows::para(ui, density, Text::Open, &line, p.text_2);
             }
             if let Some(result) = &e.result {
-                rows::value(ui, density, lang.t(Msg::AppDetailResult), &shown_path(result));
+                rows::para(ui, density, Text::Open, &shown_path(result), p.text_2);
             }
         });
     }
 }
 
 impl Screen {
+    pub(in crate::ui) const OWNS_TITLE: bool = true;
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let window = ui.ctx().viewport_rect().size();
         let density = Density::of(window.x, window.y);
         let mut entries = core.log.entries();
         entries.reverse();
         let asked = agent_asks(core);
-        let link = core.control.state();
-        // The call the strip means.
-        let current = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
         let open = core.shared.lock().unwrap().agent.open;
         let (title, lead, error) = state(lang, core);
-        let figures: Vec<Figure> = entries.iter().map(|e| Figure::words(e.clock.clone())).collect();
-        let figure_width = rows::figure_width(ui, density, &figures);
-        entries.retain(|e| current.as_ref().is_none_or(|c| c.id != e.id));
-
-        // The head of the current call's group: its dot, its title and the call's status word.
-        let p = Palette::of(ui);
-        let group = current.as_ref().map(|e| {
-            let (status, colour, _): (_, Color32, Icon) = status_of(lang, e, asked, &p);
-            let running = matches!(e.status, Status::Running | Status::Waiting);
-            let title = lang.t(if running { Msg::AppScreenNow } else { Msg::AppScreenLastCall });
-            let dot = if running { colour } else { p.text_3 };
-            (dot, title, Figure { colour: Some(colour), ..Figure::words(status.to_string()) })
-        });
         let width = rows::column_width(ui);
-        let height = group.as_ref().map(|(_, title, word)| rows::group_height(ui, density, width, title, Some(word)));
-
         let finding = (density != Density::Regular)
             .then(|| rows::finding_height(ui, density, width, &title, lead.as_deref(), error.as_deref()));
 
-        // A list scrolled down stays still when entries arrive above what is on screen, when the
-        // current call's group appears or goes, and when a finding that scrolls with it changes.
-        let newest = current.iter().chain(entries.first()).map(|e| e.id).max().unwrap_or(0);
-        let added = entries.iter().chain(current.iter()).filter(|e| e.id > self.newest).count();
-        let appeared = match (self.group, height) {
-            (None, Some(new)) => new,
-            (Some(old), None) => -old,
-            _ => 0.0,
-        };
+        // A list scrolled down stays still when entries arrive above what is on screen, and when a
+        // finding that scrolls with it changes.
+        let newest = entries.first().map_or(0, |e| e.id);
+        let added = entries.iter().take_while(|e| e.id > self.newest).count();
         let grown = self.finding.zip(finding).map_or(0.0, |(old, new)| new - old);
-        let moved = added as f32 * rows::height(density) + appeared + grown;
+        // Each entry adds a row under its hairline.
+        let moved = added as f32 * (rows::height(ui, density) + 1.0) + grown;
         let offset = (self.newest > 0 && moved != 0.0 && self.offset > 0.0).then_some((self.offset + moved).max(0.0));
         self.newest = newest;
-        self.group = height;
         self.finding = finding;
 
         let mut toggled = None;
         let head = |ui: &mut Ui| {
             rows::finding(ui, density, &title, lead.as_deref(), error.as_deref(), None);
         };
-        let body = |ui: &mut Ui| {
+        let body = |ui: &mut Ui, list: &mut rows::List| {
             let p = Palette::of(ui);
-            let mut listed = Listed { lang, density, figure_width, asked, open, toggled: &mut toggled };
-            if let (Some(e), Some((dot, title, word))) = (&current, &group) {
-                rows::group(ui, density, (*dot, false), title, Some(word));
-                listed.entry(ui, e, true);
+            let mut listed = Listed { lang, density, asked, open, toggled: &mut toggled };
+            if entries.is_empty() {
+                rows::para(ui, density, Text::Line, lang.t(Msg::AppNoActivity), p.text_2);
             }
-            if current.is_none() && entries.is_empty() {
-                ui.label(super::kit::Text::Body.rich(density, lang.t(Msg::AppNoActivity)).color(p.text_2));
-            } else if !entries.is_empty() {
-                rows::group(ui, density, (p.text_3, false), lang.t(Msg::AppScreenList), None);
-                for e in &entries {
-                    listed.entry(ui, e, false);
-                }
+            for e in &entries {
+                listed.entry(ui, list, e);
             }
         };
-        self.offset = rows::column(ui, density, "agent", offset, head, body);
+        // One clock for the app's run: what arrives later is just there.
+        let enter = Some((egui::Id::unique("agent-enter"), core.platform.read().motion()));
+        self.offset = rows::column(ui, density, "agent", offset, enter, head, body);
         if let Some(open) = toggled {
             core.shared.lock().unwrap().agent.open = open;
             ui.ctx().request_repaint();
@@ -361,7 +328,7 @@ mod tests {
                 let mut window = Window::new(&f, width, height);
                 f.core.set_view(View::Agent);
                 window.draw();
-                let edge = |window: &Window| window.widget("Agent activity").rect.left();
+                let edge = |window: &Window| window.widgets.iter().find(|w| w.role == eframe::egui::accesskit::Role::Heading).expect("the title").rect.left();
                 let before = edge(&window);
                 let client: String = word.chars().take(80).collect();
                 let entry = f.core.log.push(&client, What::Call { tool: "tree".into(), target: "demo".into() }, Status::Running);
@@ -372,8 +339,9 @@ mod tests {
                 f.core.shared.lock().unwrap().agent.open = Some(entry);
                 window.draw();
                 assert!((edge(&window) - before).abs() < 0.5, "{width} {n}: open, the panel grew to {}", edge(&window));
-                assert!(window.find(&client).is_some() && window.find(word).is_some(), "{width} {n}: {:#?}", window.widgets);
-                let texts: Vec<_> = window.widgets.iter().filter(|w| w.text.contains(&word[word.len() - 40..]) || w.text == client).collect();
+                let who = format!("{client} \u{b7} tree");
+                assert!(window.find(&who).is_some() && window.find(word).is_some(), "{width} {n}: {:#?}", window.widgets);
+                let texts: Vec<_> = window.widgets.iter().filter(|w| w.text.contains(&word[word.len() - 40..]) || w.text == who).collect();
                 assert!(texts.len() >= 2, "the client and the result");
                 assert!(texts.iter().all(|w| w.rect.left() >= before - 0.5 && w.rect.right() <= width), "{width} {n}: {texts:?}");
             }
@@ -401,7 +369,7 @@ mod tests {
                     let entry = f.core.log.push("Demo Agent", What::Call { tool: "tree".into(), target: path.clone() }, Status::Running);
                     f.core.log.update(entry, Status::Done, None, None);
                     window.draw();
-                    let title = window.all(lang.t(Msg::AppActivity)).into_iter().next().expect("the title").rect;
+                    let title = window.widgets.iter().find(|w| w.role == eframe::egui::accesskit::Role::Heading).expect("the title").rect;
                     assert!((title.left() - begins).abs() < 0.5, "{width} {lang:?} {drawn_before}: {title:?} {begins}");
                     let line = window.widgets.iter().find(|w| w.text.contains(&path[path.len() - 40..])).expect("the call").rect;
                     assert!(line.left() >= begins - 0.5 && line.right() <= window.size.x, "{width} {lang:?} {drawn_before}: {line:?}");
@@ -443,24 +411,26 @@ mod tests {
         for lang in [Lang::En, Lang::PtBr] {
             let f = Fixture::new(&format!("agent-states-{}", lang.tag()));
             *f.core.lang.lock().unwrap() = lang;
-            let client = [("client", AGENT)];
-            let says = |title: &str, lead: Msg| {
+            // The page's one heading says the state; only no agent has a line under it.
+            let says = |title: Msg, lead: Option<Msg>| {
                 let window = open(&f, 1120.0, 720.0);
-                assert!(window.find(title).is_some(), "{title}: {:#?}", window.widgets);
-                assert!(window.shows(&lang.t(lead).replace('`', "")), "{title}: {:#?}", window.widgets);
+                assert_eq!(window.headings(), [lang.t(title)], "{:#?}", window.widgets);
+                if let Some(lead) = lead {
+                    assert!(window.shows(&lang.t(lead).replace('`', "")), "{title:?}: {:#?}", window.widgets);
+                }
             };
-            says(lang.t(Msg::AppScreenNoAgent), Msg::AppScreenNoAgentLead);
+            says(Msg::AppScreenNoAgent, Some(Msg::AppScreenNoAgentLead));
             let _agent = Agent::connect(&f);
-            says(&lang.fmt(Msg::AppScreenConnected, &client), Msg::AppScreenConnectedLead);
+            says(Msg::AppScreenConnected, None);
             f.core.pause_agent();
-            says(&lang.fmt(Msg::AppScreenPaused, &client), Msg::AppScreenPausedLead);
+            says(Msg::AppScreenPaused, None);
             f.core.shared.lock().unwrap().link_error = Some("demonstration error".into());
-            says(&lang.fmt(Msg::AppScreenPaused, &client), Msg::AppScreenPausedLead);
+            says(Msg::AppScreenPaused, None);
             assert!(open(&f, 1120.0, 720.0).find("demonstration error").is_some(), "a line under the lead");
             f.core.shared.lock().unwrap().link_error = None;
             f.core.disconnect_agent();
             until("the disconnection", || f.core.control.state().client.is_none());
-            says(lang.t(Msg::AppScreenRefused), Msg::AppScreenRefusedLead);
+            says(Msg::AppScreenRefused, None);
             f.core.shared.lock().unwrap().link_error = Some("demonstration error".into());
             let window = open(&f, 1120.0, 720.0);
             assert!(window.find(lang.t(Msg::AppScreenLinkError)).is_some() && window.find("demonstration error").is_some());
@@ -477,8 +447,8 @@ mod tests {
         f.core.decide_later();
         let window = open(&f, 1120.0, 720.0);
         assert!(window.find(Lang::En.t(Msg::AppStatusWaitingForYou)).is_some(), "{:#?}", window.widgets);
-        assert!(window.find(Lang::En.t(Msg::AppScreenNow)).is_some());
-        assert!(window.shows(Lang::En.t(Msg::AppCallApply)));
+        // Its row is the newest one of the list.
+        assert!(rows_named(&window, Lang::En.t(Msg::AppCallApply))[0].rect.top() < rows_named(&window, "Demo Agent connected")[0].rect.top());
         f.core.disconnect_agent();
         assert!(agent.result().is_err());
     }
@@ -499,11 +469,6 @@ mod tests {
         assert!(row.text.contains(target), "{row:?}");
     }
 
-    /// Turns the wheel over the list and lets it come to rest.
-    fn scroll_down(window: &mut Window) {
-        scroll(window, eframe::egui::pos2(400.0, 500.0));
-    }
-
     fn scroll(window: &mut Window, at: eframe::egui::Pos2) {
         let scroll = eframe::egui::Event::MouseWheel {
             unit: eframe::egui::MouseWheelUnit::Point,
@@ -516,6 +481,11 @@ mod tests {
         for _ in 0..30 {
             window.frame(Vec::new());
         }
+    }
+
+    /// The rows of the list whose name starts so, top to bottom.
+    fn rows_named(window: &Window, start: &str) -> Vec<crate::testing::Widget> {
+        window.rows().into_iter().filter(|w| w.text.starts_with(start)).collect()
     }
 
     /// The rows of the list, top to bottom.
@@ -532,29 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn what_is_on_screen_stays_still_when_the_current_calls_group_goes_and_comes() {
-        let f = Fixture::new("agent-group-still");
-        (0..30).for_each(|n| folder(&f, AGENT, n));
-        let mut window = open(&f, 1120.0, 720.0);
-        scroll_down(&mut window);
-        let top = |window: &Window| rows(window).iter().find(|w| w.text.contains("folder-15")).expect("the row").rect.top();
-        let group = |window: &Window| window.find(Lang::En.t(Msg::AppScreenLastCall)).is_some();
-        let before = top(&window);
-        assert!(group(&window));
-        // Another client, with no call of its own: the group goes.
-        let _agent = Agent::connect_as(&f, "Other Agent");
-        window.draw();
-        window.draw();
-        assert!(!group(&window));
-        assert!((top(&window) - before).abs() < 1.0, "gone: {before} {}", top(&window));
-        folder(&f, "Other Agent", 30);
-        window.draw();
-        window.draw();
-        assert!(group(&window));
-        assert!((top(&window) - before).abs() < 1.0, "come: {before} {}", top(&window));
-    }
-
-    #[test]
     fn a_list_at_the_top_stays_at_the_top_when_an_entry_arrives() {
         let f = Fixture::new("agent-top");
         (0..30).for_each(|n| folder(&f, AGENT, n));
@@ -568,15 +515,26 @@ mod tests {
     }
 
     #[test]
-    fn the_call_shown_is_the_connected_clients_not_anothers_later_one() {
-        let f = Fixture::new("agent-current");
+    fn every_call_is_one_list_newest_first_with_its_status_as_a_label_and_its_clock() {
+        let f = Fixture::new("agent-one-list");
         let _agent = Agent::connect(&f);
         folder(&f, AGENT, 1);
         folder(&f, "Other Agent", 2);
-        let window = open(&f, 1120.0, 720.0);
-        assert!(window.find(Lang::En.t(Msg::AppScreenLastCall)).is_some());
-        let first = rows(&window)[0].clone();
-        assert!(first.text.contains("folder-01"), "{first:?}");
+        folder(&f, AGENT, 2);
+        let window = open(&f, 1120.0, 900.0);
+        let order: Vec<String> = rows(&window).iter().map(|w| w.text.split(',').next().unwrap().to_string()).collect();
+        assert_eq!(order.len(), 3, "{order:?}");
+        assert!(order[0].ends_with("folder-02") && order[1].ends_with("folder-02") && order[2].ends_with("folder-01"), "{order:?}");
+        // Repeated calls are not merged, and each entry has its own clock and status.
+        for row in rows(&window) {
+            let inside = |said: &str| window.all(said).iter().filter(|w| row.rect.contains_rect(w.rect)).count();
+            assert_eq!(inside(Lang::En.t(Msg::AppStatusDone)), 1, "{row:?}: {:#?}", window.widgets);
+        }
+        let entries = f.core.log.entries();
+        for e in &entries {
+            let of_that_time = entries.iter().filter(|o| o.clock == e.clock).count();
+            assert_eq!(window.all(&e.clock).len(), of_that_time, "{:#?}", window.widgets);
+        }
     }
 
     #[test]

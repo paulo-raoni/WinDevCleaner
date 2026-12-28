@@ -19,6 +19,7 @@ pub fn states() -> Vec<State> {
         State::new("connected", connected),
         State::new("paused", paused),
         State::new("refused", refused),
+        State::new("connected-small", connected).size(640.0, 400.0),
         State::new("no-activity-small", no_activity).size(640.0, 400.0),
         State::new("session-small", session).size(640.0, 400.0),
         State::new("calls-change-small", calls_change).size(640.0, 400.0),

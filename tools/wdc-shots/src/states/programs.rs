@@ -20,6 +20,7 @@ pub fn states() -> Vec<State> {
         State::new("first-look", first_look).size(1120.0, 900.0),
         State::new("read-errors", read_errors).size(1120.0, 900.0),
         State::new("list-open", list_open).size(1120.0, 900.0),
+        State::new("leftover-open", leftover_open).size(1120.0, 900.0),
         State::new("many", many).size(1120.0, 900.0),
         State::new("many-small", many).size(640.0, 400.0),
     ]
@@ -113,6 +114,13 @@ fn read_errors(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn list_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
     with_leftovers(app, lang);
     app.shared.lock().unwrap().programs.open = Some(Open::Program(Scope::User, RegistryView::X64, "Demo Editor".into()));
+    None
+}
+
+/// The row of the uninstalled program open, with its folders.
+fn leftover_open(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    with_leftovers(app, lang);
+    app.shared.lock().unwrap().programs.open = Some(Open::Leftover("Demo Player".into(), Some("Demo Vendor".into())));
     None
 }
 

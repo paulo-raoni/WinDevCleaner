@@ -14,10 +14,12 @@ pub fn states() -> Vec<State> {
         State::new("not-read", not_read),
         State::new("items", items).size(1120.0, 900.0),
         State::new("items-small", items).size(640.0, 400.0),
+        State::new("items-tiny", items).size(320.0, 200.0),
         State::new("items-open", items_open).size(1120.0, 900.0),
         State::new("items-hibernation", items_hibernation).size(1120.0, 900.0),
         State::new("items-open-small", items_open).size(640.0, 400.0),
         State::new("items-nothing", items_nothing),
+        State::new("items-virtual", items_virtual).size(1120.0, 900.0),
         State::new("reading", reading),
     ]
 }
@@ -83,6 +85,11 @@ fn items_open(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn items_hibernation(app: &Arc<AppCore>, _: Lang) -> Keep {
     let there = item(Kind::HibernationFile, Some(r"C:\hiberfil.sys"), Some(6 * GIB), Status::Measured);
     show(app, list(there), Some(Kind::HibernationFile));
+    None
+}
+
+fn items_virtual(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, list(off()), Some(Kind::PageFile));
     None
 }
 

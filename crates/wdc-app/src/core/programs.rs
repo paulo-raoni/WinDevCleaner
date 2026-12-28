@@ -23,7 +23,8 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Open {
     Program(Scope, RegistryView, String),
-    Leftover(String),
+    /// The folders of one uninstalled program: its name and publisher.
+    Leftover(String, Option<String>),
     Errors,
 }
 
