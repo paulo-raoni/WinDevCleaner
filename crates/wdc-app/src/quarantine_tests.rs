@@ -1576,15 +1576,31 @@ fn nav_top(window: &Window) -> f32 {
     tabs.map(|w| w.rect.top()).fold(window.size.y, f32::min)
 }
 
-/// Scrolls down until this text is painted whole where it shows.
+/// Scrolls down until this text is painted whole where it shows. A text taller than what shows
+/// never is: there every part of it, top to bottom without a gap, has to have shown.
 fn brought_on_screen(window: &mut Window, text: &str) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, window.size);
+    // How far down from its top a taller text has shown.
+    let mut seen = 0.0_f32;
     for _ in 0..200 {
         if painted_whole(window, text) {
             return;
         }
+        for p in window.painted.iter().filter(|p| p.text == text) {
+            let shows = p.clip.intersect(screen).expand(0.5);
+            let taller = p.ink.height() > shows.height();
+            if taller && shows.x_range().contains(p.ink.left()) && shows.x_range().contains(p.ink.right()) {
+                if shows.top() - p.ink.top() <= seen {
+                    seen = seen.max(shows.bottom() - p.ink.top());
+                }
+                if seen >= p.ink.height() {
+                    return;
+                }
+            }
+        }
         wheel(window, 10.0);
     }
-    panic!("{text:?} is never whole on screen: {:#?}", window.widgets);
+    panic!("{text:?} is never all shown ({seen} from its top): {:#?}", window.widgets);
 }
 
 #[test]
