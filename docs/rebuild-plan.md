@@ -742,7 +742,7 @@ stand under "Details".
 | 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or in how many days; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
 | 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
-| 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest |
+| 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn |
 | 17. **An assistant at hand** (owner, 2026-12-28) | the assistant panel, Help, balloons and ready help, with its section in Settings | each said in words and reached by keyboard, with no agent connected too |
 | 18. **A connected agent can listen and reply** (owner, 2026-12-28) | nothing new on screen: proof on Windows that a connected Claude Code and Codex can do both | a run on Windows with each of the two |
 | 19. **The conversation** (owner, 2026-12-28) | talking with the agent, only for what passed slice 18 | its change to the MCP contract goes back to the owner first |
@@ -1057,6 +1057,22 @@ What keeps each slice inside its files, and what it needs from outside:
   the titles and blocks are the navigation dock's. An option is one line, its label at the left and
   its control at the right; the control goes under the label where the two do not fit, and a reason
   is a muted line under the option.
+- **A tip of the navigation stands right above its own item,** its tail on the item, with a drawing
+  that explains the screen and plays once, the screen's name and one sentence; in the smallest
+  window, or where the height does not hold it, without the drawing. It comes after the pointer
+  rests a quarter of a second, or with the focus that Tab or the arrows bring, never with a focus
+  the program moves; a click, a held button, touch or an open menu show none, and Esc closes it and
+  does nothing else. There is one at most.
+- **No tip on a decision:** a request, a quarantine confirmation, an act running or its result. It
+  is on the layer tooltips are on, so what lies under it does not count as seen.
+- **A tip leaves when the pointer goes to it** and takes no pointer input. This gives up the
+  "hoverable" requirement of WCAG 1.4.13 (content on hover or focus): the owner chose a card always
+  attached to its item, which never covers a way to the next one. Esc still dismisses it, it stays
+  while the pointer or the focus stays, and its sentence is the item's description for assistive
+  technology whether a tip is up or not.
+- **The drawings move only** where Windows allows motion, with a graphics card, and with "Animate
+  the tips" on; otherwise the card shows the finished drawing. They are painted shapes in the
+  palette's roles, so high contrast has only Windows' colours.
 
 ### 11.5 Not in the redesign
 
