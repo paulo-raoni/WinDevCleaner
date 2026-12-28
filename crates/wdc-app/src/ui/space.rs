@@ -1,16 +1,16 @@
-//! "Where is my space?": the disk ring at the left and, at the right, what it says, the folders
-//! largest first and what to do next. A running scan fills both, folder by folder.
+//! "Where is my space?": the disk ring at the left and, at the right, what it says, one row for
+//! each folder, the largest first, and what to do next. A running scan fills both, folder by
+//! folder, and a folder keeps its colour from the scan to its result.
 //!
-//! `core/space.rs` computes what is listed; this file draws it. What the kit's ring does not
-//! have yet is added in one place, [`picture`].
+//! `core/space.rs` computes what is listed; this file draws it, with the kit's ring.
 
-use std::f32::consts::TAU;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, accesskit::Role, epaint, pos2, text::LayoutJob, vec2, Align, Color32, FontId, Layout, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui, UiBuilder, WidgetInfo,
+    self, accesskit::Role, pos2, text::LayoutJob, vec2, Align, Color32, FontId, Layout, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    UiBuilder, WidgetInfo,
 };
 
 use wdc_core::fmt;
@@ -18,12 +18,14 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 use wdc_core::scan::{ScanReport, NO_PARENT};
 
-use super::kit::disk::{self, Ring};
-use super::kit::fonts::Weight;
-use super::kit::widgets::{focus_ring, Button, Kind};
+use super::kit::disk::{self, Choices, Key, Pace, Ring};
+use super::kit::motion;
+use super::kit::text::{shortened, TitleOptions};
+use super::kit::widgets::{focus_ring, share_bar, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
+use super::list;
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Reading, Segment};
+use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Segment};
 use crate::core::{AppCore, Loaded, ScanBy, ScanProgress, View};
 
 /// How far under the first run's words its button stands.
@@ -35,12 +37,15 @@ const SHORT: f32 = 220.0;
 /// Entries listed under "Other items" before "... and N more".
 const MAX_CHILDREN: usize = 300;
 
-/// Folders done, and folders not read yet, that a running scan lists by name.
-const DONE_SHOWN: usize = 5;
-const PENDING_SHOWN: usize = 2;
-
 /// How far a row's highlight reaches left of what is in it.
 const REACH: f32 = 6.0;
+
+/// The widest a name is beside a bar, and the narrowest a bar is drawn.
+const NAME_MOST: f32 = 240.0;
+const BAR_LEAST: f32 = 120.0;
+
+/// The smallest angle the ring draws a part with (`ui/kit/disk.rs`).
+const LEAST: f32 = 0.05;
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -53,8 +58,11 @@ pub(super) struct Screen {
     at: Option<u32>,
     /// The levels whose "Other items" is open.
     open_others: HashSet<Option<u32>>,
-    details: bool,
-    /// The details have just been opened: scroll to them.
+    /// "About this scan" is open.
+    about: bool,
+    /// "Where it is" is open.
+    where_open: bool,
+    /// What has just been opened at the foot of the list is to be scrolled to.
     reveal: bool,
     /// The list starts at its top again.
     to_top: bool,
@@ -65,6 +73,20 @@ pub(super) struct Screen {
     focus_next: Option<Next>,
     /// The segment of the ring that the keyboard is, or would be, on.
     segment: usize,
+    /// Counts the results shown: the rows and bars of each come in once.
+    result: u64,
+    /// Counts the scans: the ring and the colours of one go on into its result.
+    epoch: u64,
+    /// A scan was running when this screen was last drawn.
+    running: bool,
+    /// The scan that runs, or ran last, was on this screen.
+    watched: bool,
+    /// The result that followed a scan on this screen: its top is simply there.
+    still: Option<u64>,
+    /// The palette's places of the top's named folders.
+    places: Places,
+    /// The colour each part of the ring was last drawn in: a leaving one keeps it.
+    tones: HashMap<Key, usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,14 +113,15 @@ struct Computed {
 enum Act {
     Open(u32),
     Others,
-    About,
 }
 
 /// One line of the list.
 struct Row {
     id: egui::Id,
     name: String,
+    /// The size, or "reading" for the folder being read.
     size: String,
+    reading: bool,
     percent: String,
     /// The bar's length, from 0 to 1.
     bar: Option<f32>,
@@ -110,8 +133,6 @@ struct Row {
     chevron: Option<bool>,
     act: Option<Act>,
     indent: bool,
-    /// Not read yet: dimmed, with an empty track.
-    pending: bool,
     /// A line of words alone, with no columns.
     plain: bool,
     /// Its accessible name.
@@ -119,12 +140,13 @@ struct Row {
 }
 
 impl Row {
-    fn new(id: impl std::hash::Hash + std::fmt::Debug, name: String) -> Row {
+    fn new(id: impl Hash + std::fmt::Debug, name: String) -> Row {
         Row {
             id: egui::Id::unique(("space-row", id)),
             label: name.clone(),
             name,
             size: String::new(),
+            reading: false,
             percent: String::new(),
             bar: None,
             colour: None,
@@ -132,14 +154,25 @@ impl Row {
             chevron: None,
             act: None,
             indent: false,
-            pending: false,
             plain: false,
         }
     }
 
-    fn line(id: impl std::hash::Hash + std::fmt::Debug, name: String) -> Row {
+    fn line(id: impl Hash + std::fmt::Debug, name: String) -> Row {
         Row { plain: true, ..Row::new(id, name) }
     }
+}
+
+/// The widths of the list's columns, decided once for all its rows.
+struct Columns {
+    pad: f32,
+    chip: f32,
+    gap: f32,
+    name: f32,
+    percent: f32,
+    size: f32,
+    chevron: f32,
+    bar: bool,
 }
 
 #[derive(Default)]
@@ -154,28 +187,70 @@ enum Buttons {
     Folder(String),
 }
 
+/// A line of "About this scan": words, or a path.
+enum Fact {
+    Words(String),
+    Path(String),
+}
+
+/// What the ring shows.
+struct Picture {
+    /// The parts, each with its colour's place beside it.
+    list: Vec<(Key, u64)>,
+    tones: Vec<usize>,
+    centre: String,
+    /// The words under the centre's figure, and their short form for a small window.
+    under: String,
+    short: String,
+    /// The accessible name of each part that can be chosen; none for a ring that is only seen.
+    names: Vec<String>,
+    /// What the quarantine holds, its accessible name and the line under the ring.
+    held: Option<(u64, String, String)>,
+    pace: Pace,
+}
+
+impl Default for Picture {
+    fn default() -> Picture {
+        Picture {
+            list: Vec::new(),
+            tones: Vec::new(),
+            centre: String::new(),
+            under: String::new(),
+            short: String::new(),
+            names: Vec::new(),
+            held: None,
+            pace: Pace::Smooth,
+        }
+    }
+}
+
 /// Everything one frame of the screen says.
 #[derive(Default)]
 struct Page {
     ring: Picture,
-    caption: String,
     /// The name of the folder that "back" leads to.
     back: Option<String>,
     title: String,
     lead: String,
-    /// The lead is a path: monospace, one line.
-    path: bool,
-    /// Where the running scan is: a path under the lead, when the order is not known.
-    path_read: Option<String>,
-    /// The running scan's figures: under the ring where it has a caption, else under the lead.
-    figures: Option<String>,
+    /// The lead of the smallest windows, where it is shorter.
+    lead_tiny: Option<String>,
+    /// The ring's figure, said under the title where there is no ring.
+    figure: Option<String>,
+    /// The running scan's file count, and the whole sentence that names it.
+    files: Option<(String, String)>,
+    /// The lead is where the scan is, its order not known.
+    reading: bool,
     rows: Vec<Row>,
-    /// What "About this scan" opens.
-    about: Vec<String>,
+    /// The path of the folder shown.
+    path: Option<String>,
+    /// What "About this scan" holds, at the top of a result.
+    about: Option<Vec<Fact>>,
     buttons: Buttons,
 }
 
 impl Screen {
+    pub(in crate::ui) const OWNS_TITLE: bool = true;
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let entered = core.shared.lock().unwrap().entered;
         // Never for a screen nobody opened: an image must not depend on the machine.
@@ -194,12 +269,25 @@ impl Screen {
         }
     }
 
+    /// A scan, or a result that no scan on this screen led to, starts the colours and the ring
+    /// afresh.
+    fn afresh(&mut self) {
+        self.epoch += 1;
+        self.places = Places::default();
+        self.tones.clear();
+    }
+
     /// Reads the shared state and says what this frame shows.
     fn page(&mut self, lang: Lang, core: &Arc<AppCore>) -> Page {
         let mut s = core.shared.lock().unwrap();
         if let Some(sp) = &s.space.scanning {
-            return scanning_page(lang, sp, s.space.reading.as_ref());
+            if !self.running {
+                self.afresh();
+            }
+            (self.running, self.watched) = (true, true);
+            return self.scanning_page(lang, sp, s.space.reading.as_ref());
         }
+        self.running = false;
         let Some(loaded) = s.space.loaded.clone() else {
             return first_page(lang, s.space.disk.as_ref());
         };
@@ -208,10 +296,15 @@ impl Screen {
         // A new scan starts at the top; only what happens to it later moves the view.
         if !self.known.as_ref().is_some_and(|k| Arc::ptr_eq(k, &loaded.report)) {
             self.known = Some(loaded.report.clone());
+            self.result += 1;
+            self.still = self.watched.then_some(self.result);
+            if !std::mem::take(&mut self.watched) {
+                self.afresh();
+            }
             self.seen_focus = s.space.focus_seq;
             self.go(None);
             self.open_others.clear();
-            self.details = false;
+            self.about = false;
             self.focus_next = None;
         } else if s.space.focus_seq != self.seen_focus {
             self.seen_focus = s.space.focus_seq;
@@ -222,7 +315,7 @@ impl Screen {
         }
         if let Some(show) = s.space.show.take() {
             self.go(show.at);
-            self.details = show.about;
+            self.about = show.about;
             if show.others {
                 self.open_others.insert(show.at);
             } else {
@@ -268,6 +361,7 @@ impl Screen {
     fn go(&mut self, at: Option<u32>) {
         self.at = at;
         self.to_top = true;
+        self.where_open = false;
     }
 
     /// Opens a folder: its other items start closed.
@@ -290,20 +384,19 @@ impl Screen {
             None => {
                 page.title = title(lang, &level, report.cancelled);
                 let size = fmt::bytes(lang, if level.doubled { report.totals.bytes_on_disk } else { level.bytes });
-                page.lead = if report.cancelled {
-                    lang.fmt(Msg::AppSpaceReadUntil, &[("size", &size)])
-                } else {
-                    let msg = if report.totals.dirs == 1 { Msg::AppSpaceReadOne } else { Msg::AppSpaceRead };
-                    let mut lead = lang.fmt(msg, &[("size", &size), ("n", &fmt::count(lang, report.totals.dirs))]);
-                    if !report.excluded.is_empty() {
-                        lead = format!("{lead} {}", lang.t(Msg::AppSpaceNotPersonal));
-                    }
-                    lead
+                page.lead = match (report.cancelled, report.excluded.is_empty()) {
+                    (true, _) => lang.fmt(Msg::AppSpaceReadUntil, &[("size", &size)]),
+                    (false, true) => lang.fmt(Msg::AppSpaceSizeRead, &[("size", &size)]),
+                    (false, false) => lang.fmt(Msg::AppSpaceSizeReadNotPersonal, &[("size", &size)]),
                 };
-                match unread.len() {
-                    0 => {}
-                    1 => page.lead = format!("{} {}", page.lead, lang.t(Msg::AppSpaceUnreadOne)),
-                    n => page.lead = format!("{} {}", page.lead, lang.fmt(Msg::AppSpaceUnread, &[("n", &fmt::count(lang, n as u64))])),
+                let roots = match unread.len() {
+                    0 => None,
+                    1 => Some(lang.t(Msg::AppSpaceUnreadOne).to_string()),
+                    n => Some(lang.fmt(Msg::AppSpaceUnread, &[("n", &fmt::count(lang, n as u64))])),
+                };
+                if let Some(roots) = roots {
+                    let stop = if page.lead.ends_with('.') { "" } else { "." };
+                    page.lead = format!("{}{stop} {roots}", page.lead);
                 }
                 page.buttons = Buttons::Top;
             }
@@ -314,33 +407,56 @@ impl Screen {
                     (None, Some(o)) if report.roots.len() == unread.len() + 1 => short_of(o),
                     _ => lang.t(Msg::AppSpaceAll).to_string(),
                 });
-                let size = fmt::bytes(lang, level.bytes);
-                page.title = lang.fmt(Msg::AppSpaceHolds, &[("name", &short_of(n)), ("size", &size)]);
-                page.lead = shown_path(&report.dir_path(n));
-                page.path = true;
+                page.title = short_of(n);
+                page.figure = Some(fmt::bytes(lang, level.bytes));
+                page.path = Some(shown_path(&report.dir_path(n)));
                 page.buttons = Buttons::Folder(report.dir_path(n));
             }
         }
 
         // The ring.
-        let (centre, under) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
-            (Some(_), _) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceInFolder).to_string()),
+        let (centre, under, short_under) = match (self.at, disk.and_then(|d| d.free.map(|free| (d.volume, free)))) {
+            (Some(_), _) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceInFolder).to_string(), String::new()),
             (None, Some((volume, free))) => {
-                (fmt::bytes(lang, free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]))
+                let under = lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume_name(&volume)))]);
+                (fmt::bytes(lang, free), under, lang.t(Msg::AppSpaceFreeWord).to_string())
             }
-            (None, None) => (fmt::bytes(lang, level.bytes), lang.t(Msg::AppSpaceReadWord).to_string()),
+            (None, None) => {
+                let read = lang.t(Msg::AppSpaceReadWord).to_string();
+                (fmt::bytes(lang, level.bytes), read.clone(), read)
+            }
         };
-        page.caption = match self.at {
-            Some(n) => lang.fmt(Msg::AppSpaceInside, &[("name", &short_of(n))]),
-            None if held > 0 => lang.t(Msg::AppSpaceCaption).to_string(),
-            None => lang.t(Msg::AppSpaceCaptionAlone).to_string(),
+        page.ring = Picture { centre, under, short: short_under, ..Picture::default() };
+
+        // The colours: of the top by folder, of a folder's contents by their order.
+        let opened_path = opened.map(|o| report.dir_path(o)).unwrap_or_default();
+        let by_folder = |e: &Item| match e.node {
+            Some(n) => space::folder_key(&report.dir_path(n)),
+            None => space::files_key(&self.at.map_or_else(|| opened_path.clone(), |n| report.dir_path(n))),
         };
-        page.ring = Picture::new(lang, centre, under);
+        let folders: Vec<String> = segments.iter().filter(|s| !s.others).map(|s| by_folder(&level.entries[s.entries.start])).collect();
+        let others = segments.iter().any(|s| s.others);
+        let mut tones = match self.at {
+            None => self.places.assign(&folders, others),
+            Some(_) => (0..folders.len()).collect(),
+        };
+        if others {
+            tones.push(if self.at.is_none() { space::SEGMENTS } else { folders.len() });
+        }
         if !level.doubled {
-            page.ring.parts = segments.iter().map(|s| s.bytes).collect();
-            if self.at.is_none() && held > 0 {
-                let share = (held as f64 / (held as f64 + level.bytes as f64)) as f32;
-                page.ring.held = Some((share, lang.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(lang, held))])));
+            page.ring.list = segments
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (if s.others { Key::Rest } else { part_key(&folders[i]) }, s.bytes))
+                .collect();
+            page.ring.tones = tones.clone();
+            if self.at.is_none() && held > 0 && !page.ring.list.is_empty() {
+                let size = fmt::bytes(lang, held);
+                page.ring.held = Some((
+                    held,
+                    lang.fmt(Msg::AppSpaceHeldName, &[("size", &size)]),
+                    lang.fmt(Msg::AppSpaceAmber, &[("size", &size)]),
+                ));
             }
         }
 
@@ -354,7 +470,6 @@ impl Screen {
             let mut row = Row::new((e.node, i), name);
             row.size = fmt::bytes(lang, e.bytes);
             row.colour = Some(colour);
-            row.segment = Some(colour);
             row.act = e.node.map(Act::Open);
             row.chevron = e.node.map(|_| false);
             if let Some(n) = e.node {
@@ -375,7 +490,7 @@ impl Screen {
                 let n = fmt::count(lang, segment.entries.len() as u64);
                 let mut other = Row::new("others", lang.fmt(Msg::AppSpaceOther, &[("n", &n)]));
                 other.size = fmt::bytes(lang, segment.bytes);
-                (other.colour, other.segment) = (Some(i), Some(i));
+                (other.colour, other.segment) = (Some(tones[i]), Some(i));
                 other.act = Some(Act::Others);
                 other.chevron = Some(others_open);
                 if level.doubled {
@@ -385,13 +500,13 @@ impl Screen {
                     other.bar = Some((segment.bytes as f64 / largest as f64).min(1.0) as f32);
                     other.label = format!("{}, {}, {}", other.name, other.size, other.percent);
                 }
-                page.ring.segments.push(segment_name(lang, &other, i, segments.len()));
+                page.ring.names.push(segment_name(lang, &other, i, segments.len()));
                 page.rows.push(other);
                 if others_open {
                     let below = &level.entries[segment.entries.clone()];
                     page.rows.extend(below.iter().take(MAX_CHILDREN).enumerate().map(|(k, e)| {
-                        let mut row = row(e, at + k, i);
-                        (row.indent, row.segment) = (true, None);
+                        let mut row = row(e, at + k, tones[i]);
+                        row.indent = true;
                         row
                     }));
                     if below.len() > MAX_CHILDREN {
@@ -400,48 +515,160 @@ impl Screen {
                     }
                 }
             } else {
-                let row = row(&level.entries[at], at, i);
-                page.ring.segments.push(segment_name(lang, &row, i, segments.len()));
+                let mut row = row(&level.entries[at], at, tones[i]);
+                row.segment = Some(i);
+                page.ring.names.push(segment_name(lang, &row, i, segments.len()));
                 page.rows.push(row);
             }
         }
         if level.doubled {
-            page.ring.segments.clear();
+            page.ring.names.clear();
         }
         if self.at.is_none() {
-            let mut about = Row::new("about", lang.t(Msg::AppSpaceAbout).to_string());
-            about.act = Some(Act::About);
-            about.chevron = Some(self.details);
-            page.rows.push(about);
-            if self.details {
-                let t = &report.totals;
-                page.about.push(lang.fmt(
-                    Msg::AppScanSummary,
-                    &[
-                        ("size", &fmt::bytes(lang, t.bytes_on_disk)),
-                        ("files", &fmt::count(lang, t.files)),
-                        ("dirs", &fmt::count(lang, t.dirs)),
-                        ("secs", &fmt::seconds(lang, report.duration_ms)),
-                    ],
-                ));
-                if !report.excluded.is_empty() {
-                    let names: Vec<String> = report.excluded.iter().map(|p| shown_path(p)).collect();
-                    page.about.push(format!("{} {}", lang.t(Msg::AppSpacePersonal), names.join(", ")));
-                }
-                if t.errors > 0 {
-                    page.about.push(lang.fmt(Msg::AppSpacePlaces, &[("n", &fmt::count(lang, t.errors))]));
-                }
-                for r in &unread {
-                    let mut line = shown_path(&format!("{}: {}", r.path, r.error.clone().unwrap_or_default()));
-                    if r.is_link {
-                        line = format!("{}: {}", shown_path(&r.path), lang.t(Msg::AppSpaceLink));
-                    }
-                    page.about.push(line);
-                }
-            }
+            page.about = Some(about(lang, report));
         }
         page
     }
+
+    /// The running scan: what is being read, what is done and how much waits.
+    fn scanning_page(&mut self, lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Page {
+        let size = fmt::bytes(lang, sp.progress.bytes_on_disk);
+        let read = lang.t(Msg::AppSpaceReadWord).to_string();
+        let mut page = Page {
+            ring: Picture {
+                list: vec![(Key::Unread, 1)],
+                tones: vec![0],
+                centre: size.clone(),
+                under: read.clone(),
+                short: read,
+                pace: Pace::Scan,
+                ..Picture::default()
+            },
+            title: lang.t(Msg::AppSpaceScanningTitle).into(),
+            figure: Some(lang.fmt(Msg::AppSpaceSizeRead, &[("size", &size)])),
+            files: Some((lang.fmt(Msg::AppSpaceFiles, &[("n", &fmt::count(lang, sp.progress.files))]), scan_figures(lang, sp))),
+            ..Page::default()
+        };
+        let Some(reading) = reading.filter(|r| r.known()) else {
+            let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
+            page.lead = lang.fmt(Msg::AppSpaceReadingName, &[("name", &shown_path(short(current)))]);
+            page.reading = true;
+            return page;
+        };
+        let (ready, n) = (reading.ready(), reading.folders.len());
+        let counts = [("done", fmt::count(lang, ready as u64)), ("n", fmt::count(lang, n as u64))];
+        let counts: Vec<(&str, &str)> = counts.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        page.lead = lang.fmt(Msg::AppSpaceReadyUnchanged, &counts);
+        page.lead_tiny = Some(lang.fmt(Msg::AppSpaceReady, &counts));
+
+        let done = reading.list();
+        let folders: Vec<String> = done.named.iter().map(|&(f, _)| reading.folders[f].key().to_string()).collect();
+        let others = done.rest > 0;
+        let places = self.places.assign(&folders, others);
+        let named: Vec<(Key, u64)> = done.named.iter().zip(&folders).map(|(&(_, bytes), folder)| (part_key(folder), bytes)).collect();
+        page.ring.list = scan_parts(&named, done.rest, ready, n);
+        // Where small parts are joined and there is no row of others, their colour is no named
+        // part's that is drawn.
+        let drawn: Vec<usize> =
+            named.iter().zip(&places).filter(|(part, _)| page.ring.list.iter().any(|p| p.0 == part.0)).map(|(_, &p)| p).collect();
+        let joined = (0..space::PLACES).rev().find(|p| !drawn.contains(p)).unwrap_or(space::SEGMENTS);
+        page.ring.tones = page
+            .ring
+            .list
+            .iter()
+            .map(|&(key, _)| match named.iter().position(|p| p.0 == key) {
+                Some(i) => places[i],
+                None if others => space::SEGMENTS,
+                None => joined,
+            })
+            .collect();
+
+        if let Some(i) = reading.current() {
+            let mut row = Row::new(("reading", i), shown_path(&reading.folders[i].name));
+            row.size = lang.t(Msg::AppSpaceReading).into();
+            row.reading = true;
+            row.label = format!("{}, {}", row.name, row.size);
+            page.rows.push(row);
+        }
+        let largest = done.named.iter().map(|f| f.1).max().unwrap_or(done.rest).max(1);
+        let figures = |mut row: Row, bytes: u64, place: usize| {
+            row.size = fmt::bytes(lang, bytes);
+            row.label = lang.fmt(Msg::AppSpaceAboutSize, &[("name", &row.name), ("size", &row.size)]);
+            row.bar = Some((bytes as f64 / largest as f64).min(1.0) as f32);
+            row.colour = Some(place);
+            row
+        };
+        for (&(folder, bytes), &place) in done.named.iter().zip(&places) {
+            let row = Row::new(("done", folder), shown_path(&reading.folders[folder].name));
+            page.rows.push(figures(row, bytes, place));
+        }
+        if others {
+            let row = Row::new("others", lang.t(Msg::AppSpaceSmall).to_string());
+            page.rows.push(figures(row, done.rest, space::SEGMENTS));
+        }
+        let waiting = reading.pending().len();
+        if waiting > 0 {
+            let n = fmt::count(lang, waiting as u64);
+            page.rows.push(Row::line("to-read", lang.fmt(Msg::AppSpaceStillToRead, &[("n", &n)])));
+        }
+        page
+    }
+}
+
+/// What "About this scan" holds.
+fn about(lang: Lang, report: &ScanReport) -> Vec<Fact> {
+    let t = &report.totals;
+    let mut facts = vec![Fact::Words(lang.fmt(
+        Msg::AppScanSummary,
+        &[
+            ("size", &fmt::bytes(lang, t.bytes_on_disk)),
+            ("files", &fmt::count(lang, t.files)),
+            ("dirs", &fmt::count(lang, t.dirs)),
+            ("secs", &fmt::seconds(lang, report.duration_ms)),
+        ],
+    ))];
+    if !report.excluded.is_empty() {
+        facts.push(Fact::Words(lang.t(Msg::AppSpacePersonal).into()));
+        facts.extend(report.excluded.iter().map(|p| Fact::Path(shown_path(p))));
+    }
+    if t.errors > 0 {
+        facts.push(Fact::Words(lang.fmt(Msg::AppSpacePlaces, &[("n", &fmt::count(lang, t.errors))])));
+    }
+    for r in report.roots.iter().filter(|r| r.node.is_none()) {
+        facts.push(Fact::Path(shown_path(&r.path)));
+        facts.push(Fact::Words(match r.is_link {
+            true => lang.t(Msg::AppSpaceLink).into(),
+            false => shown_path(r.error.as_deref().unwrap_or_default()),
+        }));
+    }
+    facts
+}
+
+/// The key of the ring's part of the folder known by `folder`: the same from a scan to its
+/// result.
+fn part_key(folder: &str) -> Key {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    folder.hash(&mut hasher);
+    Key::Part(hasher.finish())
+}
+
+/// The parts of a running scan's ring: what is done as the list has it, with the parts under the
+/// kit's least angle joined to the others, and what is not read, with its share of the turn.
+fn scan_parts(named: &[(Key, u64)], rest: u64, ready: usize, n: usize) -> Vec<(Key, u64)> {
+    let total: f64 = named.iter().map(|p| p.1 as f64).sum::<f64>() + rest as f64;
+    if ready == 0 || ready >= n || total <= 0.0 {
+        return vec![(Key::Unread, 1)];
+    }
+    let read = std::f64::consts::TAU * ready as f64 / n as f64;
+    let least = total * f64::from(LEAST) / read;
+    let (mut out, small): (Vec<_>, Vec<_>) = named.iter().copied().partition(|p| p.1 as f64 >= least);
+    let joined = small.iter().fold(rest, |sum, p| sum.saturating_add(p.1));
+    if joined > 0 {
+        out.push((Key::Rest, joined.max(least.ceil() as u64)));
+    }
+    let drawn: f64 = out.iter().map(|p| p.1 as f64).sum();
+    out.push((Key::Unread, (drawn * (n - ready) as f64 / ready as f64).round() as u64));
+    out
 }
 
 /// The last part of a folder's path.
@@ -500,132 +727,19 @@ fn segment_name(lang: Lang, row: &Row, i: usize, n: usize) -> String {
 }
 
 fn first_page(lang: Lang, disk: Option<&Disk>) -> Page {
-    let free = disk.and_then(|d| d.free.map(|free| (volume_name(&d.volume), free)));
-    let (centre, under) = free.map_or_else(Default::default, |(volume, free)| {
-        (fmt::bytes(lang, free), lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume))]))
-    });
+    let mut ring = Picture::default();
+    if let Some((volume, free)) = disk.and_then(|d| d.free.map(|free| (volume_name(&d.volume), free))) {
+        ring.centre = fmt::bytes(lang, free);
+        ring.under = lang.fmt(Msg::AppSpaceFreeOn, &[("volume", &shown_path(volume))]);
+        ring.short = lang.t(Msg::AppSpaceFreeWord).into();
+    }
     Page {
-        ring: Picture::new(lang, centre, under),
+        ring,
         title: lang.t(Msg::AppSpaceFirstTitle).into(),
         lead: lang.t(Msg::AppSpaceFirstLead).into(),
         buttons: Buttons::Scan,
         ..Default::default()
     }
-}
-
-/// The parts of a running scan's ring, and the place of each done part's colour. The parts too
-/// small to be seen are joined into the first, so that the others keep their places; the last is
-/// what is not read, with its share of the turn still right after the kit's least angles.
-fn running_parts(done: &[u64], ready: usize, n: usize) -> (Vec<u64>, Vec<usize>) {
-    let total: f64 = done.iter().map(|&b| b as f64).sum();
-    if ready == 0 || ready >= n || total <= 0.0 {
-        return (Vec::new(), vec![0; done.len()]);
-    }
-    let turn = f64::from(TAU);
-    let least = f64::from(LEAST);
-    let unread = turn * (n - ready) as f64 / n as f64;
-    let read = turn - unread;
-    let mut tiny = vec![false; done.len()];
-    loop {
-        let small: f64 = done.iter().zip(&tiny).filter(|(_, &t)| t).map(|(&b, _)| b as f64).sum();
-        let joined = if small > 0.0 { (small / total * read).max(least) } else { 0.0 };
-        let each = |b: u64| b as f64 / (total - small) * (read - joined).max(0.0);
-        let mut again = false;
-        for (&b, t) in done.iter().zip(&mut tiny) {
-            if !*t && each(b) < least {
-                (*t, again) = (true, true);
-            }
-        }
-        if !again {
-            // Angles as whole numbers, fine enough to be the kit's shares.
-            let value = |angle: f64| (angle * 1e12) as u64;
-            let parts = std::iter::once(value(joined))
-                .chain(done.iter().zip(&tiny).map(|(&b, &t)| if t { 0 } else { value(each(b)) }))
-                .chain([value(unread)])
-                .collect();
-            let places = tiny.iter().enumerate().map(|(i, &t)| if t { 0 } else { i + 1 }).collect();
-            return (parts, places);
-        }
-    }
-}
-
-/// The running scan: what is done, what is being read and what comes next.
-fn scanning_page(lang: Lang, sp: &ScanProgress, reading: Option<&Reading>) -> Page {
-    let total = sp.progress.bytes_on_disk;
-    let mut page = Page {
-        ring: Picture::new(lang, fmt::bytes(lang, total), lang.t(Msg::AppSpaceReadWord).into()),
-        title: lang.t(Msg::AppSpaceScanningTitle).into(),
-        caption: lang.t(Msg::AppSpaceNothingChanges).into(),
-        figures: Some(scan_figures(lang, sp)),
-        ..Default::default()
-    };
-    let Some(reading) = reading.filter(|r| r.known()) else {
-        let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
-        page.path_read = Some(shown_path(current));
-        return page;
-    };
-    let (ready, n) = (reading.ready(), reading.folders.len());
-    page.lead = lang.fmt(Msg::AppSpaceReady, &[("done", &fmt::count(lang, ready as u64)), ("n", &fmt::count(lang, n as u64))]);
-
-    // What is done keeps its place, and so its colour, until the scan ends.
-    let parts: Vec<_> = reading.done.iter().filter(|d| d.bytes > 0).collect();
-    let sizes: Vec<u64> = parts.iter().map(|d| d.bytes).collect();
-    let (ring_parts, places) = running_parts(&sizes, ready, n);
-    page.ring.pending = !ring_parts.is_empty();
-    page.ring.parts = ring_parts;
-
-    let largest = sizes.iter().copied().max().unwrap_or(1).max(1);
-    let figures = |mut row: Row, bytes: u64, place: Option<usize>| {
-        row.size = format!("~{}", fmt::bytes(lang, bytes));
-        row.label = lang.fmt(Msg::AppSpaceAboutSize, &[("name", &row.name), ("size", &fmt::bytes(lang, bytes))]);
-        if let Some(place) = place {
-            row.bar = Some((bytes as f64 / largest as f64) as f32);
-            row.colour = Some(place);
-        }
-        row
-    };
-    if let Some(i) = reading.current() {
-        let mut row = Row::new(("reading", i), shown_path(&reading.folders[i].name));
-        row.size = lang.t(Msg::AppSpaceReading).into();
-        row.label = format!("{}, {}", row.name, row.size);
-        page.rows.push(row);
-    }
-    let named = parts.iter().zip(&places).rev().filter_map(|(d, &place)| d.folder.map(|f| (place, f, d.bytes)));
-    let mut shown = 0;
-    let mut rest = 0u64;
-    for (place, folder, bytes) in named {
-        if shown < DONE_SHOWN {
-            shown += 1;
-            let row = Row::new(("done", folder), shown_path(&reading.folders[folder].name));
-            page.rows.push(figures(row, bytes, Some(place)));
-        } else {
-            rest = rest.saturating_add(bytes);
-        }
-    }
-    // Folders passed between two reports are in the row of the others, and counted nowhere else.
-    let mut finished = ready;
-    if let Some((small, &place)) = parts.iter().zip(&places).find(|(d, _)| d.folder.is_none()) {
-        let row = Row::new("small", lang.t(Msg::AppSpaceSmall).to_string());
-        page.rows.push(figures(row, small.bytes, Some(place)));
-        finished = reading.done.iter().filter(|d| d.folder.is_some()).count();
-    }
-    if finished > shown {
-        let count = fmt::count(lang, (finished - shown) as u64);
-        let row = Row::new("ready", lang.fmt(Msg::AppSpaceMoreReady, &[("n", &count)]));
-        page.rows.push(if rest > 0 { figures(row, rest, None) } else { row });
-    }
-    let pending = reading.pending();
-    for i in pending.clone().take(PENDING_SHOWN) {
-        let mut row = Row::new(("pending", i), shown_path(&reading.folders[i].name));
-        row.pending = true;
-        row.label = lang.fmt(Msg::AppSpaceQueued, &[("name", &row.name)]);
-        page.rows.push(row);
-    }
-    if pending.len() > PENDING_SHOWN {
-        let count = fmt::count(lang, (pending.len() - PENDING_SHOWN) as u64);
-        page.rows.push(Row::line("to-read", lang.fmt(Msg::AppSpaceMoreToRead, &[("n", &count)])));
-    }
-    page
 }
 
 /// The running scan's figures and who started it.
@@ -666,299 +780,94 @@ pub(super) fn line(ui: &Ui, text: &str, font: FontId, colour: Color32, width: f3
 }
 
 /// The chevron of a row that opens: the kit's icons do not have one yet.
-pub(super) fn chevron(painter: &egui::Painter, centre: Pos2, down: bool, colour: Color32) {
+pub(super) fn chevron(painter: &egui::Painter, centre: egui::Pos2, down: bool, colour: Color32) {
     let at = |x: f32, y: f32| centre + if down { vec2(y, x) } else { vec2(x, y) };
     painter.add(Shape::line(vec![at(-2.0, -4.0), at(2.0, 0.0), at(-2.0, 4.0)], Stroke::new(1.5, colour)));
 }
 
-/// A row in `rect`, its content from `rect.left() + pad`.
-fn paint_row(ui: &Ui, d: Density, rect: Rect, pad: f32, row: &Row) {
+/// One line with the accessible name `said`, in the middle where `centred`.
+fn said_line(ui: &mut Ui, font: FontId, colour: Color32, text: &str, said: &str, centred: bool) {
+    let width = ui.available_width();
+    let galley = line(ui, text, font, colour, width);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
+    let x = if centred { rect.center().x - galley.size().x / 2.0 } else { rect.left() };
+    ui.painter().galley(pos2(x, rect.top()), galley, colour);
+}
+
+/// The widths of the list's columns in `width`.
+fn columns(ui: &Ui, d: Density, width: f32, pad: f32, rows: &[Row]) -> Columns {
+    let chip = d.pick(16.0, 16.0, 0.0);
+    let gap = d.pick(12.0, 8.0, 6.0);
+    let chevron = d.pick(16.0, 14.0, 12.0);
+    let wide = |text: &str, font: Text| ui.painter().layout_no_wrap(text.to_string(), font.font(d), Color32::PLACEHOLDER).size().x.ceil();
+    let columned = || rows.iter().filter(|r| !r.plain);
+    let size = columned().map(|r| wide(&r.size, if r.reading { Text::Line } else { Text::Size })).fold(0.0, f32::max);
+    // The smallest windows have no share of a whole.
+    let percent = match d {
+        Density::Tiny => 0.0,
+        _ => columned().map(|r| wide(&r.percent, Text::Line)).fold(0.0, f32::max),
+    };
+    let left = pad + if chip > 0.0 { chip + gap } else { 0.0 };
+    let right = chevron + gap + size + gap + if percent > 0.0 { percent + gap } else { 0.0 };
+    let room = (width - left - right).max(1.0);
+    let step = chip + gap;
+    let names = columned().map(|r| wide(&r.name, Text::Name) + if r.indent { step } else { 0.0 }).fold(0.0, f32::max);
+    let names = names.min(NAME_MOST);
+    let bar = d == Density::Regular && rows.iter().any(|r| r.bar.is_some()) && room - names - gap >= BAR_LEAST;
+    Columns { pad, chip, gap, name: if bar { names } else { room }, percent, size, chevron, bar }
+}
+
+/// A row in `rect`; its bar at `grown` of its length.
+fn paint_row(ui: &Ui, d: Density, rect: Rect, cols: &Columns, row: &Row, grown: f32) {
     let p = Palette::of(ui);
     let painter = ui.painter();
-    let regular = d == Density::Regular;
-    let (mid, right) = (rect.center().y, rect.right());
-    let chip = d.pick(14.0, 10.0, 10.0);
-    let gap = d.pick(14.0, 10.0, 8.0);
-    let mut left = rect.left() + pad + if row.indent { chip + gap } else { 0.0 };
-    let ink = if row.pending { p.text_3 } else { p.text };
-    let text = |galley: Arc<egui::Galley>, x: f32, mid: f32| {
+    let mid = rect.center().y;
+    let step = cols.chip + cols.gap;
+    let start = rect.left() + cols.pad;
+    let put = |galley: Arc<egui::Galley>, x: f32, ink: Color32| {
         painter.galley(pos2(x, mid - galley.size().y / 2.0), galley, ink);
     };
     if row.plain {
-        let x = left + chip + gap;
-        text(line(ui, &row.name, Text::Body.font(d), p.text_2, right - x), x, mid);
+        let x = start + if cols.chip > 0.0 { step } else { 0.0 };
+        put(line(ui, &row.name, Text::Line.font(d), p.text_2, rect.right() - x), x, p.text_2);
         return;
     }
-    if let Some(colour) = row.colour {
-        let square = Rect::from_center_size(pos2(left + chip / 2.0, mid), vec2(chip, chip));
-        let colour = p.segments[colour % p.segments.len()];
+    let indent = if row.indent { step } else { 0.0 };
+    let segment = |place: usize| p.segments[place % p.segments.len()];
+    if let Some(place) = row.colour.filter(|_| cols.chip > 0.0) {
+        let square = Rect::from_center_size(pos2(start + indent + cols.chip / 2.0, mid), vec2(cols.chip, cols.chip));
         if p.high_contrast {
-            painter.rect_stroke(square, 4.0, Stroke::new(1.0, colour), StrokeKind::Inside);
+            painter.rect_stroke(square, 4.0, Stroke::new(1.0, segment(place)), StrokeKind::Inside);
         } else {
-            painter.rect_filled(square, 4.0, colour);
+            painter.rect_filled(square, 4.0, segment(place));
         }
     }
-    left += chip + gap;
-
-    let chevron_width = d.pick(20.0, 16.0, 16.0);
+    let left = start + indent + if cols.chip > 0.0 { step } else { 0.0 };
+    let name = line(ui, &row.name, Text::Name.font(d), p.text, cols.name - indent);
+    if name.elided {
+        shortened(ui, &name.job.text, &row.name);
+    }
+    put(name, left, p.text);
     if let Some(down) = row.chevron {
-        chevron(painter, pos2(right - chevron_width / 2.0, mid), down, p.text_2);
+        let mark = if down { Icon::ChevronDown } else { Icon::ChevronRight };
+        mark.paint(painter, pos2(rect.right() - cols.chevron / 2.0, mid), cols.chevron, p.text_3);
     }
-    let size_right = right - chevron_width - d.pick(8.0, 4.0, 4.0);
-    let size_width = d.pick(84.0, 72.0, 72.0);
-    let strong = Text::Strong.font(d);
-    let size = line(ui, &row.size, strong.clone(), ink, size_width);
-    let mut name_right = size_right - size_width;
-    if regular && !row.percent.is_empty() {
-        let small = line(ui, &row.percent, Text::Small.font(d), p.text_2, size_width);
-        let top = mid - (size.size().y + small.size().y) / 2.0;
-        painter.galley(pos2(size_right - size.size().x, top), size.clone(), ink);
-        painter.galley(pos2(size_right - small.size().x, top + size.size().y), small, p.text_2);
-    } else {
-        text(size.clone(), size_right - size.size().x, mid);
-        if !regular {
-            let percent = line(ui, &row.percent, Text::Small.font(d), p.text_2, 40.0);
-            text(percent.clone(), name_right - percent.size().x, mid);
-            name_right -= 40.0;
-        }
+    let size_right = rect.right() - cols.chevron - cols.gap;
+    let (font, ink) = if row.reading { (Text::Line, p.text_2) } else { (Text::Size, p.text) };
+    let size = line(ui, &row.size, font.font(d), ink, cols.size + 1.0);
+    put(size.clone(), size_right - size.size().x, ink);
+    let mut before = size_right - cols.size - cols.gap;
+    if cols.percent > 0.0 {
+        let percent = line(ui, &row.percent, Text::Line.font(d), p.text_2, cols.percent + 1.0);
+        put(percent.clone(), before - percent.size().x, p.text_2);
+        before -= cols.percent + cols.gap;
     }
-    // The bar, where there is room for it beside the name.
-    let with_bar = (regular || rect.width() - pad >= 460.0) && (row.bar.is_some() || row.pending);
-    let name_width = if with_bar {
-        (rect.width() * 0.3).clamp(150.0, 190.0)
-    } else if row.percent.is_empty() {
-        // Nothing stands between the name and the size.
-        size_right - size.size().x - gap - left
-    } else {
-        name_right - gap - left
-    };
-    text(line(ui, &row.name, strong, ink, name_width), left, mid);
-    if with_bar {
-        let from = left + name_width + 12.0;
-        let to = size_right - size_width - if regular { 12.0 } else { 52.0 };
-        if to > from {
-            let track = Rect::from_min_max(pos2(from, mid - 6.0), pos2(to, mid + 6.0));
-            painter.rect_filled(track, 6.0, p.track);
-            if let (Some(share), Some(colour)) = (row.bar, row.colour) {
-                let mut filled = track;
-                filled.set_width((track.width() * share).max(4.0));
-                let colour = p.segments[colour % p.segments.len()];
-                if p.high_contrast {
-                    painter.rect_stroke(filled, 6.0, Stroke::new(1.0, colour), StrokeKind::Inside);
-                } else {
-                    painter.rect_filled(filled, 6.0, colour);
-                }
-            }
-        }
+    if let Some((share, place)) = row.bar.zip(row.colour).filter(|_| cols.bar) {
+        let from = start + step + cols.name + cols.gap;
+        let track = Rect::from_min_max(pos2(from, mid - 6.0), pos2(before, mid + 6.0));
+        share_bar(painter, &p, track, share * grown, segment(place), p.high_contrast);
     }
-}
-
-/// What the ring shows.
-#[derive(Default)]
-struct Picture {
-    parts: Vec<u64>,
-    centre: String,
-    under: String,
-    /// The image's accessible name.
-    name: String,
-    /// The share of the quarantine's ring that is filled, and its accessible name.
-    held: Option<(f32, String)>,
-    /// The last part is what a running scan has not done: drawn as empty.
-    pending: bool,
-    /// The accessible name of each part that can be chosen; none for a ring that is only seen.
-    segments: Vec<String>,
-}
-
-impl Picture {
-    fn new(lang: Lang, centre: String, under: String) -> Picture {
-        let name = lang.fmt(Msg::AppSpaceRingName, &[("centre", &centre), ("under", &under)]);
-        Picture { centre, under, name, ..Default::default() }
-    }
-}
-
-/// Which segment of the ring the person is at.
-#[derive(Default)]
-struct Picked {
-    hovered: Option<usize>,
-    focused: Option<usize>,
-    clicked: Option<usize>,
-    /// The click was the keyboard's or assistive technology's.
-    keyboard: bool,
-}
-
-// The radii, as shares of the plate's, and the angles of the parts: a copy of `ui/kit/disk.rs`,
-// for what its ring does not have yet (a held ring without a moved slice, parts that can be
-// chosen, an empty part).
-const OUTER: f32 = 0.946;
-const INNER: f32 = 0.634;
-const HELD_OUTER: f32 = 0.570;
-const HELD_INNER: f32 = 0.495;
-const CORE: f32 = 0.43;
-const ROOM: f32 = 1.1;
-const LEAST: f32 = 0.05;
-const GAP: f32 = 0.018;
-
-/// The angles of each value, clockwise from the top, together a whole turn (`ui/kit/disk.rs`).
-fn angles(values: &[u64]) -> Vec<(f32, f32)> {
-    let total: f64 = values.iter().map(|&v| v as f64).sum();
-    let shown = |v: u64| if total > 0.0 { ((v as f64 / total) as f32 * TAU).max(LEAST) } else { TAU / values.len() as f32 };
-    let raw: Vec<f32> = values.iter().map(|&v| if v == 0 && total > 0.0 { 0.0 } else { shown(v) }).collect();
-    let sum: f32 = raw.iter().sum();
-    let mut from = 0.0;
-    raw.iter()
-        .map(|a| {
-            let a = a * TAU / sum.max(f32::EPSILON);
-            let span = (from, from + a);
-            from += a;
-            span
-        })
-        .collect()
-}
-
-fn at_angle(c: Pos2, r: f32, a: f32) -> Pos2 {
-    c + r * vec2(a.sin(), -a.cos())
-}
-
-fn arc(c: Pos2, r: f32, (from, to): (f32, f32), steps: usize) -> impl DoubleEndedIterator<Item = Pos2> {
-    (0..=steps).map(move |i| at_angle(c, r, from + (to - from) * i as f32 / steps as f32))
-}
-
-fn steps((from, to): (f32, f32), radius: f32) -> usize {
-    (((to - from) * radius / 4.0).ceil() as usize).max(2)
-}
-
-/// The closed edge of the part of a ring between two radii and two angles.
-fn edge(c: Pos2, inner: f32, outer: f32, span: (f32, f32)) -> Vec<Pos2> {
-    let n = steps(span, outer);
-    let mut points: Vec<Pos2> = arc(c, outer, span, n).chain(arc(c, inner, span, n).rev()).collect();
-    points.push(points[0]);
-    points
-}
-
-fn sector(painter: &egui::Painter, c: Pos2, inner: f32, outer: f32, span: (f32, f32), fill: Color32) {
-    let n = steps(span, outer);
-    let mut mesh = epaint::Mesh::default();
-    for (i, (o, inside)) in arc(c, outer, span, n).zip(arc(c, inner, span, n)).enumerate() {
-        mesh.colored_vertex(o, fill);
-        mesh.colored_vertex(inside, fill);
-        if i > 0 {
-            let k = 2 * i as u32;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k, k - 1, k + 1);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
-    painter.add(Shape::line(edge(c, inner, outer, span), Stroke::new(0.75, fill)));
-}
-
-fn segment_id(i: usize) -> egui::Id {
-    egui::Id::unique(("space-segment", i))
-}
-
-/// The ring, the only place that draws it: the kit's image, the quarantine's arc, what a scan
-/// has not done, and each part as a thing of its own, chosen by pointer, keyboard (one Tab stop,
-/// moved with the arrows) or assistive technology. `marked` is the segment whose row is under
-/// the pointer. The kit's motion for a scan's segments and for opening a folder goes here.
-fn picture(ui: &mut Ui, side: f32, data: &Picture, current: &mut usize, marked: Option<usize>) -> Picked {
-    let p = Palette::of(ui);
-    let count = data.segments.len();
-    let mut picked = Picked::default();
-    *current = (*current).min(count.saturating_sub(1));
-    let focused = ui.memory(|m| m.focused()).and_then(|id| (0..count).find(|&i| segment_id(i) == id));
-    if let Some(mut at) = focused {
-        let step = ui.input_mut(|i| {
-            let mut key = |k| i.consume_key(egui::Modifiers::NONE, k);
-            if key(egui::Key::ArrowRight) || key(egui::Key::ArrowDown) {
-                Some(1)
-            } else if key(egui::Key::ArrowLeft) || key(egui::Key::ArrowUp) {
-                Some(count - 1)
-            } else {
-                None
-            }
-        });
-        if let Some(step) = step {
-            at = (at + step) % count;
-            ui.memory_mut(|m| m.request_focus(segment_id(at)));
-        }
-        *current = at;
-        picked.focused = Some(at);
-    }
-
-    // The kit's under-line is fitted into the core here: a folder's name may be long.
-    let plate = side / 2.0 / ROOM;
-    let small = FontId::new((side * 0.038).max(11.0), Weight::Regular.family());
-    let room = plate * CORE * 1.8;
-    let fits = |text: &str| ui.painter().layout_no_wrap(text.to_string(), small.clone(), p.text).size().x <= room;
-    let mut under = data.under.clone();
-    let mut kept = under.chars().count();
-    while kept > 1 && !fits(&under) {
-        kept -= 1;
-        under = format!("{}...", data.under.chars().take(kept).collect::<String>());
-    }
-    let ring = Ring { parts: data.parts.clone(), centre: data.centre.clone(), under, name: data.name.clone(), ..Default::default() };
-    let response = disk::ring(ui, side, &ring, 0.0);
-    let c = response.rect.center();
-    let (outer, inner) = (plate * OUTER, plate * INNER);
-    let spans: Vec<(f32, f32)> = angles(&data.parts).into_iter().map(|(a, b)| (a + GAP / 2.0, (b - GAP / 2.0).max(a + GAP / 2.0))).collect();
-    let painter = ui.painter().clone();
-    if let Some(&span) = spans.last().filter(|_| data.pending) {
-        sector(&painter, c, inner - 1.0, outer + 1.0, span, p.track);
-    }
-    if let Some((share, name)) = &data.held {
-        let span = (0.0, (share * TAU).clamp(5.0_f32.to_radians(), TAU));
-        let (held_inner, held_outer) = (plate * HELD_INNER, plate * HELD_OUTER);
-        if p.high_contrast {
-            painter.add(Shape::line(edge(c, held_inner, held_outer, span), Stroke::new(1.0, p.amber_fill)));
-        } else {
-            sector(&painter, c, held_inner, held_outer, span, p.amber_fill);
-        }
-        let middle = at_angle(c, (held_inner + held_outer) / 2.0, span.1 / 2.0);
-        let node = ui.interact(Rect::from_center_size(middle, vec2(4.0, 4.0)), egui::Id::unique("space-held"), Sense::hover());
-        node.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
-    }
-
-    let outline = |i: usize, colour: Color32| {
-        if let Some(&span) = spans.get(i) {
-            painter.add(Shape::line(edge(c, inner, outer, span), Stroke::new(2.0, colour)));
-        }
-    };
-    // A node for each part; only the current one is a Tab stop.
-    for (i, (name, span)) in data.segments.iter().zip(&spans).enumerate() {
-        let middle = at_angle(c, (inner + outer) / 2.0, (span.0 + span.1) / 2.0);
-        let sense = if i == *current { Sense::click() } else { Sense::CLICK };
-        let node = ui.interact(Rect::from_center_size(middle, vec2(2.0, 2.0)), segment_id(i), sense);
-        node.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-        if node.has_focus() {
-            let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-            ui.memory_mut(|m| m.set_focus_lock_filter(node.id, filter));
-        }
-        if node.clicked() {
-            (picked.clicked, picked.keyboard) = (Some(i), !node.clicked_by(egui::PointerButton::Primary));
-        }
-    }
-    // The pointer is on a part by its radius and angle, not by a box.
-    if count > 0 {
-        let hit = ui.interact(response.rect, egui::Id::unique("space-ring"), Sense::CLICK);
-        let under_pointer = hit.hover_pos().or(hit.interact_pointer_pos()).and_then(|at| {
-            let v = at - c;
-            let angle = v.x.atan2(-v.y).rem_euclid(TAU);
-            (inner..=outer).contains(&v.length()).then(|| spans.iter().take(count).position(|s| (s.0..=s.1).contains(&angle))).flatten()
-        });
-        picked.hovered = under_pointer;
-        if hit.clicked() {
-            (picked.clicked, picked.keyboard) = (under_pointer, false);
-        }
-        if under_pointer.is_some() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-    }
-    if let Some(i) = marked.or(picked.hovered) {
-        outline(i, p.text);
-    }
-    if let Some(i) = picked.focused {
-        outline(i, p.focus);
-    }
-    picked
 }
 
 /// Where the rows' highlights are painted once the ring has said which one it is on.
@@ -976,12 +885,17 @@ struct Listed {
     marked: Option<usize>,
 }
 
+fn ring_id() -> egui::Id {
+    egui::Id::unique("space-ring")
+}
+
 impl Screen {
     fn draw(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, mut page: Page) {
         // Escape goes back, when nothing else uses it.
         if page.back.is_some() && !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.back(ui, true);
         }
+        let allowed = core.platform.read().motion();
         let area = ui.available_rect_before_wrap();
         if d == Density::Tiny || area.height() < SHORT {
             // The whole page scrolls as one, without the ring.
@@ -991,12 +905,12 @@ impl Screen {
             }
             super::kit::scroll(ui, scroll, |ui| {
                 ui.set_max_width((area.width() - super::kit::gutter()).max(1.0));
-                self.head(ui, lang, d, &page, true);
+                self.head(ui, lang, d, &page, false);
                 if matches!(page.buttons, Buttons::Scan) {
                     ui.add_space(UNDER_LEAD - ui.spacing().item_spacing.y);
                 } else {
                     ui.add_space(8.0);
-                    self.rows(ui, lang, d, 0.0, &mut page);
+                    self.rows(ui, lang, d, 0.0, allowed, &mut page);
                     ui.add_space(8.0);
                 }
                 self.buttons(ui, lang, core, d, &page.buttons);
@@ -1008,7 +922,7 @@ impl Screen {
         let (left_width, gap) = (d.pick(380.0, 190.0, 190.0), d.pick(28.0, 14.0, 14.0));
         let right = Rect::from_min_max(pos2(area.left() + left_width + gap, area.top()), pos2(area.right(), area.bottom() - 4.0));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
-        self.head(&mut head, lang, d, &page, d != Density::Regular);
+        self.head(&mut head, lang, d, &page, true);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
         let buttons = self.buttons_height(ui, lang, d, &page.buttons, right.width());
         // The first run has nothing to list: its button stands under the words.
@@ -1025,44 +939,43 @@ impl Screen {
         let listed = super::kit::scroll(&mut list_ui, scroll, |ui| {
             // Always beside the scroll bar, shown or not, so that the sizes stay where they are.
             ui.set_max_width((list.width() - super::kit::gutter()).max(1.0));
-            self.rows(ui, lang, d, REACH, &mut page)
+            self.rows(ui, lang, d, REACH, allowed, &mut page)
         })
         .inner;
 
-        // The ring, after the list in the order of Tab.
+        // The ring, after the list in the order of Tab. Under it, where there is room: the
+        // running scan's file count, or what the amber arc is.
         let regular = d == Density::Regular;
-        let figures = page.figures.as_deref().filter(|_| regular);
-        let under_ring: Vec<&str> = figures.into_iter().chain(Some(page.caption.as_str()).filter(|c| regular && !c.is_empty())).collect();
-        let small = Text::Small.font(d);
-        let caption = match under_ring.as_slice() {
-            [] => 0.0,
-            lines => {
-                let height = |t: &&str| ui.painter().layout(t.to_string(), small.clone(), Color32::PLACEHOLDER, left_width).size().y;
-                (lines.iter().map(height).sum::<f32>() + 4.0 * lines.len() as f32).max(40.0)
-            }
-        };
+        let files = page.files.as_ref().filter(|_| regular);
+        let amber = page.ring.held.as_ref().filter(|_| regular).map(|h| h.2.clone());
+        let line_font = Text::Line.font(d);
+        let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, left_width).size().y;
+        let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0) + amber.as_ref().map_or(0.0, |a| height(ui, a) + 4.0);
         let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { area.height().min(180.0) }.min(left_width).max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
         let square = Rect::from_min_size(pos2(area.left() + (left_width - side) / 2.0, from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
-        let picked = picture(&mut ring, side, &page.ring, &mut self.segment, listed.marked);
+        let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
         if caption > 0.0 {
             let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + left_width, area.bottom()));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
             let p = Palette::of(&ui);
             ui.spacing_mut().item_spacing.y = 4.0;
-            for text in &under_ring {
-                words(&mut ui, small.clone(), p.text_2, text, 3, true);
+            if let Some((shown, said)) = files {
+                said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
+            }
+            if let Some(amber) = &amber {
+                words(&mut ui, line_font.clone(), p.text_2, amber, 2, true);
             }
         }
         let p = Palette::of(ui);
         for h in &listed.highlights {
-            if Some(h.segment) == picked.hovered || Some(h.segment) == picked.focused {
-                h.painter.set(h.shape, epaint::RectShape::filled(h.rect, 6.0, p.card));
+            if Some(h.segment) == picked.0 {
+                h.painter.set(h.shape, egui::epaint::RectShape::filled(h.rect, d.pick(10.0, 8.0, 6.0), p.card));
             }
         }
-        if let Some(i) = picked.clicked {
-            self.choose(ui, i, picked.keyboard);
+        if let Some((segment, keyboard)) = picked.1 {
+            self.choose(ui, segment, keyboard);
         }
 
         if buttons > 0.0 {
@@ -1071,6 +984,36 @@ impl Screen {
             self.buttons(&mut ui, lang, core, d, &page.buttons);
         }
         ui.advance_cursor_after_rect(area);
+    }
+
+    /// The ring. Returns the segment the person is at, and the one chosen with whether the
+    /// keyboard chose it.
+    #[allow(clippy::too_many_arguments)]
+    fn picture(
+        &mut self,
+        ui: &mut Ui,
+        lang: Lang,
+        d: Density,
+        side: f32,
+        allowed: bool,
+        data: &Picture,
+        marked: Option<usize>,
+    ) -> (Option<usize>, Option<(usize, bool)>) {
+        let under = if d == Density::Regular { &data.under } else { &data.short };
+        let name = lang.fmt(Msg::AppSpaceRingName, &[("centre", &data.centre), ("under", &data.under)]);
+        let mut ring = Ring { centre: data.centre.clone(), under: under.clone(), large: true, name, ..Default::default() };
+        if !data.list.is_empty() {
+            for (&(key, _), &tone) in data.list.iter().zip(&data.tones) {
+                self.tones.insert(key, tone);
+            }
+            let drawn = disk::parts(ui, egui::Id::unique(("space-parts", self.epoch)), &data.list, allowed, data.pace);
+            ring.tones = drawn.keys.iter().map(|k| self.tones.get(k).copied().unwrap_or(0)).collect();
+            (ring.parts, ring.keys, ring.places) = (drawn.parts, drawn.keys, drawn.places);
+        }
+        ring.held = data.held.as_ref().map_or(0, |h| h.0);
+        let choices = Choices { names: &data.names, held_name: data.held.as_ref().map(|h| h.1.as_str()), marked };
+        let chosen = disk::choose(ui, ring_id(), side, &ring, 0.0, choices, &mut self.segment);
+        (chosen.hovered.or(chosen.focused), chosen.clicked.map(|i| (i, chosen.keyboard)))
     }
 
     /// A segment of the ring was chosen.
@@ -1096,13 +1039,14 @@ impl Screen {
         ui.ctx().request_repaint();
     }
 
-    /// The back button, the title, the lead and what stands under it.
-    fn head(&mut self, ui: &mut Ui, lang: Lang, d: Density, page: &Page, with_figures: bool) {
+    /// The back button, the title, the line under it and, where there is no ring or no room
+    /// under it, the figures.
+    fn head(&mut self, ui: &mut Ui, lang: Lang, d: Density, page: &Page, with_ring: bool) {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = d.pick(6.0, 3.0, 3.0);
         if let Some(name) = &page.back {
             let to = lang.fmt(Msg::AppSpaceBackTo, &[("name", name)]);
-            let mut button = Button { name: Some(&to), ..Button::new(Kind::Quiet, Icon::Back, name, d) };
+            let mut button = Button { name: Some(&to), large: true, ..Button::new(Kind::Quiet, Icon::Back, name, d) };
             let size = button.measure(ui, ui.available_width());
             button.size = Some(vec2(size.x.min(ui.available_width()), size.y));
             let response = ui.add(button);
@@ -1115,112 +1059,181 @@ impl Screen {
                 self.back(ui, !response.clicked_by(egui::PointerButton::Primary));
             }
         }
-        words(ui, Text::Title.font(d), p.text, &page.title, 2, false);
-        if !page.lead.is_empty() {
-            let (font, rows) = if page.path { (Text::Mono.font(d), 1) } else { (Text::Body.font(d), 2) };
-            words(ui, font, p.text_2, &page.lead, rows, false);
+        let options = TitleOptions { head: true, plain: true, max_rows: Some(2), spoken: Some(&page.title), ..Default::default() };
+        super::kit::text::title(ui, d, &page.title, options);
+        let font = Text::Undo.font(d);
+        let line_font = Text::Line.font(d);
+        if !with_ring {
+            if let Some(figure) = &page.figure {
+                words(ui, font.clone(), p.text_2, figure, 2, false);
+            }
         }
-        if let Some(figures) = page.figures.as_ref().filter(|_| with_figures) {
-            words(ui, Text::Small.font(d), p.text_2, figures, 2, false);
-        }
-        if let Some(path) = &page.path_read {
-            words(ui, Text::Mono.font(d), p.text_2, path, 1, false);
+        let by_title = page.files.as_ref().filter(|_| !with_ring || d != Density::Regular);
+        match (&by_title, page.reading && d != Density::Regular) {
+            // Where the scan is and its file count share one line, the count whole.
+            (Some((shown, said)), true) => {
+                let width = ui.available_width();
+                let files = ui.painter().layout_no_wrap(shown.clone(), line_font, p.text_2);
+                let name = line(ui, &page.lead, font, p.text_2, width - files.size().x - 12.0);
+                let height = name.size().y.max(files.size().y);
+                let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                if name.elided {
+                    shortened(ui, &name.job.text, &page.lead);
+                }
+                for (at, galley, said, key) in [
+                    (rect.left(), name, &page.lead, "space-reading"),
+                    (rect.right() - files.size().x, files, said, "space-files"),
+                ] {
+                    let place = Rect::from_min_size(pos2(at, rect.top()), galley.size());
+                    let node = ui.interact(place, egui::Id::unique(key), Sense::hover());
+                    node.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
+                    ui.painter().galley(place.min, galley, p.text_2);
+                }
+            }
+            _ => {
+                let lead = page.lead_tiny.as_ref().filter(|_| d == Density::Tiny).unwrap_or(&page.lead);
+                if !lead.is_empty() {
+                    words(ui, font, p.text_2, lead, 2, false);
+                }
+                if let Some((shown, said)) = by_title {
+                    said_line(ui, line_font, p.text_2, shown, said, false);
+                }
+            }
         }
     }
 
-    /// The list, and under "About this scan" what it opens. The kit's motion for rows that
-    /// enter goes here.
-    fn rows(&mut self, ui: &mut Ui, lang: Lang, d: Density, pad: f32, page: &mut Page) -> Listed {
-        let p = Palette::of(ui);
+    /// The list, and at its foot what opens in place.
+    fn rows(&mut self, ui: &mut Ui, lang: Lang, d: Density, pad: f32, allowed: bool, page: &mut Page) -> Listed {
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut listed = Listed::default();
-        let height = d.pick(48.0, 30.0, 28.0);
-        let width = ui.available_width();
-        for row in &page.rows {
-            let sense = match row.act {
-                Some(_) => Sense::click(),
-                None => Sense::hover(),
-            };
-            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            let response = ui.interact(rect, row.id, sense);
-            let role = if row.act.is_some() { Role::Button } else { Role::Label };
-            response.widget_info(|| WidgetInfo::labeled(role, true, &row.label));
-            // A row that opens in place says whether it is open.
-            let open = match row.act {
-                Some(Act::Others) => Some(self.open_others.contains(&self.at)),
-                Some(Act::About) => Some(self.details),
-                Some(Act::Open(_)) | None => None,
-            };
-            if let Some(open) = open {
-                ui.ctx().accesskit_node_builder(row.id, |n| n.set_expanded(open));
+        let cols = columns(ui, d, ui.available_width(), pad, &page.rows);
+        // While a scan runs nothing moves; after one that was watched, the result is just there.
+        let level = (self.result, self.at);
+        let moves = (!self.running).then_some(allowed && !(self.at.is_none() && self.still == Some(self.result)));
+        let grown = match moves {
+            Some(allowed) if cols.bar => motion::progress(ui, egui::Id::unique(("space-grow", level)), allowed, motion::GROW),
+            _ => 1.0,
+        };
+        for (n, row) in page.rows.iter().enumerate() {
+            match moves {
+                Some(allowed) => {
+                    let id = egui::Id::unique(("space-enter", level));
+                    motion::enter(ui, id, n, allowed, |ui| self.row(ui, d, &cols, row, grown, &mut listed));
+                }
+                None => self.row(ui, d, &cols, row, grown, &mut listed),
             }
-            let shape = ui.painter().add(Shape::Noop);
-            if response.hovered() && row.act.is_some() {
-                ui.painter().set(shape, epaint::RectShape::filled(rect, 6.0, p.card));
+        }
+        if page.path.is_some() || page.about.is_some() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    self.foot(ui, lang, d, page);
+                });
+            });
+        }
+        listed
+    }
+
+    fn row(&mut self, ui: &mut Ui, d: Density, cols: &Columns, row: &Row, grown: f32, listed: &mut Listed) {
+        let p = Palette::of(ui);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), d.pick(54.0, 40.0, 32.0)), Sense::hover());
+        let response = match row.act {
+            Some(act) => {
+                // A row that opens in place says whether it is open; a way into a folder has
+                // no such state.
+                let open = act == Act::Others && self.open_others.contains(&self.at);
+                let response = list::button(ui, row.id, rect, open, &row.label);
+                if act != Act::Others {
+                    ui.ctx().accesskit_node_builder(row.id, |node| node.clear_expanded());
+                }
+                response
+            }
+            None => {
+                let response = ui.interact(rect, row.id, Sense::hover());
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &row.label));
+                response
+            }
+        };
+        ui.painter().hline(rect.left() + cols.pad..=rect.right(), rect.top() + 0.5, Stroke::new(1.0, p.border));
+        let shape = ui.painter().add(Shape::Noop);
+        if response.hovered() {
+            if row.act.is_some() {
+                ui.painter().set(shape, egui::epaint::RectShape::filled(rect, d.pick(10.0, 8.0, 6.0), p.card));
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            if response.hovered() {
-                listed.marked = row.segment;
-            }
-            if let Some(segment) = row.segment {
-                listed.highlights.push(Highlight { segment, painter: ui.painter().clone(), shape, rect });
-            }
-            ui.painter().hline(rect.left() + pad..=rect.right(), rect.bottom() - 0.5, Stroke::new(1.0, p.border));
-            paint_row(ui, d, rect, pad, row);
-            focus_ring(ui, &response);
-            // Once, so that the wheel stays free to move the list away from it.
-            if response.gained_focus() {
-                response.scroll_to_me(None);
-            }
-            if let (Some(Next::Row(n)), Some(Act::Open(m))) = (self.focus_next, row.act) {
-                if n == m {
-                    response.request_focus();
-                    self.focus_next = None;
-                    ui.ctx().request_repaint();
-                }
-            }
-            if response.clicked() {
-                match row.act {
-                    Some(Act::Open(n)) => {
-                        self.enter(n);
-                        self.focus_next = (!response.clicked_by(egui::PointerButton::Primary)).then_some(Next::Back);
-                    }
-                    Some(Act::Others) => {
-                        if !self.open_others.remove(&self.at) {
-                            self.open_others.insert(self.at);
-                        }
-                    }
-                    Some(Act::About) => {
-                        self.details = !self.details;
-                        self.reveal = self.details;
-                    }
-                    None => {}
-                }
+            listed.marked = row.segment;
+        }
+        if let Some(segment) = row.segment {
+            listed.highlights.push(Highlight { segment, painter: ui.painter().clone(), shape, rect });
+        }
+        if ui.is_rect_visible(rect) {
+            paint_row(ui, d, rect, cols, row, grown);
+        }
+        focus_ring(ui, &response);
+        // Once, so that the wheel stays free to move the list away from it.
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if let (Some(Next::Row(n)), Some(Act::Open(m))) = (self.focus_next, row.act) {
+            if n == m {
+                response.request_focus();
+                self.focus_next = None;
                 ui.ctx().request_repaint();
             }
         }
-        if !page.about.is_empty() {
-            let indent = pad + d.pick(28.0, 20.0, 18.0);
-            let shown = ui
-                .horizontal(|ui| {
-                    ui.add_space(indent);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.add_space(6.0);
-                        for text in &page.about {
-                            words(ui, Text::Small.font(d), p.text, text, usize::MAX, false);
-                        }
-                        self.faster(ui, lang, d, Palette::of(ui).text);
-                        words(ui, Text::Small.font(d), p.text_2, lang.t(Msg::AppScanFasterHint), usize::MAX, false);
-                        ui.add_space(4.0);
-                    });
-                })
-                .response;
-            if std::mem::take(&mut self.reveal) {
-                shown.scroll_to_me(Some(Align::BOTTOM));
+        let Some(act) = row.act else { return };
+        if list::toggled(ui, &response, row.id, rect) {
+            match act {
+                Act::Open(n) => {
+                    self.enter(n);
+                    self.focus_next = (!response.clicked_by(egui::PointerButton::Primary)).then_some(Next::Back);
+                }
+                Act::Others => {
+                    if !self.open_others.remove(&self.at) {
+                        self.open_others.insert(self.at);
+                    }
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// "Where it is" in a folder, "About this scan" at the top.
+    fn foot(&mut self, ui: &mut Ui, lang: Lang, d: Density, page: &Page) {
+        let p = Palette::of(ui);
+        if let Some(path) = &page.path {
+            let was = self.where_open;
+            if list::opener(ui, d, egui::Id::unique("space-where"), lang.t(Msg::AppSpaceWhere), &mut self.where_open) {
+                let shown = words(ui, Text::OpenPath.font(d), p.text_2, path, usize::MAX, false);
+                if !was {
+                    self.reveal = true;
+                }
+                if std::mem::take(&mut self.reveal) {
+                    shown.scroll_to_me(Some(Align::BOTTOM));
+                }
             }
         }
-        listed
+        if let Some(facts) = &page.about {
+            let was = self.about;
+            if list::opener(ui, d, egui::Id::unique("space-about"), lang.t(Msg::AppSpaceAbout), &mut self.about) {
+                for fact in facts {
+                    match fact {
+                        Fact::Words(text) => words(ui, Text::Open.font(d), p.text, text, usize::MAX, false),
+                        Fact::Path(path) => words(ui, Text::OpenPath.font(d), p.text_2, path, usize::MAX, false),
+                    };
+                }
+                self.faster(ui, lang, d, p.text);
+                let hint = words(ui, Text::Open.font(d), p.text_2, lang.t(Msg::AppScanFasterHint), usize::MAX, false);
+                if !was {
+                    self.reveal = true;
+                }
+                if std::mem::take(&mut self.reveal) {
+                    hint.scroll_to_me(Some(Align::BOTTOM));
+                }
+            }
+        }
     }
 
     /// The "Scan faster" box.
@@ -1228,7 +1241,7 @@ impl Screen {
         // A box with nothing in it is seen by its outline alone.
         let own = ui.visuals().widgets.inactive.bg_stroke.color;
         ui.visuals_mut().widgets.inactive.bg_stroke.color = Palette::of(ui).outline;
-        let response = ui.checkbox(&mut self.scan_faster, Text::Body.rich(d, lang.t(Msg::AppScanFaster)).color(ink));
+        let response = ui.checkbox(&mut self.scan_faster, Text::Line.rich(d, lang.t(Msg::AppScanFaster)).color(ink));
         ui.visuals_mut().widgets.inactive.bg_stroke.color = own;
         response
     }
@@ -1240,9 +1253,9 @@ impl Screen {
             Buttons::Scan => vec![(Kind::Primary, Icon::Disk, lang.t(Msg::AppScan))],
             Buttons::Top => vec![
                 (Kind::Primary, Icon::List, lang.t(Msg::AppSpaceSee)),
-                (Kind::Quiet, Icon::Disk, lang.t(Msg::AppSpaceAgain)),
+                (Kind::Secondary, Icon::Disk, lang.t(Msg::AppSpaceAgain)),
             ],
-            Buttons::Folder(_) => vec![(Kind::Quiet, Icon::Help, lang.t(Msg::AppSpaceWhat))],
+            Buttons::Folder(_) => vec![(Kind::Secondary, Icon::Help, lang.t(Msg::AppSpaceWhat))],
         }
     }
 
@@ -1253,9 +1266,9 @@ impl Screen {
             return 0.0;
         }
         let mut widths: Vec<f32> =
-            kinds.iter().map(|(kind, icon, text)| Button::new(*kind, *icon, text, d).measure(ui, width).x).collect();
+            kinds.iter().map(|(kind, icon, text)| Button { large: true, ..Button::new(*kind, *icon, text, d) }.measure(ui, width).x).collect();
         if matches!(buttons, Buttons::Scan) {
-            let font = Text::Body.font(d);
+            let font = Text::Line.font(d);
             let label = ui.painter().layout_no_wrap(lang.t(Msg::AppScanFaster).into(), font, Color32::PLACEHOLDER);
             widths.push(label.size().x + 26.0);
         }
@@ -1272,7 +1285,7 @@ impl Screen {
         ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
             ui.set_row_height(height);
             for (i, (kind, icon, text)) in Screen::kinds(lang, buttons).into_iter().enumerate() {
-                let mut button = Button::new(kind, icon, text, d);
+                let mut button = Button { large: true, ..Button::new(kind, icon, text, d) };
                 let size = button.measure(ui, width);
                 button.size = Some(vec2(size.x.min(width), size.y.max(height)));
                 if !ui.add(button).clicked() {

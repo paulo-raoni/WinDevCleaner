@@ -16,6 +16,7 @@ use crate::core::space::{Disk, EntryKind, Item, Level, Reading, Show};
 use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::frame_tests::{scanning, start_scan};
 use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Widget, Window};
+use crate::ui::kit::disk::{self, Key as Part};
 use crate::ui::kit::Palette;
 
 const GB: u64 = 1 << 30;
@@ -199,7 +200,8 @@ fn a_folder_name_from_outside_is_shown_and_never_obeyed() {
     window.click(Lang::En.t(Msg::AppSpaceAbout));
     window.draw();
     shows_and_never_obeys(&window, &["top", "root", "error"]);
-    let top = starting(&window, "demo-top")[0].text.clone();
+    // The row, not the title that names the folder too.
+    let top = starting(&window, "demo-top").into_iter().find(|w| w.role == egui::accesskit::Role::Button).expect("its row").text.clone();
     window.click(&top);
     window.draw();
     shows_and_never_obeys(&window, &["top", "child"]);
@@ -217,7 +219,7 @@ fn chips(window: &Window) -> Vec<Color32> {
         .shapes
         .iter()
         .filter_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if (r.rect.width() - 14.0).abs() < 0.5 && (r.rect.height() - 14.0).abs() < 0.5 => {
+            egui::Shape::Rect(r) if (r.rect.width() - 16.0).abs() < 0.5 && (r.rect.height() - 16.0).abs() < 0.5 => {
                 Some((r.rect.top(), if r.fill == Color32::TRANSPARENT { r.stroke.color } else { r.fill }))
             }
             _ => None,
@@ -289,11 +291,11 @@ fn what_was_not_read_is_said_without_a_click() {
     let mut window = open(&f, 1120.0, 720.0);
     assert!(window.shows("The scan stopped before the end"));
     let size = fmt::bytes(Lang::En, 100 * GB);
-    assert!(window.shows(&format!("{size} read until then. 1 could not be read.")), "{:#?}", window.widgets);
+    assert!(window.shows(&format!("{size} read until then. One folder could not be read.")), "{:#?}", window.widgets);
     r.cancelled = false;
     load(&f, r);
     window.draw();
-    assert!(window.shows(&format!("{size} read in 10 folders. Your personal folders were not read. 1 could not be read.")), "{:#?}", window.widgets);
+    assert!(window.shows(&format!("{size} read, without your personal folders. One folder could not be read.")), "{:#?}", window.widgets);
     window.click(Lang::En.t(Msg::AppSpaceAbout));
     window.draw();
     assert!(window.shows(r"Documents") && window.shows("It is a link, and links are not followed."), "{:#?}", window.widgets);
@@ -319,19 +321,17 @@ fn a_running_scan_shows_what_is_done_what_is_read_and_what_waits() {
     progress(&f, "demo-c", 5 * GB);
     let mut window = open_running(&f);
     let lang = Lang::En;
-    assert!(window.shows("2 of 6 folders ready"), "{:#?}", window.widgets);
+    assert!(window.shows("2 of 6 folders. Nothing changes on your disk."), "{:#?}", window.widgets);
     for (name, bytes) in [("demo-a", 4 * GB), ("demo-b", GB)] {
         let said = lang.fmt(Msg::AppSpaceAboutSize, &[("name", name), ("size", &fmt::bytes(lang, bytes))]);
         assert!(window.find(&said).is_some(), "{said}: {:#?}", window.widgets);
     }
     assert!(window.find("demo-c, reading").is_some());
-    // Two waiting by name, with no size, and the rest counted.
-    for name in ["demo-d", "demo-e"] {
-        let rows = starting(&window, name);
-        assert_eq!(rows.len(), 1, "{name}");
-        assert_eq!(rows[0].text, format!("{name}, not read yet"));
+    // What waits is counted, and none of it is named.
+    for name in ["demo-d", "demo-e", "demo-f"] {
+        assert!(starting(&window, name).is_empty(), "{name}: {:#?}", window.widgets);
     }
-    assert!(window.shows("and 1 more to read"));
+    assert!(window.shows("3 still to read"), "{:#?}", window.widgets);
     let shares: Vec<_> = window.widgets.iter().filter(|w| w.text.contains('%')).collect();
     assert!(shares.is_empty() && !window.painted.iter().any(|p| p.text.contains('%')), "no share of a scan not ended: {shares:?}");
     assert!(!window.shows("AppData"), "an older result is not shown");
@@ -351,6 +351,10 @@ fn open_running(f: &Fixture) -> Window {
     window
 }
 
+fn heading(window: &Window, text: &str) -> bool {
+    window.headings().iter().any(|h| h == text)
+}
+
 fn named(window: &Window, start: &str) -> String {
     starting(window, start).first().unwrap_or_else(|| panic!("no {start}: {:#?}", window.widgets)).text.clone()
 }
@@ -368,7 +372,7 @@ fn part(window: &Window, name: &str) -> Widget {
 #[test]
 fn the_ring_is_one_tab_stop_moved_with_the_arrows_and_enter_opens() {
     let (_f, mut window) = shown("space-ring-keys", 1120.0, 720.0);
-    let parts: Vec<egui::Id> = (0..6).map(super::segment_id).collect();
+    let parts: Vec<egui::Id> = (0..6).map(|i| disk::part_id(super::ring_id(), i)).collect();
     let mut stops = Vec::new();
     for _ in 0..40 {
         window.key(Key::Tab);
@@ -394,7 +398,7 @@ fn the_ring_is_one_tab_stop_moved_with_the_arrows_and_enter_opens() {
     window.key(Key::ArrowDown);
     assert_eq!(window.focused(), Some(parts[0]));
     window.key(Key::Enter);
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))), "{:#?}", window.widgets);
+    assert!(heading(&window, "AppData"), "{:#?}", window.widgets);
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
     assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
 }
@@ -406,28 +410,27 @@ fn a_part_answers_assistive_technology_and_the_pointer_but_the_hole_does_not() {
     assert_eq!(part(&window, "AppData").text, app_data);
     // The middle of the ring, and then of the first part: a third of a turn from the top.
     let ring = window.widget(&Lang::En.fmt(Msg::AppSpaceRingName, &[("centre", &fmt::bytes(Lang::En, 52 * GB)), ("under", "free on C:")])).rect;
-    let holds = format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB));
     window.click_at(ring.center());
     window.draw();
-    assert!(!title(&window, &holds), "the hole opens nothing");
-    let plate = ring.width() / 2.0 / super::ROOM;
-    let radius = plate * (super::INNER + super::OUTER) / 2.0;
+    assert!(!heading(&window, "AppData"), "the hole opens nothing");
+    let r = disk::radii(ring.width());
+    let radius = (r.inner + r.outer) / 2.0;
     let angle = 0.6 * std::f32::consts::PI;
     window.click_at(ring.center() + radius * vec2(angle.sin(), -angle.cos()));
     window.draw();
-    assert!(title(&window, &holds), "{:#?}", window.widgets);
+    assert!(heading(&window, "AppData"), "{:#?}", window.widgets);
     // The Click action of assistive technology on a part's node.
     window.key(Key::Escape);
     assert!(title(&window, "AppData takes more than half"));
     let request = egui::accesskit::ActionRequest {
         action: egui::accesskit::Action::Click,
         target_tree: egui::accesskit::TreeId::ROOT,
-        target_node: super::segment_id(1).accesskit_id(),
+        target_node: disk::part_id(super::ring_id(), 1).accesskit_id(),
         data: None,
     };
     window.frame(vec![egui::Event::AccessKitActionRequest(request)]);
     window.draw();
-    assert!(title(&window, &format!("demo-projects holds {}", fmt::bytes(Lang::En, 20 * GB))), "{:#?}", window.widgets);
+    assert!(heading(&window, "demo-projects"), "{:#?}", window.widgets);
 }
 
 #[test]
@@ -439,7 +442,7 @@ fn the_quarantine_has_its_arc_and_its_name() {
     window.draw();
     assert_eq!(filled(&window, p.amber_fill), 1);
     assert!(window.find(&Lang::En.fmt(Msg::AppSpaceHeldName, &[("size", &fmt::bytes(Lang::En, 5 * GB))])).is_some(), "{:#?}", window.widgets);
-    assert!(window.shows(Lang::En.t(Msg::AppSpaceCaption)));
+    assert!(window.shows(&format!("In amber, the quarantine: {}", fmt::bytes(Lang::En, 5 * GB))), "{:#?}", window.widgets);
 }
 
 #[test]
@@ -451,15 +454,28 @@ fn folders_open_and_close_and_the_focus_follows() {
     window.key(Key::Enter);
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect;
     assert!(window.focused().is_some_and(|id| back.contains_rect(window.rect_of(id))), "the back button has the focus");
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))));
-    assert!(window.shows(r"C:\Users\demo"));
+    assert!(heading(&window, "AppData"));
+    // Where it is stands behind its fold.
+    assert!(!window.shows(r"C:\Users\demo"));
+    window.click("Where it is");
+    window.draw();
+    assert!(window.shows(r"C:\Users\demo"), "{:#?}", window.widgets);
     // One level more, and Back goes to the parent.
     window.click(&row("Local", 40 * GB, "67%"));
     window.draw();
-    assert!(title(&window, &format!("Local holds {}", fmt::bytes(Lang::En, 40 * GB))), "{:#?}", window.widgets);
+    assert!(heading(&window, "Local"), "{:#?}", window.widgets);
     window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "AppData")]));
     window.draw();
-    assert!(title(&window, &format!("AppData holds {}", fmt::bytes(Lang::En, 60 * GB))));
+    assert!(heading(&window, "AppData"));
+    // "Where it is" is closed again by a new scan, which shows its top.
+    window.click("Where it is");
+    window.draw();
+    assert_eq!(window.widget("Where it is").expanded, Some(true));
+    window.click(&row("Local", 40 * GB, "67%"));
+    window.draw();
+    assert_eq!(window.widget("Where it is").expanded, Some(false), "closed on the next folder");
+    window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "AppData")]));
+    window.draw();
     // Back by the keyboard: the focus returns to the row left.
     let back = window.widget(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")])).rect.center();
     window.tab_to(back);
@@ -472,7 +488,7 @@ fn folders_open_and_close_and_the_focus_follows() {
         s.space.focus_seq += 1;
     }
     window.draw();
-    assert!(title(&window, &format!("Local holds {}", fmt::bytes(Lang::En, 40 * GB))), "{:#?}", window.widgets);
+    assert!(heading(&window, "Local"), "{:#?}", window.widgets);
     load(&f, demo());
     window.draw();
     assert!(title(&window, "AppData takes more than half"));
@@ -518,12 +534,12 @@ fn what_stands_one_under_another_is_aligned() {
             assert!((sizes[i].right() - sizes[0].right()).abs() <= 1.0, "{width}: {sizes:?}");
         }
         let left = window.widget("AppData takes more than half").rect.left();
-        let lead = named(&window, &format!("{} read in", fmt::bytes(Lang::En, 100 * GB)));
+        let lead = named(&window, &format!("{} read", fmt::bytes(Lang::En, 100 * GB)));
         let button = window.widget(Lang::En.t(Msg::AppSpaceSee)).rect;
         assert!((window.widget(&lead).rect.left() - left).abs() <= 1.0 && (button.left() - left).abs() <= 1.0, "{width}");
         // The chip stands on the same edge.
         let chip = window.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.fill == Palette::dark().segments[0] && r.rect.width() <= 14.5 => Some(r.rect.left()),
+            egui::Shape::Rect(r) if r.fill == Palette::dark().segments[0] && r.rect.width() <= 16.5 => Some(r.rect.left()),
             _ => None,
         });
         assert!((chip.expect("a chip") - left).abs() <= 1.0, "{width}: {chip:?} {left}");
@@ -608,7 +624,7 @@ fn high_contrast_outlines_what_colour_fills_and_uses_the_systems_colours() {
         window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Path(p) if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == colour))).count()
     };
     assert_eq!(outlined(system.highlight), 1, "the held arc");
-    let bars = window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.height() == 12.0 && r.stroke.color == system.window_text && r.fill == Color32::TRANSPARENT)).count();
+    let bars = window.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.height() == 8.0 && r.stroke.color == system.window_text && r.fill == Color32::TRANSPARENT)).count();
     assert_eq!(bars, 6);
     let own = [system.window, system.window_text, system.highlight, system.highlight_text, system.hotlight, Color32::TRANSPARENT];
     // Between the strip and the navigation.
@@ -673,11 +689,11 @@ fn opening_the_screen_asks_what_left_after_the_scan() {
 
 /// The angle that the fills of the unread share cover, in turns.
 fn unread_painted(window: &Window, track: Color32, ring: egui::Rect) -> f32 {
-    let (c, plate) = (ring.center(), ring.width() / 2.0 / super::ROOM);
+    let (c, radii) = (ring.center(), disk::radii(ring.width()));
     let mut turn = 0.0;
     for s in &window.shapes {
         let egui::Shape::Mesh(m) = &s.shape else { continue };
-        let outer = |v: &egui::epaint::Vertex| (v.pos - c).length() > plate * super::INNER - 2.0;
+        let outer = |v: &egui::epaint::Vertex| (v.pos - c).length() > radii.inner - 2.0;
         if m.texture_id != egui::TextureId::default() || !m.vertices.iter().all(|v| v.color == track && outer(v)) {
             continue;
         }
@@ -700,51 +716,47 @@ fn the_ring_of_a_running_scan_leaves_the_unread_share_empty() {
 }
 
 #[test]
-fn small_read_folders_are_one_part_and_the_unread_share_is_exact() {
-    let turn = |v: u64, parts: &[u64]| v as f64 / parts.iter().sum::<u64>() as f64;
-    let mut done = vec![1000u64];
-    done.extend([1; 39]);
-    let (parts, places) = super::running_parts(&done, 40, 60);
-    assert!((turn(*parts.last().unwrap(), &parts) - 1.0 / 3.0).abs() < 1e-6);
-    assert_eq!(parts.len(), 42);
-    // Joined into the first; the large one keeps its own.
-    assert!(parts[0] > 0 && parts[2..41].iter().all(|&v| v == 0), "{parts:?}");
-    assert_eq!((places[0], places[1], places[39]), (1, 0, 0));
-    // Each part that is drawn is at least as large as the kit's least, so it keeps its share.
+fn small_read_folders_are_one_part_and_the_unread_share_is_right() {
+    let turn = |v: u64, parts: &[(Part, u64)]| v as f64 / parts.iter().map(|p| p.1).sum::<u64>() as f64;
+    let named: Vec<(Part, u64)> = [(Part::Part(1), 1000 * GB), (Part::Part(2), GB)].into();
+    let parts = super::scan_parts(&named, 39 * GB, 40, 60);
+    let keys: Vec<Part> = parts.iter().map(|p| p.0).collect();
+    // The small one is joined into the others; what is unread comes last.
+    assert_eq!(keys, [Part::Part(1), Part::Rest, Part::Unread]);
+    assert_eq!(parts[1].1, 40 * GB);
+    assert!((turn(parts[2].1, &parts) - 1.0 / 3.0).abs() < 0.01, "{parts:?}");
+    // Alone and under the kit's least angle, the others are given it, and the share is right.
+    let parts = super::scan_parts(&named[..1], GB / 1000, 2, 4);
     let least = f64::from(super::LEAST) / std::f64::consts::TAU;
-    assert!(parts.iter().filter(|&&v| v > 0).all(|&v| turn(v, &parts) >= least - 1e-6), "{parts:?}");
-    assert_eq!(super::running_parts(&[], 0, 60).0, Vec::<u64>::new());
-    assert_eq!(super::running_parts(&[0], 1, 60).0, Vec::<u64>::new());
-}
-
-#[test]
-fn a_read_folder_just_under_the_least_angle_is_joined_into_the_first_part() {
-    // Two of 4 folders read, so half of the turn: the second is 3/4 of the kit's least angle.
-    let whole = 1_000_000_000u64;
-    let small = (0.75 * f64::from(super::LEAST) / std::f64::consts::PI * whole as f64) as u64;
-    let (parts, places) = super::running_parts(&[whole - small, small], 2, 4);
-    assert!(parts[0] > 0 && parts[1] > 0, "{parts:?}");
-    assert_eq!((parts[2], places), (0, vec![1, 0]), "{parts:?}");
+    assert!(turn(parts[1].1, &parts) >= least - 1e-3, "{parts:?}");
+    assert!((turn(parts[2].1, &parts) - 0.5).abs() < 0.01, "{parts:?}");
+    assert_eq!(super::scan_parts(&[], 0, 0, 60), [(Part::Unread, 1)]);
+    assert_eq!(super::scan_parts(&[], 0, 1, 60), [(Part::Unread, 1)]);
 }
 
 #[test]
 fn a_running_scan_names_at_most_5_read_folders_and_counts_each_once() {
     let f = Fixture::new("space-five");
-    running_scan(&f, 20, 8);
+    running_scan(&f, 20, 0);
+    // Eight folders of the same size.
+    for i in 1..=8 {
+        progress(&f, &format!("demo-{i:02}"), i * GB);
+    }
     let window = open_running(&f);
     let read = window.widgets.iter().filter(|w| w.text.starts_with("demo-") && w.text.contains(", about ")).count();
     assert_eq!(read, 5, "{:#?}", window.widgets);
-    assert!(window.shows("3 more ready"), "{:#?}", window.widgets);
+    // The other three are in one row with what they hold.
+    assert_eq!(starting(&window, "Other folders and files, about ").len(), 1, "{:#?}", window.widgets);
+    assert!(window.shows("11 still to read"), "{:#?}", window.widgets);
     // Two read, then three passed unseen: those are in the row of the others, and not counted
     // again.
     let f = Fixture::new("space-skipped");
     running_scan(&f, 20, 2);
     progress(&f, "demo-06", 3 * GB);
     let window = open_running(&f);
-    assert!(window.shows("6 of 20 folders ready"), "{:#?}", window.widgets);
+    assert!(window.shows("6 of 20 folders. "), "{:#?}", window.widgets);
     assert!(starting(&window, "Other folders and files, about ").len() == 1, "{:#?}", window.widgets);
-    // Of the 6, two are named, one is counted and the other three are in that row.
-    assert!(window.shows("1 more ready") && !window.shows("4 more ready"), "{:#?}", window.widgets);
+    assert!(window.shows("13 still to read"), "{:#?}", window.widgets);
 }
 
 #[test]
@@ -757,6 +769,8 @@ fn a_running_scans_figures_stand_under_the_ring_and_the_path_only_without_an_ord
         for _ in 0..4 {
             window.frame(Vec::new());
         }
+        // The file count alone is drawn; its name is the whole sentence.
+        assert!(window.painted.iter().any(|p| p.text == "1 files"), "{width}: {:#?}", window.painted);
         let figures = starting(&window, "Scanning in background mode")[0].rect;
         let title = window.widget("Scanning...").rect;
         assert_eq!(figures.right() < title.left(), under_ring, "{width}: {figures:?} {title:?}");
@@ -765,7 +779,11 @@ fn a_running_scans_figures_stand_under_the_ring_and_the_path_only_without_an_ord
         f.core.shared.lock().unwrap().space.reading = Some(Reading::new(Vec::new(), false));
         window.frame(Vec::new());
         window.frame(Vec::new());
-        assert!(window.shows(r"Users"), "{:#?}", window.widgets);
+        // The progress was last in the fourth folder.
+        assert!(window.shows("Reading demo-03") && !window.shows(r"Users"), "{:#?}", window.widgets);
+        let count = starting(&window, "Scanning in background mode")[0].rect;
+        let reading = window.widget("Reading demo-03").rect;
+        assert_eq!((count.center().y - reading.center().y).abs() < 2.0, !under_ring, "{width}: {count:?} {reading:?}");
     }
 }
 
@@ -974,4 +992,259 @@ fn a_row_that_opens_in_place_is_told_open_or_closed_and_a_folder_row_is_not() {
         assert_eq!(state(&found, name), Some(true), "{name}");
     }
     assert_eq!(state(&found, &folder), None);
+}
+
+/// The colour of the chip of the row named `name`.
+fn chip(window: &Window, name: &str) -> Color32 {
+    let at = window.painted.iter().find(|p| p.text == name).unwrap_or_else(|| panic!("no {name}")).ink.center().y;
+    let found = window.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if (r.rect.width() - 16.0).abs() < 0.5 && (r.rect.center().y - at).abs() < 8.0 => Some(r.fill),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no chip of {name}"))
+}
+
+/// The colours of the ring's parts, clockwise from the top.
+fn arcs(window: &Window) -> Vec<Color32> {
+    let ring = window.widgets.iter().find(|w| w.text.starts_with("Ring of the folders read")).expect("the ring").rect;
+    let (c, radii) = (ring.center(), disk::radii(ring.width()));
+    let segments = Palette::dark().segments;
+    let mut found: Vec<(f32, Color32)> = window
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => {
+                let colour = m.vertices.first()?.color;
+                let outer = m.vertices.iter().all(|v| (v.pos - c).length() > radii.inner - 2.0);
+                let angle = |v: &egui::epaint::Vertex| (v.pos.x - c.x).atan2(c.y - v.pos.y).rem_euclid(std::f32::consts::TAU);
+                (outer && segments.contains(&colour)).then(|| (m.vertices.iter().step_by(2).map(angle).sum::<f32>() / (m.vertices.len() / 2) as f32, colour))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|a| a.1).collect()
+}
+
+#[test]
+fn a_folder_keeps_its_colour_from_the_scan_to_its_result() {
+    let f = Fixture::new("space-one-colour");
+    let segments = Palette::dark().segments;
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+        let folders = ["demo-a", "demo-b", "demo-c", "demo-d"].map(|n| (n.to_string(), format!(r"C:\Users\demo\{n}"))).to_vec();
+        s.space.reading = Some(Reading::new(folders, true));
+    }
+    progress(&f, "demo-a", 0);
+    f.core.set_view(View::Space);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    for (folder, total) in [("demo-b", 4), ("demo-c", 14), ("demo-d", 15)] {
+        progress(&f, folder, total * GB);
+        window.draw();
+    }
+    let kept = [("demo-a", segments[0]), ("demo-b", segments[1]), ("demo-c", segments[2])];
+    // Largest first, in the list and clockwise in the ring.
+    assert_eq!(chips(&window), [segments[1], segments[0], segments[2]]);
+    assert_eq!(arcs(&window), chips(&window), "while scanning");
+    for (name, colour) in kept {
+        assert_eq!(chip(&window, name), colour, "{name} while scanning");
+    }
+    // The result, in another order.
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 27 * GB),
+        dir("demo-a", 0, 4 * GB),
+        dir("demo-b", 0, 3 * GB),
+        dir("demo-c", 0, 20 * GB),
+        dir("demo-inner", 3, 12 * GB),
+        dir("demo-other", 3, 8 * GB),
+    ];
+    load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs));
+    f.core.shared.lock().unwrap().space.scanning = None;
+    window.draw();
+    let end = [segments[2], segments[0], segments[1]];
+    assert_eq!(chips(&window), end);
+    assert_eq!(arcs(&window), end, "at the end");
+    // A folder's contents are coloured by order, and the top keeps its own on the way back.
+    window.click(&named(&window, "demo-c, "));
+    window.draw();
+    assert_eq!(chips(&window), [segments[0], segments[1]]);
+    assert_eq!(arcs(&window), chips(&window));
+    window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")]));
+    window.draw();
+    assert_eq!(chips(&window), end);
+    assert_eq!(arcs(&window), end, "back");
+}
+
+/// The lengths of the bars in their parts' own colours, top to bottom.
+fn bars(window: &Window) -> Vec<f32> {
+    let segments = Palette::dark().segments;
+    let mut found: Vec<(f32, f32)> = window
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.height() == 12.0 && segments.contains(&r.fill) => Some((r.rect.top(), r.rect.width())),
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|b| b.1).collect()
+}
+
+#[test]
+fn rows_and_bars_come_in_once_and_not_at_the_end_of_a_watched_scan() {
+    // A result nobody watched come: its bars grow, and again in a folder, but not on the way back.
+    let f = Fixture::new("space-comes-in");
+    let mut window = open(&f, 1120.0, 720.0);
+    load(&f, demo());
+    window.frame(Vec::new());
+    let first = bars(&window);
+    window.draw();
+    let full = bars(&window);
+    assert!(full.len() == 6 && first != full, "{first:?} {full:?}");
+    window.click(&named(&window, "AppData, "));
+    window.frame(Vec::new());
+    let entering = bars(&window);
+    window.draw();
+    assert!(bars(&window).len() == 2 && entering != bars(&window), "{entering:?}");
+    window.click(&Lang::En.fmt(Msg::AppSpaceBackTo, &[("name", "demo")]));
+    window.frame(Vec::new());
+    assert_eq!(bars(&window), full, "not replayed");
+    // At the end of a scan that was on the screen, all is there in the first frame.
+    let f = Fixture::new("space-no-blink");
+    running_scan(&f, 10, 3);
+    let mut window = open(&f, 1120.0, 720.0);
+    load(&f, demo());
+    f.core.shared.lock().unwrap().space.scanning = None;
+    window.frame(Vec::new());
+    let first = bars(&window);
+    window.draw();
+    assert!(first.len() == 6 && first == bars(&window), "{first:?} {:?}", bars(&window));
+}
+
+#[test]
+fn the_amber_line_stands_only_where_the_arc_is_drawn() {
+    let amber = Palette::dark().amber_fill;
+    let (f, mut window) = shown("space-amber", 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
+    window.draw();
+    assert!(window.shows("In amber") && filled(&window, amber) == 1);
+    // In a folder.
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
+    window.draw();
+    assert!(!window.shows("In amber") && filled(&window, amber) == 0, "{:#?}", window.widgets);
+    // With roots inside one another, which have no shares and no parts.
+    let mut nested = demo();
+    nested.dirs.push(dir(r"C:\Users\demo\AppData", NO_PARENT, GB));
+    nested.roots.push(root(r"C:\Users\demo\AppData", Some(nested.dirs.len() as u32 - 1)));
+    load(&f, nested);
+    window.draw();
+    assert!(window.shows("Folders inside one another were read"));
+    assert!(!window.shows("In amber") && filled(&window, amber) == 0, "{:#?}", window.widgets);
+}
+
+#[test]
+fn a_window_without_the_ring_says_its_figure_under_the_title() {
+    let lang = Lang::En;
+    let figure = fmt::bytes(lang, 60 * GB);
+    let (f, mut window) = shown("space-no-ring", 320.0, 200.0);
+    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
+    window.draw();
+    let title = window.widget("AppData").rect;
+    assert!(window.widget(&figure).rect.top() >= title.bottom(), "{:#?}", window.widgets);
+    running_scan(&f, 10, 3);
+    window.draw();
+    let read = lang.fmt(Msg::AppSpaceSizeRead, &[("size", &fmt::bytes(lang, GB + GB / 500))]);
+    assert!(window.find(&read).is_some(), "{:#?}", window.widgets);
+    assert!(window.find("3 of 10 folders").is_some(), "the count alone: {:#?}", window.widgets);
+    // With the ring, the figure is in its centre alone.
+    let mut large = open(&f, 1120.0, 720.0);
+    large.draw();
+    assert!(large.find(&read).is_none(), "{:#?}", large.widgets);
+    // Compact: a short word in the centre, the whole in the image's name.
+    let (_f, window) = shown("space-short-under", 640.0, 400.0);
+    assert!(window.painted.iter().any(|p| p.text == "free"), "{:#?}", window.painted);
+    assert!(!window.painted.iter().any(|p| p.text.starts_with("free on")));
+    assert!(window.shows("free on C:"));
+}
+
+#[test]
+fn the_bars_are_drawn_for_every_row_or_for_none() {
+    let dirs = vec![
+        dir(r"C:\Users\demo", NO_PARENT, 100 * GB),
+        dir("demo-folder-with-a-rather-long-name-of-its-own", 0, 70 * GB),
+        dir("demo-a", 0, 30 * GB),
+    ];
+    for (width, height, count) in [(1120.0, 720.0, 2), (900.0, 600.0, 0)] {
+        let f = Fixture::new(&format!("space-bar-rule-{width}"));
+        load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs.clone()));
+        let window = open(&f, width, height);
+        assert_eq!(bars(&window).len(), count, "{width}");
+    }
+}
+
+#[test]
+fn a_long_name_or_one_with_backticks_is_whole_in_the_title_and_in_the_row() {
+    for name in ["demo `x` folder".to_string(), format!("demo-{}", "long-".repeat(39))] {
+        for (width, height) in [(900.0, 600.0), (320.0, 200.0)] {
+            let f = Fixture::new(&format!("space-name-{width}-{}", name.len()));
+            let dirs = vec![dir(r"C:\Users\demo", NO_PARENT, 100 * GB), dir(&name, 0, 90 * GB), dir("demo-b", 0, 10 * GB)];
+            load(&f, report(vec![root(r"C:\Users\demo", Some(0))], dirs));
+            let mut window = open(&f, width, height);
+            let said = format!("{name} takes more than half");
+            assert!(window.headings().contains(&said), "{width}: {:?}", window.headings());
+            // Drawn as it is, backticks and all.
+            assert!(window.painted.iter().any(|p| p.text == said), "{width}: {:?}", window.painted);
+            let elided = window.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == name && t.galley.elided));
+            if name.len() > 100 {
+                assert!(elided, "{width}: the row's name is cut with a sign");
+                assert!(window.declared.contains(&(name.clone(), name.clone())), "{width}: {:?}", window.declared);
+            }
+            assert!(window.shows(&format!("{name}, ")), "{width}");
+            f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
+            window.draw();
+            assert!(window.headings().contains(&name), "{width}: {:?}", window.headings());
+            let beyond: Vec<_> = window.widgets.iter().filter(|w| w.rect.right() > width + 0.5).collect();
+            assert!(beyond.is_empty(), "{width}: {beyond:?}");
+        }
+    }
+}
+
+#[test]
+fn no_text_of_the_closed_screen_is_under_14_points() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            for state in ["first", "scanning", "loaded", "drilled"] {
+                let f = Fixture::new(&format!("space-points-{width}-{}-{state}", lang.tag()));
+                *f.core.lang.lock().unwrap() = lang;
+                match state {
+                    "first" => {}
+                    "scanning" => running_scan(&f, 10, 3),
+                    _ => load(&f, demo()),
+                }
+                let mut window = open(&f, width, height);
+                disk(&f);
+                f.core.shared.lock().unwrap().space.held = vec![held(5 * GB)];
+                if state == "drilled" {
+                    f.core.shared.lock().unwrap().space.show = Some(Show { at: Some(1), others: false, about: false });
+                }
+                window.draw();
+                // Between the strip and the navigation.
+                let top = window.widgets.iter().filter(|w| w.role == egui::accesskit::Role::Heading).map(|w| w.rect.top()).fold(f32::MAX, f32::min);
+                let bottom = window.widget(lang.t(Msg::NavSpace)).rect.top();
+                let mut seen = 0;
+                for s in &window.shapes {
+                    let egui::Shape::Text(t) = &s.shape else { continue };
+                    if t.pos.y < top - 1.0 || t.pos.y > bottom || t.galley.job.text.is_empty() {
+                        continue;
+                    }
+                    seen += 1;
+                    let small = t.galley.job.sections.iter().any(|s| s.format.font_id.size < 14.0);
+                    assert!(!small, "{width} {lang:?} {state}: {:?}", t.galley.job.text);
+                }
+                assert!(seen > 2, "{width} {lang:?} {state}: {seen}");
+            }
+        }
+    }
 }

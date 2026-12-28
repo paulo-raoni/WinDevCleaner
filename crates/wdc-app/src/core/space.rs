@@ -586,6 +586,47 @@ pub fn segments(level: &Level) -> Vec<Segment> {
     out
 }
 
+// Colours.
+
+/// The places of the palette: one for each named part, and the last for the others.
+pub const PLACES: usize = SEGMENTS + 1;
+
+/// What a folder is known by from a running scan to its result: its path, case and separators
+/// aside.
+pub fn folder_key(path: &str) -> String {
+    key(path)
+}
+
+/// What the loose files of the folder at `path` are known by: no folder is called so.
+pub fn files_key(path: &str) -> String {
+    format!("{}|files", key(path))
+}
+
+/// The places of the palette that the named parts of the top have, by folder: one keeps its
+/// place for as long as it is named.
+#[derive(Clone, Debug, Default)]
+pub struct Places(HashMap<String, usize>);
+
+impl Places {
+    /// The place of each of `named`, at most [`PLACES`] of them. With `others` the last place is
+    /// theirs, and no named one has it.
+    pub fn assign(&mut self, named: &[String], others: bool) -> Vec<usize> {
+        let limit = if others { SEGMENTS } else { PLACES };
+        self.0.retain(|folder, &mut place| place < limit && named.contains(folder));
+        named
+            .iter()
+            .map(|folder| {
+                if let Some(&place) = self.0.get(folder) {
+                    return place;
+                }
+                let place = (0..limit).find(|p| !self.0.values().any(|v| v == p)).unwrap_or(0);
+                self.0.insert(folder.clone(), place);
+                place
+            })
+            .collect()
+    }
+}
+
 // The running scan, folder by folder.
 
 /// A top folder of the running scan.
@@ -593,6 +634,22 @@ pub fn segments(level: &Level) -> Vec<Segment> {
 pub struct Top {
     pub name: String,
     path: String,
+}
+
+impl Top {
+    /// What it is known by, as [`folder_key`] writes it.
+    pub fn key(&self) -> &str {
+        &self.path
+    }
+}
+
+/// What a running scan has finished, as its result would list it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReadList {
+    /// The folders with a row of their own, the largest first, and what each holds.
+    pub named: Vec<(usize, u64)>,
+    /// What all the others hold together.
+    pub rest: u64,
 }
 
 /// What a finished part of the running scan holds: a folder, or the small folders that passed
@@ -699,6 +756,23 @@ impl Reading {
             Some(d) => d.bytes = d.bytes.saturating_add(bytes),
             None => self.done.push(Done { folder: None, bytes }),
         }
+    }
+
+    /// What is done by the rule of [`segments`]: the first [`SEGMENTS`] folders of at least a
+    /// hundredth of what is done, and all the others together. A single other stands alone.
+    pub fn list(&self) -> ReadList {
+        let mut folders: Vec<(usize, u64)> =
+            self.done.iter().filter(|d| d.bytes > 0).filter_map(|d| d.folder.map(|f| (f, d.bytes))).collect();
+        folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| self.folders[a.0].name.cmp(&self.folders[b.0].name)));
+        let small = self.done.iter().filter(|d| d.folder.is_none()).fold(0u64, |sum, d| sum.saturating_add(d.bytes));
+        let total = folders.iter().fold(small, |sum, f| sum.saturating_add(f.1));
+        let large = |f: &&(usize, u64)| u128::from(f.1) * 100 >= u128::from(total);
+        let mut own = folders.iter().take(SEGMENTS).take_while(large).count();
+        if folders.len() - own == 1 && small == 0 {
+            own = folders.len();
+        }
+        let rest = folders.split_off(own).iter().fold(small, |sum, f| sum.saturating_add(f.1));
+        ReadList { named: folders, rest }
     }
 
     /// The folder being read.
@@ -917,6 +991,49 @@ mod tests {
         assert_eq!(of(&[1000, 5]), vec![(1, false), (1, false)]);
         // Exactly a hundredth has its own.
         assert_eq!(of(&[98, 1, 1]), vec![(1, false), (1, false), (1, false)]);
+    }
+
+    #[test]
+    fn a_named_folder_keeps_its_place_and_none_is_shared() {
+        let names = |of: &[&str]| of.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let apart = |places: &[usize]| places.iter().collect::<HashSet<_>>().len() == places.len();
+        let mut places = Places::default();
+        // One is named first and keeps its place when a larger one passes it.
+        assert_eq!(places.assign(&names(&["a"]), false), [0]);
+        assert_eq!(places.assign(&names(&["b", "a"]), false), [1, 0]);
+        // Six named and no others: the sixth takes the last place.
+        let six = names(&["b", "a", "c", "d", "e", "f"]);
+        assert_eq!(places.assign(&six, false), [1, 0, 2, 3, 4, 5]);
+        // Seven: five named, and the last place is the others'.
+        let five = places.assign(&names(&["f", "a", "c", "d", "e"]), true);
+        assert!(apart(&five) && five.iter().all(|&p| p < SEGMENTS), "{five:?}");
+        // The one that fell among the others gave its place back.
+        assert_eq!(five, [1, 0, 2, 3, 4]);
+        // And back to six.
+        let back = places.assign(&six, false);
+        assert!(apart(&back), "{back:?}");
+        assert_eq!(back, [5, 0, 2, 3, 4, 1]);
+    }
+
+    #[test]
+    fn a_scan_lists_what_is_done_as_its_result_will() {
+        let folders = (0..8).map(|i| (format!("demo-{i}"), format!(r"C:\Users\demo\demo-{i}"))).collect();
+        let mut reading = Reading::new(folders, true);
+        let done = |folder, bytes| Done { folder, bytes };
+        // Five of at least a hundredth, the largest first, and the rest together.
+        reading.done = vec![done(Some(0), 10), done(Some(1), 30), done(Some(2), 20), done(Some(3), 40), done(Some(4), 50), done(Some(5), 60), done(Some(6), 5)];
+        let list = reading.list();
+        assert_eq!(list.named, [(5, 60), (4, 50), (3, 40), (1, 30), (2, 20)]);
+        assert_eq!(list.rest, 15);
+        // A single other folder stands alone.
+        reading.done.truncate(6);
+        assert_eq!((reading.list().named.len(), reading.list().rest), (6, 0));
+        // With what passed between two reports it is one of the others.
+        reading.done.push(done(None, 1));
+        assert_eq!((reading.list().named.len(), reading.list().rest), (5, 11));
+        // Under a hundredth of what is done, none has a name.
+        reading.done = vec![done(Some(0), 1000), done(Some(1), 9), done(Some(2), 9)];
+        assert_eq!((reading.list().named, reading.list().rest), (vec![(0, 1000)], 18));
     }
 
     fn reading(ordered: bool) -> Reading {

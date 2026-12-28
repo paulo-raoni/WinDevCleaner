@@ -41,28 +41,22 @@ messages! {
     AppSpaceStopped =>
         "The scan stopped before the end",
         "A análise parou antes do fim";
-    AppSpaceHolds =>
-        "{name} holds {size}",
-        "{name} tem {size}";
 
-    AppSpaceRead =>
-        "{size} read in {n} folders.",
-        "{size} lidos em {n} pastas.";
-    AppSpaceReadOne =>
-        "{size} read in 1 folder.",
-        "{size} lidos em 1 pasta.";
-    AppSpaceNotPersonal =>
-        "Your personal folders were not read.",
-        "Suas pastas pessoais não foram lidas.";
+    AppSpaceSizeRead =>
+        "{size} read",
+        "{size} lidos";
+    AppSpaceSizeReadNotPersonal =>
+        "{size} read, without your personal folders",
+        "{size} lidos, sem suas pastas pessoais";
     AppSpaceReadUntil =>
         "{size} read until then.",
         "{size} lidos até ali.";
     AppSpaceUnread =>
-        "{n} could not be read.",
-        "{n} não puderam ser lidas.";
+        "{n} folders could not be read.",
+        "{n} pastas não puderam ser lidas.";
     AppSpaceUnreadOne =>
-        "1 could not be read.",
-        "1 não pôde ser lida.";
+        "One folder could not be read.",
+        "Uma pasta não pôde ser lida.";
 
     AppSpaceLoose =>
         "Files",
@@ -80,18 +74,15 @@ messages! {
         "Ring of the folders read. {centre} {under}",
         "Anel das pastas analisadas. {centre} {under}";
 
-    AppSpaceCaption =>
-        "Outside, the folders read. Inside, the quarantine.",
-        "Por fora, as pastas analisadas. Por dentro, a quarentena.";
-    AppSpaceCaptionAlone =>
-        "The folders read",
-        "As pastas analisadas";
-    AppSpaceInside =>
-        "Inside {name}",
-        "Dentro de {name}";
     AppSpaceFreeOn =>
         "free on {volume}",
         "livres em {volume}";
+    AppSpaceFreeWord =>
+        "free",
+        "livres";
+    AppSpaceAmber =>
+        "In amber, the quarantine: {size}",
+        "Em âmbar, a quarentena: {size}";
     AppSpaceReadWord =>
         "read",
         "lidos";
@@ -111,6 +102,9 @@ messages! {
     AppSpaceAbout =>
         "About this scan",
         "Sobre esta análise";
+    AppSpaceWhere =>
+        "Where it is",
+        "Onde fica";
     AppSpaceAll =>
         "All folders",
         "Todas as pastas";
@@ -129,29 +123,29 @@ messages! {
         "Scanning...",
         "Analisando...";
     AppSpaceReady =>
-        "{done} of {n} folders ready",
-        "{done} de {n} pastas prontas";
-    AppSpaceNothingChanges =>
-        "Nothing changes on your disk",
-        "Nada muda no disco";
+        "{done} of {n} folders",
+        "{done} de {n} pastas";
+    AppSpaceReadyUnchanged =>
+        "{done} of {n} folders. Nothing changes on your disk.",
+        "{done} de {n} pastas. Nada muda no disco.";
     AppSpaceReading =>
         "reading",
         "lendo";
+    AppSpaceReadingName =>
+        "Reading {name}",
+        "Lendo {name}";
+    AppSpaceFiles =>
+        "{n} files",
+        "{n} arquivos";
     AppSpaceAboutSize =>
         "{name}, about {size}",
         "{name}, cerca de {size}";
-    AppSpaceQueued =>
-        "{name}, not read yet",
-        "{name}, ainda não lida";
     AppSpaceSmall =>
         "Other folders and files",
         "Outras pastas e arquivos";
-    AppSpaceMoreReady =>
-        "{n} more ready",
-        "Mais {n} prontas";
-    AppSpaceMoreToRead =>
-        "and {n} more to read",
-        "e mais {n} para ler";
+    AppSpaceStillToRead =>
+        "{n} still to read",
+        "Faltam {n}";
 
     AppSpacePersonal =>
         "Personal folders not read:",
