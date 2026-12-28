@@ -7,7 +7,7 @@ use eframe::egui::{self, pos2, vec2, Rect, Stroke};
 
 use wdc_core::i18n::{Lang, Msg};
 
-use super::frame::{dock_edges, leave_settings};
+use super::frame::leave_settings;
 use super::kit::text::{title, title_height, TitleOptions};
 use super::kit::widgets::{option_font, section_title, segments, segments_size, switch, switch_size, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
@@ -169,9 +169,9 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     }
     let window = ui.ctx().viewport_rect();
     let d = Density::of(window.width(), window.height());
-    let edges = dock_edges(window, d);
-    let area = Rect::from_x_y_ranges(edges, ui.available_rect_before_wrap().y_range());
-    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+    // The page's own width: the dock's edges.
+    let edges = ui.available_rect_before_wrap().x_range();
+    ui.scope(|ui| {
         head(ui, lang, core, d);
         ui.add_space(d.pick(12.0, 6.0, 4.0));
         if core.prefs_not_saved() {

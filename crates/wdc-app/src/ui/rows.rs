@@ -13,10 +13,8 @@ use super::super::approval::separator;
 use super::super::kit::widgets::{self, cap_middle, focus_ring, Button};
 use super::super::kit::{self, motion, Density, Icon, Palette, Text};
 
-/// The widest the column of a page gets.
-const COLUMN: f32 = 760.0;
-/// The share bar is drawn only in a column at least this wide.
-const SHARE_FROM: f32 = 620.0;
+/// The share bar is drawn only in a column at least this wide: not in a 640 point window.
+const SHARE_FROM: f32 = 624.0;
 /// Between the items of what a row opens to.
 const BETWEEN: f32 = 6.0;
 
@@ -91,7 +89,7 @@ pub(in crate::ui) fn apart(ui: &mut Ui) {
 
 /// The width of the page's column, inside `ui`.
 pub(in crate::ui) fn column_width(ui: &Ui) -> f32 {
-    (ui.available_width() - kit::gutter()).min(COLUMN)
+    super::super::list_widths(ui).0
 }
 
 /// The rows of one list as they are drawn: which of them take the keyboard and how they come in.
@@ -130,9 +128,9 @@ impl List {
     }
 }
 
-/// The page's column, centred. At Regular `head` stays and `list` scrolls; in smaller windows all
-/// of it is one scroll. The scroll bar stands beside the column, and its room is always kept free,
-/// so that opening a row never shifts it. `offset` moves the list there; the offset drawn is
+/// The page's column, from edge to edge. At Regular `head` stays and `list` scrolls; in smaller windows all
+/// of it is one scroll. The scroll bar's room is always kept free beside the column, so that opening
+/// a row never shifts it. `offset` moves the list there; the offset drawn is
 /// returned.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn column(
@@ -144,11 +142,8 @@ pub(in crate::ui) fn column(
     head: impl FnOnce(&mut Ui),
     list: impl FnOnce(&mut Ui, &mut List),
 ) -> f32 {
-    let (room, gutter) = (ui.available_width(), kit::gutter());
-    let width = column_width(ui);
-    // Where the margins do not hold the bar, the column and it take the room together.
-    let outer = if (room - width) / 2.0 >= gutter { width } else { width + gutter };
-    widgets::centred(ui, outer, |ui| {
+    let (width, outer) = super::super::list_widths(ui);
+    ui.scope(|ui| {
         let own = |ui: &mut Ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -168,7 +163,7 @@ pub(in crate::ui) fn column(
             area = area.vertical_scroll_offset(offset);
         }
         let shown = ui.scope(|ui| {
-            ui.set_max_width(width + gutter);
+            ui.set_max_width(outer);
             kit::scroll(ui, area, |ui| {
                 ui.vertical(|ui| {
                     own(ui);
@@ -186,6 +181,7 @@ pub(in crate::ui) fn column(
         ui.data_mut(|d| d.insert_temp(drawn, Column { area: out.id, rect: shown.response.rect, max }));
         out.state.clamped_offset().y
     })
+    .inner
 }
 
 /// The column's list, as last drawn.

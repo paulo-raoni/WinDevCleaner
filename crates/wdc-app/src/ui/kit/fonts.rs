@@ -93,7 +93,7 @@ impl Density {
 /// A named text style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Text {
-    /// The act of a request.
+    /// The act of a request in a low window.
     Title,
     /// A section, or who asks.
     Heading,
@@ -116,7 +116,7 @@ pub enum Text {
     Open,
     OpenStrong,
     OpenPath,
-    /// The title of a request, a draft and a result, and the line under it on undoing.
+    /// The title of every screen, and the line under it on undoing.
     Head,
     Undo,
 }

@@ -40,6 +40,29 @@ use crate::core::{AppCore, View};
 const ENTRANCE: f64 = 0.2;
 const RISE: f32 = 8.0;
 
+/// The part of `panel` between the page's two edges: the navigation dock's, on whole pixels. Every
+/// screen starts and ends on them, an open request too, which has no dock.
+fn page(ui: &egui::Ui, density: kit::Density, panel: egui::Rect) -> egui::Rect {
+    let edges = frame::dock_edges(ui.ctx().viewport_rect(), density);
+    let points = ui.ctx().pixels_per_point();
+    let whole = |v: f32| (v * points).round() / points;
+    egui::Rect::from_x_y_ranges(whole(edges.min)..=whole(edges.max), panel.y_range())
+}
+
+/// For a list in `ui`, which is as wide as the page or as its column: how wide its content is,
+/// and how wide the list is with its scroll bar. At Regular the content ends on the edge and the
+/// bar stands in the window's margin; smaller, where the margin does not hold the bar, the
+/// content ends one gutter before the edge.
+pub(in crate::ui) fn list_widths(ui: &egui::Ui) -> (f32, f32) {
+    let (width, gutter) = (ui.available_width(), kit::gutter());
+    let window = ui.ctx().viewport_rect().size();
+    if kit::Density::of(window.x, window.y) == kit::Density::Regular {
+        (width, width + gutter)
+    } else {
+        ((width - gutter).max(1.0), width)
+    }
+}
+
 /// Whether a screen draws the page's title itself. It does not until its file says so:
 ///
 /// ```ignore
@@ -191,16 +214,15 @@ impl WdcApp {
         let density = kit::Density::of(window.x, window.y);
         let p = kit::Palette::of(ui);
         if on_request {
-            let margin = match density {
-                kit::Density::Regular => egui::Margin { left: 28, right: 28, top: 4, bottom: 12 },
-                kit::Density::Compact => egui::Margin { left: 10, right: 10, top: 2, bottom: 8 },
-                // At the right, room for the scroll bar.
-                kit::Density::Tiny => egui::Margin { left: 8, right: 8, top: 0, bottom: 4 },
+            let (top, bottom) = match density {
+                kit::Density::Regular => (4, 12),
+                kit::Density::Compact => (2, 8),
+                kit::Density::Tiny => (0, 4),
             };
-            let frame = egui::Frame::new().fill(p.bg).inner_margin(margin);
+            let frame = egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 0, right: 0, top, bottom });
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-                let area = ui.max_rect();
-                self.plan.show(ui, lang, &core, area);
+                let area = page(ui, density, ui.max_rect());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.plan.show(ui, lang, &core, area));
             });
             // No navigation: a tip that was up goes.
             self.tips.show(ui.ctx(), lang, &core);
@@ -209,11 +231,9 @@ impl WdcApp {
 
         frame::navigation(ui, lang, &core, view, &mut self.tips);
 
-        // The same edges as the strip above.
-        let side = density.pick(20, 10, 6);
-        let margin = egui::Margin { left: side, right: side, top: density.pick(12, 4, 2), bottom: 0 };
+        let margin = egui::Margin { left: 0, right: 0, top: density.pick(12, 4, 2), bottom: 0 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(margin)).show(ui, |ui| {
-            let mut area = ui.max_rect();
+            let mut area = page(ui, density, ui.max_rect());
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {

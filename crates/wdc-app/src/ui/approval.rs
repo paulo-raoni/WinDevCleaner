@@ -31,7 +31,11 @@ use crate::core::{AppCore, Card, Snapshot};
 
 /// The width of the ring's column, and the least area that has one.
 pub(super) const RING: f32 = 372.0;
-pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
+/// The page's widest, 900, less what rounding to whole pixels may take from it.
+pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(899.5, 480.0);
+/// The half side of the ring's square over the radius of its plate, as `kit::disk` draws it: the
+/// rest is the glow and the moving slice.
+pub(super) const PLATE: f32 = 1.1;
 /// The seconds the slice travels.
 pub(super) const TRAVEL: f64 = 0.5;
 
@@ -49,9 +53,13 @@ pub(super) fn request(
     let d = Density::of(window.x, window.y);
     let act = a.act.clone();
     let mut column = area;
+    // The smaller windows' margin does not hold the list's bar.
+    if d != Density::Regular {
+        column.max.x -= super::kit::gutter();
+    }
     if area.width() >= RING_FROM.x && area.height() >= RING_FROM.y && actable(&a.plan).next().is_some() {
-        let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
-        column.min.x = stage.right() + 28.0;
+        let (stage, beside) = ring_column(ui, area, RING);
+        column.min.x = beside;
         ring(ui, lang, core, &a, &act, stage);
     }
 
@@ -350,7 +358,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     // that they stay above the list.
     let low = d == Density::Compact && ui.ctx().viewport_rect().height() < 400.0;
     let icon = d.pick(34.0, if low { 22.0 } else { 24.0 }, 18.0);
-    let large = kit::text::TitleOptions { head: !low, ..Default::default() };
+    let large = kit::text::TitleOptions { low, ..Default::default() };
     let (heading, undo) = (if low { Text::Title } else { Text::Head }, if low { Text::Lead } else { Text::Undo });
     // As wide as the answers: they share both edges.
     let inner = width;
@@ -812,9 +820,36 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     (data, caption, scope)
 }
 
+/// The side of the ring's square in a column of this size.
+fn stage_side(width: f32, height: f32) -> f32 {
+    (width - 16.0).min(height - 32.0)
+}
+
+/// The widest square whose glow stays in a window with `margin` beside the page, its plate on
+/// the page's edge. For a ring whose centre has a figure alone, which fits a narrowed one.
+pub(super) fn glow_fits(margin: f32) -> f32 {
+    2.0 * margin / (1.0 - 1.0 / PLATE)
+}
+
+/// The room between the ring's plate and what stands beside it.
+const BESIDE_RING: f32 = 28.0;
+
+/// The ring's column of `width` at the left of `area`, and where what is beside it starts. The
+/// plate starts on the area's left edge, with the glow in the window's margin. The ring keeps its
+/// size, for the words in its centre to fit: where the margin is narrower than the glow, the
+/// glow's faded rim passes the window's edge.
+pub(super) fn ring_column(ui: &egui::Ui, area: Rect, width: f32) -> (Rect, f32) {
+    let side = stage_side(width, area.height());
+    let points = ui.ctx().pixels_per_point();
+    let whole = |v: f32| (v * points).round() / points;
+    let inset = whole((width - side / PLATE) / 2.0);
+    let stage = Rect::from_min_size(area.min - vec2(inset, 0.0), vec2(width, area.height()));
+    (stage, whole(area.left() + side / PLATE + BESIDE_RING))
+}
+
 /// A ring in the middle of `stage`. What its caption says is in its name.
 pub(super) fn stage(ui: &mut egui::Ui, data: &Ring, travel: f32, stage: Rect) {
-    let side = (stage.width() - 16.0).min(stage.height() - 32.0);
+    let side = stage_side(stage.width(), stage.height());
     let top = stage.top() + ((stage.height() - side) / 2.0).max(0.0);
     let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
     ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, data, travel));

@@ -73,9 +73,8 @@ pub(super) struct Beside {
     pub counts: Option<(u64, u64, Lang)>,
 }
 
-/// The widest the ring's column grows beside a short text, and its share of the area.
+/// The ring's column beside a short text, where it takes more room.
 const RING_WIDE: f32 = 456.0;
-const RING_SHARE: f32 = 0.43;
 
 /// A page of the plan screen: the ring on the left where there is room for it, and beside it a
 /// column that scrolls.
@@ -92,9 +91,9 @@ pub(super) fn page(
     let area = ui.available_rect_before_wrap();
     let mut rest = area;
     if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() >= RING_FROM.y) {
-        let width = if b.wide { (area.width() * RING_SHARE).clamp(RING, RING_WIDE) } else { RING };
-        let stage = Rect::from_min_size(area.min, vec2(width, area.height()));
-        rest.min.x = stage.right() + 28.0;
+        let width = if b.wide { RING_WIDE } else { RING };
+        let (stage, beside) = approval::ring_column(ui, area, width);
+        rest.min.x = beside;
         // Without a journey, the ring is at once as it ends.
         let travel = b.travels.map_or(1.0, |id| motion::progress(ui, id, core.platform.read().motion(), b.secs));
         let mut ring = b.ring;
@@ -104,7 +103,10 @@ pub(super) fn page(
         approval::stage(ui, &ring, travel, stage);
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+        let (inner, outer) = super::list_widths(ui);
+        ui.set_max_width(outer);
         scroll.list(ui, id, |ui| {
+            ui.set_max_width(inner);
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
             column(ui, d);
             ui.add_space(8.0);
@@ -112,7 +114,7 @@ pub(super) fn page(
     });
 }
 
-/// The large title of a page.
+/// The title of a page, with no air.
 pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
     kit::text::title(ui, d, text, Default::default());
 }
@@ -150,7 +152,7 @@ pub(super) fn head(ui: &mut egui::Ui, d: Density, text: &str) {
     if d == Density::Regular {
         ui.add_space(air(ui, d).above);
     }
-    kit::text::title(ui, d, text, kit::text::TitleOptions { head: true, ..Default::default() });
+    kit::text::title(ui, d, text, Default::default());
 }
 
 /// The line under such a title, which says what can be undone.
@@ -178,15 +180,14 @@ fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, headin
             ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_size(room);
                 let left = vec2(width - BESIDE_TITLE - button.x, room.y);
-                let large = kit::text::TitleOptions { head: true, ..Default::default() };
                 ui.allocate_ui_with_layout(left, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    kit::text::title(ui, d, heading, large);
+                    kit::text::title(ui, d, heading, Default::default());
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| another(ui, lang, core, d, true));
             });
             return true;
         }
-        kit::text::title(ui, d, heading, kit::text::TitleOptions { head: true, ..Default::default() });
+        kit::text::title(ui, d, heading, Default::default());
         return false;
     }
     head(ui, d, heading);

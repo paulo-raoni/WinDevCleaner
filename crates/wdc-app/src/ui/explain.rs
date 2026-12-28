@@ -15,16 +15,13 @@ use wdc_core::rules::{Class, CondResult, Found, Origin};
 
 use super::decide::Scroll;
 use super::item::{self, Head, Measures};
-use super::kit::widgets::{cap_middle, centred, column};
+use super::kit::widgets::{cap_middle, column};
 use super::kit::{self, Density, Icon, Palette, Text};
 use super::list::icon_of;
 use super::plan::{air, under_head};
 use super::shared::item_words;
 use crate::core::notice::shown_path;
 use crate::core::{AppCore, View};
-
-/// The widest the page's column grows.
-const WIDEST: f32 = 720.0;
 
 /// What the screen says first about an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,16 +201,22 @@ impl Screen {
             ui.spacing_mut().scroll.fade.strength = 0.0;
         }
         let height = &mut self.empty;
-        self.scroll.list(ui, at, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-            match &e {
-                None => nothing(ui, lang, core, d, area, height),
-                Some(e) => {
-                    let open = opened.as_ref().is_some_and(|o| Arc::ptr_eq(o, e));
-                    centred(ui, WIDEST, |ui| page(ui, lang, core, d, e, open));
-                    ui.add_space(8.0);
+        let (inner, outer) = super::list_widths(ui);
+        let scroll = &mut self.scroll;
+        ui.scope(|ui| {
+            ui.set_max_width(outer);
+            scroll.list(ui, at, |ui| {
+                ui.set_max_width(inner);
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                match &e {
+                    None => nothing(ui, lang, core, d, area, height),
+                    Some(e) => {
+                        let open = opened.as_ref().is_some_and(|o| Arc::ptr_eq(o, e));
+                        page(ui, lang, core, d, e, open);
+                        ui.add_space(8.0);
+                    }
                 }
-            }
+            });
         });
     }
 }
@@ -278,14 +281,13 @@ fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str, said: Option<&
     if d == Density::Regular {
         ui.add_space(air(ui, d).above);
     }
-    let large = kit::text::TitleOptions { head: true, ..Default::default() };
     ui.horizontal_top(|ui| {
         let font = Text::Head.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;
         let (slot, _) = ui.allocate_exact_size(vec2(size, line), Sense::hover());
         icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + cap_middle(ui.painter(), font)), size, ink);
         ui.vertical(|ui| {
-            kit::text::title(ui, d, text, large);
+            kit::text::title(ui, d, text, Default::default());
             if let Some(said) = said {
                 under_head(ui, d, said);
             }

@@ -10,8 +10,8 @@ use wdc_core::diff::{Change, Diff, DiffOptions};
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
-use super::kit::text::{title, TitleOptions};
-use super::kit::widgets::{cap_middle, centred, focus_ring, share_bar, trend, Button, Kind};
+use super::kit::text::title;
+use super::kit::widgets::{cap_middle, focus_ring, share_bar, trend, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::list::{button, opener, several, toggled};
 use super::shared::item_words;
@@ -19,9 +19,6 @@ use super::space::short;
 use crate::core::growth::{date, listed, not_enough, Clock, Item, Listed};
 use crate::core::notice::shown_path;
 use crate::core::AppCore;
-
-/// The widest the column gets.
-const WIDEST: f32 = 760.0;
 
 /// Under this height the whole page scrolls.
 const SHORT: f32 = 220.0;
@@ -119,9 +116,9 @@ impl Screen {
         let d = Density::of(window.x, window.y);
         let page = self.page(core);
         let moving = core.platform.read().motion();
-        centred(ui, WIDEST, |ui| {
-            // Beside the scroll bar, shown or not, so that the sizes stay where they are.
-            let inner = (ui.available_width() - super::kit::gutter()).max(1.0);
+        // Beside the scroll bar, shown or not, so that the sizes stay where they are.
+        let (inner, outer) = super::list_widths(ui);
+        ui.scope(|ui| {
             let whole = d == Density::Tiny || ui.available_height() < SHORT;
             let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("growth");
             if std::mem::take(&mut self.to_top) {
@@ -134,6 +131,7 @@ impl Screen {
                 });
                 ui.add_space(d.pick(14.0, 8.0, 4.0));
             }
+            ui.set_max_width(outer);
             super::kit::scroll(ui, scroll, |ui| {
                 ui.set_max_width(inner);
                 if whole {
@@ -197,10 +195,9 @@ impl Screen {
     fn head(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, page: &Page) {
         let p = Palette::of(ui);
         ui.spacing_mut().item_spacing.y = d.pick(6.0, 3.0, 2.0);
-        let options = TitleOptions { head: true, ..Default::default() };
         match page {
             Page::None { title: said, error, scanning } => {
-                title(ui, d, lang.t(*said), options);
+                title(ui, d, lang.t(*said), Default::default());
                 line(ui, d, Text::Undo, p.text_2, lang.t(Msg::AppGrowthNone));
                 ui.add_space(d.pick(14.0, 8.0, 4.0));
                 let mut button = Button::new(Kind::Primary, Icon::Disk, lang.t(Msg::AppScan), d);
@@ -219,7 +216,7 @@ impl Screen {
                 }
             }
             Page::Changes { diff, listed } => {
-                title(ui, d, &finding(lang, diff.delta_bytes), options);
+                title(ui, d, &finding(lang, diff.delta_bytes), Default::default());
                 // "No folder changed" only where nothing at all is listed: a large file or a count
                 // of folders not shown would make it untrue.
                 let rows = !listed.grew.is_empty() || !listed.shrank.is_empty();

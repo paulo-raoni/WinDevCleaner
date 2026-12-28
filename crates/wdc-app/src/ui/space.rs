@@ -18,6 +18,7 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 use wdc_core::scan::{ScanReport, NO_PARENT};
 
+use super::approval::{glow_fits, PLATE};
 use super::kit::disk::{self, Choices, Key, Pace, Ring};
 use super::kit::motion;
 use super::kit::text::{shortened, TitleOptions};
@@ -907,14 +908,16 @@ impl Screen {
         }
         let allowed = core.platform.read().motion();
         let area = ui.available_rect_before_wrap();
+        let (inner, outer) = super::list_widths(ui);
         if d == Density::Tiny || area.height() < SHORT {
             // The whole page scrolls as one, without the ring.
             let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("space-page", self.at));
             if std::mem::take(&mut self.to_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
+            ui.set_max_width(outer);
             super::kit::scroll(ui, scroll, |ui| {
-                ui.set_max_width((area.width() - super::kit::gutter()).max(1.0));
+                ui.set_max_width(inner);
                 self.head(ui, lang, d, &page, false);
                 if matches!(page.buttons, Buttons::Scan) {
                     ui.add_space(UNDER_LEAD - ui.spacing().item_spacing.y);
@@ -930,7 +933,11 @@ impl Screen {
         }
 
         let (left_width, gap) = (d.pick(380.0, 190.0, 190.0), d.pick(28.0, 14.0, 14.0));
-        let right = Rect::from_min_max(pos2(area.left() + left_width + gap, area.top()), pos2(area.right(), area.bottom() - 4.0));
+        // The ring's plate starts on the page's left edge, and what is beside it follows.
+        let widest = d.pick(370.0_f32, 180.0, 180.0).min(left_width);
+        let glow = |side: f32| side / 2.0 * (1.0 - 1.0 / PLATE);
+        let shift = ((left_width - widest) / 2.0 + glow(widest)).round();
+        let right = Rect::from_min_max(pos2(area.left() + left_width - shift + gap, area.top()), pos2(area.right(), area.bottom() - 4.0));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
         self.head(&mut head, lang, d, &page, true);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
@@ -939,7 +946,8 @@ impl Screen {
         let first = matches!(page.buttons, Buttons::Scan);
         let buttons_top = if first { head.min_rect().bottom() + UNDER_LEAD } else { right.bottom() - buttons };
         let under = if buttons > 0.0 { d.pick(14.0, 8.0, 8.0) } else { 0.0 };
-        let list = Rect::from_min_max(pos2(right.left() - REACH, top), pos2(right.right(), (buttons_top - under).max(top)));
+        let past = outer - area.width();
+        let list = Rect::from_min_max(pos2(right.left() - REACH, top), pos2(right.right() + past, (buttons_top - under).max(top)));
         let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
         list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("space-list", self.at));
@@ -961,18 +969,22 @@ impl Screen {
         let beneath = Some(page.ring.beneath.clone()).filter(|w| !regular && !w.is_empty());
         let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
         let line_font = Text::Line.font(d);
-        let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, left_width).size().y;
+        // What is written under the ring is centred on its plate, from the page's edge.
+        let under_ring = widest.min(glow_fits(area.left())) / PLATE;
+        let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y;
         let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
             + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
         let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { (area.height() - caption).min(180.0) }
             .min(left_width)
+            .min(glow_fits(area.left()))
             .max(1.0);
         let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
-        let square = Rect::from_min_size(pos2(area.left() + (left_width - side) / 2.0, from), vec2(side, side));
+        let square = Rect::from_min_size(pos2(area.left() - glow(side).round(), from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
         let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
         if caption > 0.0 {
-            let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + left_width, area.bottom()));
+            let wide = 2.0 * (square.center().x - area.left());
+            let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + wide, area.bottom()));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
             let p = Palette::of(&ui);
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -1075,7 +1087,7 @@ impl Screen {
                 self.back(ui, !response.clicked_by(egui::PointerButton::Primary));
             }
         }
-        let options = TitleOptions { head: true, plain: true, max_rows: Some(2), spoken: Some(&page.title), ..Default::default() };
+        let options = TitleOptions { plain: true, max_rows: Some(2), spoken: Some(&page.title), ..Default::default() };
         super::kit::text::title(ui, d, &page.title, options);
         let font = Text::Undo.font(d);
         let line_font = Text::Line.font(d);
