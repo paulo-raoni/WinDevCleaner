@@ -630,6 +630,25 @@ mod tests {
     }
 
     #[test]
+    fn a_call_cut_only_in_its_name_does_not_say_its_result_again() {
+        let result = "a demonstration result";
+        for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+            let f = Fixture::new(&format!("agent-name-cut-{width}"));
+            let target = format!(r"C:\demo\{}", "long-folder-".repeat(20));
+            let id = f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target }, Status::Running);
+            f.core.log.update(id, Status::Done, Some(result.into()), None);
+            f.core.shared.lock().unwrap().agent.open = Some(id);
+            let window = open(&f, width, height);
+            // The premise: the name is cut and the line is whole.
+            assert!(window.painted.iter().any(|p| p.elided && p.text.starts_with("Look at ")), "{width}: {:#?}", window.painted);
+            assert!(window.painted.iter().any(|p| !p.elided && p.text.contains(result)), "{width}: {:#?}", window.painted);
+            let in_tree = window.widgets.iter().filter(|w| w.text.contains(result)).count();
+            let drawn = window.painted.iter().filter(|p| p.text.contains(result)).count();
+            assert_eq!((in_tree, drawn), (1, 1), "{width}: {:#?}", window.widgets);
+        }
+    }
+
+    #[test]
     fn a_list_longer_than_the_window_still_has_a_clock_for_every_entry() {
         let f = Fixture::new("agent-clocks");
         (0..40).for_each(|n| folder(&f, AGENT, n));

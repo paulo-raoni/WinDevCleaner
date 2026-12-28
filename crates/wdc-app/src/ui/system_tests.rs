@@ -641,6 +641,8 @@ fn the_title_says_at_least_nothing_or_nothing_measured_as_the_freeable_kinds_all
             (vec![measured(Kind::RecycleBin, Some(1 << 30)), refused(Kind::MemoryDumps)], can(&at_least), true),
             (vec![measured(Kind::RecycleBin, Some(0))], lang.t(Msg::AppSystemNothingAtAll).to_string(), false),
             (vec![refused(Kind::LiveKernelReports)], lang.t(Msg::AppSystemNothingTitle).to_string(), true),
+            // One part measured, of the only freeable item.
+            (vec![item(Kind::ErrorReports, None, Some(1 << 30), ItemStatus::PartialNeedsAdmin)], can(&at_least), true),
         ]
     };
     for lang in [Lang::En, Lang::PtBr] {
@@ -1058,6 +1060,9 @@ fn a_group_says_its_sum_only_over_two_figures_or_more() {
     let f = Fixture::new("system-sum-unmeasured");
     let window = shown_items(&f, Lang::En, vec![page.clone(), hibernation(None, ItemStatus::Error)], None);
     assert_eq!(window.all(&size).len(), 1, "{:#?}", window.widgets);
+    // The group's head has no figure of its own, which would read as "at least".
+    let head = Lang::En.fmt(Msg::AppAtLeast, &[("size", &size)]);
+    assert!(window.find(&head).is_none(), "{:#?}", window.widgets);
     let f = Fixture::new("system-sum-two");
     let window = shown_items(&f, Lang::En, vec![page.clone(), hibernation(Some(6 << 30), ItemStatus::Measured)], None);
     assert!(window.find(&both).is_some(), "{:#?}", window.widgets);
@@ -1081,6 +1086,29 @@ fn no_bar_is_drawn_for_one_part_alone() {
         let f = Fixture::new(&format!("system-one-part-{n}"));
         let window = shown_items(&f, Lang::En, items, None);
         assert_eq!(window.widgets.iter().any(|w| w.role == Role::Image), drawn, "{n}: {:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn a_very_small_part_of_the_bar_is_still_drawn_wide_enough_to_be_seen() {
+    for (n, free, needs) in [(0, 1u64, 8u64 << 30), (1, 8 << 30, 1)] {
+        let f = Fixture::new(&format!("system-bar-small-{n}"));
+        let items = vec![
+            item(Kind::RecycleBin, None, Some(free), ItemStatus::Measured),
+            item(Kind::PageFile, None, Some(needs), ItemStatus::Measured),
+        ];
+        let window = shown_items(&f, Lang::En, items, None);
+        let bar = window.widgets.iter().find(|w| w.role == Role::Image).expect("the bar").rect;
+        let parts: Vec<egui::Rect> = window
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) if (r.rect.height() - bar.height()).abs() < 0.5 && (r.rect.top() - bar.top()).abs() < 0.5 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts.len(), 2, "{n}: {parts:?}");
+        assert!(parts.iter().all(|p| p.width() >= 4.99), "{n}: {parts:?}");
     }
 }
 
