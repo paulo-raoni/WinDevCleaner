@@ -150,8 +150,7 @@ impl Widget for Button<'_> {
     }
 }
 
-/// A destination of the navigation: its icon above its name, or the icon alone with the name in
-/// a tooltip. The one in use is marked by fill, outline and weight, is the only one Tab stops on,
+/// A destination of the navigation: its icon above its name, or the icon alone. The one in use is marked by fill, outline and weight, is the only one Tab stops on,
 /// and says to assistive technology that it is selected.
 pub struct Destination<'a> {
     pub icon: Icon,
@@ -199,11 +198,7 @@ impl Destination<'_> {
             self.icon.paint(painter, rect.center(), size, ink);
         }
         focus_ring(ui, &response);
-        if self.labelled {
-            response
-        } else {
-            response.on_hover_text(self.label)
-        }
+        response
     }
 }
 

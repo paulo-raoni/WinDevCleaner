@@ -74,9 +74,18 @@ pub struct Palette {
 impl Palette {
     /// The palette of what `ui` is drawn in.
     pub fn of(ui: &egui::Ui) -> Palette {
-        match super::contrast(ui.ctx()) {
+        Palette::chosen(ui.ctx(), ui.visuals().dark_mode)
+    }
+
+    /// The palette of the window, for what is painted on a layer of its own.
+    pub fn of_window(ctx: &egui::Context) -> Palette {
+        Palette::chosen(ctx, ctx.theme() == egui::Theme::Dark)
+    }
+
+    fn chosen(ctx: &egui::Context, dark: bool) -> Palette {
+        match super::contrast(ctx) {
             Some(c) => Palette::high_contrast(&c),
-            None if ui.visuals().dark_mode => Palette::dark(),
+            None if dark => Palette::dark(),
             None => Palette::light(),
         }
     }

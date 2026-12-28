@@ -21,6 +21,8 @@ mod settings;
 mod shared;
 mod space;
 mod system;
+mod tips;
+mod tips_art;
 mod zoom;
 
 #[cfg(test)]
@@ -82,6 +84,7 @@ pub struct WdcApp {
     system: system::Screen,
     programs: programs::Screen,
     agent: agent::Screen,
+    tips: tips::Tips,
 }
 
 impl WdcApp {
@@ -104,6 +107,7 @@ impl WdcApp {
             system: Default::default(),
             programs: Default::default(),
             agent: Default::default(),
+            tips: Default::default(),
         }
     }
 }
@@ -138,6 +142,11 @@ impl WdcApp {
     /// The width the notice panel's scroll bar took, when the panel was drawn.
     pub(crate) fn notice_bar(&self, ctx: &egui::Context) -> Option<f32> {
         ctx.data(|d| d.get_temp(egui::Id::unique(notice::BAR_TAKEN)))
+    }
+
+    /// The tip of the navigation the latest frame painted.
+    pub(crate) fn tip(&self) -> Option<tips::Shown> {
+        self.tips.shown()
     }
 
     /// The part of the open confirmation's list the latest frame showed.
@@ -193,10 +202,12 @@ impl WdcApp {
                 let area = ui.max_rect();
                 self.plan.show(ui, lang, &core, area);
             });
+            // No navigation: a tip that was up goes.
+            self.tips.show(ui.ctx(), lang, &core);
             return;
         }
 
-        frame::navigation(ui, lang, &core, view);
+        frame::navigation(ui, lang, &core, view, &mut self.tips);
 
         // The same edges as the strip above.
         let side = density.pick(20, 10, 6);
@@ -225,6 +236,8 @@ impl WdcApp {
                 }
             });
         });
+        // Last: it knows what this frame shows.
+        self.tips.show(ui.ctx(), lang, &core);
     }
 }
 

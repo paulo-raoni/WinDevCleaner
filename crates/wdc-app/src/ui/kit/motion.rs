@@ -38,7 +38,7 @@ const RISE: f32 = 10.0;
 const SLIDE: f32 = 60.0;
 
 /// The share of the way at this share of the time, eased out.
-pub(super) fn eased(of_time: f64) -> f32 {
+pub(crate) fn eased(of_time: f64) -> f32 {
     let t = of_time.clamp(0.0, 1.0) as f32;
     1.0 - (1.0 - t).powi(3)
 }

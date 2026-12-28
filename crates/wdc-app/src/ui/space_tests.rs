@@ -1423,3 +1423,21 @@ fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
     assert_eq!(chip(&window, "demo-b"), segments[0]);
     assert_eq!(arcs(&window), [segments[0]]);
 }
+
+#[test]
+fn escape_closes_a_tip_of_the_navigation_before_it_goes_back() {
+    let (_f, mut window) = shown("space-tip-escape", 1120.0, 720.0);
+    let into = named(&window, "AppData, ");
+    window.click(&into);
+    window.draw();
+    assert!(heading(&window, "AppData"), "{:#?}", window.widgets);
+    let at = window.widget(Lang::En.t(Msg::NavGrowth)).rect.center();
+    for _ in 0..5 {
+        window.frame(vec![egui::Event::PointerMoved(at)]);
+    }
+    assert!(window.app.tip().is_some());
+    window.key(Key::Escape);
+    assert!(window.app.tip().is_none() && heading(&window, "AppData"), "{:#?}", window.widgets);
+    window.key(Key::Escape);
+    assert!(!heading(&window, "AppData"), "the next one goes back: {:#?}", window.widgets);
+}

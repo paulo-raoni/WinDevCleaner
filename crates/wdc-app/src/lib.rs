@@ -22,6 +22,8 @@ mod small_tests;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
+mod tips_tests;
+#[cfg(test)]
 mod units_tests;
 
 use std::path::PathBuf;

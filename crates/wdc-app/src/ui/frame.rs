@@ -11,6 +11,7 @@ use super::agent::{agent_asks, describe, status_of};
 use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::second_click;
+use super::tips::{sentence, Tips};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
@@ -241,7 +242,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow
 
 /// The destinations of the navigation in their order: the screen, its icon, its name there and
 /// the title of its page.
-const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
+pub(super) const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
     (View::Space, Icon::Pie, Msg::NavSpace, Msg::AppWhereIsMySpace),
     (View::Growth, Icon::Trend, Msg::NavGrowth, Msg::AppTabGrowth),
     (View::Explain, Icon::Help, Msg::NavExplain, Msg::AppTabExplain),
@@ -257,7 +258,7 @@ pub(super) fn title(view: View) -> Msg {
     DESTINATIONS.iter().find(|d| d.0 == view).map_or(Msg::AppTabPlan, |d| d.3)
 }
 
-fn destination_id(view: View) -> egui::Id {
+pub(super) fn destination_id(view: View) -> egui::Id {
     egui::Id::unique(("destination", view as u8))
 }
 
@@ -281,7 +282,9 @@ pub(super) fn dock_edges(area: egui::Rect, d: Density) -> egui::Rangef {
 /// The navigation at the bottom of every screen but an open request's. Tab stops on the screen
 /// in use; Left and Right go to its neighbours. On Settings none is in use, and they do both from
 /// the screen Settings was opened from.
-pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View) {
+pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View, tips: &mut Tips) {
+    // An open tip has Escape first.
+    tips.escape(ui.ctx());
     // The destination Tab stops on.
     let mut stop = match view {
         View::Settings => core.shared.lock().unwrap().settings_from,
@@ -344,11 +347,14 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
 
             ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
             let mut left = dock.left() + pad;
-            for (&(to, icon, name, _), width) in DESTINATIONS.iter().zip(widths) {
+            for (n, (&(to, icon, name, _), width)) in DESTINATIONS.iter().zip(widths).enumerate() {
                 let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
                 left += width + gap;
                 let destination = Destination { icon, label: lang.t(name), current: to == view, stop: to == stop, labelled, density: d };
                 let response = destination.show(ui, rect, destination_id(to));
+                let said = lang.t(sentence(n));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(said));
+                tips.item(n, &response);
                 // The arrows are the navigation's while the focus is on it.
                 if response.has_focus() {
                     let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
