@@ -563,8 +563,8 @@ fn a_plan_being_drafted_or_that_failed_has_one_heading() {
     }
 }
 
-/// The confirmation's own title scrolls with its list; the one above keeps the list clear of the
-/// strip's tooltips.
+/// The confirmation's own title is the heading and scrolls with its list; the room above it keeps
+/// the list clear of the strip's tooltips.
 #[test]
 fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
     for (width, height) in SIZES {
@@ -584,7 +584,8 @@ fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
         let tip = window.tooltip(&button);
         let list = window.app.confirm_visible();
         assert!(list.is_positive() && !tip.intersects(list), "{width}: {tip:?} over {list:?}");
-        assert_eq!(heading(&window, "confirmation").text, Lang::En.t(Msg::AppTabQuarantine));
+        let found = heading(&window, "confirmation").text;
+        assert!(found != Lang::En.t(Msg::AppTabQuarantine) && found.contains('('), "{width}: {found}");
     }
 }
 
@@ -739,8 +740,7 @@ fn a_title_declares_its_short_form_itself() {
     }
 }
 
-/// A confirmation has one heading: the generic title, or in the smallest windows, where that is
-/// not drawn, the confirmation's own.
+/// A confirmation has one heading at every size: its own title.
 #[test]
 fn a_confirmation_has_one_heading_at_every_size() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
@@ -754,11 +754,7 @@ fn a_confirmation_has_one_heading_at_every_size() {
         window.draw();
         let found = heading(&window, &format!("{width}")).text;
         let generic = Lang::En.t(Msg::AppTabQuarantine);
-        if width > 320.0 {
-            assert_eq!(found, generic, "{width}");
-        } else {
-            assert!(found != generic && found.contains('('), "{width}: {found}");
-        }
+        assert!(found != generic && found.contains('('), "{width}: {found}");
         let id = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
         f.core.cancel_delete(id);
     }
