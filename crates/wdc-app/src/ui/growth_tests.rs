@@ -14,7 +14,7 @@ use wdc_core::snapshot::{Snapshot, SnapshotDir};
 use crate::core::growth::{date, listed, Clock, Listed};
 use crate::core::View;
 use crate::platform::{Settings, SystemColors};
-use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Window};
+use crate::testing::{hostile, own_folders, scanned_only, shows_and_never_obeys, until, Fixture, Window};
 use crate::ui::kit::{Icon, Palette};
 
 const MIB: i64 = 1 << 20;
@@ -273,6 +273,7 @@ fn the_title_says_the_total_at_the_edges_of_the_smallest_change_shown() {
 
 #[test]
 fn without_a_comparison_the_title_says_why_and_the_button_scans() {
+    let Some(own) = own_folders("growth-none-scan") else { return };
     let not_enough = DiffError::NotEnoughSnapshots.to_string();
     for (i, (diff, title)) in [
         (None, Msg::AppGrowthTitleScan),
@@ -313,7 +314,7 @@ fn without_a_comparison_the_title_says_why_and_the_button_scans() {
             assert!(!window.shows("demonstration: something else"), "{:#?}", window.widgets);
         }
     }
-    let f = Fixture::new("growth-none-scan");
+    let f = Fixture::at(own);
     let folder = f.cache("scanned");
     f.core.shared.lock().unwrap().space.scanning = Some(crate::core::ScanProgress {
         by: crate::core::ScanBy::Human,
@@ -326,6 +327,7 @@ fn without_a_comparison_the_title_says_why_and_the_button_scans() {
     window.draw();
     window.click(Lang::En.t(Msg::AppScan));
     until("the scan", || f.core.shared.lock().unwrap().space.loaded.is_some());
+    scanned_only(&f);
 }
 
 #[test]

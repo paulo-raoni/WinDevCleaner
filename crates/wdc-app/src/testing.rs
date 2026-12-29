@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
@@ -62,24 +63,73 @@ pub struct Fixture {
     pub data: PathBuf,
 }
 
-/// A fake user (profile, AppData and Temp inside `base`) with no program running.
-fn context(base: &Path) -> Context {
-    let s = |p: PathBuf| p.to_string_lossy().into_owned();
-    let env: HashMap<String, String> = [
-        ("USERPROFILE", s(base.join("u"))),
-        ("APPDATA", s(base.join("u").join("AppData").join("Roaming"))),
-        ("LOCALAPPDATA", s(base.join("u").join("AppData").join("Local"))),
-        ("TEMP", s(base.join("u").join("AppData").join("Local").join("Temp"))),
+/// The folders of a fake user whose profile, AppData and Temp are inside `base`.
+fn user_folders(base: &Path) -> [(&'static str, PathBuf); 4] {
+    let profile = base.join("u");
+    let app_data = profile.join("AppData");
+    [
+        ("USERPROFILE", profile),
+        ("APPDATA", app_data.join("Roaming")),
+        ("LOCALAPPDATA", app_data.join("Local")),
+        ("TEMP", app_data.join("Local").join("Temp")),
     ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+}
+
+/// A fake user with no program running.
+fn context(base: &Path) -> Context {
+    let env: HashMap<String, String> =
+        user_folders(base).into_iter().map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned())).collect();
     Context::new(env, Some(Default::default()), None)
+}
+
+/// Set in a child of this test binary to the folder that its user folders are inside.
+const OWN_FOLDERS: &str = "WDC_TEST_OWN_FOLDERS";
+
+/// For a test whose scan takes the default read scope, which reads the folders that the
+/// process's environment names. The test runs again, alone, in a child of this test binary
+/// with those variables pointing into a new folder: the environment of this process, which
+/// other tests share, is not touched. In the child this gives that folder, for
+/// [`Fixture::at`]. In the parent it gives `None` once the child has passed, and the test
+/// returns. Call it from the test's own thread, which bears the test's name.
+pub fn own_folders(name: &str) -> Option<PathBuf> {
+    if let Some(base) = std::env::var_os(OWN_FOLDERS) {
+        return Some(base.into());
+    }
+    let base = fresh_dir(name);
+    let program_data = base.join("ProgramData");
+    std::fs::create_dir_all(&program_data).unwrap();
+    let test = std::thread::current().name().expect("a test's thread has its name").to_string();
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args([&test, "--exact", "--test-threads=1"]).env(OWN_FOLDERS, &base);
+    child.envs(user_folders(&base)).env("HOME", base.join("u")).env("ProgramData", program_data);
+    let out = child.output().expect("run the test's child");
+    remove_tree(&base);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("test result: ok. 1 passed;"),
+        "{test} in a child process, {}:\n{said}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+    );
+    None
+}
+
+/// Every root of the loaded scan is inside the fixture's folder: the scan read none of the
+/// machine's own.
+pub fn scanned_only(f: &Fixture) {
+    let s = f.core.shared.lock().unwrap();
+    let roots = &s.space.loaded.as_ref().expect("a loaded scan").report.roots;
+    let inside = !roots.is_empty() && roots.iter().all(|r| Path::new(&r.path).starts_with(&f.base));
+    assert!(inside, "the scan left {}: {roots:#?}", f.base.display());
 }
 
 impl Fixture {
     pub fn new(name: &str) -> Fixture {
-        let base = fresh_dir(name);
+        Fixture::at(fresh_dir(name))
+    }
+
+    /// As [`Fixture::new`], in a folder that is there already (see [`own_folders`]).
+    pub fn at(base: PathBuf) -> Fixture {
         let data = base.join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(base.join("u").join("AppData").join("Local").join("Temp")).unwrap();
