@@ -410,10 +410,11 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
             });
             for (n, (text, colour, style)) in lines.iter().enumerate() {
                 ui.add_space(if n == 0 { air.under } else { air.between });
-                let high = decide::height_of(ui, text, style.font(d), column);
+                let shown = kit::text::whole_sizes(ui, text, style.font(d), column);
+                let high = decide::height_of(ui, &shown, style.font(d), column);
                 let (r, _) = ui.allocate_exact_size(vec2(inner, high), egui::Sense::hover());
                 let at = egui::UiBuilder::new().max_rect(r.with_min_x(r.left() + beside)).layout(egui::Layout::top_down(egui::Align::Min));
-                ui.new_child(at).add(egui::Label::new(style.rich(d, text).color(*colour)).wrap());
+                sized(&mut ui.new_child(at), d, *style, text, shown, *colour);
             }
             if let Some((text, colour)) = few {
                 ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -538,8 +539,15 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     // The header holds the first in a few words: here each is whole, where it says more.
     let (few, _) = few_words(lang, &p, a, act);
     for (text, colour, _) in under_title(lang, &p, a, act, title(lang, a, act).1).into_iter().filter(|(text, ..)| text != few) {
-        ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).wrap());
+        let shown = kit::text::whole_sizes(ui, &text, Text::Lead.font(d), ui.available_width());
+        sized(ui, d, Text::Lead, &text, shown, colour);
     }
+}
+
+/// A wrapped line that may hold a size: painted as `shown`, named by its `text`.
+fn sized(ui: &mut egui::Ui, d: Density, style: Text, text: &str, shown: std::borrow::Cow<'_, str>, colour: Color32) {
+    let line = ui.add(egui::Label::new(style.rich(d, shown.as_ref()).color(colour)).wrap());
+    line.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, text));
 }
 
 /// What "Details" holds of a request: what leaves, the space, what may happen and how to undo

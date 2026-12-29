@@ -781,7 +781,8 @@ fn counted(lang: Lang, n: u64, one: Msg, many: Msg) -> String {
 /// Words in at most `rows` lines of the room's width, whole in their accessible name.
 fn words(ui: &mut Ui, font: FontId, colour: Color32, text: &str, rows: usize, centred: bool) -> egui::Response {
     let width = ui.available_width();
-    let mut job = LayoutJob::simple(text.to_string(), font, colour, width);
+    let shown = super::kit::text::whole_sizes(ui, text, font.clone(), width);
+    let mut job = LayoutJob::simple(shown.into_owned(), font, colour, width);
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = rows == 1;
     if centred {
@@ -982,7 +983,10 @@ impl Screen {
         // What is written under the ring is centred on its plate, from the page's edge.
         let widest = if regular { approval::stage_side(RING, area.height()) } else { SMALL_RING };
         let under_ring = widest / PLATE;
-        let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y;
+        let height = |ui: &Ui, t: &str| {
+            let shown = super::kit::text::whole_sizes(ui, t, line_font.clone(), under_ring).into_owned();
+            ui.painter().layout(shown, line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y
+        };
         let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
             + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
         let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
