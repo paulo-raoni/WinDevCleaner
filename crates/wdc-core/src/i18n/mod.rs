@@ -143,7 +143,7 @@ const fn join<const N: usize>(lists: &[&[Msg]]) -> [Msg; N] {
     out
 }
 
-files!(cli, engine, frame, space, growth, explain, plan, approval, quarantine, system, programs, agent, notice, items);
+files!(cli, engine, frame, space, growth, explain, plan, approval, quarantine, system, programs, agent, notice, items, settings, tips);
 
 #[cfg(test)]
 mod tests {

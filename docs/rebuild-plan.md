@@ -621,7 +621,12 @@ watched in Task Manager for CPU and memory.
     red fill #b91c1c. On #1f2937, blue text is #60a5fa, never #3b82f6.
   - Light: backgrounds #f4f7fb, #ffffff, #eef2f8; text #13203a, #33415c, #566175; border #d3dbe8;
     blue #2563eb; teal #0f766e; amber text #8a5a00; red #b91c1c.
-  - The theme follows Windows; a change made in the app lasts while it is open, like the language.
+  - The theme and the language follow Windows until the person chooses otherwise in Settings, the
+    gear of the agent strip. Both choices are kept, in `settings.json` of the app's data folder,
+    beside the plans, so that nobody chooses them again at every start. The theme has three choices,
+    System, Light and Dark (called System, not Windows, because Linux and macOS versions are planned,
+    issues 17 and 24): it is now kept, so without the first whoever chose once could never
+    follow Windows again.
 
 ### 11.2 Rules every slice keeps
 
@@ -738,6 +743,10 @@ stand under "Details".
 | 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or in how many days; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
 | 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
+| 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn. For the grid: thirteen screens and states at six window sizes in both languages, each with a short and a long page, start and end within 1 point of the edges above; every screen title is painted in the one size |
+| 17. **An assistant at hand** (owner, 2026-12-28) | the assistant panel, Help, balloons and ready help, with its section in Settings | each said in words and reached by keyboard, with no agent connected too |
+| 18. **A connected agent can listen and reply** (owner, 2026-12-28) | nothing new on screen: proof on Windows that a connected Claude Code and Codex can do both | a run on Windows with each of the two |
+| 19. **The conversation** (owner, 2026-12-28) | talking with the agent, only for what passed slice 18 | its change to the MCP contract goes back to the owner first |
 
 **What slice 9 also does.** `ui.rs` and `core.rs` are split by subject; `wdc-app` gets a library
 target with a thin `main.rs`, so that tests and the screenshot tool can reach the app; the messages
@@ -1026,6 +1035,77 @@ What keeps each slice inside its files, and what it needs from outside:
   `held` is what stays, `slices` what a purge or restore takes.
 - **14.** `ui/frame.rs` calls `describe`, `status_of` and `agent_asks` of `ui/agent.rs`. The strip already says
   in words that the agent is paused, refused or absent.
+
+**What slice 16 decided.**
+
+- **Settings are one file,** `settings.json` in the app's data folder: a version, the language, the
+  theme and whether the tips are animated. `null` follows Windows. It is written only when the person
+  changes something, whole, to a temporary file renamed over it, and a change alters only its own
+  field. A missing, broken or unknown file gives the defaults, field by field where it can, and is
+  never an error. A write that fails keeps the choice while the app is open, and the screen says so.
+  `--lang` wins over the file for that run and is not saved. A file of a later version gives the
+  defaults and stays as it is until something is changed: the first change made by this version
+  rewrites it as version 1.
+- **Settings is a screen, not a destination:** no agent tool switches to it, the navigation shows no
+  destination selected, and Back, the gear and Esc return to the screen it was opened from. A request
+  takes the screen at once, and "Decide later" returns to Settings.
+- **The gear is not drawn while the person decides,** on a request or on a quarantine confirmation.
+  The language and theme buttons left the strip.
+- **Any section of Settings is made this way:** its title (19 to 20 points, heavy, with its own icon
+  at the left), about 10 points under it one rounded block of the card's colours with a thin border
+  and a 16 point margin, options of 14 to 15 points in it, thin lines between options and nowhere
+  else; the next section 36 to 40 points below. Smaller windows scale these down. The outer edges of
+  the titles and blocks are the navigation dock's. An option is one line, its label at the left and
+  its control at the right; the control goes under the label where the two do not fit, and a reason
+  is a muted line under the option.
+- **A tip of the navigation stands right above its own item,** its tail on the item, with a drawing
+  that explains the screen and plays once, the screen's name and one sentence; in the smallest
+  window, or where the height does not hold it, without the drawing. It comes after the pointer
+  rests a quarter of a second, or with the focus that Tab or the arrows bring, never with a focus
+  the program moves; a click, a held button, touch or an open menu show none, and Esc closes it and
+  does nothing else, however long the key is held. A window without the focus has none, since behind
+  another one a tip would only be in the way, and coming back opens none by itself. There is one at
+  most.
+- **No tip on a decision:** a request, a quarantine confirmation, an act running or its result. It
+  is on the layer tooltips are on, so what lies under it does not count as seen.
+- **A tip leaves when the pointer goes to it** and takes no pointer input. This gives up the
+  "hoverable" requirement of WCAG 1.4.13 (content on hover or focus): the owner chose a card always
+  attached to its item, which never covers a way to the next one. Esc still dismisses it, it stays
+  while the pointer or the focus stays, and its sentence is the item's description for assistive
+  technology whether a tip is up or not.
+- **The drawings move only** where Windows allows motion, with a graphics card, and with "Animate
+  the tips" on; otherwise the card shows the finished drawing. They are painted shapes in the
+  palette's roles, so high contrast has only Windows' colours.
+- **One grid.** Every screen, an open request too, starts and ends on the outer edges of the
+  navigation's dock, on whole pixels, because screens that started at four different places read
+  as four apps. No screen keeps a column width of its own. The left edge is exact; the right one is
+  exact at Regular, where a list's scroll bar stands outside it in the window's margin, so that
+  opening a row never shifts the column. Smaller windows' margin does not hold the bar: there a
+  list, a request and a confirmation end one gutter before the edge. The strip and the notice bars
+  keep their own full width.
+- **The ring's plate starts on the left edge,** with its glow in the margin, and what is beside it
+  starts 28 points after the plate. Where the margin is narrower than the glow, the glow's faded
+  rim passes the window's edge, on every screen alike. The compact Space ring keeps its 180 points,
+  for its figure to stay at 14, and whole in the window, so its plate starts under 3 points inside
+  the edge.
+- **The ring's column is 276 points at Regular,** one value for Space, a plan, Quarantine, a request
+  and a confirmation, so that the ring does not change size from one to the next. A running act
+  and a result keep the column of the plan they came from, so that the ring does not jump. Only the
+  page of a plan with nothing planned yet, which has a sentence alone beside its ring, takes 456.
+  The prototype the owner approved draws the ring narrow beside a wide list, and the 372 of before
+  was made for a wider page.
+- **The words under a ring's figure** take one line where it fits the core's chord at the height it
+  is painted, with a little air, since a line stands below the centre and the diameter is wider
+  than what is there; two where it does not: one text, the figure and the words centred together,
+  clear of the arc. A small ring that two lines do not fit either keeps one line as wide as the
+  core, so that no word is cut that fits.
+- **A size is never parted from its unit:** a caption, a line of a request or the warning of a
+  deletion that would wrap between the figure and the unit wraps before the figure. A label joined
+  so is not selectable, so that what is copied holds no character that only joins.
+- **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
+  plan being drafted or that failed included, so that moving between screens never changes what a
+  title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
+  does not fit beside its button wraps and is never cut.
 
 ### 11.5 Not in the redesign
 

@@ -138,16 +138,27 @@ jobs:
           path: ci-out
 
   guard-check:
-    name: guard check (each test fails without its guarding line)
+    name: guard check (each test fails without its guarding line), part ${{ matrix.part }} of ${{ strategy.job-total }}
     runs-on: windows-latest
     timeout-minutes: 120
+    # The guards are dealt over the parts, which run side by side; a red part does not stop the
+    # others.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
+      - name: The parts hold every guard once, and the proof of it can fail
+        shell: bash
+        run: ci/guard-parts-test.sh
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: ci-test
+          # The parts restore one cache; one of them saves it.
+          save-if: ${{ matrix.part == 1 }}
       - name: Second local user for the pipe test
         shell: pwsh
         run: |
@@ -161,6 +172,8 @@ jobs:
         shell: bash
         env:
           WDC_MILLION_ROOT: ${{ runner.temp }}\wdc-million\tree
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
         run: ci/guard-check.sh
       - name: Summary
         if: always()
@@ -169,5 +182,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guard-check
+          name: guard-check-part-${{ matrix.part }}
           path: ci-out

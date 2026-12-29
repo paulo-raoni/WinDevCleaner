@@ -9,13 +9,16 @@
 #
 # Writes a Markdown table to $REPORT. Exits non-zero if a guard survives (a test still
 # passes without it), a mutant does not compile, or a baseline test fails.
+#
+# PART=2 PARTS=3 handles only the second of three parts of the guards; neither set, all of
+# them. `--check-parts 3` only proves that three parts hold every row exactly once and no guard
+# twice, and builds nothing (ci/guard-parts-test.sh shows that proof failing).
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 PROFILE="${PROFILE:-ci-test}"
 REPORT="${REPORT:-ci-out/guard-check.md}"
 LOGS="${LOGS:-ci-out/guard-logs}"
-mkdir -p "$(dirname "$REPORT")" "$LOGS"
 
 # guard | package | test target (lib for the library's unit tests) | test name
 CASES=(
@@ -122,7 +125,85 @@ CASES=(
   "purge-unchanged|wdc-app|lib|quarantine_tests::an_entry_that_changes_while_windows_hello_asks_is_not_deleted"
   "restore-once|wdc-app|lib|quarantine_tests::an_id_the_quarantine_holds_twice_is_not_restored_and_each_row_keeps_its_button"
   "restore-still|wdc-app|lib|ui::quarantine::tests::a_restore_button_that_came_or_moved_under_the_pointer_waits_again"
+  "tip-decision|wdc-app|lib|tips_tests::no_tip_on_a_confirmation"
+  "tip-decision|wdc-app|lib|tips_tests::no_tip_in_the_press_that_leaves_a_result"
+  "tip-decision|wdc-app|lib|tips_tests::no_tip_in_the_press_that_leaves_a_running_act"
 )
+
+# The rows of one part. A guard goes with all its rows, and the guards are dealt in the order of
+# CASES: first to part 1, second to part 2, and so on. No weights: the time of a guard is mostly
+# the rebuild, about the same for each, and none is long enough to decide how long a part takes.
+part_rows() { # part parts
+  local -A order=()
+  local c guard n=0
+  for c in "${CASES[@]}"; do
+    guard=${c%%|*}
+    if [ -z "${order[$guard]+x}" ]; then
+      order[$guard]=$n
+      n=$((n + 1))
+    fi
+    if [ $((${order[$guard]} % $2 + 1)) = "$1" ]; then printf '%s\n' "$c"; fi
+  done
+}
+
+# The proof of the partition. It reads what part_rows gives, and knows nothing of how it splits.
+check_parts() { # parts
+  local p row rows="" pairs="" differ twice ok=0
+  for ((p = 1; p <= $1; p++)); do
+    while IFS= read -r row; do
+      [ -n "$row" ] || continue
+      rows+="$row"$'\n'
+      pairs+="$p|${row%%|*}"$'\n'
+    done < <(part_rows "$p" "$1")
+  done
+  # "<" is a row of CASES that no part holds, ">" one that is held more often than listed.
+  if ! differ=$(diff <(printf '%s\n' "${CASES[@]}" | LC_ALL=C sort) <(printf '%s' "$rows" | LC_ALL=C sort)); then
+    echo "guard-check: the parts do not hold every row of CASES exactly once:" >&2
+    echo "$differ" >&2
+    ok=1
+  fi
+  twice=$(printf '%s' "$pairs" | LC_ALL=C sort -u | cut -d'|' -f2 | LC_ALL=C sort | uniq -d)
+  if [ -n "$twice" ]; then
+    echo "guard-check: guard in more than one part:" $twice >&2
+    ok=1
+  fi
+  return $ok
+}
+
+# Sourced by ci/guard-parts-test.sh for the functions above: nothing below runs then.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
+fail() {
+  echo "guard-check: $*" >&2
+  exit 2
+}
+whole() { [[ $1 =~ ^[0-9]{1,6}$ ]] && [ $((10#$1)) -ge 1 ]; }
+
+if [ $# -gt 0 ]; then
+  [ $# = 2 ] && [ "$1" = --check-parts ] && whole "$2" || fail "the only arguments are --check-parts N, N from 1"
+  check_parts $((10#$2)) || exit 1
+  echo "guard-check: $((10#$2)) parts hold every row exactly once and no guard twice"
+  exit 0
+fi
+
+part_note=""
+case "${PART+set}${PARTS+set}" in
+  "") ;;
+  setset)
+    whole "$PART" && whole "$PARTS" || fail "PART and PARTS must be whole numbers from 1, not '$PART' and '$PARTS'"
+    PART=$((10#$PART)) PARTS=$((10#$PARTS))
+    [ "$PART" -le "$PARTS" ] || fail "PART=$PART is outside 1..$PARTS"
+    check_parts "$PARTS" || fail "the split into $PARTS parts is wrong"
+    mapfile -t rows < <(part_rows "$PART" "$PARTS")
+    [ ${#rows[@]} -gt 0 ] || fail "part $PART of $PARTS holds no guard"
+    CASES=("${rows[@]}")
+    held=$(printf '%s\n' "${CASES[@]}" | cut -d'|' -f1 | awk '!seen[$0]++' | paste -sd' ' -)
+    part_note="Part $PART of $PARTS. Guards in this part: ${held// /, }."
+    echo "$part_note"
+    ;;
+  *) fail "set PART and PARTS together, or neither" ;;
+esac
+mkdir -p "$(dirname "$REPORT")" "$LOGS"
 
 run_test() { # package target name log
   local target=(--test "$2")
@@ -133,6 +214,10 @@ run_test() { # package target name log
 status=0
 echo "## Guard check: every correctness test fails without its guarding line" >"$REPORT"
 echo >>"$REPORT"
+if [ -n "$part_note" ]; then
+  echo "$part_note" >>"$REPORT"
+  echo >>"$REPORT"
+fi
 
 echo "::group::build (unchanged code)"
 cargo build --profile "$PROFILE" --locked --workspace --bins || exit 1

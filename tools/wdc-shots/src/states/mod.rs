@@ -21,8 +21,10 @@ mod plan;
 mod programs;
 mod quarantine;
 mod result;
+mod settings;
 mod space;
 mod system;
+mod tips;
 
 /// What must stay alive until the image is taken: the connected agent, if any.
 pub type Keep = Option<Agent>;
@@ -44,6 +46,11 @@ pub struct State {
     pub open: Option<Msg>,
     /// The quarantine holds [`crate::demo::held`], in a data folder of the state's own.
     pub held: bool,
+    /// The pointer rests on the navigation's destination of this name, so that its tip is up.
+    pub tip: Option<Msg>,
+    /// With a tip: the image is taken this many seconds after the pointer arrived, with the
+    /// drawing under way; none for the drawing's end.
+    pub tip_at: Option<f32>,
 }
 
 /// Draws a state that is no screen.
@@ -57,7 +64,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -74,6 +81,18 @@ impl State {
     /// The state with a quarantine that holds something.
     pub fn held(mut self) -> State {
         self.held = true;
+        self
+    }
+
+    /// The state with the tip of the destination of this name up.
+    pub fn tip(mut self, name: Msg) -> State {
+        self.tip = Some(name);
+        self
+    }
+
+    /// The tip as it is this many seconds after the pointer arrived.
+    pub fn tip_at(mut self, seconds: f32) -> State {
+        self.tip_at = Some(seconds);
         self
     }
 
@@ -105,6 +124,8 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("system", system::states()),
         ("programs", programs::states()),
         ("agent", agent::states()),
+        ("settings", settings::states()),
+        ("tips", tips::states()),
         ("kit", kit::states()),
         ("kit-parts", kit_parts::states()),
     ]

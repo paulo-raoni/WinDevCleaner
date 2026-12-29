@@ -390,7 +390,8 @@ impl Screen {
         let enter = egui::Id::unique(("held-enter", held.entered));
         let all_in = motion::ENTER + motion::STAGGERED as f64 * motion::STAGGER;
         let rows_in = motion::progress(ui, enter, allowed, all_in) >= 1.0;
-        let clip = ui.clip_rect().intersect(area.expand(4.0));
+        // The list's bar stands beside the page, in the window's margin.
+        let clip = ui.clip_rect().intersect(area.expand(4.0).with_max_x(area.right() + super::kit::gutter()));
         let mut place = Place::default();
         // A screen opened again, a new result or the end of a change is shown from the top.
         let changed = opened || self.topped != held.listing.last_change || (self.was_busy && !held.busy);
@@ -414,8 +415,8 @@ impl Screen {
         } else {
             let mut right = area;
             if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
-                let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
-                right.min.x = stage.right() + 28.0;
+                let (stage, beside) = approval::ring_column(ui, area, RING);
+                right.min.x = beside;
                 self.ring(ui, lang, core, &held, stage);
             }
             let now = wdc_core::time::now_unix_ms() / 1000;
@@ -424,17 +425,21 @@ impl Screen {
                 ui.set_clip_rect(clip);
                 ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
                 whole_lines(ui, d);
+                let (inner, outer) = super::list_widths(ui);
+                ui.set_max_width(inner);
                 // Above everything that scrolls: it is on screen whenever a Restore button is.
                 if held.listing.hello == Some(false) {
                     click_line(ui, lang, d);
                 }
-                let low = ui.available_rect_before_wrap();
+                let mut low = ui.available_rect_before_wrap();
+                low.max.x = low.left() + outer;
                 let shown = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
                         let scroll = egui::ScrollArea::vertical().id_salt("held").auto_shrink([false, false]);
                         let height = ui.available_height();
                         // A refusal is never out of sight: a change wins over a key.
                         self.over_held.area(ui, scroll.min_scrolled_height(height), changed, |ui| {
+                            ui.set_max_width(inner);
                             let may: usize = sections[0].rows.iter().map(|r| r.items.len()).sum();
                             head(ui, lang, core, d, &held, may, changing);
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -465,7 +470,7 @@ impl Screen {
                 place.offset = shown.state.unclamped_offset().y;
                 #[cfg(test)]
                 {
-                    self.held = Some((shown.inner_rect, right.width() - shown.inner_rect.width()));
+                    self.held = Some((shown.inner_rect, outer - shown.inner_rect.width()));
                     self.place = place;
                 }
             });
@@ -545,8 +550,8 @@ impl Screen {
             wait: core.confirm_wait(c.id),
         };
         if density == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
-            let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
-            area.min.x = stage.right() + 28.0;
+            let (stage, beside) = approval::ring_column(ui, area, RING);
+            area.min.x = beside;
             let total = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
             let (centre, under) = (fmt::bytes(lang, bytes), lang.t(Msg::AppConfirmRingUnder).to_string());
             let ring = Ring {
@@ -571,6 +576,10 @@ impl Screen {
         };
         if freed < bytes {
             warns = format!("{warns} {}.", lang.fmt(Msg::ItemFreesUpTo, &[("bytes", &fmt::bytes(lang, freed))]));
+        }
+        // The smaller windows' margin does not hold the list's bar.
+        if density != Density::Regular {
+            area.max.x -= super::kit::gutter();
         }
         // In the smallest windows the notices scroll with the list, and the title after them.
         let header = confirm_header(ui, lang, core, density, heading, warns, area.width());
@@ -628,11 +637,15 @@ fn confirm_header<'a>(
 ) -> decide::Header<'a> {
     let icon = d.pick(34.0, 24.0, 18.0);
     let beside = icon + 10.0;
-    let large = kit::text::TitleOptions { head: true, ..Default::default() };
     let under = if d == Density::Tiny { Text::Lead } else { Text::Undo };
     let air = plan::air(ui, d);
-    let title = kit::text::title_height(ui, d, &heading, width - beside, large).max(icon);
-    let line = decide::height_of(ui, &warns, under.font(d), width - beside);
+    let title = kit::text::title_height(ui, d, &heading, width - beside, Default::default()).max(icon);
+    // A size is never parted from its unit: the line measured is the line painted.
+    let whole = match kit::text::whole_sizes(ui, &warns, under.font(d), width - beside) {
+        std::borrow::Cow::Owned(joined) => Some(joined),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
+    let line = decide::height_of(ui, whole.as_deref().unwrap_or(&warns), under.font(d), width - beside);
     let listed = notice::in_the_list(ui.ctx());
     // As high as no window is where the notices come with it: it then always scrolls.
     let height = if listed { f32::INFINITY } else { air.above + title + air.under + line + air.after };
@@ -650,9 +663,15 @@ fn confirm_header<'a>(
                 let level = slot.top() + kit::widgets::cap_middle(ui.painter(), Text::Head.font(d));
                 Icon::Trash.paint(ui.painter(), pos2(slot.center().x, level), icon, p.red);
                 ui.vertical(|ui| {
-                    kit::text::title(ui, d, &heading, large);
+                    kit::text::title(ui, d, &heading, Default::default());
                     ui.add_space(air.under);
-                    ui.add(egui::Label::new(under.rich(d, warns.as_str()).color(p.red)).wrap());
+                    let shown = whole.as_deref().unwrap_or(&warns);
+                    let mut label = egui::Label::new(under.rich(d, shown).color(p.red)).wrap();
+                    // What is copied holds no character that only joins.
+                    if whole.is_some() {
+                        label = label.selectable(false);
+                    }
+                    ui.add(label).widget_info(|| WidgetInfo::labeled(Role::Label, true, &warns));
                 });
             });
             ui.add_space(air.after);

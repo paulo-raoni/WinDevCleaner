@@ -11,6 +11,7 @@ use super::agent::{agent_asks, describe, status_of};
 use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::second_click;
+use super::tips::{sentence, Tips};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
@@ -40,8 +41,9 @@ fn show(ui: &mut egui::Ui, enabled: bool, mut button: Button<'_>) -> egui::Respo
 }
 
 /// The agent strip at the top of every screen: who is connected and what it does, the person's
-/// controls over it, the theme and the language, and on a request "Decide later".
-pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_request: bool) {
+/// controls over it, the gear of Settings, and on a request "Decide later". No gear while the
+/// person decides: on a request, or on a confirmation.
+pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_request: bool, confirmation: bool) {
     let window = ui.ctx().viewport_rect().size();
     let d = Density::of(window.x, window.y);
     let narrow = window.x < ICONS_UNDER;
@@ -68,8 +70,11 @@ pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_reque
                     core.decide_later();
                 }
             }
-            language(ui, lang, core, d, icons);
-            theme(ui, lang, d);
+            // Taken every frame: a wish for the focus never waits for a later gear.
+            let focus = ui.data_mut(|d| d.remove_temp::<bool>(gear_focus())).is_some();
+            if !on_request && !confirmation {
+                gear(ui, lang, core, d, focus);
+            }
             ui.add_space(4.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 agent(ui, lang, core, d, (narrow, small_request), window.x, &p);
@@ -78,31 +83,36 @@ pub(super) fn strip(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, on_reque
     });
 }
 
-fn language(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, narrow: bool) {
-    let in_use = match lang {
-        Lang::En => "English",
-        Lang::PtBr => "Português (Brasil)",
-    };
-    let name = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
-    let tag = lang.tag();
-    let button = show(ui, true, strip_button(Icon::Languages, tag, &name, narrow, d)).on_hover_text(&name);
-    egui::Popup::menu(&button).show(|ui| {
-        for (to, label) in [(Lang::En, "English"), (Lang::PtBr, "Português (Brasil)")] {
-            if ui.selectable_label(lang == to, label).clicked() {
-                *core.lang.lock().unwrap() = to;
-            }
-        }
-    });
+fn gear_focus() -> egui::Id {
+    egui::Id::unique("gear-focus")
 }
 
-/// The theme follows Windows until it is changed here.
-fn theme(ui: &mut egui::Ui, lang: Lang, d: Density) {
-    let dark = ui.ctx().theme() == egui::Theme::Dark;
-    let (icon, msg, to) = if dark { (Icon::Sun, Msg::AppThemeToLight, egui::Theme::Light) } else { (Icon::Moon, Msg::AppThemeToDark, egui::Theme::Dark) };
-    let name = lang.t(msg);
-    if show(ui, true, strip_button(icon, "", name, false, d)).on_hover_text(name).clicked() {
-        ui.ctx().set_theme(to);
+/// The gear: it opens Settings, looks pressed while Settings is open, and closes it.
+fn gear(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, focus: bool) {
+    let open = core.shared.lock().unwrap().view == View::Settings;
+    let name = lang.t(Msg::SettingsTitle);
+    let button = Button { selected: Some(open), ..strip_button(Icon::Settings, "", name, false, d) };
+    let response = show(ui, true, button).on_hover_text(name);
+    if focus {
+        response.request_focus();
     }
+    // Neither where "Decide later" was a moment ago nor on the gear itself does the second click
+    // of a double click do anything: it opens nothing and does not close what the first opened.
+    let again = response.double_clicked() || response.triple_clicked();
+    if response.clicked() && !again && !second_click(ui, &response) {
+        if open {
+            leave_settings(ui.ctx(), core);
+        } else {
+            core.open_settings();
+        }
+    }
+}
+
+/// Leaves Settings by any of its ways back, with the focus on the gear. The next frame's strip
+/// takes the wish, so that where it has no gear, as on an open request, the focus is not moved.
+pub(super) fn leave_settings(ctx: &egui::Context, core: &Arc<AppCore>) {
+    core.close_settings();
+    ctx.data_mut(|d| d.insert_temp(gear_focus(), true));
 }
 
 fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow, small_request): (bool, bool), window: f32, p: &Palette) {
@@ -232,7 +242,7 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow
 
 /// The destinations of the navigation in their order: the screen, its icon, its name there and
 /// the title of its page.
-const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
+pub(super) const DESTINATIONS: [(View, Icon, Msg, Msg); 8] = [
     (View::Space, Icon::Pie, Msg::NavSpace, Msg::AppWhereIsMySpace),
     (View::Growth, Icon::Trend, Msg::NavGrowth, Msg::AppTabGrowth),
     (View::Explain, Icon::Help, Msg::NavExplain, Msg::AppTabExplain),
@@ -248,7 +258,7 @@ pub(super) fn title(view: View) -> Msg {
     DESTINATIONS.iter().find(|d| d.0 == view).map_or(Msg::AppTabPlan, |d| d.3)
 }
 
-fn destination_id(view: View) -> egui::Id {
+pub(super) fn destination_id(view: View) -> egui::Id {
     egui::Id::unique(("destination", view as u8))
 }
 
@@ -260,11 +270,28 @@ fn open(core: &Arc<AppCore>, view: View) {
     core.set_view(view);
 }
 
+/// The left and right edges of the navigation's dock in `area`, which spans the window: what
+/// lines up with the dock takes them from here.
+pub(super) fn dock_edges(area: egui::Rect, d: Density) -> egui::Rangef {
+    // A floating panel where there is room around it.
+    let width = if d == Density::Regular { (area.width() - 24.0).min(900.0) } else { area.width() - 12.0 };
+    let left = area.center().x - width / 2.0;
+    egui::Rangef::new(left, left + width)
+}
+
 /// The navigation at the bottom of every screen but an open request's. Tab stops on the screen
-/// in use; Left and Right go to its neighbours.
-pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View) {
-    let at = DESTINATIONS.iter().position(|d| d.0 == view).unwrap_or(0);
-    if ui.memory(|m| m.focused()) == Some(destination_id(view)) {
+/// in use; Left and Right go to its neighbours. On Settings none is in use, and they do both from
+/// the screen Settings was opened from.
+pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View, tips: &mut Tips) {
+    // An open tip has Escape first.
+    tips.escape(ui.ctx());
+    // The destination Tab stops on.
+    let mut stop = match view {
+        View::Settings => core.shared.lock().unwrap().settings_from,
+        _ => view,
+    };
+    let at = DESTINATIONS.iter().position(|d| d.0 == stop).unwrap_or(0);
+    if ui.memory(|m| m.focused()) == Some(destination_id(stop)) {
         let count = DESTINATIONS.len();
         let step = ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
@@ -277,6 +304,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
         });
         if let Some(step) = step {
             view = DESTINATIONS[(at + step) % count].0;
+            stop = view;
             open(core, view);
             ui.memory_mut(|m| m.request_focus(destination_id(view)));
         }
@@ -294,10 +322,9 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
         .show_separator_line(false)
         .show(ui, |ui| {
             let area = ui.max_rect();
-            // A floating panel where there is room around it.
-            let width = if d == Density::Regular { (area.width() - 24.0).min(900.0) } else { area.width() - 12.0 };
-            let top = area.top() + above;
-            let dock = egui::Rect::from_min_size(egui::pos2(area.center().x - width / 2.0, top), vec2(width, height + 2.0 * pad));
+            let edges = dock_edges(area, d);
+            let width = edges.span();
+            let dock = egui::Rect::from_min_size(egui::pos2(edges.min, area.top() + above), vec2(width, height + 2.0 * pad));
             ui.painter().rect(dock, d.pick(18.0, 12.0, 10.0), p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
 
             let room = width - 2.0 * pad - gap * (DESTINATIONS.len() as f32 - 1.0);
@@ -320,11 +347,14 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
 
             ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
             let mut left = dock.left() + pad;
-            for (&(to, icon, name, _), width) in DESTINATIONS.iter().zip(widths) {
+            for (n, (&(to, icon, name, _), width)) in DESTINATIONS.iter().zip(widths).enumerate() {
                 let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
                 left += width + gap;
-                let destination = Destination { icon, label: lang.t(name), current: to == view, labelled, density: d };
+                let destination = Destination { icon, label: lang.t(name), current: to == view, stop: to == stop, labelled, density: d };
                 let response = destination.show(ui, rect, destination_id(to));
+                let said = lang.t(sentence(n));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(said));
+                tips.item(n, &response);
                 // The arrows are the navigation's while the focus is on it.
                 if response.has_focus() {
                     let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };

@@ -452,6 +452,25 @@ fn the_quarantine_has_its_arc_and_its_name() {
 }
 
 #[test]
+fn the_rings_caption_never_parts_a_size_from_its_unit() {
+    let lang = Lang::PtBr;
+    let f = Fixture::new("space-amber-whole");
+    *f.core.lang.lock().unwrap() = lang;
+    load(&f, demo());
+    let mut window = open(&f, 1120.0, 720.0);
+    disk(&f);
+    let mut parted = Vec::new();
+    for bytes in [3 * GB + GB * 2 / 5, 33 * GB + GB * 2 / 5, 333 * GB + GB * 2 / 5] {
+        f.core.shared.lock().unwrap().space.held = vec![held(bytes)];
+        window.draw();
+        let line = lang.fmt(Msg::AppSpaceAmber, &[("size", &fmt::bytes(lang, bytes))]);
+        assert!(window.find(&line).is_some(), "{:#?}", window.widgets);
+        parted.extend(window.parted_sizes());
+    }
+    assert!(parted.is_empty(), "{parted:?}");
+}
+
+#[test]
 fn folders_open_and_close_and_the_focus_follows() {
     let (f, mut window) = shown("space-drill", 1120.0, 720.0);
     let app_data = row("AppData", 60 * GB, "60%");
@@ -1422,4 +1441,22 @@ fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
     window.frame(Vec::new());
     assert_eq!(chip(&window, "demo-b"), segments[0]);
     assert_eq!(arcs(&window), [segments[0]]);
+}
+
+#[test]
+fn escape_closes_a_tip_of_the_navigation_before_it_goes_back() {
+    let (_f, mut window) = shown("space-tip-escape", 1120.0, 720.0);
+    let into = named(&window, "AppData, ");
+    window.click(&into);
+    window.draw();
+    assert!(heading(&window, "AppData"), "{:#?}", window.widgets);
+    let at = window.widget(Lang::En.t(Msg::NavGrowth)).rect.center();
+    for _ in 0..5 {
+        window.frame(vec![egui::Event::PointerMoved(at)]);
+    }
+    assert!(window.app.tip().is_some());
+    window.key(Key::Escape);
+    assert!(window.app.tip().is_none() && heading(&window, "AppData"), "{:#?}", window.widgets);
+    window.key(Key::Escape);
+    assert!(!heading(&window, "AppData"), "the next one goes back: {:#?}", window.widgets);
 }

@@ -1,6 +1,8 @@
 //! The texts of rules: what they write between backticks (a command, a path) is drawn in the
 //! monospace font, without the backticks. And the title of a page.
 
+use std::borrow::Cow;
+
 use eframe::egui::{self, accesskit::Role, text::LayoutJob, Align, Color32, FontFamily, FontId, Response, TextFormat, Ui};
 
 use super::{Density, Palette, Text};
@@ -40,14 +42,14 @@ pub struct TitleOptions<'a> {
     pub max_rows: Option<usize>,
     /// The text as it is, backticks and all: a name, not a rule's text.
     pub plain: bool,
-    /// The larger title of a request, a draft and a result.
-    pub head: bool,
+    /// The smaller title of a request in a low window.
+    pub low: bool,
 }
 
 /// A title as it is laid out `width` wide: what [`title`] draws and [`title_height`] measures. A
 /// word wider than that breaks.
 fn title_job(density: Density, text: &str, colour: Color32, width: f32, options: TitleOptions<'_>) -> LayoutJob {
-    let font = if options.head { Text::Head } else { Text::Title }.font(density);
+    let font = if options.low { Text::Title } else { Text::Head }.font(density);
     let mut job = if options.plain {
         LayoutJob::single_section(text.to_string(), TextFormat { font_id: font, color: colour, valign: Align::Center, ..Default::default() })
     } else {
@@ -79,6 +81,29 @@ pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_
         node.clear_value();
     });
     response
+}
+
+/// `text` as it is to be wrapped in `width`: where a line would end between a size's figure and
+/// its unit, the two are joined by a no-break space. Its name keeps the plain text.
+pub fn whole_sizes<'a>(ui: &Ui, text: &'a str, font: FontId, width: f32) -> Cow<'a, str> {
+    let galley = ui.painter().layout(text.to_string(), font, Color32::PLACEHOLDER, width);
+    let unit = |word: &str| ["B", "KB", "MB", "GB", "TB"].contains(&word.trim_end_matches(['.', ',', ':', ';', ')']));
+    let rows: Vec<String> = galley.rows.iter().map(|r| r.text()).collect();
+    let parted = rows.windows(2).any(|w| {
+        w[0].trim_end().ends_with(|c: char| c.is_ascii_digit()) && w[1].split_whitespace().next().is_some_and(unit)
+    });
+    if !parted {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::new();
+    for (n, word) in text.split(' ').enumerate() {
+        if n > 0 {
+            let joined = out.ends_with(|c: char| c.is_ascii_digit()) && unit(word);
+            out.push(if joined { '\u{a0}' } else { ' ' });
+        }
+        out.push_str(word);
+    }
+    Cow::Owned(out)
 }
 
 /// The height [`title`] takes `width` wide.
@@ -129,6 +154,20 @@ pub(crate) fn declared(ui: &Ui) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_that_would_be_parted_is_kept_whole_and_another_text_is_left_alone() {
+        let ctx = context();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = FontId::proportional(14.0);
+            let text = "In amber, the quarantine: 3.40 GB";
+            let width = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE).size().x;
+            let narrow = width("In amber, the quarantine: 3.40 ") + 1.0;
+            assert_eq!(whole_sizes(ui, text, font.clone(), narrow), "In amber, the quarantine: 3.40\u{a0}GB");
+            assert!(matches!(whole_sizes(ui, text, font.clone(), width(text) + 1.0), Cow::Borrowed(_)));
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn what_is_between_backticks_is_monospace_and_the_backticks_are_gone() {

@@ -329,7 +329,7 @@ All building and testing runs in the cloud and on GitHub's `windows-latest` runn
 owner's laptop. The workflow `.github/workflows/windows.yml` builds both executables and the MSI,
 runs the Windows fixtures, the budget check of plan section 6.4 (`tools/wdc-bench`), and the guard
 check (`ci/guard-check.sh`), which removes each guarding line of the product code and requires the
-tests that depend on it to fail. The plan is [docs/rebuild-plan.md](docs/rebuild-plan.md); the
+tests that depend on it to fail; it runs in three parts side by side (`PART` and `PARTS`). The plan is [docs/rebuild-plan.md](docs/rebuild-plan.md); the
 working rules are in [AGENTS.md](AGENTS.md).
 
 `tools/wdc-shots` draws every screen and state of the app offscreen with fictional data and compares
@@ -355,6 +355,9 @@ Workspace:
 The project (code, documentation, commits) is in English. The app and the command line speak
 English and Brazilian Portuguese (`--lang en|pt-BR`); the pt-BR texts live only in the message
 catalogue (`crates/wdc-core/src/i18n/`, one file per screen) and in the rules.
+
+The app follows Windows' language and theme until you choose otherwise in Settings (the gear at the
+top right); it keeps the choice. `--lang` wins for that run and is not saved.
 
 ## License
 

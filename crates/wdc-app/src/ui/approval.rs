@@ -6,6 +6,7 @@
 //! said of the whole; and the bar with the two answers. Everything is in its place on the first
 //! frame: only the slice of the ring travels.
 
+use std::borrow::Cow;
 use std::borrow::Borrow;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -29,9 +30,14 @@ use crate::core::group::goes_now;
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card, Snapshot};
 
-/// The width of the ring's column, and the least area that has one.
-pub(super) const RING: f32 = 372.0;
-pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(900.0, 480.0);
+/// The width of the ring's column on every screen, the Space screen's too, so that the ring keeps
+/// its size and place from one to the next, and the least area that has one.
+pub(super) const RING: f32 = 276.0;
+/// The page's widest, 900, less what rounding to whole pixels may take from it.
+pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(899.5, 480.0);
+/// The half side of the ring's square over the radius of its plate, as `kit::disk` draws it: the
+/// rest is the glow and the moving slice.
+pub(super) const PLATE: f32 = 1.1;
 /// The seconds the slice travels.
 pub(super) const TRAVEL: f64 = 0.5;
 
@@ -49,9 +55,13 @@ pub(super) fn request(
     let d = Density::of(window.x, window.y);
     let act = a.act.clone();
     let mut column = area;
+    // The smaller windows' margin does not hold the list's bar.
+    if d != Density::Regular {
+        column.max.x -= super::kit::gutter();
+    }
     if area.width() >= RING_FROM.x && area.height() >= RING_FROM.y && actable(&a.plan).next().is_some() {
-        let stage = Rect::from_min_size(area.min, vec2(RING, area.height()));
-        column.min.x = stage.right() + 28.0;
+        let (stage, beside) = ring_column(ui, area, RING);
+        column.min.x = beside;
         ring(ui, lang, core, &a, &act, stage);
     }
 
@@ -350,7 +360,7 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     // that they stay above the list.
     let low = d == Density::Compact && ui.ctx().viewport_rect().height() < 400.0;
     let icon = d.pick(34.0, if low { 22.0 } else { 24.0 }, 18.0);
-    let large = kit::text::TitleOptions { head: !low, ..Default::default() };
+    let large = kit::text::TitleOptions { low, ..Default::default() };
     let (heading, undo) = (if low { Text::Title } else { Text::Head }, if low { Text::Lead } else { Text::Undo });
     // As wide as the answers: they share both edges.
     let inner = width;
@@ -368,8 +378,20 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
     let column = inner - beside;
     let air = if low { Air { above: 0.0, under: 0.0, between: 0.0, after: 4.0 } } else { air(ui, d) };
     let spaces = |n: usize| if n == 0 { 0.0 } else { air.under + air.between * (n - 1) as f32 };
-    let lines_height: f32 =
-        lines.iter().map(|(text, _, style)| decide::height_of(ui, text, style.font(d), column)).sum::<f32>() + spaces(lines.len());
+    // A size is never parted from its unit: each line measured is the line painted.
+    let whole: Vec<Option<String>> = lines
+        .iter()
+        .map(|(text, _, style)| match kit::text::whole_sizes(ui, text, style.font(d), column) {
+            Cow::Owned(joined) => Some(joined),
+            Cow::Borrowed(_) => None,
+        })
+        .collect();
+    let lines_height: f32 = lines
+        .iter()
+        .zip(&whole)
+        .map(|((text, _, style), whole)| decide::height_of(ui, whole.as_deref().unwrap_or(text), style.font(d), column))
+        .sum::<f32>()
+        + spaces(lines.len());
     let few = small.then(|| few_words(lang, &p, a, act));
     let top = if small { 0.0 } else { who_height };
     let below = if small { who_height + 2.0 } else { 0.0 };
@@ -401,10 +423,11 @@ fn header<'a>(ui: &egui::Ui, lang: Lang, d: Density, a: &'a Card, act: &Act, wid
             });
             for (n, (text, colour, style)) in lines.iter().enumerate() {
                 ui.add_space(if n == 0 { air.under } else { air.between });
-                let high = decide::height_of(ui, text, style.font(d), column);
+                let shown = whole[n].as_ref().map_or(Cow::Borrowed(text.as_str()), |joined| Cow::Owned(joined.clone()));
+                let high = decide::height_of(ui, &shown, style.font(d), column);
                 let (r, _) = ui.allocate_exact_size(vec2(inner, high), egui::Sense::hover());
                 let at = egui::UiBuilder::new().max_rect(r.with_min_x(r.left() + beside)).layout(egui::Layout::top_down(egui::Align::Min));
-                ui.new_child(at).add(egui::Label::new(style.rich(d, text).color(*colour)).wrap());
+                sized(&mut ui.new_child(at), d, *style, text, shown, *colour);
             }
             if let Some((text, colour)) = few {
                 ui.allocate_ui_with_layout(room, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -529,8 +552,20 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     // The header holds the first in a few words: here each is whole, where it says more.
     let (few, _) = few_words(lang, &p, a, act);
     for (text, colour, _) in under_title(lang, &p, a, act, title(lang, a, act).1).into_iter().filter(|(text, ..)| text != few) {
-        ui.add(egui::Label::new(Text::Lead.rich(d, text).color(colour)).wrap());
+        let shown = kit::text::whole_sizes(ui, &text, Text::Lead.font(d), ui.available_width());
+        sized(ui, d, Text::Lead, &text, shown, colour);
     }
+}
+
+/// A wrapped line that may hold a size: painted as `shown`, named by its `text`.
+fn sized(ui: &mut egui::Ui, d: Density, style: Text, text: &str, shown: Cow<'_, str>, colour: Color32) {
+    let mut label = egui::Label::new(style.rich(d, shown.as_ref()).color(colour)).wrap();
+    // What is copied holds no character that only joins.
+    if matches!(shown, Cow::Owned(_)) {
+        label = label.selectable(false);
+    }
+    let line = ui.add(label);
+    line.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, text));
 }
 
 /// What "Details" holds of a request: what leaves, the space, what may happen and how to undo
@@ -812,9 +847,30 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
     (data, caption, scope)
 }
 
+/// The side of the ring's square in a column of this size.
+pub(super) fn stage_side(width: f32, height: f32) -> f32 {
+    (width - 16.0).min(height - 32.0)
+}
+
+/// The room between the ring's plate and what stands beside it.
+const BESIDE_RING: f32 = 28.0;
+
+/// The ring's column of `width` at the left of `area`, and where what is beside it starts. The
+/// plate starts on the area's left edge, with the glow in the window's margin. The ring keeps its
+/// size, for the words in its centre to fit: where the margin is narrower than the glow, the
+/// glow's faded rim passes the window's edge.
+pub(super) fn ring_column(ui: &egui::Ui, area: Rect, width: f32) -> (Rect, f32) {
+    let side = stage_side(width, area.height());
+    let points = ui.ctx().pixels_per_point();
+    let whole = |v: f32| (v * points).round() / points;
+    let inset = whole((width - side / PLATE) / 2.0);
+    let stage = Rect::from_min_size(area.min - vec2(inset, 0.0), vec2(width, area.height()));
+    (stage, whole(area.left() + side / PLATE + BESIDE_RING))
+}
+
 /// A ring in the middle of `stage`. What its caption says is in its name.
 pub(super) fn stage(ui: &mut egui::Ui, data: &Ring, travel: f32, stage: Rect) {
-    let side = (stage.width() - 16.0).min(stage.height() - 32.0);
+    let side = stage_side(stage.width(), stage.height());
     let top = stage.top() + ((stage.height() - side) / 2.0).max(0.0);
     let at = Rect::from_min_size(pos2(stage.center().x - side / 2.0, top), vec2(side, side));
     ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| disk::ring(ui, side, data, travel));

@@ -32,6 +32,9 @@ const VIEWS: [(View, Msg, Msg); 8] = [
     (View::Agent, Msg::NavAgent, Msg::AppActivity),
 ];
 
+/// No destination of the navigation: opened by the gear.
+const SETTINGS: (View, Msg, Msg) = (View::Settings, Msg::SettingsTitle, Msg::SettingsTitle);
+
 const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
 
 fn current(f: &Fixture) -> View {
@@ -75,14 +78,15 @@ fn last_call(f: &Fixture) -> String {
     lang.fmt(Msg::AppLastCall, &[("call", lang.t(Msg::AppActPlan)), ("status", lang.t(Msg::AppStatusDone))])
 }
 
-/// Pause, Disconnect, language and theme are inside the window, with their names.
-fn controls_are_inside(window: &Window, lang: Lang, said: &str) {
-    let in_use = if lang == Lang::En { "English" } else { "Português (Brasil)" };
-    let language = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
-    let theme = [Msg::AppThemeToDark, Msg::AppThemeToLight].map(|m| lang.t(m)).into_iter().find(|t| window.find(t).is_some());
-    let theme = theme.unwrap_or_else(|| panic!("{said}: no theme control"));
-    for name in [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent), language.as_str(), theme] {
-        let w = window.widget(name);
+/// Pause, Disconnect and, off a decision, the gear are inside the window, with their names.
+fn controls_are_inside(window: &Window, lang: Lang, gear: bool, said: &str) {
+    let drawn = window.all(lang.t(Msg::SettingsTitle)).iter().any(|w| w.role == Role::Button);
+    assert_eq!(drawn, gear, "{said}: the gear");
+    let mut names = vec![lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent)];
+    names.extend(gear.then(|| lang.t(Msg::SettingsTitle)));
+    for name in names {
+        // The button of that name, not the heading Settings has by the gear's.
+        let w = window.all(name).into_iter().find(|w| w.role == Role::Button).unwrap_or_else(|| panic!("{said}: no button {name}"));
         assert!(w.role == Role::Button && whole(window).contains_rect(w.rect), "{said} {name}: {w:?}");
     }
 }
@@ -107,11 +111,11 @@ fn every_screen_has_the_strip_and_the_navigation_whole_in_both_sizes_and_languag
             let _agent = Agent::connect(&f);
             let call = last_call(&f);
             let mut window = Window::new(&f, width, height);
-            for (view, _, title) in VIEWS {
+            for (view, _, title) in VIEWS.into_iter().chain([SETTINGS]) {
                 let said = format!("{width} {lang:?} {view:?}");
                 f.core.set_view(view);
                 window.draw();
-                controls_are_inside(&window, lang, &said);
+                controls_are_inside(&window, lang, true, &said);
                 let second = window.widget(&call);
                 assert!(whole(&window).contains_rect(second.rect), "{said}: {second:?}");
 
@@ -146,7 +150,7 @@ fn a_request_has_the_strip_whole_and_no_navigation() {
             let mut window = Window::new(&f, width, height);
             window.draw();
             let said = format!("{width} {lang:?} request");
-            controls_are_inside(&window, lang, &said);
+            controls_are_inside(&window, lang, false, &said);
             assert!(destinations(&window).is_empty(), "{said}");
             heading(&window, &said);
             // By its status: a small window's rows of the request have a " · " of their own.
@@ -168,11 +172,11 @@ fn the_smallest_enlarged_window_keeps_every_control_of_the_frame() {
         *f.core.lang.lock().unwrap() = lang;
         let _agent = Agent::connect(&f);
         let mut window = Window::new(&f, 320.0, 200.0);
-        for (view, _, title) in VIEWS {
+        for (view, _, title) in VIEWS.into_iter().chain([SETTINGS]) {
             f.core.set_view(view);
             window.draw();
             page_title(&window, view, title, lang, &format!("320 {lang:?} {view:?}"));
-            controls_are_inside(&window, lang, &format!("320 {lang:?} {view:?}"));
+            controls_are_inside(&window, lang, true, &format!("320 {lang:?} {view:?}"));
             let tabs = destinations(&window);
             assert_eq!(tabs.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), VIEWS.map(|(_, name, _)| lang.t(name)));
             assert!(tabs.iter().all(|w| whole(&window).contains_rect(w.rect)), "{lang:?} {view:?}: {tabs:?}");
@@ -275,7 +279,7 @@ fn no_screen_with_nothing_open_asks_for_frames_once_it_is_still() {
         let _agent = Agent::connect(&f);
         last_call(&f);
         let mut window = Window::new(&f, 1120.0, 720.0);
-        for (view, _, _) in VIEWS {
+        for (view, _, _) in VIEWS.into_iter().chain([SETTINGS]) {
             f.core.set_view(view);
             if view == View::Quarantine {
                 // Its look for Windows Hello, on a thread of its own, asks for a frame when done.
@@ -293,19 +297,24 @@ fn no_screen_with_nothing_open_asks_for_frames_once_it_is_still() {
 fn the_theme_follows_windows_until_it_is_changed_here() {
     let f = Fixture::new("frame-theme");
     let mut window = Window::new(&f, 1120.0, 720.0);
-    let (to_light, to_dark) = (Lang::En.t(Msg::AppThemeToLight), Lang::En.t(Msg::AppThemeToDark));
-    for (system, offered) in [(Theme::Light, to_dark), (Theme::Dark, to_light), (Theme::Light, to_dark)] {
+    let (option, dark) = (Lang::En.t(Msg::SettingsThemeSystem), Lang::En.t(Msg::SettingsThemeDark));
+    // By its role: the dock has a destination of the same name.
+    let chosen = |window: &Window| window.all(option).into_iter().find(|w| w.role == Role::RadioButton).expect("the option").checked;
+    f.core.open_settings();
+    for system in [Theme::Light, Theme::Dark, Theme::Light] {
         window.system_theme = Some(system);
         window.draw();
-        assert!(window.find(offered).is_some(), "Windows asks for {system:?}");
+        assert_eq!(f.core.context().theme(), system, "Windows asks for {system:?}");
+        assert_eq!(chosen(&window), Some(true), "Windows asks for {system:?}");
     }
     // Changed here, to dark.
-    window.click(to_dark);
+    window.click(dark);
     window.draw();
     for system in [Theme::Light, Theme::Dark, Theme::Light] {
         window.system_theme = Some(system);
         window.draw();
-        assert!(window.find(to_light).is_some(), "still dark while Windows asks for {system:?}");
+        assert_eq!(window.widget(dark).checked, Some(true), "still dark while Windows asks for {system:?}");
+        assert_eq!(f.core.context().theme(), Theme::Dark, "{system:?}");
     }
 }
 
@@ -355,7 +364,7 @@ fn a_scan_is_named_on_every_screen_with_its_figures() {
             let figures = lang.fmt(Msg::AppScanning, &[("files", &wdc_core::fmt::count(lang, 1234)), ("size", &wdc_core::fmt::bytes(lang, 2048))]);
             let said = format!("{figures} ({})", lang.t(Msg::AppHumanScan));
             let mut window = Window::new(&f, width, height);
-            for (view, _, _) in VIEWS {
+            for (view, _, _) in VIEWS.into_iter().chain([SETTINGS]) {
                 f.core.set_view(view);
                 // Settled or not: the scan's own wait is pending.
                 for _ in 0..4 {
@@ -516,7 +525,7 @@ fn every_screen_of_an_enlarged_window_keeps_its_content_within_reach() {
             f.hello(true);
             fill_every_screen(&f);
             let mut window = Window::new(&f, width, height);
-            for (view, _, _) in VIEWS {
+            for (view, _, _) in VIEWS.into_iter().chain([SETTINGS]) {
                 f.core.set_view(view);
                 window.draw();
                 nothing_is_lost(&window, &format!("{width} {lang:?} {view:?}"));
@@ -566,9 +575,11 @@ fn a_plan_being_drafted_or_that_failed_has_one_heading() {
 /// The confirmation's own title is the heading; with the red line under it, it keeps the list
 /// clear of the strip's tooltips.
 #[test]
-fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
+fn no_tooltip_of_the_strips_buttons_reaches_a_confirmations_list() {
     for (width, height) in SIZES {
         let f = Fixture::new(&format!("frame-confirm-tip-{width}"));
+        // With an agent the strip's buttons are on, and have their tooltips.
+        let _agent = Agent::connect(&f);
         f.hello(true);
         fill_every_screen(&f);
         f.core.set_view(View::Quarantine);
@@ -576,7 +587,7 @@ fn no_tooltip_of_the_language_button_reaches_a_confirmations_list() {
         until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
         let mut window = Window::new(&f, width, height);
         window.draw();
-        let button = window.hover("Language");
+        let button = window.hover(Lang::En.t(Msg::AppPauseAgent));
         // It comes once the pointer rests.
         for _ in 0..10 {
             window.frame(Vec::new());
@@ -655,7 +666,7 @@ fn a_cut_text_is_reachable_by_its_name_or_by_the_whole_it_was_declared_for() {
     window.draw();
     let at = egui::Rect::from_min_size(egui::pos2(10.0, 100.0), egui::vec2(80.0, 16.0));
     let cut = Painted { text: r"Explained pip\Cache".into(), ink: at, clip: at, elided: true };
-    let widget = |text: &str, rect| Widget { text: text.into(), rect, disabled: false, role: Role::Button, selected: None, expanded: None };
+    let widget = |text: &str, rect| Widget { text: text.into(), rect, disabled: false, role: Role::Button, selected: None, checked: None, expanded: None, description: None };
     let (here, elsewhere) = (at.expand(4.0), at.translate(egui::vec2(0.0, 200.0)));
     let whole = r"Explained C:\Users\demo\pip\Cache";
     let declared = vec![(cut.text.clone(), whole.to_string())];
@@ -722,7 +733,7 @@ fn a_title_declares_its_short_form_itself() {
             let b = node.bounds().expect("bounds");
             let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
             let name = node.label().expect("a name").to_string();
-            window.widgets = vec![Widget { text: name, rect, disabled: false, role: Role::Heading, selected: None, expanded: None }];
+            window.widgets = vec![Widget { text: name, rect, disabled: false, role: Role::Heading, selected: None, checked: None, expanded: None, description: None }];
             window.painted = out.shapes.iter().filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) => {
                     ink = t.visual_bounding_rect();

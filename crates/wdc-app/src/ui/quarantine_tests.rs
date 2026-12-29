@@ -17,7 +17,7 @@ use super::{arrange, days_here, days_left, rows_of, sentence_of, Section};
 use crate::core::act::Act;
 use crate::core::quarantine::{Change, Left};
 use crate::core::View;
-use crate::testing::{until, Fixture, Widget, Window};
+use crate::testing::{until, Fixture, Widget, Window, MENU_ENTRY};
 
 /// Fills the quarantine with `n` entries and opens the screen.
 fn open(f: &Fixture, n: usize) {
@@ -1691,12 +1691,12 @@ fn a_folders_restore_is_described_by_its_whole_path() {
 }
 
 #[test]
-fn keys_move_neither_the_held_list_nor_the_empty_page_under_the_open_language_menu() {
+fn keys_move_neither_the_held_list_nor_the_empty_page_under_an_open_menu() {
     let keys = [egui::Key::ArrowDown, egui::Key::PageDown, egui::Key::End];
     let open_menu = |window: &mut Window| {
-        window.click("Language: English");
+        window.open_menu();
         window.draw();
-        assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+        assert!(window.find(MENU_ENTRY).is_some(), "the menu is open");
     };
     let f = Fixture::new("quarantine-menu-held");
     let items: Vec<Entry> = (0..12).map(|n| entry(n, "demo-unknown", 20 - n as u64, DAY)).collect();
@@ -1706,7 +1706,7 @@ fn keys_move_neither_the_held_list_nor_the_empty_page_under_the_open_language_me
     open_menu(&mut window);
     for key in keys {
         assert_eq!(after(&mut window, key), 0.0, "{key:?}");
-        assert!(window.find("Português (Brasil)").is_some(), "{key:?} closed the menu");
+        assert!(window.find(MENU_ENTRY).is_some(), "{key:?} closed the menu");
     }
     let f = Fixture::new("quarantine-menu-empty");
     let mut window = empty_with_results(&f, 640.0, 400.0);
@@ -1715,6 +1715,6 @@ fn keys_move_neither_the_held_list_nor_the_empty_page_under_the_open_language_me
     for key in keys {
         window.key(key);
         assert_eq!(empty_top(&window), top, "{key:?}");
-        assert!(window.find("Português (Brasil)").is_some(), "{key:?} closed the menu");
+        assert!(window.find(MENU_ENTRY).is_some(), "{key:?} closed the menu");
     }
 }

@@ -19,7 +19,7 @@ use crate::core::notice::{Asked, Who, Why};
 use crate::core::quarantine::{deletable, waits_unseen, Change, Confirm, Left, Place};
 use crate::core::{Seen, View};
 use crate::screen_tests::arrows_scroll_and_keep_the_focus;
-use crate::testing::{until, Agent, Fixture, Window, WAIT};
+use crate::testing::{until, Agent, Fixture, Window, MENU_ENTRY, WAIT};
 
 const DAY: u64 = 24 * 3600;
 
@@ -1408,7 +1408,7 @@ fn nothing_of_a_confirmation_counts_as_seen_in_a_window_without_focus() {
 }
 
 #[test]
-fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
+fn rows_of_a_confirmation_under_an_open_menu_are_not_seen() {
     let f = Fixture::new("quarantine-purge-popup");
     listed_only(&f, 1, true);
     open_screen(&f);
@@ -1416,13 +1416,14 @@ fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.focused = false;
     window.draw();
-    window.click("Language: English");
+    window.open_menu();
+    window.draw();
     window.focused = true;
     window.draw();
-    assert!(window.find("Português (Brasil)").is_some(), "the menu is open");
+    assert!(window.find(MENU_ENTRY).is_some(), "the menu is open");
     assert_eq!(unseen(&f), 1);
     window.key(Key::Escape);
-    assert!(window.find("Português (Brasil)").is_none());
+    assert!(window.find(MENU_ENTRY).is_none());
     assert_eq!(unseen(&f), 0);
 }
 
@@ -1430,12 +1431,14 @@ fn rows_of_a_confirmation_under_the_open_language_menu_are_not_seen() {
 fn rows_of_a_confirmation_under_a_tooltip_of_the_strip_are_not_seen() {
     let f = Fixture::new("quarantine-purge-tooltip");
     listed_only(&f, 48, true);
+    // With an agent the strip's buttons are on, and have their tooltips.
+    let _agent = Agent::connect(&f);
     open_screen(&f);
     ask_to_delete(&f, false);
     let mut window = Window::new(&f, 427.0, 267.0);
     window.focused = false;
     window.draw();
-    let button = window.hover("Language");
+    let button = window.hover("Pause agent");
     for _ in 0..8 {
         window.key(Key::PageDown);
     }
@@ -1761,4 +1764,30 @@ fn restore_in_an_opened_row_brings_back_that_folder_only() {
     assert_eq!(done(&f), Change::Restored(of.original.clone()));
     assert!(PathBuf::from(&of.original).exists() && !PathBuf::from(&other.original).exists());
     assert_eq!(held_ids(&f), [other.id]);
+}
+
+#[test]
+fn the_confirmation_in_a_narrow_window_never_parts_a_size_from_its_unit() {
+    let mut parted = Vec::new();
+    for freed in [3_350, 3_350_000, 33_500_000, 3_350_000_000, 33_500_000_000] {
+        let f = Fixture::new(&format!("quarantine-whole-{freed}"));
+        listed_only(&f, 3, true);
+        let mut items = quarantine::list(&f.data);
+        items.iter_mut().enumerate().for_each(|(i, e)| (e.bytes_on_disk, e.expected_freed_bytes) = (1 << 40, if i == 0 { freed } else { 0 }));
+        std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&items).unwrap()).unwrap();
+        f.hello(true);
+        f.core.set_view(View::Quarantine);
+        until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+        f.core.refresh_quarantine();
+        until("the list", || f.core.shared.lock().unwrap().quarantine.listing().items.len() == 3);
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, 320.0, 480.0);
+        window.draw();
+        let less = Lang::En.fmt(Msg::ItemFreesUpTo, &[("bytes", &wdc_core::fmt::bytes(Lang::En, freed))]);
+        assert!(window.widgets.iter().any(|w| w.text.ends_with(&format!("{less}."))), "{less}: {:#?}", window.widgets);
+        assert!(!window.runs.iter().any(|r| r.contains('\u{a0}')), "{:?}", window.runs);
+        parted.extend(window.parted_sizes());
+    }
+    assert!(parted.is_empty(), "{parted:?}");
 }

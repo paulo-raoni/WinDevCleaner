@@ -1,6 +1,7 @@
 //! Draws each state offscreen in both languages and both themes. Two runs give identical
 //! files: a fixed number of frames with a fixed time step (spinners stop at the same angle),
-//! motion ended, the state's scale, no pointer, and the activity clock painted over.
+//! motion ended, the state's scale, no pointer but the one that brings up a tip, and the activity
+//! clock painted over.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,6 +21,8 @@ use crate::ui::WdcApp;
 
 /// Frames drawn before the image, a quarter of a second of interface time each.
 const STEPS: usize = 12;
+/// The interface time one frame of a state with a tip takes, fine enough to stop on a moment.
+const TIP_TICK: f32 = 0.05;
 /// The one flat colour over the activity clock.
 const MASK: Rgba<u8> = Rgba([0x80, 0x00, 0x80, 0xff]);
 
@@ -81,7 +84,11 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
 
 fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mut Option<String>) -> Result<RgbaImage, String> {
     let mut filled = None;
-    let mut harness: Harness<'_, WdcApp> = HarnessBuilder::default()
+    let mut builder = HarnessBuilder::default();
+    if state.tip.is_some() {
+        builder = builder.with_step_dt(TIP_TICK);
+    }
+    let mut harness: Harness<'_, WdcApp> = builder
         .with_size(state.size)
         .with_pixels_per_point(state.scale)
         .with_theme(theme)
@@ -114,6 +121,25 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
         // An editor's name is filled in as the demonstration's rows have it.
         harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
         harness.run_steps(STEPS);
+    }
+    if let Some(name) = state.tip {
+        let at = harness.query_all(By::new().role(Role::Tab).label(name.text(lang))).next().ok_or("no such destination")?.rect().center();
+        match state.tip_at {
+            None => {
+                harness.hover_at(at);
+                // Past the drawing's end also where the state lets it play.
+                harness.run_steps(STEPS * 3);
+            }
+            Some(seconds) => {
+                // Motion on from here, for the tip alone: the screen is at rest already.
+                let (app, _) = filled.as_ref().ok_or("the app was not built")?;
+                let settings = app.platform.read();
+                app.platform.replace(Some(Settings { animations: true, ..settings }));
+                harness.run_steps(STEPS);
+                harness.hover_at(at);
+                harness.run_steps((seconds / TIP_TICK).round() as usize);
+            }
+        }
     }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
@@ -196,15 +222,18 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
     clocks.sort_unstable();
     clocks.dedup();
     // The list lies between the page's heading and the navigation. A heading that scrolls with
-    // the list may be above the page: the strip ends under its language button.
+    // the list may be above the page: the strip ends under its gear, which the Agent screen
+    // always has.
     let shown = app.shared.lock().unwrap().view == View::Agent;
-    let list = shown.then(|| {
+    let list = if shown {
         let heading = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
-        let name = lang.fmt(Msg::AppLanguageIs, &[("name", if lang == Lang::En { "English" } else { "Português (Brasil)" })]);
-        let strip = harness.query_all_by_label(&name).map(|n| n.rect().bottom() + 4.0).fold(0.0, f32::max);
+        let gear = lang.t(Msg::SettingsTitle);
+        let strip = harness.query_all_by_label(gear).map(|n| n.rect().bottom() + 4.0).next().ok_or_else(|| format!("no {gear:?} on the strip"))?;
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
-        (heading.max(strip), navigation - 4.0)
-    });
+        Some((heading.max(strip), navigation - 4.0))
+    } else {
+        None
+    };
     // Nodes are in points, the image in pixels.
     let scale = harness.ctx.pixels_per_point();
     let mut texts = Vec::new();

@@ -290,7 +290,10 @@ pub struct Widget {
     pub disabled: bool,
     pub role: egui::accesskit::Role,
     pub selected: Option<bool>,
+    /// The checked state of a radio button, a switch or a button that stays pressed.
+    pub checked: Option<bool>,
     pub expanded: Option<bool>,
+    pub description: Option<String>,
 }
 
 /// A text as it was painted.
@@ -334,7 +337,14 @@ pub struct Window {
     pub commands: Vec<egui::ViewportCommand>,
     /// What lies over this part of the window, on the layer a tooltip is on, drawn after the app.
     pub cover: Option<egui::Rect>,
+    /// A menu of the test's own, over the app: whether it is drawn, and opened by the next frame.
+    menu: (bool, bool),
+    /// The text of each text run of the accessibility tree.
+    pub runs: Vec<String>,
 }
+
+/// The one entry of the menu of [`Window::open_menu`].
+pub const MENU_ENTRY: &str = "Demo menu entry";
 
 impl Window {
     pub fn new(f: &Fixture, width: f32, height: f32) -> Window {
@@ -356,6 +366,8 @@ impl Window {
             system_theme: None,
             commands: Vec::new(),
             cover: None,
+            menu: (false, false),
+            runs: Vec::new(),
         }
     }
 
@@ -378,7 +390,18 @@ impl Window {
         let app = &mut self.app;
         let cover = self.cover;
         let declared = &mut self.declared;
+        let menu = self.menu;
+        self.menu.1 = false;
         let out = self.ctx.run_ui(input, |ui| {
+            // Before the app, as a menu of the strip is before what is under it: what is drawn
+            // after it knows in the same pass that a popup is open.
+            if menu.0 {
+                let id = egui::Id::unique("test-menu");
+                let at = egui::PopupAnchor::Position(egui::pos2(4.0, 4.0));
+                egui::Popup::new(id, ui.ctx().clone(), at, ui.layer_id())
+                    .open_memory(menu.1.then_some(egui::SetOpenCommand::Bool(true)))
+                    .show(|ui| ui.label(MENU_ENTRY));
+            }
             app.draw(ui);
             *declared = crate::ui::kit::text::declared(ui);
             if let Some(r) = cover {
@@ -396,9 +419,10 @@ impl Window {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), expanded: n.is_expanded() })
+                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string) })
             })
             .collect();
+        self.runs = update.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::TextRun).filter_map(|(_, n)| n.value().map(str::to_string)).collect();
         self.read.clear();
         if let Some(tree) = &update.tree {
             let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
@@ -418,6 +442,34 @@ impl Window {
         let delay = root.repaint_delay;
         out.drop_without_applying_deltas();
         delay
+    }
+
+    /// The texts painted in this frame where a line ends between a size's figure and its unit.
+    pub fn parted_sizes(&self) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => {
+                    let rows: Vec<String> = t.galley.rows.iter().map(|r| r.text()).collect();
+                    let parted = rows.windows(2).any(|w| {
+                        let next = w[1].split_whitespace().next().unwrap_or_default().trim_end_matches(['.', ',']);
+                        w[0].trim_end().ends_with(|c: char| c.is_ascii_digit()) && ["B", "KB", "MB", "GB", "TB"].contains(&next)
+                    });
+                    if parted {
+                        out.push(t.galley.job.text.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        self.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+        out
+    }
+
+    /// A real menu of egui opens with the next frame, and stays until egui closes it.
+    pub fn open_menu(&mut self) {
+        self.menu = (true, true);
     }
 
     /// Whether egui asks for no frame: the one it asks for when a click starts to count, at the

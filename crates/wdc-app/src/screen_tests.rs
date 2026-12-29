@@ -917,20 +917,41 @@ fn the_strip_stays_on_every_screen_with_its_controls_inside_and_named() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
         for lang in [Lang::En, Lang::PtBr] {
             let (f, agent) = open_request(&format!("screen-strip-{width}-{}", lang.tag()), 1, false, lang);
-            let in_use = if lang == Lang::En { "English" } else { "Português (Brasil)" };
-            let language = lang.fmt(Msg::AppLanguageIs, &[("name", in_use)]);
-            let names = [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent), language.as_str()];
+            let names = [lang.t(Msg::AppPauseAgent), lang.t(Msg::AppDisconnectAgent)];
+            let gear = lang.t(Msg::SettingsTitle);
             let mut window = Window::new(&f, width, height);
-            for view in [View::Plan, View::Growth] {
+            for view in [View::Plan, View::Growth, View::Settings] {
                 f.core.set_view(view);
                 window.draw();
-                let theme = [Msg::AppThemeToDark, Msg::AppThemeToLight].map(|m| lang.t(m)).into_iter().find(|t| window.find(t).is_some());
-                for name in names.into_iter().chain(theme) {
+                // The gear is on every screen but the request.
+                let drawn = window.all(gear).into_iter().find(|w| w.role == eframe::egui::accesskit::Role::Button);
+                assert_eq!(drawn.is_some(), view != View::Plan, "{width} {lang:?} {view:?}");
+                if let Some(gear) = drawn {
+                    let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, window.size);
+                    assert!(screen.contains_rect(gear.rect), "{width} {lang:?} {view:?}: {gear:?}");
+                }
+                for name in names {
                     assert!(inside(&window, name), "{width} {lang:?} {view:?} {name}: {:#?}", window.widgets);
                 }
-                assert!(theme.is_some() && window.shows("Demo Agent"), "{width} {lang:?}");
+                // What Settings holds is whole on screen too.
+                if view == View::Settings {
+                    let languages = ["English", "Português (Brasil)"];
+                    let words = [Msg::SettingsBack, Msg::SettingsThemeLight, Msg::SettingsThemeDark, Msg::SettingsAnimateTips];
+                    for name in languages.into_iter().chain(words.map(|m| lang.t(m))) {
+                        assert!(inside(&window, name), "{width} {lang:?} {name}: {:#?}", window.widgets);
+                    }
+                    // By its role: the dock has a destination of the same name.
+                    let name = lang.t(Msg::SettingsThemeSystem);
+                    let option = window.all(name).into_iter().find(|w| w.role == eframe::egui::accesskit::Role::RadioButton);
+                    let whole = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, window.size);
+                    assert!(option.is_some_and(|w| whole.contains_rect(w.rect)), "{width} {lang:?} {name}: {:#?}", window.widgets);
+                }
+                assert!(window.shows("Demo Agent"), "{width} {lang:?}");
                 let later = window.find(lang.t(Msg::AppDecideLater));
                 assert_eq!(later.is_some(), view == View::Plan, "{width} {lang:?} {view:?}");
+                if view == View::Plan {
+                    assert!(inside(&window, lang.t(Msg::AppDecideLater)), "{width} {lang:?}: {:#?}", window.widgets);
+                }
                 // What the agent did last.
                 assert!(window.shows(" · "), "{width} {lang:?} {view:?}");
             }
@@ -959,16 +980,18 @@ fn decide_later_goes_back_and_the_theme_and_language_change_here() {
     window.draw();
     assert!(f.core.shared.lock().unwrap().view == View::Growth);
 
-    let (from, to) = match window.find(Lang::En.t(Msg::AppThemeToLight)) {
-        Some(_) => (Msg::AppThemeToLight, Msg::AppThemeToDark),
-        None => (Msg::AppThemeToDark, Msg::AppThemeToLight),
+    window.click("Settings");
+    window.draw();
+    let (to, theme) = match f.core.context().theme() {
+        eframe::egui::Theme::Dark => (Msg::SettingsThemeLight, eframe::egui::Theme::Light),
+        eframe::egui::Theme::Light => (Msg::SettingsThemeDark, eframe::egui::Theme::Dark),
     };
-    window.click(Lang::En.t(from));
+    assert_eq!(window.widget(Lang::En.t(to)).checked, Some(false));
+    window.click(Lang::En.t(to));
     window.draw();
-    assert!(window.find(Lang::En.t(to)).is_some());
+    assert_eq!(window.widget(Lang::En.t(to)).checked, Some(true));
+    assert_eq!(f.core.context().theme(), theme);
 
-    window.click("Language: English");
-    window.draw();
     window.click("Português (Brasil)");
     window.draw();
     assert_eq!(f.core.lang(), Lang::PtBr);
@@ -1237,10 +1260,11 @@ fn later(window: &mut Window) {
     }
 }
 
-/// The agent was neither disconnected nor paused, and its request still waits.
+/// The agent was neither disconnected nor paused, and its request still waits. A disconnection
+/// refuses at once, before the session lets the agent go.
 fn untouched(f: &Fixture, id: u64) -> bool {
     let link = f.core.control.state();
-    link.client.is_some() && !link.paused && f.card().is_some_and(|c| c.id == id && !c.busy) && f.messages().is_empty()
+    link.client.is_some() && !link.paused && !link.refusing && f.card().is_some_and(|c| c.id == id && !c.busy) && f.messages().is_empty()
 }
 
 #[test]
@@ -1295,12 +1319,16 @@ fn a_second_click_does_not_pause_or_disconnect_on_the_screen_that_came_under_it(
         let id = f.open_id();
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        let at = window.widget(Lang::En.t(name)).rect.center();
+        let button = window.widget(Lang::En.t(name)).rect;
+        let at = button.center();
         f.core.decide_later();
         later(&mut window);
+        // The other screen has its own button at this place, and its request could end before the
+        // assertions: the cover takes the first click, recorded here and reaching no button.
+        window.cover = Some(button);
+        window.frame(Vec::new());
         window.click_at(at);
-        // The other screen has its own button at this place, which may be Pause: undone.
-        f.core.resume_agent();
+        window.cover = None;
         assert!(untouched(&f, id), "the request still waits and the agent is connected");
         // The request comes back under the pointer, with the button there.
         f.core.set_view(View::Plan);
