@@ -1765,3 +1765,29 @@ fn restore_in_an_opened_row_brings_back_that_folder_only() {
     assert!(PathBuf::from(&of.original).exists() && !PathBuf::from(&other.original).exists());
     assert_eq!(held_ids(&f), [other.id]);
 }
+
+#[test]
+fn the_confirmation_in_a_narrow_window_never_parts_a_size_from_its_unit() {
+    let mut parted = Vec::new();
+    for freed in [3_350, 3_350_000, 33_500_000, 3_350_000_000, 33_500_000_000] {
+        let f = Fixture::new(&format!("quarantine-whole-{freed}"));
+        listed_only(&f, 3, true);
+        let mut items = quarantine::list(&f.data);
+        items.iter_mut().enumerate().for_each(|(i, e)| (e.bytes_on_disk, e.expected_freed_bytes) = (1 << 40, if i == 0 { freed } else { 0 }));
+        std::fs::write(f.data.join("quarantine").join("index.json"), serde_json::to_vec(&items).unwrap()).unwrap();
+        f.hello(true);
+        f.core.set_view(View::Quarantine);
+        until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+        f.core.refresh_quarantine();
+        until("the list", || f.core.shared.lock().unwrap().quarantine.listing().items.len() == 3);
+        f.core.start_delete(true);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, 320.0, 480.0);
+        window.draw();
+        let less = Lang::En.fmt(Msg::ItemFreesUpTo, &[("bytes", &wdc_core::fmt::bytes(Lang::En, freed))]);
+        assert!(window.widgets.iter().any(|w| w.text.ends_with(&format!("{less}."))), "{less}: {:#?}", window.widgets);
+        assert!(!window.runs.iter().any(|r| r.contains('\u{a0}')), "{:?}", window.runs);
+        parted.extend(window.parted_sizes());
+    }
+    assert!(parted.is_empty(), "{parted:?}");
+}

@@ -452,6 +452,25 @@ fn the_quarantine_has_its_arc_and_its_name() {
 }
 
 #[test]
+fn the_rings_caption_never_parts_a_size_from_its_unit() {
+    let lang = Lang::PtBr;
+    let f = Fixture::new("space-amber-whole");
+    *f.core.lang.lock().unwrap() = lang;
+    load(&f, demo());
+    let mut window = open(&f, 1120.0, 720.0);
+    disk(&f);
+    let mut parted = Vec::new();
+    for bytes in [3 * GB + GB * 2 / 5, 33 * GB + GB * 2 / 5, 333 * GB + GB * 2 / 5] {
+        f.core.shared.lock().unwrap().space.held = vec![held(bytes)];
+        window.draw();
+        let line = lang.fmt(Msg::AppSpaceAmber, &[("size", &fmt::bytes(lang, bytes))]);
+        assert!(window.find(&line).is_some(), "{:#?}", window.widgets);
+        parted.extend(window.parted_sizes());
+    }
+    assert!(parted.is_empty(), "{parted:?}");
+}
+
+#[test]
 fn folders_open_and_close_and_the_focus_follows() {
     let (f, mut window) = shown("space-drill", 1120.0, 720.0);
     let app_data = row("AppData", 60 * GB, "60%");

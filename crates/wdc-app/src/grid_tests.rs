@@ -66,21 +66,24 @@ fn edges(width: f32, height: f32) -> (f32, f32) {
     ((width - span) / 2.0, (width + span) / 2.0)
 }
 
-fn scan() -> Loaded {
+/// A scan whose root holds `n` folders, three at least.
+fn scan(n: usize) -> Loaded {
     const GB: u64 = 1 << 30;
     let dir = |name: &str, parent, bytes| DirNode { name: name.into(), parent, depth: 0, bytes, files: 1, own_bytes: 0, own_files: 0 };
-    let dirs = vec![
+    let mut dirs = vec![
         dir(r"C:\Users\demo", NO_PARENT, 100 * GB),
         dir("AppData", 0, 60 * GB),
         dir("demo-projects", 0, 30 * GB),
         dir("demo-media", 0, 10 * GB),
     ];
+    dirs.extend((3..n).map(|i| dir(&format!("demo-folder-{i:02}"), 0, GB / 10)));
+    let count = dirs.len() as u64;
     let root = RootReport { path: r"C:\Users\demo".into(), node: Some(0), bytes_on_disk: 100 * GB, files: 3, is_link: false, error: None };
     let report = ScanReport {
         started_unix_ms: 1_000_000,
         duration_ms: 1500,
         roots: vec![root],
-        totals: Totals { bytes_on_disk: 100 * GB, dirs: 4, ..Default::default() },
+        totals: Totals { bytes_on_disk: 100 * GB, dirs: count, ..Default::default() },
         dirs,
         top_files: vec![],
         links: vec![],
@@ -126,7 +129,7 @@ fn fill(f: &Fixture, screen: Screen, n: usize) -> Option<Agent> {
     let mut agent = None;
     match screen {
         Screen::Space => {
-            f.core.shared.lock().unwrap().space.loaded = Some(scan());
+            f.core.shared.lock().unwrap().space.loaded = Some(scan(n));
             f.core.set_view(View::Space);
         }
         Screen::Growth => {

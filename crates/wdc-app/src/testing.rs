@@ -339,6 +339,8 @@ pub struct Window {
     pub cover: Option<egui::Rect>,
     /// A menu of the test's own, over the app: whether it is drawn, and opened by the next frame.
     menu: (bool, bool),
+    /// The text of each text run of the accessibility tree.
+    pub runs: Vec<String>,
 }
 
 /// The one entry of the menu of [`Window::open_menu`].
@@ -365,6 +367,7 @@ impl Window {
             commands: Vec::new(),
             cover: None,
             menu: (false, false),
+            runs: Vec::new(),
         }
     }
 
@@ -419,6 +422,7 @@ impl Window {
                 Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string) })
             })
             .collect();
+        self.runs = update.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::TextRun).filter_map(|(_, n)| n.value().map(str::to_string)).collect();
         self.read.clear();
         if let Some(tree) = &update.tree {
             let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
@@ -438,6 +442,29 @@ impl Window {
         let delay = root.repaint_delay;
         out.drop_without_applying_deltas();
         delay
+    }
+
+    /// The texts painted in this frame where a line ends between a size's figure and its unit.
+    pub fn parted_sizes(&self) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => {
+                    let rows: Vec<String> = t.galley.rows.iter().map(|r| r.text()).collect();
+                    let parted = rows.windows(2).any(|w| {
+                        let next = w[1].split_whitespace().next().unwrap_or_default().trim_end_matches(['.', ',']);
+                        w[0].trim_end().ends_with(|c: char| c.is_ascii_digit()) && ["B", "KB", "MB", "GB", "TB"].contains(&next)
+                    });
+                    if parted {
+                        out.push(t.galley.job.text.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        self.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+        out
     }
 
     /// A real menu of egui opens with the next frame, and stays until egui closes it.

@@ -1093,10 +1093,14 @@ What keeps each slice inside its files, and what it needs from outside:
   page of a plan with nothing planned yet, which has a sentence alone beside its ring, takes 456.
   The prototype the owner approved draws the ring narrow beside a wide list, and the 372 of before
   was made for a wider page.
-- **The words under a ring's figure** take one line where it fits the core at its least size, and
-  two where it does not: one text, the figure and the words centred together, clear of the arc.
-- **A size is never parted from its unit:** a caption or a line of a request that would wrap
-  between the figure and the unit wraps before the figure.
+- **The words under a ring's figure** take one line where it fits the core's chord at the height it
+  is painted, with a little air, since a line stands below the centre and the diameter is wider
+  than what is there; two where it does not: one text, the figure and the words centred together,
+  clear of the arc. A small ring that two lines do not fit either keeps one line as wide as the
+  core, so that no word is cut that fits.
+- **A size is never parted from its unit:** a caption, a line of a request or the warning of a
+  deletion that would wrap between the figure and the unit wraps before the figure. A label joined
+  so is not selectable, so that what is copied holds no character that only joins.
 - **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
   plan being drafted or that failed included, so that moving between screens never changes what a
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that

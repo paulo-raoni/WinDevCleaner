@@ -640,7 +640,12 @@ fn confirm_header<'a>(
     let under = if d == Density::Tiny { Text::Lead } else { Text::Undo };
     let air = plan::air(ui, d);
     let title = kit::text::title_height(ui, d, &heading, width - beside, Default::default()).max(icon);
-    let line = decide::height_of(ui, &warns, under.font(d), width - beside);
+    // A size is never parted from its unit: the line measured is the line painted.
+    let whole = match kit::text::whole_sizes(ui, &warns, under.font(d), width - beside) {
+        std::borrow::Cow::Owned(joined) => Some(joined),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
+    let line = decide::height_of(ui, whole.as_deref().unwrap_or(&warns), under.font(d), width - beside);
     let listed = notice::in_the_list(ui.ctx());
     // As high as no window is where the notices come with it: it then always scrolls.
     let height = if listed { f32::INFINITY } else { air.above + title + air.under + line + air.after };
@@ -660,7 +665,13 @@ fn confirm_header<'a>(
                 ui.vertical(|ui| {
                     kit::text::title(ui, d, &heading, Default::default());
                     ui.add_space(air.under);
-                    ui.add(egui::Label::new(under.rich(d, warns.as_str()).color(p.red)).wrap());
+                    let shown = whole.as_deref().unwrap_or(&warns);
+                    let mut label = egui::Label::new(under.rich(d, shown).color(p.red)).wrap();
+                    // What is copied holds no character that only joins.
+                    if whole.is_some() {
+                        label = label.selectable(false);
+                    }
+                    ui.add(label).widget_info(|| WidgetInfo::labeled(Role::Label, true, &warns));
                 });
             });
             ui.add_space(air.after);
