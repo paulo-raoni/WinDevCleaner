@@ -789,8 +789,20 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
         size *= room / galley.size().x;
         galley = painter.layout_no_wrap(data.centre.clone(), FontId::new(size, Weight::Bold.family()), p.text);
     }
-    painter.galley(pos2(c.x - galley.size().x / 2.0, c.y - galley.size().y * 0.75), galley, p.text);
-    painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, &data.under, under_font(side, data.large), p.text_2);
+    let figure = pos2(c.x - galley.size().x / 2.0, c.y - galley.size().y * 0.75);
+    match words(painter, side, data.large, &data.under, p.text_2) {
+        Words::Line(under) => {
+            painter.galley(figure, galley, p.text);
+            painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, under, under_font(side, data.large), p.text_2);
+        }
+        // Two lines: the figure and the words are centred together.
+        Words::Lines(under) => {
+            let top = c.y - (galley.size().y + under.size().y) / 2.0;
+            let below = top + galley.size().y;
+            painter.galley(pos2(figure.x, top), galley, p.text);
+            painter.galley(pos2(c.x, below), under, p.text_2);
+        }
+    }
     response
 }
 
@@ -822,20 +834,38 @@ pub fn part_id(id: Id, place: usize) -> Id {
     id.with(("wdc-kit-ring-part", place))
 }
 
-/// `under`, cut to the width of the core with an ellipsis where it is longer.
-fn fitted<'a>(ui: &Ui, side: f32, large: bool, under: &'a str) -> Cow<'a, str> {
+/// The words under the ring's figure, as they are written in the core.
+enum Words<'a> {
+    /// On one line, cut with an ellipsis where no two lines hold them.
+    Line(Cow<'a, str>),
+    /// Wrapped onto two lines, still one text.
+    Lines(std::sync::Arc<egui::Galley>),
+}
+
+/// One line where they fit the disc of the core at their least size, else two where each word and
+/// each line does.
+fn words<'a>(painter: &egui::Painter, side: f32, large: bool, under: &'a str, colour: Color32) -> Words<'a> {
     let font = under_font(side, large);
-    let room = radii(side).core * 1.8;
-    let fits = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x <= room;
-    if fits(under) {
-        return Cow::Borrowed(under);
+    let core = radii(side).core;
+    let width = |text: &str| painter.layout_no_wrap(text.to_string(), font.clone(), colour).size().x;
+    if width(under) <= 2.0 * core {
+        return Words::Line(Cow::Borrowed(under));
+    }
+    let room = core * 1.8;
+    if under.split_whitespace().all(|word| width(word) <= room) {
+        let mut job = egui::text::LayoutJob::simple(under.to_string(), font.clone(), colour, room);
+        job.halign = egui::Align::Center;
+        let galley = painter.layout_job(job);
+        if galley.rows.len() == 2 {
+            return Words::Lines(galley);
+        }
     }
     let mut kept = under.chars().count();
     loop {
         kept -= 1;
         let cut = format!("{}\u{2026}", under.chars().take(kept).collect::<String>().trim_end());
-        if kept == 0 || fits(&cut) {
-            return Cow::Owned(cut);
+        if kept == 0 || width(&cut) <= room {
+            return Words::Line(Cow::Owned(cut));
         }
     }
 }
@@ -901,11 +931,7 @@ pub fn choose(ui: &mut Ui, id: Id, side: f32, data: &Ring, t: f32, choices: Choi
         ui.data_mut(|d| d.insert_temp(memory_id, place));
     }
 
-    let under = fitted(ui, side, data.large, &data.under);
-    let response = match under {
-        Cow::Borrowed(_) => ring(ui, side, data, t),
-        Cow::Owned(under) => ring(ui, side, &Ring { under, ..data.clone() }, t),
-    };
+    let response = ring(ui, side, data, t);
     let c = response.rect.center();
     let plate = side / 2.0 / ROOM;
     let Radii { outer, inner, .. } = radii(side);
@@ -1929,6 +1955,69 @@ mod choose_tests {
             ring(ui, SIDE, data, t);
         })
         .0
+    }
+
+    /// The words under every ring that has some, in both languages, in the ring's column of 276
+    /// points: one text, on one line or two, clear of the arc.
+    #[test]
+    fn the_words_of_every_ring_stand_in_the_core_on_one_line_or_two() {
+        use wdc_core::i18n::{Lang, Msg};
+        const AT_276: f32 = 260.0;
+        let messages = [
+            Msg::AppPlanRingUnder,
+            Msg::AppPlanRingScanned,
+            Msg::AppRingChanges,
+            Msg::AppRingLeaves,
+            Msg::AppRingToDelete,
+            Msg::AppHeldRingUnder,
+            Msg::AppConfirmRingUnder,
+            Msg::AppSpaceReadWord,
+            Msg::AppSpaceInFolder,
+            Msg::AppSpaceFreeOn,
+            Msg::AppResultFreeOn,
+        ];
+        let r = radii(AT_276);
+        let mut two = Vec::new();
+        for lang in [Lang::En, Lang::PtBr] {
+            for msg in messages {
+                let under = lang.fmt(msg, &[("volume", "C:")]);
+                let data = Ring { centre: "999.9 GB".into(), under: under.clone(), large: true, ..ring_of(&[1]) };
+                let ctx = context();
+                let shapes = frame(&ctx, 1.0, vec![], |ui| {
+                    ring(ui, AT_276, &data, 0.0);
+                })
+                .0;
+                let core = shapes.iter().find_map(|s| match s {
+                    egui::Shape::Circle(c) => Some(c.center),
+                    _ => None,
+                });
+                let c = core.expect("the core");
+                let text = |wanted: &str| {
+                    let found = shapes.iter().find_map(|s| match s {
+                        egui::Shape::Text(t) if t.galley.job.text == wanted => Some((t.galley.clone(), t.galley.rect.translate(t.pos.to_vec2()), t.visual_bounding_rect())),
+                        _ => None,
+                    });
+                    found.unwrap_or_else(|| panic!("{wanted:?} is not one text"))
+                };
+                let (words, block, ink) = text(&under);
+                let (_, figure, figure_ink) = text(&data.centre);
+                assert!(!words.elided && ink.width() <= 2.0 * r.core, "{under:?}: {ink:?}");
+                for rect in [ink, figure_ink] {
+                    for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
+                        assert!(corner.distance(c) < r.held_inner, "{under:?}: {rect:?} reaches {}", corner.distance(c));
+                    }
+                }
+                if words.rows.len() == 1 {
+                    assert!((block.center().y - (c.y + AT_276 * 0.045)).abs() < 1.0, "{under:?}: moved, {block:?}");
+                } else {
+                    assert_eq!(words.rows.len(), 2, "{under:?}");
+                    let both = figure.union(block);
+                    assert!((both.center().y - c.y).abs() < 1.0 && figure.bottom() <= block.top() + 1.0, "{under:?}: {both:?} at {c:?}");
+                    two.push(under);
+                }
+            }
+        }
+        assert!(two.iter().any(|t| t == "podem ser liberados"), "{two:?}");
     }
 
     fn lit(parts: &[u64], slices: &[Slice], held: u64, scene: Scene) -> Ring {
