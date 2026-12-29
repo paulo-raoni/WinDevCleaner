@@ -57,7 +57,10 @@ plant() { # body of the wrong part_rows
     two=$(printf "%s\n" "${CASES[@]}" | cut -d"|" -f1 | awk "seen[\$0]++ == 1" | head -n 1)
     second=$(printf "%s\n" "${CASES[@]}" | grep "^$two|" | sed -n 2p)
     home=1
-    until real_part_rows "$home" 3 | grep -q "^$two|"; do home=$((home + 1)); done
+    until real_part_rows "$home" 3 | grep -q "^$two|"; do
+      home=$((home + 1))
+      [ "$home" -le 3 ] || { echo "guard-parts-test: no part of 3 holds the guard $two" >&2; exit 1; }
+    done
     other=$((home % 3 + 1))
     eval "part_rows() { $1; }"
     check_parts 3' plant "$1"
