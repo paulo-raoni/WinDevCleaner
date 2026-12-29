@@ -16,6 +16,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - The quarantine says which items wait the 7 days because their reasons were not all on screen when they were approved.
 - A Settings screen, opened by a gear at the top right: language, theme (System, Light or Dark) and whether the tips are animated. The choices apply at once and are kept.
 - A tip over each navigation destination, on pointing at it or reaching it with the keyboard: a drawing, the screen's name and one sentence.
+- An assistant at hand: the tile "Help" beside the navigation, or F1, opens a panel with the app's ready answers about the screen on view. It can be moved, docked at the right, set to close by itself or hidden in Settings.
 
 ### Changed
 

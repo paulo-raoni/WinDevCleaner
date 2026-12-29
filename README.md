@@ -359,6 +359,10 @@ catalogue (`crates/wdc-core/src/i18n/`, one file per screen) and in the rules.
 The app follows Windows' language and theme until you choose otherwise in Settings (the gear at the
 top right); it keeps the choice. `--lang` wins for that run and is not saved.
 
+The tile "Help" beside the navigation, or F1, opens the assistant: ready answers about the screen on
+view, written in the app, with no AI. It is never there while you decide. Settings can hide the tile
+and choose when the panel closes by itself.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

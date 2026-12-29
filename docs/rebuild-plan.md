@@ -1107,6 +1107,32 @@ What keeps each slice inside its files, and what it needs from outside:
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
   does not fit beside its button wraps and is never cut.
 
+**What slice 17 decided** (the panel, Help and its settings; the balloons and the request ready to
+paste follow in the same slice).
+
+- **A tile "Help" stands at the right of the navigation,** in a plate of its own; the two plates span
+  the dock's edges. It is no ninth destination. It gives up its word before the navigation gives up a
+  name; where names and an icon tile still do not fit together (pt-BR at 480 wide), the tile is 24
+  wide and each name keeps less at its sides. It has a dot while an agent is connected, said in its
+  description too, and a tip of one line.
+- **Never on a decision:** a request, a confirmation, an act running or its result, and the
+  quarantine while it prepares or changes. A decision closes the panel, which does not come back by
+  itself.
+- **Nothing under the panel counts as seen.** A held list it lies over, or that it stands in the
+  place of, loses its half second, and a press on a Restore it lies over does nothing. The second
+  click of a double click that moved or closed it does nothing either.
+- **Where it stands:** 340 by at most 440 points (270 wide in a compact window) at the right, above
+  the navigation, and the screen ends 12 points before it. Moved by its bar or its grip, it floats
+  and stays whole inside. Docked, it takes 340 points from the strip to the foot. Where less than 300
+  points would be left to the screen, and docked in a compact window, it stands in the screen's place,
+  and the screen is not drawn.
+- **A narrowed screen keeps its text sizes.** Space's ring shrinks to 180 points, with a small
+  window's words under it, and a compact one goes; the rings of Plan and Quarantine go where they
+  already did; Growth's bars go under 700 points; Restore is its icon under 400.
+- **It closes by itself** after 1 minute (or 5, or never) without use, only while it floats and the
+  pointer is away, with one wake-up asked and no polling. F1 opens and closes it. Settings has a
+  section of its own, and the Agent screen a link to it.
+
 ### 11.5 Not in the redesign
 
 - The agent's own reason for asking is not shown: it would need a change to the MCP contract.
