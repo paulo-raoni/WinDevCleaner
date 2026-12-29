@@ -936,10 +936,15 @@ fn the_strip_stays_on_every_screen_with_its_controls_inside_and_named() {
                 // What Settings holds is whole on screen too.
                 if view == View::Settings {
                     let languages = ["English", "Português (Brasil)"];
-                    let words = [Msg::SettingsBack, Msg::SettingsThemeWindows, Msg::SettingsThemeLight, Msg::SettingsThemeDark, Msg::SettingsAnimateTips];
+                    let words = [Msg::SettingsBack, Msg::SettingsThemeLight, Msg::SettingsThemeDark, Msg::SettingsAnimateTips];
                     for name in languages.into_iter().chain(words.map(|m| lang.t(m))) {
                         assert!(inside(&window, name), "{width} {lang:?} {name}: {:#?}", window.widgets);
                     }
+                    // By its role: the dock has a destination of the same name.
+                    let name = lang.t(Msg::SettingsThemeSystem);
+                    let option = window.all(name).into_iter().find(|w| w.role == eframe::egui::accesskit::Role::RadioButton);
+                    let whole = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, window.size);
+                    assert!(option.is_some_and(|w| whole.contains_rect(w.rect)), "{width} {lang:?} {name}: {:#?}", window.widgets);
                 }
                 assert!(window.shows("Demo Agent"), "{width} {lang:?}");
                 let later = window.find(lang.t(Msg::AppDecideLater));

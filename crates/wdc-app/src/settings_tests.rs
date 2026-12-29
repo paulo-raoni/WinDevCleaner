@@ -514,10 +514,10 @@ fn each_option_applies_on_the_next_frame_and_is_in_the_file() {
             assert_eq!(kept(&f).theme, Some(Theme::Dark), "{said}");
             press(&mut window, by, Role::RadioButton, "Claro");
             assert_eq!((f.core.context().theme(), kept(&f).theme), (Theme::Light, Some(Theme::Light)), "{said}");
-            // Back to Windows from a choice: null again, and the system's theme at once.
+            // Back to System from a choice: null again, and the system's theme at once.
             window.system_theme = Some(Theme::Dark);
-            press(&mut window, by, Role::RadioButton, "Windows");
-            assert_eq!(control(&window, Role::RadioButton, "Windows").checked, Some(true), "{said}");
+            press(&mut window, by, Role::RadioButton, "Sistema");
+            assert_eq!(control(&window, Role::RadioButton, "Sistema").checked, Some(true), "{said}");
             assert_eq!((preference(&f.core), f.core.context().theme()), (ThemePreference::System, Theme::Dark), "{said}");
             let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.data.join(FILE)).unwrap()).unwrap();
             assert_eq!(file["theme"], serde_json::Value::Null, "{said}");
@@ -535,12 +535,12 @@ fn each_option_applies_on_the_next_frame_and_is_in_the_file() {
 }
 
 #[test]
-fn windows_is_chosen_until_another_is_and_only_it_follows_the_system() {
+fn system_is_chosen_until_another_is_and_only_it_follows_the_system() {
     for lang in [Lang::En, Lang::PtBr] {
         let f = fixture(&format!("settings-theme-{}", lang.tag()), lang);
         f.core.open_settings();
         let mut window = Window::new(&f, 320.0, 200.0);
-        let names = [Msg::SettingsThemeWindows, Msg::SettingsThemeLight, Msg::SettingsThemeDark].map(|m| lang.t(m));
+        let names = [Msg::SettingsThemeSystem, Msg::SettingsThemeLight, Msg::SettingsThemeDark].map(|m| lang.t(m));
         let marked = |window: &Window| names.map(|n| control(window, Role::RadioButton, n).checked == Some(true));
         window.system_theme = Some(Theme::Dark);
         window.draw();
@@ -575,7 +575,7 @@ fn the_choices_are_groups_of_radio_buttons_and_the_switch_at_least_24_points_hig
         for name in ["Language", "Theme"] {
             control(&window, Role::RadioGroup, name);
         }
-        let names = ["English", "Português (Brasil)", "Windows", "Light", "Dark"];
+        let names = ["English", "Português (Brasil)", "System", "Light", "Dark"];
         let mut all: Vec<Widget> = names.map(|n| control(&window, Role::RadioButton, n)).into();
         all.push(control(&window, Role::Switch, "Animate the tips"));
         assert!(all.iter().all(|w| w.rect.height() >= 24.0 && !w.disabled), "{width}: {all:?}");
@@ -784,7 +784,7 @@ fn every_control_is_reached_by_keyboard_and_shown_whole_in_the_smallest_window()
             (Role::Button, lang.t(Msg::SettingsBack)),
             (Role::RadioButton, "English"),
             (Role::RadioButton, "Português (Brasil)"),
-            (Role::RadioButton, lang.t(Msg::SettingsThemeWindows)),
+            (Role::RadioButton, lang.t(Msg::SettingsThemeSystem)),
             (Role::RadioButton, lang.t(Msg::SettingsThemeLight)),
             (Role::RadioButton, lang.t(Msg::SettingsThemeDark)),
             (Role::Switch, lang.t(Msg::SettingsAnimateTips)),

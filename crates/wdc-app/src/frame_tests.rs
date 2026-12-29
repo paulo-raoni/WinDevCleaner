@@ -297,13 +297,15 @@ fn no_screen_with_nothing_open_asks_for_frames_once_it_is_still() {
 fn the_theme_follows_windows_until_it_is_changed_here() {
     let f = Fixture::new("frame-theme");
     let mut window = Window::new(&f, 1120.0, 720.0);
-    let (windows, dark) = (Lang::En.t(Msg::SettingsThemeWindows), Lang::En.t(Msg::SettingsThemeDark));
+    let (option, dark) = (Lang::En.t(Msg::SettingsThemeSystem), Lang::En.t(Msg::SettingsThemeDark));
+    // By its role: the dock has a destination of the same name.
+    let chosen = |window: &Window| window.all(option).into_iter().find(|w| w.role == Role::RadioButton).expect("the option").checked;
     f.core.open_settings();
     for system in [Theme::Light, Theme::Dark, Theme::Light] {
         window.system_theme = Some(system);
         window.draw();
         assert_eq!(f.core.context().theme(), system, "Windows asks for {system:?}");
-        assert_eq!(window.widget(windows).checked, Some(true), "Windows asks for {system:?}");
+        assert_eq!(chosen(&window), Some(true), "Windows asks for {system:?}");
     }
     // Changed here, to dark.
     window.click(dark);

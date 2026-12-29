@@ -624,7 +624,8 @@ watched in Task Manager for CPU and memory.
   - The theme and the language follow Windows until the person chooses otherwise in Settings, the
     gear of the agent strip. Both choices are kept, in `settings.json` of the app's data folder,
     beside the plans, so that nobody chooses them again at every start. The theme has three choices,
-    Windows, Light and Dark: it is now kept, so without the first whoever chose once could never
+    System, Light and Dark (called System, not Windows, because Linux and macOS versions are planned,
+    issues 17 and 24): it is now kept, so without the first whoever chose once could never
     follow Windows again.
 
 ### 11.2 Rules every slice keeps

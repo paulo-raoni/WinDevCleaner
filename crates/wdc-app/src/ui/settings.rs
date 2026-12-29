@@ -139,7 +139,7 @@ fn app(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
         }
         let name = lang.t(Msg::SettingsTheme);
         let themes = [None, Some(egui::Theme::Light), Some(egui::Theme::Dark)];
-        let words = [lang.t(Msg::SettingsThemeWindows), lang.t(Msg::SettingsThemeLight), lang.t(Msg::SettingsThemeDark)];
+        let words = [lang.t(Msg::SettingsThemeSystem), lang.t(Msg::SettingsThemeLight), lang.t(Msg::SettingsThemeDark)];
         let size = segments_size(options.ui, &words, d);
         // The choice, not the theme in use.
         let chosen = core.prefs().theme;

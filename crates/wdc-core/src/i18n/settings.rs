@@ -16,9 +16,9 @@ messages! {
     SettingsTheme =>
         "Theme",
         "Tema";
-    SettingsThemeWindows =>
-        "Windows",
-        "Windows";
+    SettingsThemeSystem =>
+        "System",
+        "Sistema";
     SettingsThemeLight =>
         "Light",
         "Claro";

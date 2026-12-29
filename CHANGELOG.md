@@ -14,7 +14,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - "Delete for good" is enabled only after the whole list of the confirmation has been on screen.
 - Where Windows Hello is not set up, the approval, the deletion and the restore screens say that the click itself approves.
 - The quarantine says which items wait the 7 days because their reasons were not all on screen when they were approved.
-- A Settings screen, opened by a gear at the top right: language, theme (Windows, Light or Dark) and whether the tips are animated. The choices apply at once and are kept.
+- A Settings screen, opened by a gear at the top right: language, theme (System, Light or Dark) and whether the tips are animated. The choices apply at once and are kept.
 - A tip over each navigation destination, on pointing at it or reaching it with the keyboard: a drawing, the screen's name and one sentence.
 
 ### Changed
