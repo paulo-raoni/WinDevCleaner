@@ -1088,11 +1088,15 @@ What keeps each slice inside its files, and what it needs from outside:
   for its figure to stay at 14, and whole in the window, so its plate starts under 3 points inside
   the edge.
 - **The ring's column is 276 points at Regular,** one value for Space, a plan, Quarantine, a request
-  and a confirmation, so that the ring does not change size from one to the next; the wider one
-  beside a short text is 338. The prototype the owner approved draws the ring narrow beside a wide
-  list, and the 372 of before was made for a wider page. Not settled at this size: the words under
-  the figure of a plan's ring are wider than the core in Portuguese (134 points in 102), and the
-  ring of a short plan page is under the 420 points its test asks for.
+  and a confirmation, so that the ring does not change size from one to the next. A running act
+  and a result keep the column of the plan they came from, so that the ring does not jump. Only the
+  page of a plan with nothing planned yet, which has a sentence alone beside its ring, takes 456.
+  The prototype the owner approved draws the ring narrow beside a wide list, and the 372 of before
+  was made for a wider page.
+- **The words under a ring's figure** take one line where it fits the core at its least size, and
+  two where it does not: one text, the figure and the words centred together, clear of the arc.
+- **A size is never parted from its unit:** a caption or a line of a request that would wrap
+  between the figure and the unit wraps before the figure.
 - **One title size.** Every title that owns a screen is `Text::Head`, empty states, Settings and a
   plan being drafted or that failed included, so that moving between screens never changes what a
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
