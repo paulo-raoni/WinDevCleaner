@@ -1,6 +1,7 @@
 //! One grid: every screen, the decisions and the navigation start and end on the same two
 //! vertical lines, the dock's, and every title that owns a screen has one size.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use eframe::egui::{self, accesskit::Role, Rect, Shape};
@@ -322,12 +323,16 @@ fn title_size(window: &Window) -> Option<f32> {
 
 /// Runs `check` on every screen, size and language, with a short page and a long one.
 fn sweep(mut check: impl FnMut(&Window, Screen, (f32, f32), &str)) {
+    // Tests run side by side in one process: a sweep's folders are its own, or one sweep removes
+    // what the other is waiting to read.
+    static SWEEPS: AtomicUsize = AtomicUsize::new(0);
+    let sweep = SWEEPS.fetch_add(1, Ordering::Relaxed);
     for screen in SCREENS {
         for (width, height) in SIZES {
             for lang in [Lang::En, Lang::PtBr] {
                 for n in [3, 30] {
                     let said = format!("{screen:?} {width}x{height} {lang:?} {n}");
-                    let f = Fixture::new(&format!("grid-{screen:?}-{width}-{}-{n}", lang.tag()));
+                    let f = Fixture::new(&format!("grid{sweep}-{screen:?}-{width}-{}-{n}", lang.tag()));
                     *f.core.lang.lock().unwrap() = lang;
                     let agent = fill(&f, screen, n);
                     let mut window = Window::new(&f, width, height);
