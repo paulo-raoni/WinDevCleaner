@@ -13,8 +13,9 @@ use super::super::approval::separator;
 use super::super::kit::widgets::{self, cap_middle, focus_ring, Button};
 use super::super::kit::{self, motion, Density, Icon, Palette, Text};
 
-/// The share bar is drawn only in a column at least this wide: not in a 640 point window.
-const SHARE_FROM: f32 = 624.0;
+/// The share bar is drawn only in a list at least this wide: not in a 640 point window, and on
+/// the Space screen, whose ring takes a column, at 1120 wide and not at 900.
+pub(in crate::ui) const SHARE_FROM: f32 = 630.0;
 /// Between the items of what a row opens to.
 const BETWEEN: f32 = 6.0;
 

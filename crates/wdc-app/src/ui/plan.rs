@@ -74,7 +74,7 @@ pub(super) struct Beside {
 }
 
 /// The ring's column beside a short text, where it takes more room.
-const RING_WIDE: f32 = 456.0;
+const RING_WIDE: f32 = 338.0;
 
 /// A page of the plan screen: the ring on the left where there is room for it, and beside it a
 /// column that scrolls.

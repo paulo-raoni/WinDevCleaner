@@ -29,8 +29,9 @@ use crate::core::group::goes_now;
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::{AppCore, Card, Snapshot};
 
-/// The width of the ring's column, and the least area that has one.
-pub(super) const RING: f32 = 372.0;
+/// The width of the ring's column on every screen, the Space screen's too, so that the ring keeps
+/// its size and place from one to the next, and the least area that has one.
+pub(super) const RING: f32 = 276.0;
 /// The page's widest, 900, less what rounding to whole pixels may take from it.
 pub(super) const RING_FROM: egui::Vec2 = egui::Vec2::new(899.5, 480.0);
 /// The half side of the ring's square over the radius of its plate, as `kit::disk` draws it: the
@@ -821,14 +822,8 @@ pub(super) fn ring_of(lang: Lang, plan: &Plan, purge_now: bool, snapshot: &Snaps
 }
 
 /// The side of the ring's square in a column of this size.
-fn stage_side(width: f32, height: f32) -> f32 {
+pub(super) fn stage_side(width: f32, height: f32) -> f32 {
     (width - 16.0).min(height - 32.0)
-}
-
-/// The widest square whose glow stays in a window with `margin` beside the page, its plate on
-/// the page's edge. For a ring whose centre has a figure alone, which fits a narrowed one.
-pub(super) fn glow_fits(margin: f32) -> f32 {
-    2.0 * margin / (1.0 - 1.0 / PLATE)
 }
 
 /// The room between the ring's plate and what stands beside it.

@@ -18,13 +18,14 @@ use wdc_core::i18n::{Lang, Msg};
 use wdc_core::quarantine::Entry;
 use wdc_core::scan::{ScanReport, NO_PARENT};
 
-use super::approval::{glow_fits, PLATE};
+use super::approval::{self, PLATE, RING};
 use super::kit::disk::{self, Choices, Key, Pace, Ring};
 use super::kit::motion;
 use super::kit::text::{shortened, TitleOptions};
 use super::kit::widgets::{focus_ring, share_bar, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::list;
+use super::system::rows::SHARE_FROM;
 use crate::core::notice::{shown_name, shown_path};
 use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Segment};
 use crate::core::{AppCore, Loaded, ScanBy, ScanProgress, View};
@@ -41,10 +42,10 @@ const MAX_CHILDREN: usize = 300;
 /// How far a row's highlight reaches left of what is in it.
 const REACH: f32 = 6.0;
 
-/// The smallest square the ring is narrowed to for its glow, the compact ring's own: under it the
-/// figure in its centre is under 14 points. Where the margin is narrower than the glow of that
-/// square, it stays in the window and the plate starts a little inside the edge.
-const LEAST_RING: f32 = 180.0;
+/// The square of the ring in a smaller window, and its column. Where the margin is narrower than
+/// its glow, the square stays in the window and the plate starts a little inside the edge.
+const SMALL_RING: f32 = 180.0;
+const SMALL_COLUMN: f32 = 190.0;
 
 /// The widest a name is beside a bar, and the narrowest a bar is drawn.
 const NAME_MOST: f32 = 240.0;
@@ -830,7 +831,7 @@ fn columns(ui: &Ui, d: Density, width: f32, pad: f32, rows: &[Row]) -> Columns {
     let step = chip + gap;
     let names = columned().map(|r| wide(&r.name, Text::Name) + if r.indent { step } else { 0.0 }).fold(0.0, f32::max);
     let names = names.min(NAME_MOST);
-    let bar = d == Density::Regular && rows.iter().any(|r| r.bar.is_some()) && room - names - gap >= BAR_LEAST;
+    let bar = d == Density::Regular && width >= SHARE_FROM && rows.iter().any(|r| r.bar.is_some()) && room - names - gap >= BAR_LEAST;
     Columns { pad, chip, gap, name: if bar { names } else { room }, percent, size, chevron, bar }
 }
 
@@ -937,12 +938,17 @@ impl Screen {
             return;
         }
 
-        let (left_width, gap) = (d.pick(380.0, 190.0, 190.0), d.pick(28.0, 14.0, 14.0));
-        // The ring's plate starts on the page's left edge, and what is beside it follows.
-        let widest = d.pick(370.0_f32, 180.0, 180.0).min(left_width);
+        // The ring's plate starts on the page's left edge, and what is beside it follows. At
+        // Regular it is the column of every screen with a ring.
+        let regular = d == Density::Regular;
         let glow = |side: f32| side / 2.0 * (1.0 - 1.0 / PLATE);
-        let shift = ((left_width - widest) / 2.0 + glow(widest)).round();
-        let right = Rect::from_min_max(pos2(area.left() + left_width - shift + gap, area.top()), pos2(area.right(), area.bottom() - 4.0));
+        let beside = if regular {
+            approval::ring_column(ui, area, RING).1
+        } else {
+            let shift = ((SMALL_COLUMN - SMALL_RING) / 2.0 + glow(SMALL_RING)).round();
+            area.left() + SMALL_COLUMN - shift + 14.0
+        };
+        let right = Rect::from_min_max(pos2(beside, area.top()), pos2(area.right(), area.bottom() - 4.0));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
         self.head(&mut head, lang, d, &page, true);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
@@ -969,21 +975,22 @@ impl Screen {
         // The ring, after the list in the order of Tab. Under it, the running scan's file count
         // where there is room, or what a compact window's centre has no room to say; and what
         // the amber arc is.
-        let regular = d == Density::Regular;
         let files = page.files.as_ref().filter(|_| regular);
         let beneath = Some(page.ring.beneath.clone()).filter(|w| !regular && !w.is_empty());
         let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
         let line_font = Text::Line.font(d);
         // What is written under the ring is centred on its plate, from the page's edge.
-        let under_ring = widest.min(glow_fits(area.left()).max(LEAST_RING)) / PLATE;
+        let widest = if regular { approval::stage_side(RING, area.height()) } else { SMALL_RING };
+        let under_ring = widest / PLATE;
         let height = |ui: &Ui, t: &str| ui.painter().layout(t.to_string(), line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y;
         let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
             + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
-        let side = if regular { (area.height() - caption.max(40.0) - 8.0).min(370.0) } else { (area.height() - caption).min(180.0) }
-            .min(left_width)
-            .min(glow_fits(area.left()).max(LEAST_RING))
-            .max(1.0);
-        let from = area.top() + ((area.height() - side - caption) / 2.0).max(0.0);
+        let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
+        let side = widest.min(room).max(1.0);
+        // At Regular the ring stands where a plan's does, unless its caption needs the room.
+        let spare = area.height() - side - caption;
+        let above = if regular { ((area.height() - side) / 2.0).min(spare) } else { spare / 2.0 };
+        let from = area.top() + above.max(0.0);
         let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
         let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
         let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
