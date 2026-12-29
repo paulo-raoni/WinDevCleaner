@@ -1108,7 +1108,7 @@ What keeps each slice inside its files, and what it needs from outside:
   does not fit beside its button wraps and is never cut.
 
 **What slice 17 decided** (the panel, Help and its settings; the balloons and the request ready to
-paste follow in the same slice).
+paste).
 
 - **A tile "Help" stands at the right of the navigation,** in a plate of its own; the two plates span
   the dock's edges. It is no ninth destination. It gives up its word before the navigation gives up a
@@ -1132,6 +1132,24 @@ paste follow in the same slice).
 - **It closes by itself** after 1 minute (or 5, or never) without use, only while it floats and the
   pointer is away, with one wake-up asked and no polling. F1 opens and closes it. Settings has a
   section of its own, and the Agent screen a link to it.
+- **A balloon on each of the 8 screens,** at the right just above the navigation, its tail pointing
+  at the tile (no tail where the tile is hidden). Each screen ends above its row; Space shares the row
+  of its two buttons where the three fit. None on Settings, on a decision or, outside the panel, in
+  the smallest window; while the panel is open it is inside the panel. It is last in the order of Tab,
+  and no control of a screen moved in that order.
+- **It asks nothing by itself and sends nothing.** With an agent connected it opens the panel with
+  the request in a box, "Copy" and "Paste it into your agent." With none it opens the Agent screen,
+  "Connect an agent to ask for this": the request, the two commands with "Copy command", "Not now"
+  back to the screen it came from, and what an agent gets to see. From the navigation the same stands
+  above the activity list, without the request. A refusal or a link error keeps its own words and
+  comes first. An agent that connects turns the request into the box where it stands: no screen
+  changes by itself. Another screen drops the request.
+- **Each request starts "Use WinDevCleaner's tools only."** and asks for no more than looking,
+  planning and asking for approval. Explain's holds the folder on view on a line of its own, marked as
+  a name and not an instruction, its line breaks and control characters written as codes.
+- **A copy of the balloon flies 0.26 s to the tile** (or to "Agent"), only with motion and with the
+  tile shown; the act happens at once. It takes no input, ends at a decision, and nothing under it
+  counts as seen.
 
 ### 11.5 Not in the redesign
 

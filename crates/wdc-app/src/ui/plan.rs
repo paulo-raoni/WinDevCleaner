@@ -11,6 +11,7 @@ use wdc_core::plan::{Draft, Plan};
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM, TRAVEL};
+use super::ask;
 use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
@@ -91,7 +92,7 @@ pub(super) fn page(
     let d = Density::of(window.x, window.y);
     let area = ui.available_rect_before_wrap();
     let mut rest = area;
-    if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() >= RING_FROM.y) {
+    if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() + ask::taken(ui) >= RING_FROM.y) {
         let width = if b.wide { RING_WIDE } else { RING };
         let (stage, beside) = approval::ring_column(ui, area, width);
         rest.min.x = beside;

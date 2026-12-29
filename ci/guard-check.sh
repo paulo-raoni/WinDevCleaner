@@ -135,6 +135,9 @@ CASES=(
   "assistant-decision|wdc-app|lib|assistant_tests::while_the_quarantine_is_at_work_there_is_no_assistant"
   "assistant-cover|wdc-app|lib|assistant_tests::what_lies_under_the_panel_is_not_seen_and_counts_once_it_has_gone"
   "restore-covered|wdc-app|lib|assistant_tests::a_list_covered_by_the_panel_counts_from_when_it_is_uncovered"
+  "assistant-decision|wdc-app|lib|balloon_tests::while_the_quarantine_is_at_work_there_is_no_balloon"
+  "flight-cover|wdc-app|lib|balloon_tests::a_press_sends_a_copy_on_its_way_and_at_rest_nothing_is_drawn"
+  "request-folder|wdc-app|lib|balloon_tests::a_folders_name_stays_one_line_and_is_marked_as_a_name"
   "restore-under|wdc-app|lib|assistant_tests::a_press_on_a_restore_under_the_panel_does_nothing"
   "restore-filled|wdc-app|lib|assistant_tests::a_list_the_panel_stood_in_the_place_of_counts_from_when_it_is_drawn_again"
 )

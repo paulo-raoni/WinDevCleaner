@@ -573,7 +573,9 @@ fn settings_show_it_hide_it_and_the_agent_screens_link_opens_them_there() {
     let f = fixture("assist-settings", Lang::En);
     f.core.set_view(View::Agent);
     let mut window = open(&f, 640.0, 400.0);
-    click(&mut window, en(Msg::AssistSettingsLink));
+    // With no agent the link ends what tells how to connect one: Tab brings it into view.
+    window.tab_to_named(en(Msg::AssistSettingsLink));
+    window.key(Key::Enter);
     assert_eq!(f.core.shared.lock().unwrap().view, View::Settings);
     // The scroll that brings the section into view comes to rest.
     for _ in 0..3 {

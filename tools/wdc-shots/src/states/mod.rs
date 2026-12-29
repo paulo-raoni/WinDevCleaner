@@ -55,6 +55,13 @@ pub struct State {
     /// The buttons of these names are pressed one after the other before the image, after
     /// `open`: the assistant opened, moved or docked.
     pub presses: &'static [Msg],
+    /// An agent is connected once the state is filled.
+    pub agent: bool,
+    /// An agent connects after the presses.
+    pub late_agent: bool,
+    /// After the presses, the button of this name is pressed with motion on, and the image is
+    /// taken this many seconds later.
+    pub flight: Option<(Msg, f32)>,
 }
 
 /// Draws a state that is no screen.
@@ -68,7 +75,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[] }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -83,6 +90,21 @@ impl State {
     }
 
     /// The state after these buttons were pressed.
+    pub fn agent(mut self) -> State {
+        self.agent = true;
+        self
+    }
+
+    pub fn late_agent(mut self) -> State {
+        self.late_agent = true;
+        self
+    }
+
+    pub fn flight(mut self, name: Msg, seconds: f32) -> State {
+        self.flight = Some((name, seconds));
+        self
+    }
+
     pub fn press(mut self, names: &'static [Msg]) -> State {
         self.presses = names;
         self

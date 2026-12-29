@@ -13,6 +13,7 @@ use std::time::Duration;
 use eframe::egui::{self, accesskit::Role, pos2, vec2, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
 use wdc_core::i18n::{Lang, Msg};
 
+use super::ask::{self, Balloon};
 use super::frame::destination_id;
 use super::kit::widgets::{focus_ring, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
@@ -34,8 +35,9 @@ const STEP: f32 = 24.0;
 /// and an answer under it.
 const INSET: f32 = 8.0;
 const UNDER_RING: f32 = 10.0;
-/// The seconds from and to the tile.
+/// The seconds from and to the tile, and a balloon's flight to it.
 const MOTION: f64 = 0.24;
+const FLIGHT: f64 = 0.26;
 
 /// The panel's font of `style`: none of its texts is under 14 points but in the smallest window.
 fn font(style: Text, d: Density) -> egui::FontId {
@@ -124,7 +126,7 @@ impl Layout {
 }
 
 /// What tells whether the panel is where it was, for the second click of a double click.
-pub(super) type Signature = (bool, bool, Option<(i32, i32)>);
+pub(super) type Signature = (bool, bool, Option<(i32, i32)>, u32);
 
 #[derive(Default)]
 pub(super) struct Assistant {
@@ -160,6 +162,15 @@ pub(super) struct Assistant {
     /// The wake-up asked in the latest frame, for the moment it closes by itself.
     wake: Option<Duration>,
     layout: Option<Layout>,
+    /// The request a balloon put in the panel, with the screen it was asked on.
+    ready: Option<(View, String)>,
+    /// It was copied; and the focus goes to "Copy".
+    copied: bool,
+    ready_focus: bool,
+    /// The presses that asked something, or took the person back from asking.
+    asked: u32,
+    /// A balloon on its way: since when, from where, to where and whose.
+    flight: Option<(f64, Rect, Rect, View)>,
 }
 
 impl Assistant {
@@ -179,7 +190,7 @@ impl Assistant {
 
     pub(super) fn signature(&self) -> Signature {
         let place = self.place.map(|p| (p.x.round() as i32, p.y.round() as i32));
-        (self.open, self.docked && self.open, place.filter(|_| self.open))
+        (self.open, self.docked && self.open, place.filter(|_| self.open), self.asked)
     }
 
     /// Whether it takes a part of the window's width at the right, at this size.
@@ -217,9 +228,13 @@ impl Assistant {
             pressed
         });
 
+        // Another screen drops the request.
+        if self.ready.as_ref().is_some_and(|r| r.0 != view) {
+            self.ready = None;
+        }
         if held {
             // It goes without moving the focus: what the person decides has its own.
-            if self.open || self.moving.is_some() {
+            if self.open || self.moving.is_some() || self.flight.is_some() {
                 self.forget();
                 ctx.request_repaint();
             }
@@ -273,7 +288,7 @@ impl Assistant {
         } else {
             self.open = true;
             // A place is for one opening.
-            (self.docked, self.place, self.question) = (false, None, None);
+            (self.docked, self.place, self.question, self.ready) = (false, None, None, None);
             self.used = ctx.input(|i| i.time);
             self.over = false;
             self.wants_focus = true;
@@ -302,6 +317,7 @@ impl Assistant {
         self.moves(ctx, core, false);
         egui::Popup::close_id(ctx, menu_id());
         (self.open, self.docked, self.focus_in, self.wants_focus, self.over) = (false, false, false, false, false);
+        (self.ready, self.ready_focus) = (None, false);
         ctx.request_repaint();
     }
 
@@ -309,7 +325,51 @@ impl Assistant {
     fn forget(&mut self) {
         (self.open, self.docked, self.focus_in, self.wants_focus, self.over) = (false, false, false, false, false);
         (self.moving, self.held_escape, self.kept_focus) = (None, false, None);
+        (self.ready, self.ready_focus, self.flight) = (None, false, None);
         self.ids.clear();
+    }
+
+    /// A press asked something, or took the person back from asking: what was under it has
+    /// changed, and the second click of a double click answers nothing.
+    pub(super) fn count_asked(&mut self) {
+        self.asked += 1;
+    }
+
+    /// Opens with the request of the screen `view` ready to copy, where an agent is connected.
+    pub(super) fn ask(&mut self, ctx: &egui::Context, view: View, request: String) {
+        if !self.open {
+            self.open = true;
+            (self.docked, self.place, self.question, self.over, self.at) = (false, None, None, false, None);
+        }
+        (self.ready, self.copied, self.ready_focus, self.wants_focus) = (Some((view, request)), false, true, false);
+        self.used = ctx.input(|i| i.time);
+        ctx.request_repaint();
+    }
+
+    /// Closes it at once, where a balloon takes the person to another screen.
+    pub(super) fn leave(&mut self) {
+        self.forget();
+    }
+
+    /// A copy of the balloon goes from `from` to `to`, where Windows allows motion and the tile
+    /// is shown. It only says where to look: the press has already acted.
+    pub(super) fn fly(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, view: View, from: Rect, to: Option<Rect>) {
+        self.flight = None;
+        let Some(to) = to.filter(|_| core.platform.read().motion() && core.prefs().assistant_shown) else { return };
+        // The panel's own outline would be a second thing on its way.
+        self.moving = None;
+        self.flight = Some((ctx.input(|i| i.time), from, to, view));
+        ctx.request_repaint();
+    }
+
+    fn flying(&self, now: f64) -> Option<(f32, Rect, View)> {
+        let (since, from, to, view) = self.flight?;
+        let t = ((now - since) / FLIGHT).max(0.0);
+        if t >= 1.0 {
+            return None;
+        }
+        let t = super::kit::motion::eased(t);
+        Some((t, Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t)), view))
     }
 
     /// The motion from the tile, or back to it.
@@ -430,8 +490,12 @@ impl Assistant {
             }
         }
         let now = ctx.input(|i| i.time);
-        let flight = self.ghost(now).map(|(_, rect)| rect);
-        let planned: Vec<Rect> = layout.rect().into_iter().chain(flight).collect();
+        let outline = self.ghost(now).map(|(_, rect)| rect);
+        #[allow(unused_mut)]
+        let mut planned: Vec<Rect> = layout.rect().into_iter().chain(outline).collect();
+        // GUARD-BEGIN(flight-cover)
+        planned.extend(self.flying(now).map(|f| f.1));
+        // GUARD-END(flight-cover)
         ctx.data_mut(|d| d.insert_temp(covering(), planned));
         layout
     }
@@ -448,17 +512,18 @@ impl Assistant {
     }
 
     /// Draws the panel after the screen. `held` is what a second reading says, after what the
-    /// screen did.
-    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, held: bool) {
+    /// screen did. Returns where its balloon was, if it was pressed.
+    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, held: bool) -> Option<(View, Rect)> {
         let layout = self.layout.unwrap_or(Layout::Closed);
         let was = std::mem::replace(&mut self.drawn, false);
         if held {
-            self.moving = None;
+            (self.moving, self.flight) = (None, None);
             ctx.data_mut(|d| d.insert_temp(covering(), Vec::<Rect>::new()));
         }
+        let mut pressed = None;
         if let Some(rect) = layout.rect().filter(|_| self.open && !held) {
             self.drawn = true;
-            self.panel(ctx, lang, core, layout, rect);
+            pressed = self.panel(ctx, lang, core, layout, rect);
         } else if !self.open {
             self.ids.clear();
         }
@@ -477,6 +542,13 @@ impl Assistant {
             ctx.data_mut(|d| d.insert_temp(covering(), layout.rect().into_iter().collect::<Vec<Rect>>()));
             ctx.request_repaint();
         }
+        if let Some((_, rect, view)) = self.flying(now) {
+            flight_copy(ctx, lang, view, rect);
+            ctx.request_repaint();
+        } else if self.flight.take().is_some() {
+            ctx.data_mut(|d| d.insert_temp(covering(), layout.rect().into_iter().collect::<Vec<Rect>>()));
+            ctx.request_repaint();
+        }
         self.follow_focus(ctx, layout);
         // One wake-up, for the moment it closes by itself.
         self.wake = None;
@@ -487,6 +559,7 @@ impl Assistant {
                 ctx.request_repaint_after(Duration::from_secs_f64(left));
             }
         }
+        pressed
     }
 
     /// Where a moved panel covers a control that gains the focus, it goes back to its place.
@@ -504,7 +577,7 @@ impl Assistant {
         }
     }
 
-    fn panel(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, layout: Layout, rect: Rect) {
+    fn panel(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, layout: Layout, rect: Rect) -> Option<(View, Rect)> {
         let window = ctx.viewport_rect();
         let d = Density::of(window.width(), window.height());
         let p = Palette::of_window(ctx);
@@ -516,13 +589,15 @@ impl Assistant {
             .constrain(false)
             .movable(false)
             .fade_in(false);
-        let view = {
+        let (view, current) = {
             let s = core.shared.lock().unwrap();
-            match s.view {
+            let view = match s.view {
                 View::Settings => s.settings_from,
                 other => other,
-            }
+            };
+            (view, s.view)
         };
+        let mut pressed = None;
         area.show(ctx, |ui| {
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
@@ -567,9 +642,10 @@ impl Assistant {
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                     ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
                 }
-                self.body(ui, lang, core, d, view, fills);
+                pressed = self.body(ui, lang, core, d, (view, current), fills);
             });
         });
+        pressed
     }
 
     fn bar(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, layout: Layout, height: f32) {
@@ -698,13 +774,28 @@ impl Assistant {
         response.on_hover_text(name)
     }
 
-    fn body(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, view: View, fills: bool) {
+    fn body(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (view, current): (View, View), fills: bool) -> Option<(View, Rect)> {
         let p = Palette::of(ui);
         let pad = d.pick(12.0, 8.0, 6.0);
         let gap = d.pick(9.0, 6.0, 4.0);
+        let connected = core.control.state().client.is_some();
+        let mut pressed = None;
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, gap);
+            if let Some((_, request)) = self.ready.clone().filter(|r| r.0 == current && connected) {
+                let heading = font(Text::Section, d);
+                let copy = ask::ask_box(ui, lang, d, &request, &mut self.copied, heading);
+                self.ids.push(copy.id);
+                if std::mem::take(&mut self.ready_focus) {
+                    copy.request_focus();
+                    ui.scroll_to_cursor(Some(egui::Align::Min));
+                    ui.scroll_to_rect(Rect::from_min_size(ui.max_rect().min, vec2(1.0, 1.0)), Some(egui::Align::Min));
+                    ui.ctx().request_repaint();
+                }
+                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
+            }
             let heading = lang.t(Msg::AssistHelpHeading);
             let words = egui::RichText::new(heading).font(font(Text::Section, d)).color(p.text);
             let shown = inset(ui, |ui| ui.add(egui::Label::new(words).wrap().selectable(false)));
@@ -721,7 +812,7 @@ impl Assistant {
             }
             let ready = egui::RichText::new(lang.t(Msg::AssistReady)).font(small).color(p.text_3);
             inset(ui, |ui| ui.add(egui::Label::new(ready).wrap()));
-            if core.control.state().client.is_none() {
+            if !connected {
                 let text = lang.t(Msg::AssistConnect);
                 let mut button = Button { large: true, ..Button::new(Kind::Secondary, Icon::Plug, text, d) };
                 let size = button.measure(ui, ui.available_width());
@@ -735,7 +826,19 @@ impl Assistant {
                     }
                 }
             }
+            // Where there is no screen's balloon, the panel holds it.
+            if current != View::Settings {
+                let tail = core.prefs().assistant_shown;
+                let balloon = Balloon { view: current, tail: None, focus: false };
+                let size = balloon.size(ui, lang, d, ui.available_width());
+                let (below, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y + 8.0), Sense::hover());
+                let at = Rect::from_min_size(pos2(below.right() - size.x, below.top()), size);
+                let balloon = Balloon { tail: tail.then_some(at.right() - 22.0), ..balloon };
+                self.ids.push(part("balloon"));
+                pressed = balloon.show(ui, lang, d, part("balloon"), at).map(|at| (current, at));
+            }
         });
+        pressed
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -826,4 +929,13 @@ fn questions(view: View) -> [(Msg, Msg); 3] {
             (Msg::AssistQDisconnect, Msg::AssistADisconnect),
         ],
     }
+}
+
+/// The balloon on its way, on a layer that takes no input.
+fn flight_copy(ctx: &egui::Context, lang: Lang, view: View, rect: Rect) {
+    let p = Palette::of_window(ctx);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, part("flight")));
+    painter.rect(rect, 14.0, p.card, Stroke::new(1.5, p.teal), StrokeKind::Inside);
+    let words = painter.with_clip_rect(rect.shrink(2.0));
+    words.text(rect.center(), egui::Align2::CENTER_CENTER, lang.t(ask::label(view)), egui::FontId::proportional(13.0), p.text);
 }

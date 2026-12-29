@@ -85,7 +85,7 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
 fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mut Option<String>) -> Result<RgbaImage, String> {
     let mut filled = None;
     let mut builder = HarnessBuilder::default();
-    if state.tip.is_some() {
+    if state.tip.is_some() || state.flight.is_some() {
         builder = builder.with_step_dt(TIP_TICK);
     }
     let mut harness: Harness<'_, WdcApp> = builder
@@ -108,7 +108,10 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             let app = Arc::new(AppCore::new(cc.egui_ctx.clone(), data.to_path_buf(), lang));
             // Every image is of the end of a transition, and not of this machine's settings.
             app.platform.replace(Some(Settings { animations: false, contrast: None, software: false }));
-            let keep = (state.fill)(&app, lang);
+            let mut keep = (state.fill)(&app, lang);
+            if state.agent {
+                keep = Some(crate::demo::connect_agent(&app));
+            }
             if app.shared.lock().unwrap().view == View::Agent {
                 warm_clocks(&cc.egui_ctx);
             }
@@ -144,6 +147,18 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
                 harness.run_steps((seconds / TIP_TICK).round() as usize);
             }
         }
+    }
+    let late = state.late_agent.then(|| filled.as_ref().map(|(app, _)| crate::demo::connect_agent(app))).flatten();
+    if late.is_some() {
+        harness.run_steps(STEPS);
+    }
+    if let Some((name, seconds)) = state.flight {
+        let (app, _) = filled.as_ref().ok_or("the app was not built")?;
+        let settings = app.platform.read();
+        app.platform.replace(Some(Settings { animations: true, ..settings }));
+        harness.run_steps(STEPS);
+        harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or("no balloon")?;
+        harness.run_steps((seconds / TIP_TICK).round() as usize);
     }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
@@ -268,7 +283,12 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
             }
         }
     }
-    if found != if shown { entries.len() } else { 0 } {
+    // Where what tells how to connect stands above the list, rows below the window have no label:
+    // then every clock that is painted has one.
+    let painted_clocks = list.map_or(0, |(top, bottom)| {
+        texts.iter().filter(|(text, at)| clocks.contains(&text.as_str()) && at.bottom() > top && at.top() < bottom).count()
+    });
+    if found != if shown { entries.len() } else { 0 } && (!shown || painted_clocks > found) {
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())

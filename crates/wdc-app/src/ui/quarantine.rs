@@ -16,6 +16,7 @@ use wdc_core::rules::RuleSet;
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM};
+use super::ask;
 use super::decide::{self, keep_focus, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
 use super::item::{self, Head, Measures};
 use super::kit::disk::{self, Ring, Scene, Slice};
@@ -416,7 +417,7 @@ impl Screen {
             });
         } else {
             let mut right = area;
-            if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
+            if d == Density::Regular && area.width() >= RING_FROM.x && area.height() + ask::taken(ui) >= RING_FROM.y {
                 let (stage, beside) = approval::ring_column(ui, area, RING);
                 right.min.x = beside;
                 self.ring(ui, lang, core, &held, stage);

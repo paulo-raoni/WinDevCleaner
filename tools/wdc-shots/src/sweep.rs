@@ -158,6 +158,8 @@ fn sweep(screen: &str, state: &State, size: [f32; 2], lang: Lang, data: &std::pa
     core.platform.replace(Some(Settings { animations: false, contrast: None, software: false }));
     // The agent of the state, if any, stays connected to the end.
     let _keep = (state.fill)(&core, lang);
+    let _agent = state.agent.then(|| crate::demo::connect_agent(&core));
+    let app = core.clone();
     let mut drawn = Drawn { app: WdcApp::new(core), ctx, size, scale: state.scale, time: 0.0, shapes: Vec::new(), nodes: Vec::new() };
     drawn.rest();
     if let Some(name) = state.open {
@@ -167,8 +169,16 @@ fn sweep(screen: &str, state: &State, size: [f32; 2], lang: Lang, data: &std::pa
     for name in state.presses {
         drawn.press(|l| l == name.text(lang));
     }
+    let _late = state.late_agent.then(|| crate::demo::connect_agent(&app));
+    drawn.rest();
+    // A state may have opened the panel already.
+    let open = drawn.press(|l| l == Msg::AssistClose.text(lang));
+    if open {
+        let said = format!("{screen}-{} {}x{} {} closed", state.name, size[0], size[1], lang.tag());
+        drawn.overlaps(&said, wrong);
+    }
     if !drawn.press(|l| l == Msg::AssistOpen.text(lang)) {
-        return false;
+        return open;
     }
     let said = format!("{screen}-{} {}x{} {}", state.name, size[0], size[1], lang.tag());
     drawn.overlaps(&said, wrong);

@@ -246,6 +246,8 @@ fn rows_have_one_shape_on_the_three_screens_in_every_size_open_or_not() {
             let f = Fixture::new(&format!("rows-shape-{width}-{}", lang.tag()));
             *f.core.lang.lock().unwrap() = lang;
             fill(&f);
+            // Refused, so that the Agent screen has nothing above its list.
+            f.core.control.disconnect();
             let mut window = Window::new(&f, width, height);
             for view in [View::System, View::Programs, View::Agent] {
                 f.core.set_view(view);

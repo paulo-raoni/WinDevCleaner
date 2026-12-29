@@ -256,6 +256,11 @@ Add `wdc mcp` as an MCP server (stdio) in your agent. For Claude Code:
 claude mcp add windevcleaner -- wdc mcp
 ```
 
+With the zip, write the full path of `wdc.exe` instead of `wdc`. The app's Agent screen shows the
+commands for Claude Code and Codex, each with a "Copy command" button. Through WinDevCleaner, the
+agent and its company see names, paths and sizes of files and folders, and your programs; not what is
+inside the files.
+
 Codex and other MCP clients take the same command, whether they speak the MCP revision 2026-07-28 or
 an older one. Tools: `scan`, `tree` (drill into a folder of the latest scan), `diff` (what grew),
 `system_items`, `programs`, `explain`, `plan`, `quarantine` and `request_apply`. The app's view
@@ -362,6 +367,10 @@ top right); it keeps the choice. `--lang` wins for that run and is not saved.
 The tile "Help" beside the navigation, or F1, opens the assistant: ready answers about the screen on
 view, written in the app, with no AI. It is never there while you decide. Settings can hide the tile
 and choose when the panel closes by itself.
+
+Each screen but Settings has a balloon above the navigation with a request for your agent, such as
+"Explain my space". With an agent connected it shows the request to copy and paste into the agent;
+with none, how to connect one. The app sends nothing to any agent.
 
 ## License
 

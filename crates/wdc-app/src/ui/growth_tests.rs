@@ -174,7 +174,8 @@ fn the_folders_left_out_are_counted_in_a_sentence_with_no_command_line_hint() {
 
 #[test]
 fn the_changes_are_in_columns_the_largest_first_and_the_date_is_told() {
-    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+    // 40 points taller than the smallest window: the balloon's row takes them from the list.
+    for (width, height) in [(1120.0, 720.0), (640.0, 440.0)] {
         let (_f, window) = shown(&format!("growth-columns-{width}"), four(), width, height);
         let names = ["fresh", "bigger", "smaller", "gone"].map(|n| painted(&window, n).left());
         let sizes = [plus(400), plus(200), minus(100), minus(50)].map(|s| painted(&window, &s).right());
@@ -913,7 +914,7 @@ fn expanded(f: &Fixture, window: &mut Window) -> Vec<(String, Option<bool>)> {
 fn what_opens_is_told_open_or_closed() {
     let dirs: Vec<_> = (1..=7).map(|i| dir(&format!("up-{i}"), Change::Grown, 100, 200 - i * 10)).collect();
     let files = vec![file(r"a\more.bin", Change::Grown, 10, 210)];
-    let (f, mut window) = shown("growth-expanded", diff(MIB, dirs, files, 0), 1120.0, 900.0);
+    let (f, mut window) = shown("growth-expanded", diff(MIB, dirs, files, 0), 1120.0, 960.0);
     let first = row("up-1", Msg::AppGrowthGrown, &plus(90));
     let opening = [first.clone(), "1 more".to_string(), Lang::En.t(Msg::AppGrowthFiles).to_string()];
     let state = |found: &[(String, Option<bool>)], name: &str| found.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}: {found:?}")).1;

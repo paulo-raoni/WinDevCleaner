@@ -335,6 +335,8 @@ pub struct Window {
     /// The theme Windows asks for.
     pub system_theme: Option<egui::Theme>,
     pub commands: Vec<egui::ViewportCommand>,
+    /// Each text a frame put on the clipboard.
+    pub copied: Vec<String>,
     /// What lies over this part of the window, on the layer a tooltip is on, drawn after the app.
     pub cover: Option<egui::Rect>,
     /// A menu of the test's own, over the app: whether it is drawn, and opened by the next frame.
@@ -365,6 +367,7 @@ impl Window {
             declared: Vec::new(),
             system_theme: None,
             commands: Vec::new(),
+            copied: Vec::new(),
             cover: None,
             menu: (false, false),
             runs: Vec::new(),
@@ -436,6 +439,11 @@ impl Window {
         self.painted.clear();
         for clipped in &out.shapes {
             painted_texts(&clipped.shape, clipped.clip_rect, &mut self.painted);
+        }
+        for command in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.copied.push(text.clone());
+            }
         }
         let root = &out.viewport_output[&egui::ViewportId::ROOT];
         self.commands.extend(root.commands.iter().cloned());

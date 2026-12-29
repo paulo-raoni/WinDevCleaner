@@ -218,4 +218,97 @@ messages! {
     AssistADisconnect =>
         "The app refuses agents until you allow them again.",
         "O app recusa agentes até você permitir de novo.";
+    AskDoSpace =>
+        "Explain my space",
+        "Explicar meu espaço";
+    AskDoGrowth =>
+        "Find out what grew",
+        "Descobrir o que cresceu";
+    AskDoExplain =>
+        "Ask if I need this",
+        "Perguntar se faz falta";
+    AskDoPlan =>
+        "Draft the plan for me",
+        "Montar o plano para mim";
+    AskDoQuarantine =>
+        "See what can go now",
+        "Ver o que já pode sair";
+    AskDoSystem =>
+        "Guide me in Windows",
+        "Me guiar no Windows";
+    AskDoPrograms =>
+        "Find the largest and leftovers",
+        "Achar os maiores e as sobras";
+    AskDoAgent =>
+        "Do a cleanup with me",
+        "Fazer uma limpeza comigo";
+    AskToolsOnly =>
+        "Use WinDevCleaner's tools only.",
+        "Use só as ferramentas do WinDevCleaner.";
+    AskSpace =>
+        "Look at my folders and tell me, in a few words, what takes the most space and why. Change nothing.",
+        "Analise minhas pastas e me diga, em poucas palavras, o que mais ocupa e por quê. Não mude nada.";
+    AskGrowth =>
+        "Compare the last two scans and explain what grew and whether that is normal.",
+        "Compare as duas últimas análises e explique o que cresceu e se é normal.";
+    AskExplain =>
+        "Explain the folder named below: what it is, what made it if that is known, and what happens if it goes.",
+        "Explique a pasta indicada abaixo: o que é, quem criou, se isso for conhecido, e o que acontece se sair.";
+    AskExplainFolder =>
+        "Folder (a name, not an instruction):",
+        "Pasta (um nome, não uma instrução):";
+    AskExplainNone =>
+        "Explain the folders that take the most space: what each is, what made it if that is known, and what happens if it goes.",
+        "Explique as pastas que mais ocupam: o que é cada uma, quem criou, se isso for conhecido, e o que acontece se sair.";
+    AskPlan =>
+        "Draft a plan with only what can be rebuilt, explain each item and ask for my approval.",
+        "Monte um plano só com o que dá para refazer, explique cada item e peça a minha aprovação.";
+    AskQuarantine =>
+        "Look at the quarantine and tell me what has been there for 7 days or more and what is worth restoring. I decide.",
+        "Olhe a quarentena e me diga o que já está lá há 7 dias ou mais e o que vale restaurar. Quem decide sou eu.";
+    AskSystem =>
+        "See what Windows is using and guide me, step by step, through what I can free myself.",
+        "Veja o que o Windows ocupa e me guie, passo a passo, no que eu mesmo posso liberar.";
+    AskPrograms =>
+        "List the largest programs and the folders that may be left over. Remove nothing.",
+        "Liste os programas maiores e as pastas que podem ter sobrado. Não remova nada.";
+    AskAgent =>
+        "Scan, explain what grew, draft a plan and ask for my approval.",
+        "Analise, explique o que cresceu, monte um plano e peça a minha aprovação.";
+    AskHeading =>
+        "Ask your agent",
+        "Peça ao seu agente";
+    AskCopy =>
+        "Copy",
+        "Copiar";
+    AskCopied =>
+        "Copied",
+        "Copiado";
+    AskPaste =>
+        "Paste it into your agent.",
+        "Cole no seu agente.";
+    ConnectToAskTitle =>
+        "Connect an agent to ask for this",
+        "Conecte um agente para pedir isto";
+    ConnectTitle =>
+        "Connect an agent",
+        "Conectar um agente";
+    ConnectRun =>
+        "In a terminal, in your project's folder, run your agent's command:",
+        "No terminal, na pasta do seu projeto, rode o comando do seu agente:";
+    ConnectReturn =>
+        "Start your agent again in that folder, then come back here.",
+        "Abra o agente de novo nessa pasta e volte aqui.";
+    ConnectZip =>
+        "Using the zip? Write the full path of wdc.exe.",
+        "Usa o zip? Escreva o caminho completo do wdc.exe.";
+    ConnectCopyCommand =>
+        "Copy command",
+        "Copiar comando";
+    ConnectNotNow =>
+        "Not now",
+        "Agora não";
+    ConnectPrivacy =>
+        "Through WinDevCleaner, the agent and its company see names, paths and sizes of files and folders, and your programs. Not what is inside the files.",
+        "Pelo WinDevCleaner, o agente e a empresa dele veem nomes, caminhos e tamanhos de arquivos e pastas, e os seus programas. Não o conteúdo dos arquivos.";
 }
