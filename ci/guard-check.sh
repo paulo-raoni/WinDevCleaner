@@ -141,7 +141,7 @@ CASES=(
   "restore-under|wdc-app|lib|assistant_tests::a_press_on_a_restore_under_the_panel_does_nothing"
   "restore-filled|wdc-app|lib|assistant_tests::a_list_the_panel_stood_in_the_place_of_counts_from_when_it_is_drawn_again"
   "panel-second|wdc-app|lib|assistant_tests::the_second_click_does_nothing_on_any_row_that_comes_under_the_pointer"
-  "panel-second|wdc-app|lib|assistant_tests::the_second_click_does_not_scan_again_on_what_the_closed_panel_uncovered"
+  "panel-second|wdc-app|lib|assistant_tests::the_second_click_does_not_tick_the_box_that_the_closed_panel_uncovered"
 )
 
 # The rows of one part. A guard goes with all its rows, and the guards are dealt in the order of

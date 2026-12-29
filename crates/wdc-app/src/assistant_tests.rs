@@ -679,8 +679,13 @@ fn restorable(name: &str) -> (Fixture, Window) {
 }
 
 fn restorable_at(name: &str, height: f32) -> (Fixture, Window) {
+    restorable_with(name, height, false)
+}
+
+/// As [`restorable_at`], with Windows Hello set up or not.
+fn restorable_with(name: &str, height: f32, hello: bool) -> (Fixture, Window) {
     let f = fixture(name, Lang::En);
-    f.hello(false);
+    f.hello(hello);
     wdc_core::quarantine::record(&f.data, &(0..12).map(entry).collect::<Vec<_>>()).unwrap();
     f.core.set_view(View::Quarantine);
     until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
@@ -846,6 +851,19 @@ fn the_second_click_of_a_double_click_that_closed_it_does_nothing_under_it() {
     window.wait(1.0);
     window.click_at(under);
     assert!(restoring(&f), "a click of its own restores");
+
+    // With Windows Hello set up a list just uncovered does not wait: only the second-click rule
+    // holds this click back. The premise first, in a window of its own.
+    for double in [false, true] {
+        let (f, mut window) = restorable_with(&format!("assist-double-restore-hello-{double}"), 900.0, true);
+        if double {
+            double_click_under_its_x(&mut window, restore_at);
+            assert!(!restoring(&f), "the double click restored, with Windows Hello");
+        } else {
+            single_click_where_its_x_stood(&mut window, restore_at);
+            assert!(restoring(&f), "a click of its own restores at once, with Windows Hello");
+        }
+    }
 }
 
 #[test]
@@ -1282,13 +1300,20 @@ fn the_second_click_does_nothing_on_any_row_that_comes_under_the_pointer() {
 }
 
 #[test]
-fn the_second_click_does_not_scan_again_on_what_the_closed_panel_uncovered() {
-    let f = fixture("assist-double-scan", Lang::En);
-    let mut window = open(&f, 1120.0, 900.0);
-    let scan = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Scan")).expect("a scan button").rect.center();
-    double_click_under_its_x(&mut window, scan);
-    let idle = f.core.shared.lock().unwrap().space.scanning.is_none();
-    guard_assert!("panel-second", idle, "the double click scanned");
+fn the_second_click_does_not_tick_the_box_that_the_closed_panel_uncovered() {
+    let faster = |w: &Window| w.widgets.iter().find(|w| w.text == en(Msg::AppScanFaster)).expect("the box").clone();
+    let at = move |w: &Window| faster(w).rect.center();
+    for double in [false, true] {
+        let f = fixture(&format!("assist-double-box-{double}"), Lang::En);
+        let mut window = open(&f, 1120.0, 900.0);
+        if double {
+            double_click_under_its_x(&mut window, at);
+            guard_assert!("panel-second", faster(&window).checked == Some(false), "the double click ticked the box");
+        } else {
+            single_click_where_its_x_stood(&mut window, at);
+            assert_eq!(faster(&window).checked, Some(true), "a click there ticks the box");
+        }
+    }
 }
 
 /// Undocked by itself, and given another time to close, it counts from then.
