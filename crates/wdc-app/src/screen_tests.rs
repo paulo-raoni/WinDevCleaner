@@ -1313,18 +1313,24 @@ fn a_second_click_does_not_pause_or_disconnect_on_the_screen_that_came_under_it(
         let id = f.open_id();
         let mut window = Window::new(&f, 1120.0, 720.0);
         window.draw();
-        let at = window.widget(Lang::En.t(name)).rect.center();
+        let button = window.widget(Lang::En.t(name)).rect;
+        let at = button.center();
         f.core.decide_later();
         later(&mut window);
+        // The other screen has its own button at this place, and its request could end before the
+        // assertions: the cover takes the first click, recorded here and reaching no button.
+        window.cover = Some(button);
+        window.frame(Vec::new());
         window.click_at(at);
-        // The other screen has its own button at this place, which may be Pause: undone.
-        f.core.resume_agent();
+        window.cover = None;
         assert!(untouched(&f, id), "the request still waits and the agent is connected");
         // The request comes back under the pointer, with the button there.
         f.core.set_view(View::Plan);
         window.click_at(at);
         assert!(untouched(&f, id), "{:?}: the second click was taken", Lang::En.t(name));
         assert!(f.core.shared.lock().unwrap().view == View::Plan, "{:?}: the second click left the request", Lang::En.t(name));
+        // A disconnection refuses at once, before the session has let the agent go.
+        assert!(!f.core.control.state().refusing, "{:?}: the second click was taken", Lang::En.t(name));
         later(&mut window);
         window.click_at(at);
         // The session notices a disconnection on its own thread.
