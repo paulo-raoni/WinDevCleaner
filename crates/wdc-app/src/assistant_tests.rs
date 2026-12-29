@@ -850,25 +850,32 @@ fn the_second_click_of_a_double_click_that_closed_it_does_nothing_under_it() {
 
 #[test]
 fn the_second_click_does_not_delete_the_draft() {
-    let f = fixture("assist-double-delete", Lang::En);
-    let draft = wdc_core::plan::Draft { plan: f.mixed_plan(3), not_included: vec![] };
-    f.core.shared.lock().unwrap().plan.draft = Some(Ok(std::sync::Arc::new(draft)));
-    f.core.set_view(View::Plan);
-    f.hello(false);
-    let mut window = open(&f, 1120.0, 720.0);
-    let delete = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Delete")).expect("a delete button").rect.center();
-    let target = delete(&window);
-    stand(&mut window, "moved");
-    let close = named(&window, en(Msg::AssistClose)).rect.center();
-    let from = bar(&window);
-    drag(&mut window, from, from + (target - close));
-    let close = named(&window, en(Msg::AssistClose)).rect.center();
-    let under = delete(&window);
-    assert!(close.distance(under) < 20.0, "{close:?} {under:?}");
-    twice(&mut window, close, under);
-    window.draw();
-    let running = || f.core.shared.lock().unwrap().approval.running.len();
-    assert!(panel(&window).is_none() && running() == 0, "the double click acted");
+    drafted_under_its_x("assist-double-delete", 720.0, |w| {
+        w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Delete")).expect("a delete button").rect.center()
+    });
+}
+
+/// The drafted plan's button that `button` finds, under the X of the moved panel. An act starts on
+/// a thread of its own: with no thread to be had, the click that starts one says so before it
+/// returns.
+fn drafted_under_its_x(name: &str, height: f32, button: impl Fn(&Window) -> Pos2) {
+    // The premise first, in a window of its own: one click where the X stood starts the act.
+    for double in [false, true] {
+        let f = fixture(&format!("{name}-{double}"), Lang::En);
+        let draft = wdc_core::plan::Draft { plan: f.mixed_plan(3), not_included: vec![] };
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(std::sync::Arc::new(draft)));
+        f.core.set_view(View::Plan);
+        f.hello(false);
+        f.core.fake.no_threads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut window = open(&f, 1120.0, height);
+        if double {
+            double_click_under_its_x(&mut window, &button);
+        } else {
+            single_click_where_its_x_stood(&mut window, &button);
+        }
+        let acted = !f.core.shared.lock().unwrap().notice.messages().is_empty();
+        assert_eq!(acted, !double, "a click of its own acts, the second of a double click does not");
+    }
 }
 
 /// Nothing of the screen is under the panel where it stands at its place or docked, and nothing
@@ -1182,16 +1189,10 @@ fn the_second_click_on_the_tile_does_nothing() {
 
 #[test]
 fn the_second_click_does_not_move_the_drafted_plan() {
-    let f = fixture("assist-double-move", Lang::En);
-    let draft = wdc_core::plan::Draft { plan: f.mixed_plan(3), not_included: vec![] };
-    f.core.shared.lock().unwrap().plan.draft = Some(Ok(std::sync::Arc::new(draft)));
-    f.core.set_view(View::Plan);
-    f.hello(false);
-    let mut window = open(&f, 1120.0, 900.0);
-    let button = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Move") && w.text != en(Msg::AssistMove)).expect("a move button").rect.center();
-    double_click_under_its_x(&mut window, button);
-    let s = f.core.shared.lock().unwrap();
-    assert!(s.approval.running.is_empty() && s.approval.approval.is_none(), "the double click acted");
+    drafted_under_its_x("assist-double-move", 900.0, |w| {
+        let moves = |w: &&Widget| w.role == Role::Button && w.text.starts_with("Move") && w.text != en(Msg::AssistMove);
+        w.widgets.iter().find(moves).expect("a move button").rect.center()
+    });
 }
 
 #[test]
@@ -1205,8 +1206,8 @@ fn the_second_click_does_not_ask_to_delete_from_the_quarantine() {
     assert!(s.quarantine.confirm.is_none() && !s.quarantine.preparing(), "the double click asked");
 }
 
-/// The panel moved so that its X stands over the button `under` finds, then a double click there.
-fn double_click_under_its_x(window: &mut Window, under: impl Fn(&Window) -> Pos2) {
+/// The panel moved so that its X stands over the button `under` finds. Gives the X's centre.
+fn x_over(window: &mut Window, under: impl Fn(&Window) -> Pos2) -> Pos2 {
     let target = under(window);
     stand(window, "moved");
     let close = named(window, en(Msg::AssistClose)).rect.center();
@@ -1215,9 +1216,28 @@ fn double_click_under_its_x(window: &mut Window, under: impl Fn(&Window) -> Pos2
     let close = named(window, en(Msg::AssistClose)).rect.center();
     let below = under(window);
     assert!(close.distance(below) < 20.0, "{close:?} {below:?}");
+    close
+}
+
+/// A double click on the panel's X brought over the button `under` finds.
+fn double_click_under_its_x(window: &mut Window, under: impl Fn(&Window) -> Pos2) {
+    let close = x_over(window, &under);
+    let below = under(window);
     twice(window, close, below);
     window.draw();
     assert!(panel(window).is_none(), "the first click closed it");
+}
+
+/// The same place, clicked once on the X and, later than a double click, once more.
+fn single_click_where_its_x_stood(window: &mut Window, under: impl Fn(&Window) -> Pos2) {
+    let close = x_over(window, &under);
+    click(window, en(Msg::AssistClose));
+    assert!(panel(window).is_none(), "the click closed it");
+    let below = under(window);
+    assert!(close.distance(below) < 20.0, "{close:?} {below:?}");
+    window.wait(1.0);
+    window.click_at(close);
+    window.draw();
 }
 
 /// A double click whose first closes the panel does nothing on a row under it, which asks for no
