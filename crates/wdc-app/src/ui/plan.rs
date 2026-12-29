@@ -64,7 +64,7 @@ pub(super) struct Beside {
     pub ring: Ring,
     /// Names the slice's one journey.
     pub travels: Option<egui::Id>,
-    /// Beside a short text the ring takes more room.
+    /// Beside a sentence alone the ring takes more room.
     pub wide: bool,
     /// The seconds of that journey.
     pub secs: f64,
@@ -73,8 +73,8 @@ pub(super) struct Beside {
     pub counts: Option<(u64, u64, Lang)>,
 }
 
-/// The ring's column beside a short text, where it takes more room.
-const RING_WIDE: f32 = 338.0;
+/// The ring's column beside a sentence alone, where nothing is planned yet.
+const RING_WIDE: f32 = 456.0;
 
 /// A page of the plan screen: the ring on the left where there is room for it, and beside it a
 /// column that scrolls.
@@ -435,7 +435,7 @@ fn still(lang: Lang, run: &Running) -> Option<Beside> {
     });
     let name = [format!("{doing}. {} {}.", ring.centre, ring.under), scope.clone().unwrap_or_default()].join(" ");
     ring.name = name.trim_end().to_string();
-    Some(Beside { ring, travels: None, wide: true, secs: TRAVEL, counts: None })
+    Some(Beside { ring, travels: None, wide: false, secs: TRAVEL, counts: None })
 }
 
 /// The page while an approved act runs: what it does, to how much, and for how long so far.

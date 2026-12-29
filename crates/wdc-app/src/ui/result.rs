@@ -537,7 +537,7 @@ impl Screen {
         let travels = Some(egui::Id::unique(("result-ring", Arc::as_ptr(r) as usize)));
         let secs = if o.deleted.is_empty() { motion::MOVE } else { motion::DELETE };
         let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Done, large: true, ..Default::default() };
-        Some(Beside { ring, travels, wide: true, secs, counts })
+        Some(Beside { ring, travels, wide: false, secs, counts })
     }
 }
 
