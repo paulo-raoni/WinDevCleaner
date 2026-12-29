@@ -7,7 +7,8 @@ TEXT = "U+0020-007E,U+00A0-024F,U+2009-2027,U+202F-203A,U+20AC,U+2122,U+2190-219
 ICONS = ("plug unplug clock package trash-2 list-checks hard-drive info undo-2 triangle-alert arrow-down chevron-left "
          "check x pause play scan-face sun moon languages user circle-alert "
          "chart-pie trending-up circle-question-mark layout-grid app-window "
-         "chevron-right chevron-down code globe puzzle cpu history refresh-cw lock memory-stick bug settings")
+         "chevron-right chevron-down code globe puzzle cpu history refresh-cw lock memory-stick bug settings "
+         "message-square-text grip-vertical panel-right picture-in-picture-2")
 
 def cut(font, unicodes, out, features):
     options = subset.Options()
