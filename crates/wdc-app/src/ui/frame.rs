@@ -11,7 +11,7 @@ use super::agent::{agent_asks, describe, status_of};
 use super::kit::widgets::{cap_middle, Button, Destination, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::second_click;
-use super::tips::{sentence, Tips};
+use super::tips::{sentence, Tips, TILE_TIP};
 use crate::core::notice::shown_name;
 use crate::core::{AppCore, View};
 
@@ -279,10 +279,28 @@ pub(super) fn dock_edges(area: egui::Rect, d: Density) -> egui::Rangef {
     egui::Rangef::new(left, left + width)
 }
 
+/// The tile "Help" that opens the assistant, where it is drawn.
+pub(super) struct Tile {
+    pub open: bool,
+    /// An agent is connected: a dot, and the description says so.
+    pub connected: bool,
+}
+
+/// What the person did with the navigation in this frame.
+#[derive(Default)]
+pub(super) struct Used {
+    /// A destination was chosen.
+    pub chosen: bool,
+    pub tile_pressed: bool,
+    /// Where the tile stands.
+    pub tile: Option<egui::Rect>,
+}
+
 /// The navigation at the bottom of every screen but an open request's. Tab stops on the screen
 /// in use; Left and Right go to its neighbours. On Settings none is in use, and they do both from
 /// the screen Settings was opened from.
-pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View, tips: &mut Tips) {
+pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut view: View, tips: &mut Tips, tile: Option<Tile>) -> Used {
+    let mut used = Used::default();
     // An open tip has Escape first.
     tips.escape(ui.ctx());
     // The destination Tab stops on.
@@ -306,6 +324,7 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
             view = DESTINATIONS[(at + step) % count].0;
             stop = view;
             open(core, view);
+            used.chosen = true;
             ui.memory_mut(|m| m.request_focus(destination_id(view)));
         }
     }
@@ -323,11 +342,6 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
         .show(ui, |ui| {
             let area = ui.max_rect();
             let edges = dock_edges(area, d);
-            let width = edges.span();
-            let dock = egui::Rect::from_min_size(egui::pos2(edges.min, area.top() + above), vec2(width, height + 2.0 * pad));
-            ui.painter().rect(dock, d.pick(18.0, 12.0, 10.0), p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-
-            let room = width - 2.0 * pad - gap * (DESTINATIONS.len() as f32 - 1.0);
             // What each needs with its name whole, in the heavier weight.
             let needs: Vec<f32> = DESTINATIONS
                 .iter()
@@ -336,7 +350,40 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
                     ui.painter().layout_no_wrap(name, Destination::font(true, d), p.text).size().x.max(16.0) + 6.0
                 })
                 .collect();
-            let total: f32 = needs.iter().sum();
+            let mut needs = needs;
+            let mut total: f32 = needs.iter().sum();
+            let spaces = 2.0 * pad + gap * (DESTINATIONS.len() as f32 - 1.0);
+            // The tile stands at the right in a plate of its own, and gives up its word before
+            // the navigation gives up any of its names. The two plates span the dock's edges.
+            let apart = d.pick(12.0, 6.0, 4.0);
+            let (tile_width, tile_word) = match &tile {
+                None => (0.0, false),
+                Some(_) => {
+                    let word = lang.t(Msg::AssistHelp).to_string();
+                    let word = ui.painter().layout_no_wrap(word, Destination::font(true, d), p.text).size().x + 12.0;
+                    let labelled = word.max(d.pick(86.0, 44.0, 28.0));
+                    let fits = d != Density::Tiny && total <= edges.span() - labelled - apart - spaces;
+                    (if fits { labelled } else { d.pick(44.0, 30.0, 28.0) }, fits)
+                }
+            };
+            // Where the names fit without the tile and not beside it, the tile is the least a
+            // target may be and each name keeps less at its sides.
+            let mut tile_width = tile_width;
+            if tile.is_some() && d != Density::Tiny && total <= edges.span() - spaces && total > edges.span() - tile_width - apart - spaces {
+                let tight: Vec<f32> = needs.iter().map(|n| n - 4.0).collect();
+                if tight.iter().sum::<f32>() <= edges.span() - 24.0 - apart - spaces {
+                    tile_width = 24.0;
+                    total = tight.iter().sum();
+                    needs = tight;
+                }
+            }
+            let taken = if tile.is_some() { tile_width + apart } else { 0.0 };
+            let width = edges.span() - taken;
+            let dock = egui::Rect::from_min_size(egui::pos2(edges.min, area.top() + above), vec2(width, height + 2.0 * pad));
+            let radius = d.pick(18.0, 12.0, 10.0);
+            ui.painter().rect(dock, radius, p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+
+            let room = width - spaces;
             let labelled = d != Density::Tiny && total <= room;
             let even = room / DESTINATIONS.len() as f32;
             let widths: Vec<f32> = if !labelled || needs.iter().all(|n| *n <= even) {
@@ -345,24 +392,79 @@ pub(super) fn navigation(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, mut
                 needs.iter().map(|n| n + (room - total) / needs.len() as f32).collect()
             };
 
-            ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
-            let mut left = dock.left() + pad;
-            for (n, (&(to, icon, name, _), width)) in DESTINATIONS.iter().zip(widths).enumerate() {
-                let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
-                left += width + gap;
-                let destination = Destination { icon, label: lang.t(name), current: to == view, stop: to == stop, labelled, density: d };
-                let response = destination.show(ui, rect, destination_id(to));
-                let said = lang.t(sentence(n));
-                ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(said));
-                tips.item(n, &response);
-                // The arrows are the navigation's while the focus is on it.
-                if response.has_focus() {
-                    let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
-                    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+            // The destinations in a tab list of their own: the tile is none of them.
+            ui.scope_builder(egui::UiBuilder::new().max_rect(dock).id_salt("destinations"), |ui| {
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |n| n.set_role(egui::accesskit::Role::TabList));
+                let mut left = dock.left() + pad;
+                for (n, (&(to, icon, name, _), width)) in DESTINATIONS.iter().zip(widths).enumerate() {
+                    let rect = egui::Rect::from_min_size(egui::pos2(left, dock.top() + pad), vec2(width, height));
+                    left += width + gap;
+                    let destination = Destination { icon, label: lang.t(name), current: to == view, stop: to == stop, labelled, density: d };
+                    let response = destination.show(ui, rect, destination_id(to));
+                    let said = lang.t(sentence(n));
+                    ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(said));
+                    tips.item(n, &response);
+                    // The arrows are the navigation's while the focus is on it.
+                    if response.has_focus() {
+                        let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+                        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+                    }
+                    if response.clicked() {
+                        open(core, to);
+                        used.chosen = true;
+                    }
                 }
-                if response.clicked() {
-                    open(core, to);
-                }
+            });
+            if let Some(tile) = tile {
+                let plate = egui::Rect::from_min_size(egui::pos2(edges.max - tile_width, dock.top()), vec2(tile_width, dock.height()));
+                ui.painter().rect(plate, radius, p.card, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                let inside = plate.shrink2(vec2(pad.min((tile_width - 24.0) / 2.0).max(0.0), pad));
+                let response = help_tile(ui, lang, inside, &tile, tile_word, d);
+                tips.item(TILE_TIP, &response);
+                used.tile = Some(plate);
+                used.tile_pressed = response.clicked() && !second_click(ui, &response);
             }
         });
+    used
+}
+
+/// The tile's button: its icon over its word, or the icon alone.
+fn help_tile(ui: &mut egui::Ui, lang: Lang, rect: egui::Rect, tile: &Tile, labelled: bool, d: Density) -> egui::Response {
+    let p = Palette::of(ui);
+    let id = super::assistant::tile_id();
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let name = lang.t(Msg::AssistOpen);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, name));
+    let mut said = lang.t(Msg::AssistHint).to_string();
+    if tile.connected {
+        said = format!("{said} {}", lang.t(Msg::AssistAgentConnected));
+    }
+    ui.ctx().accesskit_node_builder(id, |n| {
+        n.set_expanded(tile.open);
+        n.set_description(said);
+    });
+    let radius = d.pick(13.0, 9.0, 8.0);
+    let painter = ui.painter();
+    let ink = if response.hovered() || tile.open {
+        painter.rect(rect, radius, p.raised, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        p.text
+    } else {
+        p.text_2
+    };
+    let size = d.pick(18.0, 15.0, 16.0);
+    if labelled {
+        let text = painter.layout_no_wrap(lang.t(Msg::AssistHelp).to_string(), Destination::font(false, d), ink);
+        let gap = d.pick(4.0, 2.0, 1.0);
+        let top = rect.center().y - (size + gap + text.size().y) / 2.0;
+        Icon::Say.paint(painter, egui::pos2(rect.center().x, top + size / 2.0), size, ink);
+        painter.galley(egui::pos2(rect.center().x - text.size().x / 2.0, top + size + gap), text, ink);
+    } else {
+        Icon::Say.paint(painter, rect.center(), size, ink);
+    }
+    if tile.connected {
+        let at = egui::pos2(rect.right() - d.pick(8.0, 5.0, 4.0), rect.top() + d.pick(7.0, 4.0, 3.0));
+        painter.circle_filled(at, d.pick(4.5, 3.5, 3.0), p.teal);
+    }
+    super::kit::widgets::focus_ring(ui, &response);
+    response
 }

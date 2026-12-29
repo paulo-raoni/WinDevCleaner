@@ -18,6 +18,7 @@ use super::kit::widgets::{cap_middle, Button, Kind};
 use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list;
 use super::result;
+use super::shared::second_click;
 use crate::core::act::{actable, sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
@@ -559,7 +560,7 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
             let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
             let response = child.add_enabled(w.enabled, button);
-            if response.clicked() {
+            if response.clicked() && !second_click(&child, &response) {
                 core.start_human_apply(w.purge);
             }
         }

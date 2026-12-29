@@ -474,10 +474,12 @@ impl Window {
 
     /// Whether egui asks for no frame: the one it asks for when a click starts to count, at the
     /// end of the half second, is waited for, not drawn. While an approved act runs, its page asks
-    /// for one frame a second, for the seconds: that one is not drawn either.
+    /// for one frame a second, for the seconds: that one is not drawn either. Nor is the one an
+    /// open assistant asks for, for when it closes by itself.
     fn still(&self, delay: Duration) -> bool {
         let running = !self.app_core.shared.lock().unwrap().approval.running.is_empty();
         delay == Duration::MAX
+            || self.app.assistant_wake().is_some_and(|wake| delay + Duration::from_millis(50) >= wake && delay <= wake + Duration::from_millis(50))
             || (running && delay >= Duration::from_millis(950) && delay <= Duration::from_secs(1))
             || self
                 .app_core
@@ -518,9 +520,11 @@ impl Window {
             .expect("the window never settles")
     }
 
-    /// The rows of items that open and close, top to bottom: all that expands but "Details".
+    /// The rows of items that open and close, top to bottom: all that expands but "Details" and
+    /// the assistant's tile.
     pub fn rows(&self) -> Vec<Widget> {
-        let details = [Lang::En, Lang::PtBr].map(|l| l.t(wdc_core::i18n::Msg::AppDetails));
+        use wdc_core::i18n::Msg;
+        let details = [Lang::En, Lang::PtBr].map(|l| [l.t(Msg::AppDetails), l.t(Msg::AssistOpen)]).concat();
         let mut rows: Vec<Widget> = self.widgets.iter().filter(|w| w.expanded.is_some() && !details.contains(&w.text.as_str())).cloned().collect();
         rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
         rows

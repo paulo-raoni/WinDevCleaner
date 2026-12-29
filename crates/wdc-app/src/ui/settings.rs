@@ -15,6 +15,12 @@ use crate::core::AppCore;
 
 pub(super) struct Screen;
 
+/// A wish of the Agent screen's link: the assistant's section in view, the focus on its first
+/// control.
+pub(super) fn assistant_wish() -> egui::Id {
+    egui::Id::unique("assistant-settings")
+}
+
 impl Screen {
     pub(in crate::ui) const OWNS_TITLE: bool = true;
 }
@@ -160,6 +166,47 @@ fn app(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
     });
 }
 
+/// The section of the assistant.
+fn assistant(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density) {
+    let focus = ui.data_mut(|d| d.remove_temp::<bool>(assistant_wish())).is_some();
+    section(ui, d, Icon::Say, lang.t(Msg::AssistTitle), |options| {
+        let name = lang.t(Msg::AssistShow);
+        let on = core.prefs().assistant_shown;
+        let pressed = options.option(name, None, switch_size(d), |ui| {
+            let response = switch(ui, egui::Id::unique("settings-assistant"), name, on, d);
+            if focus {
+                response.request_focus();
+                response.scroll_to_me(Some(egui::Align::Center));
+                ui.ctx().request_repaint();
+            }
+            let pressed = response.clicked();
+            (response, pressed)
+        });
+        if pressed {
+            core.set_assistant_shown(!on);
+        }
+        let name = lang.t(Msg::AssistCloses);
+        let times = [Some(1), Some(5), None];
+        let words = [lang.t(Msg::AssistOneMinute), lang.t(Msg::AssistFiveMinutes), lang.t(Msg::AssistNever)];
+        let size = segments_size(options.ui, &words, d);
+        let chosen = core.prefs().assistant_closes;
+        let on = times.iter().position(|t| *t == chosen).unwrap_or(0);
+        if let Some(n) = options.option(name, None, size, |ui| segments(ui, egui::Id::unique("settings-closes"), name, &words, on, d)) {
+            core.set_assistant_closes(times[n]);
+        }
+        let name = lang.t(Msg::AssistShortcut);
+        let (key, says) = (lang.t(Msg::AssistShortcutKey), lang.t(Msg::AssistShortcutSays));
+        let text = format!("{key}  {says}");
+        let p = Palette::of(options.ui);
+        let font = Text::Body.font(d);
+        let size = options.ui.painter().layout_no_wrap(text.clone(), font.clone(), p.text_2).size().ceil();
+        options.option(name, None, size, |ui| {
+            let words = egui::RichText::new(&text).font(font).color(p.text_2);
+            (ui.add(egui::Label::new(words)), ())
+        });
+    });
+}
+
 pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
     // An open menu has Escape first: one still open, or one drawn before this that the same
     // press has just closed.
@@ -189,6 +236,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
             super::kit::scroll(ui, scroll, |ui| {
                 ui.set_max_width(edges.span());
                 app(ui, lang, core, d);
+                assistant(ui, lang, core, d);
             });
         });
     });

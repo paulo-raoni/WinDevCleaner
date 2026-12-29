@@ -46,6 +46,12 @@ const REACH: f32 = 6.0;
 /// its glow, the square stays in the window and the plate starts a little inside the edge.
 const SMALL_RING: f32 = 180.0;
 const SMALL_COLUMN: f32 = 190.0;
+/// What the page keeps beside the ring before the ring gives way, where the assistant narrows it:
+/// at Regular the ring shrinks to the small one, at Compact it goes.
+const BESIDE: f32 = 440.0;
+const LEAST_WITH_RING: f32 = 460.0;
+/// The narrowest ring of Regular whose centre and caption have their long words.
+const WORDS_FROM: f32 = 240.0;
 
 /// The widest a name is beside a bar, and the narrowest a bar is drawn.
 const NAME_MOST: f32 = 240.0;
@@ -943,15 +949,19 @@ impl Screen {
         // Regular it is the column of every screen with a ring.
         let regular = d == Density::Regular;
         let glow = |side: f32| side / 2.0 * (1.0 - 1.0 / PLATE);
+        let ringed = regular || area.width() >= LEAST_WITH_RING;
+        let ring_width = (area.width() - BESIDE).clamp(SMALL_RING, RING);
         let beside = if regular {
-            approval::ring_column(ui, area, RING).1
+            approval::ring_column(ui, area, ring_width).1
+        } else if !ringed {
+            area.left()
         } else {
             let shift = ((SMALL_COLUMN - SMALL_RING) / 2.0 + glow(SMALL_RING)).round();
             area.left() + SMALL_COLUMN - shift + 14.0
         };
         let right = Rect::from_min_max(pos2(beside, area.top()), pos2(area.right(), area.bottom() - 4.0));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
-        self.head(&mut head, lang, d, &page, true);
+        self.head(&mut head, lang, d, &page, ringed);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
         let buttons = self.buttons_height(ui, lang, d, &page.buttons, right.width());
         // The first run has nothing to list: its button stands under the words.
@@ -976,41 +986,49 @@ impl Screen {
         // The ring, after the list in the order of Tab. Under it, the running scan's file count
         // where there is room, or what a compact window's centre has no room to say; and what
         // the amber arc is.
-        let files = page.files.as_ref().filter(|_| regular);
-        let beneath = Some(page.ring.beneath.clone()).filter(|w| !regular && !w.is_empty());
-        let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
-        let line_font = Text::Line.font(d);
-        // What is written under the ring is centred on its plate, from the page's edge.
-        let widest = if regular { approval::stage_side(RING, area.height()) } else { SMALL_RING };
-        let under_ring = widest / PLATE;
-        let height = |ui: &Ui, t: &str| {
-            let shown = super::kit::text::whole_sizes(ui, t, line_font.clone(), under_ring).into_owned();
-            ui.painter().layout(shown, line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y
+        // Where the page is too narrow there is no ring, and nothing of it.
+        // A ring shrunk beside the assistant says what a small window's does.
+        let small = !regular || ring_width < WORDS_FROM;
+        let picked = if !ringed {
+            (None, None)
+        } else {
+            let files = page.files.as_ref().filter(|_| regular);
+            let beneath = Some(page.ring.beneath.clone()).filter(|w| small && !w.is_empty());
+            let amber = page.ring.held.as_ref().map(|h| if small { h.3.clone() } else { h.2.clone() });
+            let line_font = Text::Line.font(d);
+            // What is written under the ring is centred on its plate, from the page's edge.
+            let widest = if regular { approval::stage_side(ring_width, area.height()) } else { SMALL_RING };
+            let under_ring = widest / PLATE;
+            let height = |ui: &Ui, t: &str| {
+                let shown = super::kit::text::whole_sizes(ui, t, line_font.clone(), under_ring).into_owned();
+                ui.painter().layout(shown, line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y
+            };
+            let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
+                + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
+            let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
+            let side = widest.min(room).max(1.0);
+            // At Regular the ring stands where a plan's does, unless its caption needs the room.
+            let spare = area.height() - side - caption;
+            let above = if regular { ((area.height() - side) / 2.0).min(spare) } else { spare / 2.0 };
+            let from = area.top() + above.max(0.0);
+            let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
+            let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
+            let picked = self.picture(&mut ring, lang, if small { Density::Compact } else { d }, side, allowed, &page.ring, listed.marked);
+            if caption > 0.0 {
+                let wide = 2.0 * (square.center().x - area.left());
+                let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + wide, area.bottom()));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
+                let p = Palette::of(&ui);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if let Some((shown, said)) = files {
+                    said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
+                }
+                for said in beneath.iter().chain(&amber) {
+                    words(&mut ui, line_font.clone(), p.text_2, said, 2, true);
+                }
+            }
+            picked
         };
-        let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
-            + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
-        let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
-        let side = widest.min(room).max(1.0);
-        // At Regular the ring stands where a plan's does, unless its caption needs the room.
-        let spare = area.height() - side - caption;
-        let above = if regular { ((area.height() - side) / 2.0).min(spare) } else { spare / 2.0 };
-        let from = area.top() + above.max(0.0);
-        let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
-        let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
-        let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
-        if caption > 0.0 {
-            let wide = 2.0 * (square.center().x - area.left());
-            let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + wide, area.bottom()));
-            let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
-            let p = Palette::of(&ui);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            if let Some((shown, said)) = files {
-                said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
-            }
-            for said in beneath.iter().chain(&amber) {
-                words(&mut ui, line_font.clone(), p.text_2, said, 2, true);
-            }
-        }
         let p = Palette::of(ui);
         for h in &listed.highlights {
             if Some(h.segment) == picked.0 {

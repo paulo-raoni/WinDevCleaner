@@ -476,6 +476,8 @@ fn press(window: &mut Window, by: By, role: Role, name: &str) {
             break;
         }
         window.key(Key::Tab);
+        // Where the page scrolled to it, the widget's place is read in the frame after.
+        window.frame(Vec::new());
     }
     assert!(there(window), "the focus never reached {name:?}");
     match by {
@@ -529,7 +531,7 @@ fn each_option_applies_on_the_next_frame_and_is_in_the_file() {
             press(&mut window, by, Role::Switch, "Animar as dicas");
             assert!(f.core.prefs().animate_tips && kept(&f).animate_tips, "{said}");
 
-            assert_eq!(kept(&f), Prefs { language: Some(Lang::PtBr), theme: None, animate_tips: true }, "{said}");
+            assert_eq!(kept(&f), Prefs { language: Some(Lang::PtBr), theme: None, animate_tips: true, ..Prefs::default() }, "{said}");
         }
     }
 }
@@ -603,7 +605,7 @@ fn a_write_that_fails_keeps_the_choice_and_says_so() {
         press(&mut window, By::Pointer, Role::RadioButton, "Português (Brasil)");
         window.draw();
         assert!(!window.shows(Lang::PtBr.t(Msg::SettingsNotSaved)));
-        assert_eq!(kept(&f), Prefs { language: Some(Lang::PtBr), theme: None, animate_tips: false });
+        assert_eq!(kept(&f), Prefs { language: Some(Lang::PtBr), theme: None, animate_tips: false, ..Prefs::default() });
     }
 }
 
@@ -668,7 +670,8 @@ fn in_high_contrast_the_one_in_use_is_filled_and_outlined_with_windows_colours()
     assert_eq!(track(&window), p.track);
 }
 
-/// The navigation's dock and the section's block: the widest boxes of their corners.
+/// The navigation's dock, with the assistant's tile in its own plate, and the section's block:
+/// the widest boxes of their corners, and all at the height of the dock's.
 fn boxes(window: &Window, width: f32, height: f32) -> (egui::Rect, egui::Rect) {
     let d = Density::of(width, height);
     let widest = |radius: u8| {
@@ -679,10 +682,19 @@ fn boxes(window: &Window, width: f32, height: f32) -> (egui::Rect, egui::Rect) {
                 egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(radius) && r.stroke.width == 1.0 => Some(r.rect),
                 _ => None,
             })
-            .max_by(|a, b| a.width().total_cmp(&b.width()))
+            // Of two as wide, the upper: the App section's block, not the assistant's under it.
+            .max_by(|a, b| a.width().total_cmp(&b.width()).then(b.top().total_cmp(&a.top())))
             .unwrap_or_else(|| panic!("no box of radius {radius}"))
     };
-    (widest(d.pick(18, 12, 10)), widest(d.pick(12, 10, 8)))
+    let radius = egui::CornerRadius::same(d.pick(18, 12, 10));
+    let mut dock = widest(d.pick(18, 12, 10));
+    for s in &window.shapes {
+        match &s.shape {
+            egui::Shape::Rect(r) if r.corner_radius == radius && r.stroke.width == 1.0 && r.rect.top() == dock.top() => dock = dock.union(r.rect),
+            _ => {}
+        }
+    }
+    (dock, widest(d.pick(12, 10, 8)))
 }
 
 /// The thin lines drawn across the block, top to bottom.
@@ -862,9 +874,9 @@ fn a_change_alters_only_its_own_field_of_what_the_file_held() {
     Prefs { language: Some(Lang::PtBr), ..Prefs::default() }.write(&data).unwrap();
     let app = open(&data, Some(Lang::En));
     app.choose_theme(Some(Theme::Dark));
-    assert_eq!(Prefs::read(&data), Prefs { language: Some(Lang::PtBr), theme: Some(Theme::Dark), animate_tips: true });
+    assert_eq!(Prefs::read(&data), Prefs { language: Some(Lang::PtBr), theme: Some(Theme::Dark), animate_tips: true, ..Prefs::default() });
     app.set_animate_tips(false);
-    assert_eq!(Prefs::read(&data), Prefs { language: Some(Lang::PtBr), theme: Some(Theme::Dark), animate_tips: false });
+    assert_eq!(Prefs::read(&data), Prefs { language: Some(Lang::PtBr), theme: Some(Theme::Dark), animate_tips: false, ..Prefs::default() });
     wdc_testkit::remove_tree(&data);
 }
 

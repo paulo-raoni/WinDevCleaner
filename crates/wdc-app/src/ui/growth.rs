@@ -28,6 +28,8 @@ const SHOWN: usize = 6;
 
 /// The width of a row's bar.
 const BAR: f32 = 160.0;
+/// The narrowest list that still draws it.
+const BAR_FROM: f32 = 700.0;
 
 /// The side of a row's tile, small enough that its mark is not lost in it.
 fn tile_side(d: Density) -> f32 {
@@ -343,7 +345,8 @@ impl Screen {
         let between = d.pick(5.0_f32, 3.0, 1.0);
         let text_x = if tile > 0.0 { tile + gap } else { 0.0 };
         let size_right = width - chevron - gap;
-        let bar = if d == Density::Regular { BAR } else { 0.0 };
+        // The bar goes first where the assistant narrows the page.
+        let bar = if d == Density::Regular && width >= BAR_FROM { BAR } else { 0.0 };
         let bar_x = size_right - column - gap - bar;
         let room = if bar > 0.0 { bar_x - gap - text_x } else { bar_x - text_x };
         let name = one(ui, &said.name, Text::Name.font(d), p.text, room);

@@ -13,6 +13,7 @@ use wdc_core::tools;
 use crate::core::notice::{shown_hash, shown_name, shown_path};
 use crate::core::AppCore;
 
+use super::kit::widgets::{Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::system::rows::{self, Figure, Row};
 
@@ -199,6 +200,7 @@ impl Screen {
         let mut toggled = None;
         let head = |ui: &mut Ui| {
             rows::finding(ui, density, &title, lead.as_deref(), error.as_deref(), None);
+            settings_link(ui, lang, core, density);
         };
         let body = |ui: &mut Ui, list: &mut rows::List| {
             let p = Palette::of(ui);
@@ -218,6 +220,17 @@ impl Screen {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// The link to the assistant's settings.
+fn settings_link(ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, density: Density) {
+    ui.add_space(density.pick(6.0, 4.0, 2.0));
+    let button = Button::new(Kind::Quiet, Icon::Settings, lang.t(Msg::AssistSettingsLink), density);
+    if ui.add(button).clicked() {
+        ui.data_mut(|d| d.insert_temp(super::settings::assistant_wish(), true));
+        core.open_settings();
+    }
+    ui.add_space(density.pick(8.0, 4.0, 2.0));
 }
 
 /// Whether a request of the agent is open: the person has not answered it.
