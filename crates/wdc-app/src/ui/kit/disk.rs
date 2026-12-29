@@ -790,7 +790,7 @@ pub fn ring(ui: &mut Ui, side: f32, data: &Ring, t: f32) -> egui::Response {
         galley = painter.layout_no_wrap(data.centre.clone(), FontId::new(size, Weight::Bold.family()), p.text);
     }
     let figure = pos2(c.x - galley.size().x / 2.0, c.y - galley.size().y * 0.75);
-    match words(painter, side, data.large, &data.under, p.text_2) {
+    match words(painter, side, data.large, galley.size().y, &data.under, p.text_2) {
         Words::Line(under) => {
             painter.galley(figure, galley, p.text);
             painter.text(c + vec2(0.0, side * 0.045), Align2::CENTER_CENTER, under, under_font(side, data.large), p.text_2);
@@ -842,29 +842,53 @@ enum Words<'a> {
     Lines(std::sync::Arc<egui::Galley>),
 }
 
+/// The air kept between a line of words and the core's outline, on each side.
+const WORDS_AIR: f32 = 2.0;
+
 /// One line where they fit the disc of the core at their least size, else two where each word and
-/// each line does.
-fn words<'a>(painter: &egui::Painter, side: f32, large: bool, under: &'a str, colour: Color32) -> Words<'a> {
+/// each line does. A line stands off the centre, so what it may take is the disc's chord at the
+/// height where it is painted, not its diameter. `figure` is the height of what stands above.
+fn words<'a>(painter: &egui::Painter, side: f32, large: bool, figure: f32, under: &'a str, colour: Color32) -> Words<'a> {
     let font = under_font(side, large);
     let core = radii(side).core;
     let width = |text: &str| painter.layout_no_wrap(text.to_string(), font.clone(), colour).size().x;
-    if width(under) <= 2.0 * core {
+    let chord = |y: f32| (2.0 * ((core * core - y * y).max(0.0).sqrt() - WORDS_AIR)).max(0.0);
+    let row = painter.layout_no_wrap(under.to_string(), font.clone(), colour).size().y;
+    // One line's middle stands this far under the centre.
+    let one = chord(side * 0.045 + row / 2.0);
+    if width(under) <= one {
         return Words::Line(Cow::Borrowed(under));
     }
-    let room = core * 1.8;
-    if under.split_whitespace().all(|word| width(word) <= room) {
+    // Two lines are centred with the figure: the lower one ends this far under the centre.
+    for room in [core * 1.8, chord((figure + 2.0 * row) / 2.0)] {
+        if !under.split_whitespace().all(|word| width(word) <= room) {
+            continue;
+        }
         let mut job = egui::text::LayoutJob::simple(under.to_string(), font.clone(), colour, room);
         job.halign = egui::Align::Center;
         let galley = painter.layout_job(job);
-        if galley.rows.len() == 2 {
+        if galley.rows.len() != 2 {
+            continue;
+        }
+        let top = (figure - galley.size().y) / 2.0;
+        let fits = galley.rows.iter().all(|r| {
+            let far = (top + r.rect().top()).abs().max((top + r.rect().bottom()).abs());
+            width(r.text().trim_end()) <= chord(far)
+        });
+        if fits {
             return Words::Lines(galley);
         }
     }
+    // A small ring that two lines do not fit either: the words stay whole where the disc's
+    // diameter holds them, with less air, before any is cut.
+    if width(under) <= 2.0 * core {
+        return Words::Line(Cow::Borrowed(under));
+    }
     let mut kept = under.chars().count();
     loop {
-        kept -= 1;
+        kept = kept.saturating_sub(1);
         let cut = format!("{}\u{2026}", under.chars().take(kept).collect::<String>().trim_end());
-        if kept == 0 || width(&cut) <= room {
+        if kept == 0 || width(&cut) <= one.min(core * 1.8) {
             return Words::Line(Cow::Owned(cut));
         }
     }
