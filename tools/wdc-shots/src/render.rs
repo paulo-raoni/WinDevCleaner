@@ -85,7 +85,7 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
 fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mut Option<String>) -> Result<RgbaImage, String> {
     let mut filled = None;
     let mut builder = HarnessBuilder::default();
-    if state.tip.is_some() {
+    if state.tip.is_some() || state.flight.is_some() {
         builder = builder.with_step_dt(TIP_TICK);
     }
     let mut harness: Harness<'_, WdcApp> = builder
@@ -108,7 +108,10 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             let app = Arc::new(AppCore::new(cc.egui_ctx.clone(), data.to_path_buf(), lang));
             // Every image is of the end of a transition, and not of this machine's settings.
             app.platform.replace(Some(Settings { animations: false, contrast: None, software: false }));
-            let keep = (state.fill)(&app, lang);
+            let mut keep = (state.fill)(&app, lang);
+            if state.agent {
+                keep = Some(crate::demo::connect_agent(&app));
+            }
             if app.shared.lock().unwrap().view == View::Agent {
                 warm_clocks(&cc.egui_ctx);
             }
@@ -120,6 +123,10 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
         // By assistive technology's press: no pointer is over the image.
         // An editor's name is filled in as the demonstration's rows have it.
         harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
+        harness.run_steps(STEPS);
+    }
+    for name in state.presses {
+        harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or_else(|| format!("nothing to press: {}", name.text(lang)))?;
         harness.run_steps(STEPS);
     }
     if let Some(name) = state.tip {
@@ -141,10 +148,22 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             }
         }
     }
+    let late = state.late_agent.then(|| filled.as_ref().map(|(app, _)| crate::demo::connect_agent(app))).flatten();
+    if late.is_some() {
+        harness.run_steps(STEPS);
+    }
+    if let Some((name, seconds)) = state.flight {
+        let (app, _) = filled.as_ref().ok_or("the app was not built")?;
+        let settings = app.platform.read();
+        app.platform.replace(Some(Settings { animations: true, ..settings }));
+        harness.run_steps(STEPS);
+        harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or("no balloon")?;
+        harness.run_steps((seconds / TIP_TICK).round() as usize);
+    }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;
-    mask_clocks(&harness, &app, lang, &mut img)?;
+    mask_clocks(&harness, &app, lang, state.above, &mut img)?;
     Ok(img)
 }
 
@@ -216,7 +235,7 @@ const BLEED: f32 = 2.0;
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
 /// moved still shows as a difference), and [`BLEED`] at its right. Only the Agent screen shows
 /// clocks, one label per entry; one scrolled out of the list is not painted over.
-fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &mut RgbaImage) -> Result<(), String> {
+fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, above: bool, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
     let mut clocks: Vec<&str> = entries.iter().map(|e| e.clock.as_str()).collect();
     clocks.sort_unstable();
@@ -226,11 +245,16 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
     // always has.
     let shown = app.shared.lock().unwrap().view == View::Agent;
     let list = if shown {
-        let heading = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
+        // The assistant's heading stands beside the list, not above it.
+        let beside = harness.query_all(By::new().role(Role::Dialog)).map(|n| n.rect()).next();
+        let headings = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect());
+        let heading = headings.filter(|r| !beside.is_some_and(|b| b.contains(r.center()))).map(|r| r.bottom()).fold(0.0, f32::max);
         let gear = lang.t(Msg::SettingsTitle);
         let strip = harness.query_all_by_label(gear).map(|n| n.rect().bottom() + 4.0).next().ok_or_else(|| format!("no {gear:?} on the strip"))?;
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
-        Some((heading.max(strip), navigation - 4.0))
+        // With a balloon the list ends above its row.
+        let balloon = harness.query_all_by_label(lang.t(Msg::AskDoAgent)).map(|n| n.rect().top() - 2.0).fold(f32::MAX, f32::min);
+        Some((heading.max(strip), (navigation - 4.0).min(balloon)))
     } else {
         None
     };
@@ -261,7 +285,14 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
             }
         }
     }
-    if found != if shown { entries.len() } else { 0 } {
+    // A label more than there are entries is always wrong. Fewer is for a state where something
+    // stands above the list, whose rows below the window have no label: then every clock that is
+    // painted has one.
+    let painted_clocks = list.map_or(0, |(top, bottom)| {
+        texts.iter().filter(|(text, at)| clocks.contains(&text.as_str()) && at.bottom() > top && at.top() < bottom).count()
+    });
+    let expected = if shown { entries.len() } else { 0 };
+    if found > expected || (found < expected && (!above || painted_clocks > found)) {
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())

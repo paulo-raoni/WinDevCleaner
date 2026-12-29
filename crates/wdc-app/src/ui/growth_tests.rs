@@ -14,7 +14,7 @@ use wdc_core::snapshot::{Snapshot, SnapshotDir};
 use crate::core::growth::{date, listed, Clock, Listed};
 use crate::core::View;
 use crate::platform::{Settings, SystemColors};
-use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Window};
+use crate::testing::{hostile, own_folders, scanned_only, shows_and_never_obeys, until, Fixture, Window};
 use crate::ui::kit::{Icon, Palette};
 
 const MIB: i64 = 1 << 20;
@@ -175,15 +175,22 @@ fn the_folders_left_out_are_counted_in_a_sentence_with_no_command_line_hint() {
 #[test]
 fn the_changes_are_in_columns_the_largest_first_and_the_date_is_told() {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
-        let (_f, window) = shown(&format!("growth-columns-{width}"), four(), width, height);
-        let names = ["fresh", "bigger", "smaller", "gone"].map(|n| painted(&window, n).left());
-        let sizes = [plus(400), plus(200), minus(100), minus(50)].map(|s| painted(&window, &s).right());
-        for i in 1..4 {
-            assert!((names[i] - names[0]).abs() <= 1.0, "{names:?}");
-            assert!((sizes[i] - sizes[0]).abs() <= 1.0, "{sizes:?}");
-        }
+        let (_f, mut window) = shown(&format!("growth-columns-{width}"), four(), width, height);
         assert!(window.find("Since 1 January, 03:04").is_some(), "{:#?}", window.widgets);
         assert_eq!(rows(&window)[0], "fresh");
+        let shows = |w: &Window, text: &str| w.painted.iter().find(|p| p.text == text && p.clip.intersects(p.ink)).map(|p| p.ink);
+        let (first, figure) = (painted(&window, "fresh").left(), painted(&window, &plus(400)).right());
+        // In the smallest window the balloon's row takes from the list: the last row is scrolled to.
+        for (n, (name, size)) in [("fresh", plus(400)), ("bigger", plus(200)), ("smaller", minus(100)), ("gone", minus(50))].into_iter().enumerate() {
+            if shows(&window, name).is_none() {
+                assert!(n > 0, "{width}: the first row is out of sight");
+                scroll_down(&mut window);
+            }
+            let at = shows(&window, name).unwrap_or_else(|| panic!("{width}: no {name}: {:#?}", window.painted));
+            assert!((at.left() - first).abs() <= 1.0, "{width} {name}: {at:?} {first}");
+            let at = shows(&window, &size).unwrap_or_else(|| panic!("{width}: no {size}"));
+            assert!((at.right() - figure).abs() <= 1.0, "{width} {name}: {at:?} {figure}");
+        }
     }
 }
 
@@ -266,6 +273,7 @@ fn the_title_says_the_total_at_the_edges_of_the_smallest_change_shown() {
 
 #[test]
 fn without_a_comparison_the_title_says_why_and_the_button_scans() {
+    let Some(own) = own_folders("growth-none-scan") else { return };
     let not_enough = DiffError::NotEnoughSnapshots.to_string();
     for (i, (diff, title)) in [
         (None, Msg::AppGrowthTitleScan),
@@ -306,7 +314,7 @@ fn without_a_comparison_the_title_says_why_and_the_button_scans() {
             assert!(!window.shows("demonstration: something else"), "{:#?}", window.widgets);
         }
     }
-    let f = Fixture::new("growth-none-scan");
+    let f = Fixture::at(own);
     let folder = f.cache("scanned");
     f.core.shared.lock().unwrap().space.scanning = Some(crate::core::ScanProgress {
         by: crate::core::ScanBy::Human,
@@ -319,6 +327,7 @@ fn without_a_comparison_the_title_says_why_and_the_button_scans() {
     window.draw();
     window.click(Lang::En.t(Msg::AppScan));
     until("the scan", || f.core.shared.lock().unwrap().space.loaded.is_some());
+    scanned_only(&f);
 }
 
 #[test]
@@ -913,7 +922,7 @@ fn expanded(f: &Fixture, window: &mut Window) -> Vec<(String, Option<bool>)> {
 fn what_opens_is_told_open_or_closed() {
     let dirs: Vec<_> = (1..=7).map(|i| dir(&format!("up-{i}"), Change::Grown, 100, 200 - i * 10)).collect();
     let files = vec![file(r"a\more.bin", Change::Grown, 10, 210)];
-    let (f, mut window) = shown("growth-expanded", diff(MIB, dirs, files, 0), 1120.0, 900.0);
+    let (f, mut window) = shown("growth-expanded", diff(MIB, dirs, files, 0), 1120.0, 960.0);
     let first = row("up-1", Msg::AppGrowthGrown, &plus(90));
     let opening = [first.clone(), "1 more".to_string(), Lang::En.t(Msg::AppGrowthFiles).to_string()];
     let state = |found: &[(String, Option<bool>)], name: &str| found.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}: {found:?}")).1;

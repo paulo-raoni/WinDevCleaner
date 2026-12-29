@@ -1431,7 +1431,9 @@ fn open_first_by_keys(window: &mut Window, name: &str) -> egui::Id {
     for _ in 0..10 {
         window.key(egui::Key::Tab);
         let at = row_of(window, name).rect.center();
-        if let Some(id) = window.focused().filter(|id| window.rect_of(*id).contains(at)) {
+        // The row spans the list: a navigation button over where the row is out of view is not it.
+        let wide = window.size.x / 2.0;
+        if let Some(id) = window.focused().filter(|id| window.rect_of(*id).contains(at) && window.rect_of(*id).width() > wide) {
             window.key(egui::Key::Enter);
             return id;
         }

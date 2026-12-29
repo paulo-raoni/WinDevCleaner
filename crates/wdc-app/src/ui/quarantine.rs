@@ -16,6 +16,7 @@ use wdc_core::rules::RuleSet;
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM};
+use super::ask;
 use super::decide::{self, keep_focus, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
 use super::item::{self, Head, Measures};
 use super::kit::disk::{self, Ring, Scene, Slice};
@@ -24,7 +25,7 @@ use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list::{ends, icon_of, one_of_many, several, toggled};
 use super::notice;
 use super::plan::{self, Rows};
-use super::shared::{item_words, orange, rule_of, uncovered};
+use super::shared::{item_words, orange, rule_of, second_click, uncovered};
 use crate::core::act::{sum, Act};
 use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
@@ -393,6 +394,8 @@ impl Screen {
         // The list's bar stands beside the page, in the window's margin.
         let clip = ui.clip_rect().intersect(area.expand(4.0).with_max_x(area.right() + super::kit::gutter()));
         let mut place = Place::default();
+        // Where the held list shows.
+        let mut over = Rect::NOTHING;
         // A screen opened again, a new result or the end of a change is shown from the top.
         let changed = opened || self.topped != held.listing.last_change || (self.was_busy && !held.busy);
         self.topped = held.listing.last_change.clone();
@@ -414,7 +417,7 @@ impl Screen {
             });
         } else {
             let mut right = area;
-            if d == Density::Regular && area.width() >= RING_FROM.x && area.height() >= RING_FROM.y {
+            if d == Density::Regular && area.width() >= RING_FROM.x && area.height() + ask::taken(ui) >= RING_FROM.y {
                 let (stage, beside) = approval::ring_column(ui, area, RING);
                 right.min.x = beside;
                 self.ring(ui, lang, core, &held, stage);
@@ -444,13 +447,17 @@ impl Screen {
                             head(ui, lang, core, d, &held, may, changing);
                             ui.spacing_mut().item_spacing.y = 0.0;
                             place.top = ui.cursor().top();
-                            let restore = restore_button(lang, d).measure(ui, f32::INFINITY);
+                            // Where the page is this narrow the button is its icon, and the names
+                            // keep their words whole.
+                            let bare = d == Density::Tiny || ui.available_width() < BARE_UNDER;
+                            let restore = restore_button(lang, d, bare).measure(ui, f32::INFINITY);
                             let mut drawing = Drawing {
                                 lang,
                                 core,
                                 held: &held,
                                 d,
                                 restore,
+                                bare,
                                 now,
                                 origin: ui.cursor().min,
                                 buttons: DefaultHasher::new(),
@@ -465,6 +472,7 @@ impl Screen {
                         })
                     })
                     .inner;
+                over = shown.inner_rect;
                 place.left = shown.inner_rect.left();
                 place.width = shown.inner_rect.width();
                 place.offset = shown.state.unclamped_offset().y;
@@ -476,8 +484,18 @@ impl Screen {
             });
         }
         self.was_busy = held.busy;
+        // While the assistant lies over the list, nothing of it counts as standing: the half
+        // second starts when it is uncovered.
+        #[allow(unused_mut, unused_assignments)]
+        let mut covered = false;
+        // GUARD-BEGIN(restore-covered)
+        covered = super::assistant::covers(ui.ctx(), over);
+        if covered {
+            core.shared.lock().unwrap().quarantine.listed = None;
+        }
+        // GUARD-END(restore-covered)
         // While the rows come in, nothing of the list counts as standing.
-        if rows_in && Out::reached_the_person(ui) {
+        if rows_in && Out::reached_the_person(ui) && !covered {
             core.list_drawn(held.listing, place);
         }
     }
@@ -813,7 +831,7 @@ fn delete_button(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density,
         ui.scroll_to_rect(button.rect.expand(4.0), None);
     }
     keep_focus(ui, &button);
-    if button.clicked() {
+    if button.clicked() && !second_click(ui, &button) {
         core.start_delete(true);
     }
 }
@@ -901,8 +919,11 @@ fn left_lines(ui: &mut egui::Ui, lang: Lang, d: Density, held: &Held) {
 
 // ---------------------------------------------------------------- the list
 
-fn restore_button(lang: Lang, d: Density) -> Button<'static> {
-    let text = if d == Density::Tiny { "" } else { lang.t(Msg::AppRestore) };
+/// The narrowest list whose Restore buttons have their word.
+const BARE_UNDER: f32 = 400.0;
+
+fn restore_button(lang: Lang, d: Density, bare: bool) -> Button<'static> {
+    let text = if bare { "" } else { lang.t(Msg::AppRestore) };
     Button { name: Some(lang.t(Msg::AppRestore)), large: true, ..Button::new(Kind::Quiet, Icon::Undo, text, d) }
 }
 
@@ -914,6 +935,8 @@ struct Drawing<'a> {
     d: Density,
     /// The size of a Restore button, measured for the language.
     restore: egui::Vec2,
+    /// It is its icon alone.
+    bare: bool,
     now: u64,
     /// The top left of the list's content.
     origin: egui::Pos2,
@@ -1005,7 +1028,7 @@ impl Drawing<'_> {
 
     /// The Restore button of `e` at `at`, called by `description`.
     fn restore(&mut self, ui: &mut egui::Ui, e: &Entry, at: Rect, salted: &str, description: &str) {
-        let button = restore_button(self.lang, self.d);
+        let button = restore_button(self.lang, self.d, self.bare);
         // Salted with the entry: a press on one row's button never restores another.
         let mut child = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique(("held-restore", salted))).max_rect(at));
         let enabled = !self.held.busy && self.held.listing.hello.is_some();
@@ -1017,7 +1040,13 @@ impl Drawing<'_> {
         }
         // Up and Down scroll the list: they never take the focus off a button. Tab does.
         keep_focus(ui, &restore);
-        if restore.clicked() {
+        // A press on a button the assistant lies over does nothing.
+        #[allow(unused_mut, unused_assignments)]
+        let mut covered = false;
+        // GUARD-BEGIN(restore-under)
+        covered = super::assistant::covers(ui.ctx(), restore.rect);
+        // GUARD-END(restore-under)
+        if restore.clicked() && !second_click(ui, &restore) && !covered {
             self.core.start_restore(&e.id);
         }
         let from = at.min - self.origin;

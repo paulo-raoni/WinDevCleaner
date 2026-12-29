@@ -5,6 +5,8 @@
 
 mod agent;
 mod approval;
+mod ask;
+mod assistant;
 mod decide;
 mod explain;
 mod frame;
@@ -29,6 +31,8 @@ mod zoom;
 pub(crate) use kit::gutter;
 #[cfg(test)]
 pub(crate) use shared::{item_words, uncovered};
+#[cfg(test)]
+pub(crate) use assistant::Layout;
 
 use std::sync::Arc;
 
@@ -41,9 +45,10 @@ const ENTRANCE: f64 = 0.2;
 const RISE: f32 = 8.0;
 
 /// The part of `panel` between the page's two edges: the navigation dock's, on whole pixels. Every
-/// screen starts and ends on them, an open request too, which has no dock.
+/// screen starts and ends on them, an open request too, which has no dock. `panel` is as wide as
+/// the window, or as what a docked assistant leaves of it.
 fn page(ui: &egui::Ui, density: kit::Density, panel: egui::Rect) -> egui::Rect {
-    let edges = frame::dock_edges(ui.ctx().viewport_rect(), density);
+    let edges = frame::dock_edges(panel, density);
     let points = ui.ctx().pixels_per_point();
     let whole = |v: f32| (v * points).round() / points;
     egui::Rect::from_x_y_ranges(whole(edges.min)..=whole(edges.max), panel.y_range())
@@ -108,12 +113,16 @@ pub struct WdcApp {
     programs: programs::Screen,
     agent: agent::Screen,
     tips: tips::Tips,
+    assistant: assistant::Assistant,
+    /// The focus goes to the balloon of the screen that is drawn next.
+    to_balloon: bool,
 }
 
 impl WdcApp {
     pub fn new(core: Arc<AppCore>) -> WdcApp {
         let ctx = core.context();
         kit::install(&ctx);
+        ctx.add_plugin(shared::SecondClicks);
         // The app's own zoom keeps the window at 320x200 points at least.
         let double_click = crate::platform::double_click_delay();
         ctx.options_mut(|o| {
@@ -131,6 +140,8 @@ impl WdcApp {
             programs: Default::default(),
             agent: Default::default(),
             tips: Default::default(),
+            assistant: Default::default(),
+            to_balloon: false,
         }
     }
 }
@@ -172,6 +183,20 @@ impl WdcApp {
         self.tips.shown()
     }
 
+    /// Where the assistant's panel stands in the latest frame.
+    pub(crate) fn assistant(&self) -> Layout {
+        if self.assistant.is_open() {
+            self.assistant.layout()
+        } else {
+            Layout::Closed
+        }
+    }
+
+    /// The wake-up the assistant asked for in the latest frame.
+    pub(crate) fn assistant_wake(&self) -> Option<std::time::Duration> {
+        self.assistant.wake()
+    }
+
     /// The part of the open confirmation's list the latest frame showed.
     pub(crate) fn confirm_visible(&self) -> egui::Rect {
         self.quarantine.list_visible()
@@ -187,10 +212,19 @@ impl eframe::App for WdcApp {
 impl WdcApp {
     /// Draws the window into `ui`.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        self.screens(ui);
+        shared::watch_assistant(ui.ctx(), self.assistant.signature());
+    }
+
+    fn screens(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
         kit::apply(ui, core.platform.read());
+        ask::take(ui.ctx(), 0.0);
         zoom::handle(ui.ctx());
+
+        // Before anything is drawn: a decision closes the assistant, F1 opens it.
+        self.assistant.begin(ui.ctx(), &core, assistant::held_back(&core));
 
         // An open request has the window to itself: the strip, the notices and the request.
         let (view, request, confirm, entered) = {
@@ -203,18 +237,34 @@ impl WdcApp {
         // Asked before the navigation can change the view: the tips are told what this frame draws.
         let decided = tips::decision(&core);
         // The decision on screen, of either kind: their ids are counted apart.
-        shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))));
+        shared::watch_clicks(ui.ctx(), request.map(|id| (false, id)).or(confirm.map(|id| (true, id))), self.assistant.signature());
 
+        let window = ui.ctx().viewport_rect().size();
+        let density = kit::Density::of(window.x, window.y);
+        let p = kit::Palette::of(ui);
         frame::strip(ui, lang, &core, on_request, confirm.is_some());
+        // A docked assistant takes its width from the strip to the window's foot.
+        let side = (!on_request && self.assistant.takes_the_side(density)).then(|| {
+            let panel = egui::Panel::right("assistant-side")
+                .frame(egui::Frame::new().fill(p.bg))
+                .exact_size(assistant::Assistant::side_width())
+                .resizable(false)
+                .show_separator_line(false);
+            panel.show(ui, |ui| ui.max_rect()).inner
+        });
         notice::show(ui, lang, &core);
 
         // The entrance of a screen the person just opened; a request has none.
         let motion = !on_request && entered > 0 && core.platform.read().motion();
         let arrived = kit::motion::progress(ui, egui::Id::unique(("entrance", entered)), motion, ENTRANCE);
 
-        let window = ui.ctx().viewport_rect().size();
-        let density = kit::Density::of(window.x, window.y);
-        let p = kit::Palette::of(ui);
+        // Another screen drops what a balloon asked of the Agent screen; Settings, opened from
+        // it, is on the way back to it.
+        let from_agent = view == View::Settings && core.shared.lock().unwrap().settings_from == View::Agent;
+        if view != View::Agent && !from_agent {
+            self.agent.leave();
+        }
+
         if on_request {
             let (top, bottom) = match density {
                 kit::Density::Regular => (4, 12),
@@ -227,18 +277,65 @@ impl WdcApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.plan.show(ui, lang, &core, area));
             });
             // No navigation: a tip that was up goes.
+            let _ = self.assistant.show(ui.ctx(), lang, &core, true);
             self.tips.show(ui.ctx(), lang, &core, decided);
             return;
         }
 
-        frame::navigation(ui, lang, &core, view, &mut self.tips);
+        let held = assistant::held_back(&core);
+        let tile = (core.prefs().assistant_shown && !held).then(|| frame::Tile {
+            open: self.assistant.is_open(),
+            connected: core.control.state().client.is_some(),
+        });
+        let used = frame::navigation(ui, lang, &core, view, &mut self.tips, tile);
+        if used.chosen {
+            self.assistant.chose(ui.ctx());
+        }
+        self.assistant.tile_drawn(used.tile);
+        if used.tile_pressed {
+            self.assistant.toggle(ui.ctx(), &core);
+        }
+        // Before any screen reads the key.
+        self.assistant.escape(ui.ctx(), &core);
+        let free = ui.available_rect_before_wrap();
+        let layout = self.assistant.lay(ui.ctx(), free, side, frame::dock_edges(free, density));
 
+        // A balloon for every screen but Settings, where the panel does not hold it: not in the
+        // smallest window, and not where the request stands on the screen already.
+        let balloon = (!held
+            && view != View::Settings
+            && density != kit::Density::Tiny
+            && !self.assistant.is_open()
+            && !(view == View::Agent && self.agent.holds_request()))
+        .then(|| ask::Balloon { view, tail: used.tile.map(|t| t.center().x), focus: std::mem::take(&mut self.to_balloon) });
+        // Where the screen's balloon was, if it was pressed.
+        let mut pressed = None;
+        let mut back = None;
         let margin = egui::Margin { left: 0, right: 0, top: density.pick(12, 4, 2), bottom: 0 };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(margin)).show(ui, |ui| {
             let mut area = page(ui, density, ui.max_rect());
             // It rises into place; all of it is readable on the way.
             area.min.y += (1.0 - arrived) * RISE;
+            // Beside the assistant the screen ends before it; where it stands in the screen's
+            // place, nothing of the screen is drawn, for Tab and a screen reader too.
+            match layout {
+                assistant::Layout::Beside(at) => area.max.x = area.max.x.min((at.left() - assistant::APART).floor()),
+                assistant::Layout::Fill(_) => return covered_screen(&core, view),
+                assistant::Layout::Docked(_) if density != kit::Density::Regular => return covered_screen(&core, view),
+                _ => {}
+            }
+            // The screen ends above the balloon's row; Space shares it with its buttons.
+            let row = balloon.filter(|_| view != View::Space);
+            if row.is_some() {
+                area.max.y -= ask::row_height(density);
+                ask::take(ui.ctx(), ask::row_height(density));
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                if row.is_some() {
+                    let mut clip = ui.clip_rect();
+                    clip.max.y = clip.max.y.min(area.max.y + 4.0);
+                    ui.set_clip_rect(clip);
+                }
                 // A screen that owns its title draws it, over a confirmation too.
                 if !owns_title(view) {
                     let title = lang.t(frame::title(view));
@@ -252,15 +349,81 @@ impl WdcApp {
                     View::Explain => self.explain.show(ui, lang, &core),
                     View::Plan => self.plan.show(ui, lang, &core, area),
                     View::Quarantine => self.quarantine.show(ui, lang, &core, area),
-                    View::Space => self.space.show(ui, lang, &core),
-                    View::Agent => self.agent.show(ui, lang, &core),
+                    View::Space => {
+                        pressed = self.space.show(ui, lang, &core, balloon.as_ref()).map(|at| (view, at));
+                    }
+                    View::Agent => back = self.agent.show(ui, lang, &core),
                     View::Settings => settings::show(ui, lang, &core),
                 }
             });
+            // After the screen's own controls, also in the order of Tab. What the screen did may
+            // be a decision.
+            if let Some(balloon) = row.filter(|_| !assistant::held_back(&core)) {
+                let edges = egui::Rangef::new(area.min.x, area.max.x);
+                pressed = balloon.show_in_row(ui, lang, density, area.max.y, edges).map(|at| (view, at));
+            }
         });
+        // After the screen: what it did may be a decision.
+        let in_panel = self.assistant.show(ui.ctx(), lang, &core, assistant::held_back(&core));
+        if let Some((view, at)) = pressed.or(in_panel) {
+            self.balloon_pressed(ui.ctx(), &core, view, at, used.tile);
+        }
+        if let Some(to) = back {
+            self.not_now(ui.ctx(), &core, to);
+        }
         // Last: it knows what this frame shows.
         self.tips.show(ui.ctx(), lang, &core, decided);
     }
+}
+
+impl WdcApp {
+    /// A balloon of the screen `view`, at `at`, was pressed: with an agent connected the request
+    /// is ready to copy in the panel; with none, on the Agent screen with the way to connect one.
+    fn balloon_pressed(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, view: View, at: egui::Rect, tile: Option<egui::Rect>) {
+        let request = ask::request(core.lang(), core, view);
+        let connected = core.control.state().client.is_some();
+        let to = if connected { tile } else { ctx.read_response(frame::destination_id(View::Agent)).map(|r| r.rect) };
+        if connected {
+            let folder = ask::folder(core, view);
+            self.assistant.ask(ctx, view, request, folder);
+        } else {
+            self.assistant.leave();
+            self.agent.ask(view, request);
+            core.set_view(View::Agent);
+        }
+        self.assistant.fly(ctx, core, view, at, to);
+        self.assistant.count_asked();
+        ctx.request_repaint();
+    }
+
+    /// "Not now": back to the screen the request was asked on, the focus on its balloon; where
+    /// it has none, on the navigation.
+    fn not_now(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, to: View) {
+        self.agent.leave();
+        if to == View::Quarantine {
+            core.refresh_quarantine();
+        }
+        core.set_view(to);
+        let window = ctx.viewport_rect().size();
+        if kit::Density::of(window.x, window.y) == kit::Density::Tiny || self.assistant.is_open() {
+            ctx.memory_mut(|m| m.request_focus(frame::destination_id(to)));
+        } else {
+            self.to_balloon = true;
+        }
+        self.assistant.count_asked();
+        ctx.request_repaint();
+    }
+}
+
+/// A screen the assistant stands in the place of was not drawn: no list of it counts as having
+/// stood where the person could read it.
+#[allow(unused_variables)]
+fn covered_screen(core: &AppCore, view: View) {
+    // GUARD-BEGIN(restore-filled)
+    if view == View::Quarantine {
+        core.shared.lock().unwrap().quarantine.listed = None;
+    }
+    // GUARD-END(restore-filled)
 }
 
 #[cfg(test)]

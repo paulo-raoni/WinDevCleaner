@@ -672,7 +672,9 @@ fn the_second_click_of_a_double_click_does_not_answer_a_confirmation_that_came_u
     // Where the answer of a confirmation is.
     let first = ask_to_delete(&f, false);
     window.draw();
-    let at = window.widget("Delete for good").rect.center();
+    // Left of where the screen's balloon stands under it, on the list's side.
+    let answer = window.widget("Delete for good").rect;
+    let at = egui::pos2(answer.left() + 20.0, answer.center().y);
     f.core.cancel_delete(first.id);
     window.draw();
     // Windows' double-click time may be longer than the half second.
@@ -849,7 +851,7 @@ fn the_sentence_that_a_click_approves_stays_in_the_small_window_with_the_restore
             assert!(screen.contains_rect(rect) && rect == at_first, "{lang:?} {turn}: {rect:?}");
             window.frame(vec![
                 // Over the list, which scrolls in its own area below the count and the buttons.
-                egui::Event::PointerMoved(egui::pos2(at_first.center().x, window.size.y - 90.0)),
+                egui::Event::PointerMoved(egui::pos2(at_first.center().x, window.size.y - 130.0)),
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -200.0),

@@ -307,7 +307,9 @@ fn the_keyboard_shows_the_tip_of_where_it_brings_the_focus_and_it_leaves_with_it
         assert_eq!(up(&window), Some(0), "{modifiers:?}");
         key(&mut window, Key::Tab, modifiers);
         assert!(!focused(&window, Lang::En, 0));
-        assert_eq!(up(&window), None, "{modifiers:?}: it leaves with the focus");
+        // Tab goes on to the assistant's tile, which has a tip of its own; Shift+Tab into the screen.
+        let next = (!modifiers.shift).then_some(8);
+        assert_eq!(up(&window), next, "{modifiers:?}: it leaves with the focus");
         // And round the whole window, back onto the navigation.
         tab_to(&mut window, Lang::En, 0, modifiers);
         assert_eq!(up(&window), Some(0), "{modifiers:?}: after wrapping");
@@ -339,7 +341,7 @@ fn one_card_at_most_the_latest_of_pointer_and_focus() {
     for _ in 0..6 {
         window.frame(Vec::new());
     }
-    assert_eq!(up(&window), None, "the pointer's does not return");
+    assert_eq!(up(&window), Some(8), "the pointer's does not return: the tile's, where Tab went");
     // The pointer after the focus: its own, and the focus's does not return.
     window.wait(1.0);
     tab_to(&mut window, Lang::En, 0, Modifiers::NONE);

@@ -11,6 +11,7 @@ use wdc_core::plan::{Draft, Plan};
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM, TRAVEL};
+use super::ask;
 use super::decide::Scroll;
 use super::kit::disk::{Ring, Slice};
 use super::kit::palette::Tint;
@@ -18,6 +19,7 @@ use super::kit::widgets::{cap_middle, Button, Kind};
 use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list;
 use super::result;
+use super::shared::second_click;
 use crate::core::act::{actable, sum, Act};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
@@ -90,7 +92,7 @@ pub(super) fn page(
     let d = Density::of(window.x, window.y);
     let area = ui.available_rect_before_wrap();
     let mut rest = area;
-    if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() >= RING_FROM.y) {
+    if let Some(b) = beside.filter(|_| area.width() >= RING_FROM.x && area.height() + ask::taken(ui) >= RING_FROM.y) {
         let width = if b.wide { RING_WIDE } else { RING };
         let (stage, beside) = approval::ring_column(ui, area, width);
         rest.min.x = beside;
@@ -559,7 +561,7 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
             let low = Rect::from_min_size(pos2(at.x, card.bottom() - pad.y - size.y), size);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("way", w.purge)).max_rect(low));
             let response = child.add_enabled(w.enabled, button);
-            if response.clicked() {
+            if response.clicked() && !second_click(&child, &response) {
                 core.start_human_apply(w.purge);
             }
         }

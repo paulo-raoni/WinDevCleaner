@@ -64,6 +64,11 @@ icons! {
     Memory = '\u{e445}',
     Bug = '\u{e20c}',
     Settings = '\u{e154}',
+    Say = '\u{e575}',
+    Grip = '\u{e0eb}',
+    Dock = '\u{e431}',
+    Float = '\u{e3af}',
+    Copy = '\u{e09e}',
 }
 
 impl Icon {

@@ -16,7 +16,7 @@ use crate::core::space::{Disk, EntryKind, Item, Level, Reading, Show};
 use crate::core::{Loaded, ScanBy, ScanProgress, View};
 use crate::frame_tests::{scanning, start_scan};
 use crate::platform::Settings;
-use crate::testing::{hostile, shows_and_never_obeys, until, Fixture, Widget, Window};
+use crate::testing::{hostile, own_folders, scanned_only, shows_and_never_obeys, until, Fixture, Widget, Window};
 use crate::ui::kit::disk::{self, Key as Part};
 use crate::ui::kit::Palette;
 
@@ -671,7 +671,8 @@ fn high_contrast_outlines_what_colour_fills_and_uses_the_systems_colours() {
 
 #[test]
 fn the_first_run_scans_and_the_plan_button_drafts_once() {
-    let f = Fixture::new("space-buttons");
+    let Some(own) = own_folders("space-buttons") else { return };
+    let f = Fixture::at(own);
     let mut window = open(&f, 1120.0, 720.0);
     assert!(window.shows("See where your space is"));
     window.click(Lang::En.t(Msg::AppScan));
@@ -679,6 +680,7 @@ fn the_first_run_scans_and_the_plan_button_drafts_once() {
         let s = f.core.shared.lock().unwrap();
         s.space.loaded.is_some() && s.space.scanning.is_none()
     });
+    scanned_only(&f);
     load(&f, demo());
     f.core.set_view(View::Space);
     window.draw();

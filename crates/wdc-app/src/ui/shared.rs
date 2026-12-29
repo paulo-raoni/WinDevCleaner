@@ -66,12 +66,17 @@ pub(super) fn class_of(item: &PlanItem) -> Option<Class> {
 }
 
 /// Whether what this frame drew in `visible` was in front of the person: the window has the
-/// focus, no menu is open and no tooltip lies over it.
+/// focus, no menu is open, and neither a tooltip nor the assistant lies over it.
 pub(crate) fn uncovered(ctx: &egui::Context, visible: egui::Rect) -> bool {
     let layers = ctx.memory(|m| m.areas().visible_layer_ids());
     let mut tooltips = layers.iter().filter(|l| l.order == egui::Order::Tooltip);
     let under_tooltip = tooltips.any(|l| ctx.memory(|m| m.area_rect(l.id)).is_some_and(|r| r.intersects(visible)));
-    ctx.input(|i| i.focused) && !egui::Popup::is_any_open(ctx) && !under_tooltip
+    #[allow(unused_mut, unused_assignments)]
+    let mut under_assistant = false;
+    // GUARD-BEGIN(assistant-cover)
+    under_assistant = super::assistant::covers(ctx, visible);
+    // GUARD-END(assistant-cover)
+    ctx.input(|i| i.focused) && !egui::Popup::is_any_open(ctx) && !under_tooltip && !under_assistant
 }
 
 /// Seconds as minutes and seconds, such as 4:59.
@@ -84,6 +89,8 @@ pub(super) fn clock_text(secs: u64) -> String {
 struct Clicks {
     /// The decision on screen: whether it is a confirmation, and its id.
     screen: Option<(bool, u64)>,
+    /// Whether the assistant is open and docked, and where it was moved.
+    assistant: super::assistant::Signature,
     /// When and where the latest click of the pointer ended.
     last: Option<(f64, egui::Pos2)>,
     /// The click after which `screen` became what it is.
@@ -93,6 +100,13 @@ struct Clicks {
     second: bool,
     /// When and where the latest such press began: a chain of fast presses is one click.
     ignored: Option<(f64, egui::Pos2)>,
+    /// The click after which the assistant became what it is: the second of a double click
+    /// that began with it is not given to the window at all (see [`SecondClicks`]).
+    moved: Option<(f64, egui::Pos2)>,
+    /// When and where the latest press kept from the window began, and whether its release is
+    /// still to come.
+    withheld: Option<(f64, egui::Pos2)>,
+    withholding: bool,
 }
 
 fn clicks() -> egui::Id {
@@ -100,8 +114,9 @@ fn clicks() -> egui::Id {
 }
 
 /// Looks at this frame's presses, before anything is drawn. `screen` is the decision on screen,
-/// if one is.
-pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<(bool, u64)>) {
+/// if one is, and `assistant` where the assistant stands: a click that changed either has a
+/// second that answers nothing.
+pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<(bool, u64)>, assistant: super::assistant::Signature) {
     let (delay, near) = ctx.options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
     let (now, events) = ctx.input(|i| (i.time, i.events.clone()));
     let mut c: Clicks = ctx.data(|d| d.get_temp(clicks())).unwrap_or_default();
@@ -109,6 +124,7 @@ pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<(bool, u64)>) {
         c.screen = screen;
         c.changed = c.last.filter(|(at, _)| now - at < delay);
     }
+    c.assistant_is(assistant, now, delay);
     for event in &events {
         if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } = *event {
             if pressed {
@@ -121,6 +137,79 @@ pub(super) fn watch_clicks(ctx: &egui::Context, screen: Option<(bool, u64)>) {
         }
     }
     ctx.data_mut(|d| d.insert_temp(clicks(), c));
+}
+
+impl Clicks {
+    fn assistant_is(&mut self, assistant: super::assistant::Signature, now: f64, delay: f64) {
+        if self.assistant != assistant {
+            self.assistant = assistant;
+            self.changed = self.last.filter(|(at, _)| now - at < delay);
+            self.moved = self.changed;
+        }
+    }
+}
+
+/// Looks, once the frame is drawn, at where the assistant stands now: what a click did to it is
+/// known before the next press arrives.
+pub(super) fn watch_assistant(ctx: &egui::Context, assistant: super::assistant::Signature) {
+    let delay = ctx.options(|o| o.input_options.max_double_click_delay);
+    let now = ctx.input(|i| i.time);
+    let mut c: Clicks = ctx.data(|d| d.get_temp(clicks())).unwrap_or_default();
+    c.assistant_is(assistant, now, delay);
+    ctx.data_mut(|d| d.insert_temp(clicks(), c));
+}
+
+/// The second press of a double click whose first opened, closed, docked or moved the assistant,
+/// or went from a balloon to another screen, never reaches the window: whatever is now under the
+/// pointer, a row or a button, does nothing. Taken from the input before egui reads it.
+pub(super) struct SecondClicks;
+
+impl egui::Plugin for SecondClicks {
+    fn debug_name(&self) -> &'static str {
+        "second-clicks"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let Some(mut c) = ctx.data(|d| d.get_temp::<Clicks>(clicks())) else { return };
+        let (delay, near) = ctx.options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
+        let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
+        input.events.retain(|event| {
+            let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } = *event else { return true };
+            if !pressed {
+                return !std::mem::take(&mut c.withholding);
+            }
+            let follows = |first: Option<(f64, egui::Pos2)>| first.is_some_and(|(at, from)| now - at < delay && from.distance(pos) <= near);
+            c.withholding = false;
+            // GUARD-BEGIN(panel-second)
+            c.withholding = follows(c.moved) || follows(c.withheld);
+            // GUARD-END(panel-second)
+            c.withheld = c.withholding.then_some((now, pos));
+            !c.withholding
+        });
+        ctx.data_mut(|d| d.insert_temp(clicks(), c));
+    }
+}
+
+/// Removes the repeats of an Escape that closed something and is still held (`held`), and says
+/// whether there were any: they are nobody's.
+pub(super) fn take_repeats(ctx: &egui::Context, held: &mut bool) -> bool {
+    if !*held {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let mut repeated = false;
+        i.events.retain(|e| match e {
+            egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } => {
+                // A release or a new press ends it, also inside one frame. A release that
+                // never arrived is covered: the next press is a new one, not a repeat.
+                *held &= *pressed && *repeat;
+                repeated |= *held;
+                !*held
+            }
+            _ => true,
+        });
+        repeated
+    })
 }
 
 /// Whether this click of the pointer is the second of a double click whose first changed what is

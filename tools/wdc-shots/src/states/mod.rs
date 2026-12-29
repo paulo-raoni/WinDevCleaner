@@ -11,6 +11,7 @@ use crate::demo::Agent;
 
 mod agent;
 mod approval;
+mod assistant;
 mod explain;
 mod frame;
 mod growth;
@@ -51,6 +52,19 @@ pub struct State {
     /// With a tip: the image is taken this many seconds after the pointer arrived, with the
     /// drawing under way; none for the drawing's end.
     pub tip_at: Option<f32>,
+    /// The buttons of these names are pressed one after the other before the image, after
+    /// `open`: the assistant opened, moved or docked.
+    pub presses: &'static [Msg],
+    /// An agent is connected once the state is filled.
+    pub agent: bool,
+    /// An agent connects after the presses.
+    pub late_agent: bool,
+    /// After the presses, the button of this name is pressed with motion on, and the image is
+    /// taken this many seconds later.
+    pub flight: Option<(Msg, f32)>,
+    /// How to connect an agent, or the request's box, stands above the Agent screen's list:
+    /// rows of it may be out of the window.
+    pub above: bool,
 }
 
 /// Draws a state that is no screen.
@@ -64,7 +78,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -75,6 +89,33 @@ impl State {
     /// The state with the row of this name open.
     pub fn open(mut self, name: Msg) -> State {
         self.open = Some(name);
+        self
+    }
+
+    /// The state with an agent connected.
+    pub fn agent(mut self) -> State {
+        self.agent = true;
+        self
+    }
+
+    pub fn late_agent(mut self) -> State {
+        self.late_agent = true;
+        self
+    }
+
+    pub fn above(mut self) -> State {
+        self.above = true;
+        self
+    }
+
+    pub fn flight(mut self, name: Msg, seconds: f32) -> State {
+        self.flight = Some((name, seconds));
+        self
+    }
+
+    /// The state after these buttons were pressed.
+    pub fn press(mut self, names: &'static [Msg]) -> State {
+        self.presses = names;
         self
     }
 
@@ -126,6 +167,7 @@ pub fn all() -> Vec<(&'static str, State)> {
         ("agent", agent::states()),
         ("settings", settings::states()),
         ("tips", tips::states()),
+        ("assistant", assistant::states()),
         ("kit", kit::states()),
         ("kit-parts", kit_parts::states()),
     ]

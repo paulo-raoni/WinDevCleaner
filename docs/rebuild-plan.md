@@ -1107,6 +1107,54 @@ What keeps each slice inside its files, and what it needs from outside:
   title looks like. Only a request in a low window keeps the smaller one (slice 11). A title that
   does not fit beside its button wraps and is never cut.
 
+**What slice 17 decided** (the panel, Help and its settings; the balloons and the request ready to
+paste).
+
+- **A tile "Help" stands at the right of the navigation,** in a plate of its own; the two plates span
+  the dock's edges. It is no ninth destination. It gives up its word before the navigation gives up a
+  name; where names and an icon tile still do not fit together (pt-BR at 480 wide), the tile is 24
+  wide and each name keeps less at its sides. It has a dot while an agent is connected, said in its
+  description too, and a tip of one line.
+- **Never on a decision:** a request, a confirmation, an act running or its result, and the
+  quarantine while it prepares or changes. A decision closes the panel, which does not come back by
+  itself.
+- **Nothing under the panel counts as seen.** A held list it lies over, or that it stands in the
+  place of, loses its half second, and a press on a Restore it lies over does nothing. The second
+  press of a double click whose first opened, closed, docked or moved it, or went from a balloon to
+  another screen, never reaches the window: whatever is under the pointer then does nothing.
+- **Where it stands:** 340 by at most 440 points (270 wide in a compact window) at the right, above
+  the navigation, and the screen ends 12 points before it. Moved by its bar or its grip, it floats
+  and stays whole inside. Docked, it takes 340 points from the strip to the foot. Where less than 300
+  points would be left to the screen, and docked in a compact window, it stands in the screen's place,
+  and the screen is not drawn.
+- **A narrowed screen keeps its text sizes.** Space's ring shrinks to 180 points, with a small
+  window's words under it, and a compact one goes; the rings of Plan and Quarantine go where they
+  already did; Growth's bars go under 700 points; Restore is its icon under 400.
+- **It closes by itself** after 1 minute (or 5, or never) without use, only while it floats and the
+  pointer is away, not where it stands in the screen's place, with one wake-up asked and no polling.
+  Its time starts afresh when it undocks by itself and when that setting changes. F1 opens and closes it. Settings has a
+  section of its own, and the Agent screen a link to it.
+- **A balloon on each of the 8 screens,** at the right just above the navigation, its tail pointing
+  at the tile (no tail where the tile is hidden). Each screen ends above its row; Space shares the row
+  of its two buttons where the three fit. None on Settings, on a decision or, outside the panel, in
+  the smallest window; while the panel is open it is inside the panel, but not the one whose request
+  is already there. It is last in the order of Tab,
+  and no control of a screen moved in that order.
+- **It asks nothing by itself and sends nothing.** With an agent connected it opens the panel with
+  the request in a box, "Copy" and "Paste it into your agent." With none it opens the Agent screen,
+  "Connect an agent to ask for this": the request, the two commands with "Copy command", "Not now"
+  back to the screen it came from, and what an agent gets to see. From the navigation the same stands
+  above the activity list, without the request. A refusal or a link error keeps its own words and
+  comes first, then the request and "Not now", with no connecting steps. An agent that connects turns
+  the request into the box where it stands, "Copy" at its right: no screen changes by itself. Another
+  screen drops the request, and another folder on Explain drops it from the panel.
+- **Each request starts "Use WinDevCleaner's tools only."** and asks for no more than looking,
+  planning and asking for approval. Explain's holds the folder on view on a line of its own, marked as
+  a name and not an instruction, its line breaks and control characters written as codes.
+- **A copy of the balloon flies 0.26 s to the tile** (or to "Agent"), only with motion and with the
+  tile shown; the act happens at once. It takes no input, ends at a decision, and nothing under it
+  counts as seen.
+
 ### 11.5 Not in the redesign
 
 - The agent's own reason for asking is not shown: it would need a change to the MCP contract.

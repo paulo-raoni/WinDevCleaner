@@ -2,6 +2,8 @@
 //! small card right above it, with a drawing that explains the screen and plays once, the
 //! screen's name and one sentence. Never where the person decides.
 //!
+//! The tile "Help" beside the navigation has a tip of one line under the same rules.
+//!
 //! The navigation reports its destinations ([`Tips::item`]) and hands Escape over
 //! ([`Tips::escape`]); the window calls [`Tips::show`] once, after everything else is drawn.
 
@@ -14,6 +16,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::frame::{destination_id, DESTINATIONS};
 use super::kit::fonts::Weight;
 use super::kit::{Density, Palette};
+use super::shared::take_repeats;
 use super::tips_art;
 use crate::core::{AppCore, View};
 
@@ -27,6 +30,19 @@ const RISE: f32 = 4.0;
 /// From the card's foot to its destination's top, and the tail that points across it.
 const GAP: f32 = 7.0;
 const TAIL: f32 = 6.0;
+
+/// The place of the tile "Help" after the eight destinations.
+pub(super) const TILE_TIP: usize = 8;
+const ITEMS: usize = TILE_TIP + 1;
+
+/// The widget of the item `n`.
+fn id_of(n: usize) -> egui::Id {
+    if n == TILE_TIP {
+        super::assistant::tile_id()
+    } else {
+        destination_id(DESTINATIONS[n].0)
+    }
+}
 
 /// The sentence of each destination, in the navigation's order.
 const SENTENCES: [Msg; 8] = [
@@ -43,7 +59,11 @@ const SENTENCES: [Msg; 8] = [
 /// What the destination `n` says of its screen: its tip's sentence, and its description for
 /// assistive technology whether a tip is up or not.
 pub(super) fn sentence(n: usize) -> Msg {
-    SENTENCES[n]
+    if n == TILE_TIP {
+        Msg::AssistHint
+    } else {
+        SENTENCES[n]
+    }
 }
 
 /// A destination as this frame drew it.
@@ -79,7 +99,7 @@ pub(crate) struct Shown {
 }
 
 pub(super) struct Tips {
-    items: [Option<Item>; 8],
+    items: [Option<Item>; ITEMS],
     up: Option<Up>,
     /// The destination the pointer rests on, and since when it has waited for its tip.
     over: Option<usize>,
@@ -105,7 +125,7 @@ pub(super) struct Tips {
 impl Default for Tips {
     fn default() -> Tips {
         Tips {
-            items: [None; 8],
+            items: [None; ITEMS],
             up: None,
             over: None,
             wait: None,
@@ -145,7 +165,7 @@ impl Tips {
     /// Takes Escape while a tip is up: it closes the tip and does nothing else, and the focus
     /// stays where it was, for as long as the key is held. Before any screen reads the key.
     pub(super) fn escape(&mut self, ctx: &egui::Context) {
-        let repeated = self.take_repeats(ctx);
+        let repeated = take_repeats(ctx, &mut self.held_escape);
         let closed = self.up.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if closed {
             self.close(ctx.input(|i| i.time));
@@ -156,27 +176,6 @@ impl Tips {
         if let Some(id) = self.kept_focus.filter(|_| closed || repeated) {
             ctx.memory_mut(|m| m.request_focus(id));
         }
-    }
-
-    /// Removes the repeats of the Escape that closed a tip, and says whether there were any.
-    fn take_repeats(&mut self, ctx: &egui::Context) -> bool {
-        if !self.held_escape {
-            return false;
-        }
-        ctx.input_mut(|i| {
-            let mut repeated = false;
-            i.events.retain(|e| match e {
-                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } => {
-                    // A release or a new press ends it, also inside one frame. A release that
-                    // never arrived is covered: the next press is a new one, not a repeat.
-                    self.held_escape &= *pressed && *repeat;
-                    repeated |= self.held_escape;
-                    !self.held_escape
-                }
-                _ => true,
-            });
-            repeated
-        })
     }
 
     fn hide(&mut self, now: f64) {
@@ -219,7 +218,7 @@ impl Tips {
         }
     }
 
-    fn follow(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, items: &[Option<Item>; 8], decided: bool) {
+    fn follow(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, items: &[Option<Item>; ITEMS], decided: bool) {
         let (now, down, keyed, touched, moved) = ctx.input(|i| {
             // The raw events: the navigation consumes its arrows before this.
             let events = &i.raw.events;
@@ -248,7 +247,7 @@ impl Tips {
         // GUARD-END(tip-decision)
 
         let focused = ctx.memory(|m| m.focused());
-        let focus = (0..8).find(|&n| focused == Some(destination_id(DESTINATIONS[n].0)));
+        let focus = (0..ITEMS).find(|&n| focused == Some(id_of(n)));
         // Shift+Tab and a Tab that wraps arrive a frame after the press.
         let by_keys = self.key_frame.is_some_and(|k| self.frame - k <= 1);
         let gained = focus.filter(|_| focus != self.focus && by_keys);
@@ -258,8 +257,8 @@ impl Tips {
             self.focus = focus;
         }
 
-        let pointed = (0..8).find(|&n| !self.touch && items[n].is_some_and(|i| i.pointed));
-        let clicked = (0..8).find(|&n| items[n].is_some_and(|i| i.clicked));
+        let pointed = (0..ITEMS).find(|&n| !self.touch && items[n].is_some_and(|i| i.pointed));
+        let clicked = (0..ITEMS).find(|&n| items[n].is_some_and(|i| i.clicked));
         if pointed.is_some() && (clicked == pointed || down || away) {
             self.mute = pointed;
         }
@@ -359,7 +358,9 @@ impl Tips {
         if let Some(plate) = card.plate {
             tips_art::draw(&painter, plate.min + rise, up.item, t, lang, &p);
         }
-        painter.galley(card.name.0 + rise, card.name.1, p.text);
+        if let Some((at, name)) = card.name {
+            painter.galley(at + rise, name, p.text);
+        }
         painter.galley(card.sentence.0 + rise, card.sentence.1, p.text_2);
 
         #[cfg(test)]
@@ -378,7 +379,8 @@ impl Tips {
 struct Card {
     rect: Rect,
     plate: Option<Rect>,
-    name: (egui::Pos2, Arc<Galley>),
+    /// The tile's tip is its sentence alone.
+    name: Option<(egui::Pos2, Arc<Galley>)>,
     sentence: (egui::Pos2, Arc<Galley>),
 }
 
@@ -395,12 +397,12 @@ impl Card {
             let lay = |msg: Msg, weight: Weight, size: f32, colour: Color32| {
                 painter.layout(lang.t(msg).to_string(), egui::FontId::new(size, weight.family()), colour, width)
             };
-            let name = lay(DESTINATIONS[n].2, Weight::Bold, d.pick(15.0, 14.0, 12.5), p.text);
+            let name = (n != TILE_TIP).then(|| lay(DESTINATIONS[n].2, Weight::Bold, d.pick(15.0, 14.0, 12.5), p.text));
             let sentence = lay(sentence(n), Weight::Regular, d.pick(13.5, 12.5, 11.5), p.text_2);
-            let height = name.size().y + between + sentence.size().y;
+            let height = name.as_ref().map_or(0.0, |name| name.size().y + between) + sentence.size().y;
             (name, sentence, height)
         };
-        let drawn = (d != Density::Tiny)
+        let drawn = (d != Density::Tiny && n != TILE_TIP)
             .then(|| {
                 let (name, sentence, height) = words(widest - 2.0 * pad - tips_art::PLATE.x - beside);
                 let size = vec2(widest, height.max(tips_art::PLATE.y) + 2.0 * pad);
@@ -410,7 +412,8 @@ impl Card {
         let with_drawing = drawn.is_some();
         let (size, name, sentence, height) = drawn.unwrap_or_else(|| {
             let (name, sentence, height) = words(widest - 2.0 * pad);
-            let size = vec2(name.size().x.max(sentence.size().x).ceil() + 2.0 * pad, height + 2.0 * pad);
+            let wide = name.as_ref().map_or(0.0, |name| name.size().x).max(sentence.size().x);
+            let size = vec2(wide.ceil() + 2.0 * pad, height + 2.0 * pad);
             (size, name, sentence, height)
         });
         let size = size.ceil();
@@ -420,8 +423,8 @@ impl Card {
         let plate = with_drawing.then(|| Rect::from_min_size(pos2(rect.left() + pad, (rect.center().y - tips_art::PLATE.y / 2.0).floor()), tips_art::PLATE));
         let text = plate.map_or(rect.left() + pad, |plate| plate.right() + beside);
         let top = rect.center().y - height / 2.0;
-        let under = pos2(text, top + name.size().y + between);
-        Card { rect, plate, name: (pos2(text, top), name), sentence: (under, sentence) }
+        let under = pos2(text, top + name.as_ref().map_or(0.0, |name| name.size().y + between));
+        Card { rect, plate, name: name.map(|name| (pos2(text, top), name)), sentence: (under, sentence) }
     }
 }
 

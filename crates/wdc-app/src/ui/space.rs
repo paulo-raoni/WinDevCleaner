@@ -19,6 +19,7 @@ use wdc_core::quarantine::Entry;
 use wdc_core::scan::{ScanReport, NO_PARENT};
 
 use super::approval::{self, PLATE, RING};
+use super::ask::{self, Balloon};
 use super::kit::disk::{self, Choices, Key, Pace, Ring};
 use super::kit::motion;
 use super::kit::text::{shortened, TitleOptions};
@@ -46,6 +47,12 @@ const REACH: f32 = 6.0;
 /// its glow, the square stays in the window and the plate starts a little inside the edge.
 const SMALL_RING: f32 = 180.0;
 const SMALL_COLUMN: f32 = 190.0;
+/// What the page keeps beside the ring before the ring gives way, where the assistant narrows it:
+/// at Regular the ring shrinks to the small one, at Compact it goes.
+const BESIDE: f32 = 440.0;
+const LEAST_WITH_RING: f32 = 460.0;
+/// The narrowest ring of Regular whose centre and caption have their long words.
+const WORDS_FROM: f32 = 240.0;
 
 /// The widest a name is beside a bar, and the narrowest a bar is drawn.
 const NAME_MOST: f32 = 240.0;
@@ -260,7 +267,9 @@ struct Page {
 impl Screen {
     pub(in crate::ui) const OWNS_TITLE: bool = true;
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
+    /// Draws the screen, with its balloon where it has one. Returns where the balloon was, if it
+    /// was pressed.
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, balloon: Option<&Balloon>) -> Option<Rect> {
         let entered = core.shared.lock().unwrap().entered;
         // Never for a screen nobody opened: an image must not depend on the machine.
         if entered != self.entered && entered > 0 {
@@ -271,11 +280,12 @@ impl Screen {
         let d = Density::of(window.x, window.y);
         let pending = self.focus_next;
         let page = self.page(lang, core);
-        self.draw(ui, lang, core, d, page);
+        let pressed = self.draw(ui, lang, core, d, page, balloon);
         // A row that was to have the focus and is not in the list: nothing waits for it.
         if matches!(pending, Some(Next::Row(_))) && self.focus_next == pending {
             self.focus_next = None;
         }
+        pressed
     }
 
     /// A scan, or a result that no scan on this screen led to, starts the colours and the ring
@@ -908,22 +918,37 @@ fn ring_id() -> egui::Id {
 }
 
 impl Screen {
-    fn draw(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, mut page: Page) {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        lang: Lang,
+        core: &Arc<AppCore>,
+        d: Density,
+        mut page: Page,
+        balloon: Option<&Balloon>,
+    ) -> Option<Rect> {
         // Escape goes back, when nothing else uses it.
         if page.back.is_some() && !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.back(ui, true);
         }
         let allowed = core.platform.read().motion();
-        let area = ui.available_rect_before_wrap();
+        let whole = ui.available_rect_before_wrap();
+        let mut area = whole;
+        let row = ask::row_height(d);
         let (inner, outer) = super::list_widths(ui);
         if d == Density::Tiny || area.height() < SHORT {
+            if balloon.is_some() {
+                area.max.y -= row;
+            }
             // The whole page scrolls as one, without the ring.
             let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("space-page", self.at));
             if std::mem::take(&mut self.to_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            ui.set_max_width(outer);
-            super::kit::scroll(ui, scroll, |ui| {
+            let mut page_ui = ui.new_child(UiBuilder::new().max_rect(area));
+            page_ui.set_clip_rect(area.expand2(vec2(outer, 0.0)).intersect(ui.clip_rect()));
+            page_ui.set_max_width(outer);
+            super::kit::scroll(&mut page_ui, scroll, |ui| {
                 ui.set_max_width(inner);
                 self.head(ui, lang, d, &page, false);
                 if matches!(page.buttons, Buttons::Scan) {
@@ -936,27 +961,55 @@ impl Screen {
                 self.buttons(ui, lang, core, d, &page.buttons);
                 ui.add_space(4.0);
             });
-            return;
+            let pressed = balloon.and_then(|b| b.show_in_row(ui, lang, d, area.max.y, whole.x_range()));
+            ui.advance_cursor_after_rect(whole);
+            return pressed;
         }
 
         // The ring's plate starts on the page's left edge, and what is beside it follows. At
         // Regular it is the column of every screen with a ring.
         let regular = d == Density::Regular;
         let glow = |side: f32| side / 2.0 * (1.0 - 1.0 / PLATE);
-        let beside = if regular {
-            approval::ring_column(ui, area, RING).1
-        } else {
-            let shift = ((SMALL_COLUMN - SMALL_RING) / 2.0 + glow(SMALL_RING)).round();
-            area.left() + SMALL_COLUMN - shift + 14.0
+        let ringed = regular || area.width() >= LEAST_WITH_RING;
+        let ring_width = (area.width() - BESIDE).clamp(SMALL_RING, RING);
+        let beside_in = |ui: &Ui, area: Rect| {
+            if regular {
+                approval::ring_column(ui, area, ring_width).1
+            } else if !ringed {
+                area.left()
+            } else {
+                let shift = ((SMALL_COLUMN - SMALL_RING) / 2.0 + glow(SMALL_RING)).round();
+                area.left() + SMALL_COLUMN - shift + 14.0
+            }
         };
-        let right = Rect::from_min_max(pos2(beside, area.top()), pos2(area.right(), area.bottom() - 4.0));
+        let mut beside = beside_in(ui, area);
+        // The balloon shares the buttons' row where all of them fit in one; the first run's
+        // button stands under its words, so there the balloon has a row of its own.
+        let shares = balloon.is_some_and(|b| {
+            let kinds = Screen::kinds(lang, &page.buttons);
+            let room = area.right() - beside;
+            let buttons: f32 = kinds
+                .iter()
+                .map(|(kind, icon, text)| Button { large: true, ..Button::new(*kind, *icon, text, d) }.measure(ui, room).x + 8.0)
+                .sum();
+            let balloon = b.size(ui, lang, d, room).x + ask::kept(d);
+            !matches!(page.buttons, Buttons::Scan | Buttons::None) && buttons + 4.0 + balloon <= room
+        });
+        if balloon.is_some() && !shares {
+            area.max.y -= row;
+            beside = beside_in(ui, area);
+        }
+        let (tall, tail) = ask::shared(d);
+        let under = if shares { tail.max(4.0) } else { 4.0 };
+        let right = Rect::from_min_max(pos2(beside, area.top()), pos2(area.right(), area.bottom() - under));
         let mut head = ui.new_child(UiBuilder::new().max_rect(right));
-        self.head(&mut head, lang, d, &page, true);
+        self.head(&mut head, lang, d, &page, ringed);
         let top = head.min_rect().bottom() + d.pick(14.0, 8.0, 8.0);
         let buttons = self.buttons_height(ui, lang, d, &page.buttons, right.width());
         // The first run has nothing to list: its button stands under the words.
         let first = matches!(page.buttons, Buttons::Scan);
-        let buttons_top = if first { head.min_rect().bottom() + UNDER_LEAD } else { right.bottom() - buttons };
+        let buttons_row = if shares { buttons.max(tall) } else { buttons };
+        let buttons_top = if first { head.min_rect().bottom() + UNDER_LEAD } else { right.bottom() - buttons_row };
         let under = if buttons > 0.0 { d.pick(14.0, 8.0, 8.0) } else { 0.0 };
         let past = outer - area.width();
         let list = Rect::from_min_max(pos2(right.left() - REACH, top), pos2(right.right() + past, (buttons_top - under).max(top)));
@@ -976,41 +1029,49 @@ impl Screen {
         // The ring, after the list in the order of Tab. Under it, the running scan's file count
         // where there is room, or what a compact window's centre has no room to say; and what
         // the amber arc is.
-        let files = page.files.as_ref().filter(|_| regular);
-        let beneath = Some(page.ring.beneath.clone()).filter(|w| !regular && !w.is_empty());
-        let amber = page.ring.held.as_ref().map(|h| if regular { h.2.clone() } else { h.3.clone() });
-        let line_font = Text::Line.font(d);
-        // What is written under the ring is centred on its plate, from the page's edge.
-        let widest = if regular { approval::stage_side(RING, area.height()) } else { SMALL_RING };
-        let under_ring = widest / PLATE;
-        let height = |ui: &Ui, t: &str| {
-            let shown = super::kit::text::whole_sizes(ui, t, line_font.clone(), under_ring).into_owned();
-            ui.painter().layout(shown, line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y
+        // Where the page is too narrow there is no ring, and nothing of it.
+        // A ring shrunk beside the assistant says what a small window's does.
+        let small = !regular || ring_width < WORDS_FROM;
+        let picked = if !ringed {
+            (None, None)
+        } else {
+            let files = page.files.as_ref().filter(|_| regular);
+            let beneath = Some(page.ring.beneath.clone()).filter(|w| small && !w.is_empty());
+            let amber = page.ring.held.as_ref().map(|h| if small { h.3.clone() } else { h.2.clone() });
+            let line_font = Text::Line.font(d);
+            // What is written under the ring is centred on its plate, from the page's edge.
+            let widest = if regular { approval::stage_side(ring_width, area.height()) } else { SMALL_RING };
+            let under_ring = widest / PLATE;
+            let height = |ui: &Ui, t: &str| {
+                let shown = super::kit::text::whole_sizes(ui, t, line_font.clone(), under_ring).into_owned();
+                ui.painter().layout(shown, line_font.clone(), Color32::PLACEHOLDER, under_ring).size().y
+            };
+            let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
+                + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
+            let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
+            let side = widest.min(room).max(1.0);
+            // At Regular the ring stands where a plan's does, unless its caption needs the room.
+            let spare = area.height() - side - caption;
+            let above = if regular { ((area.height() - side) / 2.0).min(spare) } else { spare / 2.0 };
+            let from = area.top() + above.max(0.0);
+            let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
+            let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
+            let picked = self.picture(&mut ring, lang, if small { Density::Compact } else { d }, side, allowed, &page.ring, listed.marked);
+            if caption > 0.0 {
+                let wide = 2.0 * (square.center().x - area.left());
+                let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + wide, area.bottom()));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
+                let p = Palette::of(&ui);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if let Some((shown, said)) = files {
+                    said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
+                }
+                for said in beneath.iter().chain(&amber) {
+                    words(&mut ui, line_font.clone(), p.text_2, said, 2, true);
+                }
+            }
+            picked
         };
-        let caption = files.map_or(0.0, |f| height(ui, &f.0) + 4.0)
-            + beneath.iter().chain(&amber).map(|words| height(ui, words) + 4.0).sum::<f32>();
-        let room = if regular { area.height() - caption.max(40.0) - 8.0 } else { area.height() - caption };
-        let side = widest.min(room).max(1.0);
-        // At Regular the ring stands where a plan's does, unless its caption needs the room.
-        let spare = area.height() - side - caption;
-        let above = if regular { ((area.height() - side) / 2.0).min(spare) } else { spare / 2.0 };
-        let from = area.top() + above.max(0.0);
-        let square = Rect::from_min_size(pos2((area.left() - glow(side).round()).max(0.0), from), vec2(side, side));
-        let mut ring = ui.new_child(UiBuilder::new().max_rect(square));
-        let picked = self.picture(&mut ring, lang, d, side, allowed, &page.ring, listed.marked);
-        if caption > 0.0 {
-            let wide = 2.0 * (square.center().x - area.left());
-            let below = Rect::from_min_max(pos2(area.left(), square.bottom() + 4.0), pos2(area.left() + wide, area.bottom()));
-            let mut ui = ui.new_child(UiBuilder::new().max_rect(below));
-            let p = Palette::of(&ui);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            if let Some((shown, said)) = files {
-                said_line(&mut ui, line_font.clone(), p.text_2, shown, said, true);
-            }
-            for said in beneath.iter().chain(&amber) {
-                words(&mut ui, line_font.clone(), p.text_2, said, 2, true);
-            }
-        }
         let p = Palette::of(ui);
         for h in &listed.highlights {
             if Some(h.segment) == picked.0 {
@@ -1022,11 +1083,23 @@ impl Screen {
         }
 
         if buttons > 0.0 {
-            let rect = Rect::from_min_max(pos2(right.left(), buttons_top), pos2(right.right(), right.bottom().max(buttons_top + buttons)));
+            // In a shared row the buttons and the balloon have one middle.
+            let top = buttons_top + (buttons_row - buttons) / 2.0;
+            let rect = Rect::from_min_max(pos2(right.left(), top), pos2(right.right(), right.bottom().max(top + buttons)));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
             self.buttons(&mut ui, lang, core, d, &page.buttons);
         }
-        ui.advance_cursor_after_rect(area);
+        // After the buttons, also in the order of Tab.
+        let pressed = balloon.and_then(|b| {
+            if shares {
+                let middle = right.bottom() - buttons_row / 2.0;
+                b.show_at(ui, lang, d, pos2(area.right(), middle), right.width())
+            } else {
+                b.show_in_row(ui, lang, d, area.max.y, whole.x_range())
+            }
+        });
+        ui.advance_cursor_after_rect(whole);
+        pressed
     }
 
     /// The ring. Returns the segment the person is at, and the one chosen with whether the

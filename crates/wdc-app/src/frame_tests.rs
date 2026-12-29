@@ -379,7 +379,7 @@ fn a_scan_is_named_on_every_screen_with_its_figures() {
 }
 
 /// Something long on every screen: what each draws when it has the most to say.
-fn fill_every_screen(f: &Fixture) {
+pub(crate) fn fill_every_screen(f: &Fixture) {
     let cache = f.cache("CachedData");
     f.core.call_tool("explain", &serde_json::json!({ "path": cache.to_string_lossy() }), &AtomicBool::new(false)).unwrap();
     let long = |n: usize| format!(r"C:\Users\demo\AppData\Local\demo-folder-with-a-rather-long-name-{n:02}");

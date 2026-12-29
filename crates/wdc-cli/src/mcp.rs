@@ -1158,6 +1158,8 @@ mod tests {
             }
             let r = s.call("nothing");
             assert_eq!((r["isError"].as_bool(), mode(&r)), (Some(true), "connected"), "{r}");
+            // No call ran in the app, so this answer can arrive between its welcome and its record.
+            wait_for("the app to record the agent", || !app.connected().is_empty());
             assert_eq!(app.connected(), ["curious"]);
             assert_eq!(s.close(), Ok(()));
         }

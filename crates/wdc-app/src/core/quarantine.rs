@@ -190,7 +190,7 @@ pub struct State {
     opened: u64,
     /// The list as it was last drawn, where it stood, and since when it has looked like that
     /// there. None once the screen was left or a confirmation covered it.
-    listed: Option<(Listing, Place, Instant)>,
+    pub(crate) listed: Option<(Listing, Place, Instant)>,
 }
 
 impl State {
@@ -206,7 +206,7 @@ impl State {
     }
 
     /// A confirmation is being prepared.
-    pub(super) fn preparing(&self) -> bool {
+    pub(crate) fn preparing(&self) -> bool {
         self.preparing.is_some()
     }
 

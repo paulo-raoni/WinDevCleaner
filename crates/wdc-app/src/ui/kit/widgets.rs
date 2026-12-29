@@ -283,8 +283,11 @@ pub fn segments(ui: &mut Ui, id: egui::Id, name: &str, options: &[&str], on: usi
             } else {
                 p.text_2
             };
-            let galley = painter.layout_no_wrap(text.to_string(), segment_font(n == on, d), ink);
-            painter.galley(at.center() - galley.size() / 2.0, galley, ink);
+            // Scrolled out of view, it paints no word, as a label does.
+            if ui.is_rect_visible(at) {
+                let galley = painter.layout_no_wrap(text.to_string(), segment_font(n == on, d), ink);
+                painter.galley(at.center() - galley.size() / 2.0, galley, ink);
+            }
             focus_ring(ui, &response);
             if response.clicked() {
                 pressed = Some(n);

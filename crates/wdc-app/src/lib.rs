@@ -6,6 +6,10 @@ pub mod platform;
 pub mod ui;
 
 #[cfg(test)]
+mod assistant_tests;
+#[cfg(test)]
+mod balloon_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod grid_tests;
