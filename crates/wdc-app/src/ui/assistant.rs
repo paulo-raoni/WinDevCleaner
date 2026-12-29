@@ -30,8 +30,27 @@ pub(super) const APART: f32 = 12.0;
 pub(super) const LEAST_SCREEN: f32 = 300.0;
 /// What an arrow key moves the panel by.
 const STEP: f32 = 24.0;
+/// What the words of the body stand inside a question's focus ring, and the room between the ring
+/// and an answer under it.
+const INSET: f32 = 8.0;
+const UNDER_RING: f32 = 10.0;
 /// The seconds from and to the tile.
 const MOTION: f64 = 0.24;
+
+/// The panel's font of `style`: none of its texts is under 14 points but in the smallest window.
+fn font(style: Text, d: Density) -> egui::FontId {
+    let mut font = style.font(d);
+    if d != Density::Tiny {
+        font.size = font.size.max(14.0);
+    }
+    font
+}
+
+/// Words of the body, on the left edge of the questions' words.
+fn inset<R>(ui: &mut Ui, inside: impl FnOnce(&mut Ui) -> R) -> R {
+    let margin = egui::Margin { left: INSET as i8, right: INSET as i8, top: 0, bottom: 0 };
+    egui::Frame::new().inner_margin(margin).show(ui, inside).inner
+}
 
 /// The layer of the panel, and the widgets that are found by id.
 pub(super) fn panel_id() -> egui::Id {
@@ -587,7 +606,7 @@ impl Assistant {
         let dockable = matches!(layout, Layout::Beside(_) | Layout::Over(_) | Layout::Docked(_));
         let dock = Rect::from_min_size(pos2(close.left() - 2.0 - button.x, middle), button);
         let end = if dockable { dock.left() } else { close.left() };
-        let title = ui.painter().layout_no_wrap(lang.t(Msg::AssistTitle).to_string(), Text::Who.font(d), Palette::of(ui).text);
+        let title = ui.painter().layout_no_wrap(lang.t(Msg::AssistTitle).to_string(), font(Text::Who, d), Palette::of(ui).text);
         let title_at = Rect::from_min_size(pos2(left, rect.center().y - title.size().y / 2.0), vec2((end - left).max(0.0), title.size().y));
         let label = ui.interact(title_at, part("title"), Sense::hover());
         label.widget_info(|| WidgetInfo::labeled(Role::Label, true, lang.t(Msg::AssistTitle)));
@@ -654,7 +673,7 @@ impl Assistant {
                 (Msg::AssistCentre, Some(window.center().x - panel.width() / 2.0)),
                 (Msg::AssistRight, None),
             ] {
-                let item = ui.button(Text::Strong.rich(d, lang.t(name)));
+                let item = ui.button(egui::RichText::new(lang.t(name)).font(font(Text::Strong, d)));
                 self.ids.push(item.id);
                 if item.clicked() {
                     // The height is the default place's: just above the navigation.
@@ -687,8 +706,8 @@ impl Assistant {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, gap);
             let heading = lang.t(Msg::AssistHelpHeading);
-            let words = Text::Section.rich(d, heading).color(p.text);
-            let shown = ui.add(egui::Label::new(words).wrap().selectable(false));
+            let words = egui::RichText::new(heading).font(font(Text::Section, d)).color(p.text);
+            let shown = inset(ui, |ui| ui.add(egui::Label::new(words).wrap().selectable(false)));
             ui.ctx().accesskit_node_builder(shown.id, |n| n.set_role(Role::Heading));
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -696,10 +715,15 @@ impl Assistant {
                     self.question_row(ui, lang, d, view, n, question, answer);
                 }
             });
-            ui.add(egui::Label::new(Text::Small.rich(d, lang.t(Msg::AssistReady)).color(p.text_3)).wrap());
+            let mut small = Text::Small.font(d);
+            if d != Density::Tiny {
+                small.size = small.size.max(13.0);
+            }
+            let ready = egui::RichText::new(lang.t(Msg::AssistReady)).font(small).color(p.text_3);
+            inset(ui, |ui| ui.add(egui::Label::new(ready).wrap()));
             if core.control.state().client.is_none() {
                 let text = lang.t(Msg::AssistConnect);
-                let mut button = Button::new(Kind::Secondary, Icon::Plug, text, d);
+                let mut button = Button { large: true, ..Button::new(Kind::Secondary, Icon::Plug, text, d) };
                 let size = button.measure(ui, ui.available_width());
                 button.size = Some(vec2(ui.available_width(), size.y));
                 let response = ui.push_id("assistant-connect", |ui| ui.add(button)).inner;
@@ -720,8 +744,8 @@ impl Assistant {
         let open = self.question == Some((view, n));
         let width = ui.available_width();
         let chevron = d.pick(16.0, 14.0, 12.0);
-        let font = Text::Strong.font(d);
-        let text = ui.painter().layout(lang.t(question).to_string(), font, p.text, (width - chevron - 10.0).max(1.0));
+        let room = (width - 2.0 * INSET - chevron - 10.0).max(1.0);
+        let text = ui.painter().layout(lang.t(question).to_string(), font(Text::Strong, d), p.text, room);
         let height = (text.size().y + d.pick(14.0, 8.0, 6.0)).max(d.pick(44.0, 34.0, 28.0));
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let id = part("question").with(n);
@@ -736,9 +760,9 @@ impl Assistant {
         if response.hovered() {
             ui.painter().rect_filled(rect, 8.0, p.raised);
         }
-        ui.painter().galley(pos2(rect.left(), rect.center().y - text.size().y / 2.0), text, p.text);
+        ui.painter().galley(pos2(rect.left() + INSET, rect.center().y - text.size().y / 2.0), text, p.text);
         let mark = if open { Icon::ChevronDown } else { Icon::ChevronRight };
-        mark.paint(ui.painter(), pos2(rect.right() - chevron / 2.0, rect.center().y), chevron, p.text_3);
+        mark.paint(ui.painter(), pos2(rect.right() - INSET - chevron / 2.0, rect.center().y), chevron, p.text_3);
         focus_ring(ui, &response);
         if response.gained_focus() {
             response.scroll_to_me(None);
@@ -748,9 +772,9 @@ impl Assistant {
             ui.ctx().request_repaint();
         }
         if open {
-            ui.add_space(4.0);
-            let words = Text::Body.rich(d, lang.t(answer)).color(p.text_2);
-            ui.add(egui::Label::new(words).wrap());
+            ui.add_space(UNDER_RING);
+            let words = egui::RichText::new(lang.t(answer)).font(font(Text::Body, d)).color(p.text_2);
+            inset(ui, |ui| ui.add(egui::Label::new(words).wrap()));
             ui.add_space(d.pick(10.0, 6.0, 4.0));
         }
         let (line, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());

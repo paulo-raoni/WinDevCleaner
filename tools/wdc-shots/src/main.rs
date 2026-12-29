@@ -20,6 +20,8 @@ mod compare;
 mod demo;
 mod render;
 mod states;
+#[cfg(test)]
+mod sweep;
 
 const USAGE: &str = "usage: wdc-shots list | render OUT [--only TEXT] | compare BEFORE AFTER [--diff DIR]";
 

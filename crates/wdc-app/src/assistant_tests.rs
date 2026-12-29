@@ -1005,3 +1005,215 @@ fn the_tiles_tip_is_one_line_after_its_rest_and_never_on_a_decision() {
     press(&mut window, Key::Escape, false);
     assert!(window.app.tip().is_none());
 }
+
+/// The focus ring round `rect`, as it was painted.
+fn ring_round(window: &Window, rect: Rect) -> Rect {
+    let found = window.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.rect.center().distance(rect.center()) < 1.0 => Some(r.rect),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no ring round {rect:?}"))
+}
+
+/// The ink of the text painted as `text` inside `at`.
+fn ink_in(window: &Window, text: &str, at: Rect) -> Rect {
+    let found = window.painted.iter().find(|p| p.text == text && at.expand(1.0).contains(p.ink.center()));
+    found.unwrap_or_else(|| panic!("{text:?} is not painted: {:#?}", window.painted)).ink
+}
+
+#[test]
+fn a_questions_words_and_answer_stand_inside_its_ring_and_the_help_shares_their_edge() {
+    let chevron = crate::ui::kit::Icon::ChevronDown.glyph().to_string();
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = fixture(&format!("assist-inside-{width}-{}", lang.tag()), lang);
+            let mut window = open(&f, width, height);
+            f1(&mut window);
+            let (question, answer) = (lang.t(Msg::AssistQScan), lang.t(Msg::AssistAScan));
+            window.key(Key::Enter);
+            window.draw();
+            let at = panel(&window).unwrap();
+            let row = named(&window, question).rect;
+            let ring = ring_round(&window, row);
+            let (words, said) = (ink_in(&window, question, row), ink_in(&window, answer, at.expand(200.0)));
+            let mark = ink_in(&window, &chevron, row);
+            let said_at = format!("{width} {lang:?}: ring {ring:?} words {words:?} mark {mark:?} answer {said:?}");
+            assert!(words.left() - ring.left() >= 8.0 && ring.right() - mark.right() >= 8.0, "{said_at}");
+            assert!(said.left() - ring.left() >= 8.0 && ring.right() - said.right() >= 8.0, "{said_at}");
+            assert!((said.left() - words.left()).abs() <= 2.0, "{said_at}");
+            assert!(said.top() - ring.bottom() >= 6.0, "{said_at}");
+            // What is scrolled out of a small panel has no ink to compare.
+            for text in [lang.t(Msg::AssistHelpHeading), lang.t(Msg::AssistReady)] {
+                let left = window.painted.iter().find(|p| p.text == text).map(|p| p.ink.left());
+                assert!(left.is_none_or(|l| (l - words.left()).abs() <= 2.0), "{said_at}: {text:?} at {left:?}");
+                assert!(width < 640.0 || left.is_some(), "{said_at}: {text:?}");
+            }
+        }
+    }
+}
+
+/// The size of every text painted inside `at`, with the text; icons are not text.
+fn sizes_in(window: &Window, at: Rect) -> Vec<(f32, String)> {
+    fn walk(shape: &egui::Shape, at: Rect, out: &mut Vec<(f32, String)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, at, out)),
+            egui::Shape::Text(t) if at.contains(t.visual_bounding_rect().center()) => {
+                let icons = crate::ui::kit::fonts::icon_family();
+                out.extend(t.galley.job.sections.iter().filter(|s| s.format.font_id.family != icons).map(|s| (s.format.font_id.size, t.galley.job.text.clone())));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    window.shapes.iter().for_each(|s| walk(&s.shape, at, &mut out));
+    out
+}
+
+#[test]
+fn no_text_of_the_panel_is_small_but_the_line_on_its_answers() {
+    for (width, height) in [(1120.0, 720.0), (900.0, 600.0), (640.0, 400.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            for connected in [false, true] {
+                let f = fixture(&format!("assist-sizes-{width}-{}-{connected}", lang.tag()), lang);
+                let _agent = connected.then(|| Agent::connect(&f));
+                let mut window = open(&f, width, height);
+                f1(&mut window);
+                window.key(Key::Enter);
+                window.draw();
+                let texts = sizes_in(&window, panel(&window).unwrap());
+                assert!(texts.iter().any(|t| t.1 == lang.t(Msg::AssistAScan)), "{texts:?}");
+                for (size, text) in texts {
+                    let least = if text == lang.t(Msg::AssistReady) { 13.0 } else { 14.0 };
+                    assert!(size >= least, "{width} {lang:?}: {text:?} is {size}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_text_of_the_panel_reads_on_its_background() {
+    use crate::ui::kit::palette::tests::contrast;
+    use crate::ui::kit::Palette;
+    for (theme, p) in [("dark", Palette::dark()), ("light", Palette::light())] {
+        // The title, a question and the tile at rest and pointed at; an answer; the line on the
+        // answers; a button of the body; a balloon pointed at.
+        let hover = p.card.lerp_to_gamma(p.teal, 0.14);
+        for (what, fg, bg) in [
+            ("words", p.text, p.card),
+            ("words pointed at", p.text, p.raised),
+            ("an answer", p.text_2, p.card),
+            ("an answer on a box", p.text_2, p.bg),
+            ("a request", p.text, p.bg),
+            ("the line on the answers", p.text_3, p.card),
+            ("a primary button", p.on_primary, p.primary),
+            ("a balloon pointed at", p.text, hover),
+        ] {
+            let c = contrast(fg, bg);
+            assert!(c >= 4.5, "{theme}: {what} is {c:.2}:1");
+        }
+    }
+}
+
+#[test]
+fn a_press_a_scroll_and_an_action_of_assistive_technology_start_its_time_again() {
+    for way in ["a press", "a scroll", "an action"] {
+        let f = fixture(&format!("assist-again-{way}"), Lang::En);
+        let mut window = open(&f, 1120.0, 720.0);
+        f1(&mut window);
+        let title = bar(&window);
+        let away = pos2(20.0, 300.0);
+        window.frame(vec![Event::PointerMoved(away)]);
+        window.wait(55.0);
+        window.frame(Vec::new());
+        let press = |pressed| Event::PointerButton { pos: title, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        match way {
+            // In one frame, with the pointer gone again: the press alone.
+            "a press" => {
+                window.frame(vec![press(true), press(false), Event::PointerMoved(away)]);
+            }
+            "a scroll" => {
+                let wheel = Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -20.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                };
+                window.frame(vec![Event::PointerMoved(title), wheel]);
+                window.frame(vec![Event::PointerMoved(away)]);
+            }
+            _ => {
+                let close = egui::Id::unique("assistant-panel").with("close").accesskit_id();
+                let focus = egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Focus,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    target_node: close,
+                    data: None,
+                };
+                window.frame(vec![Event::AccessKitActionRequest(focus)]);
+            }
+        }
+        window.wait(55.0);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(panel(&window).is_some(), "{way}: its time did not start again");
+        window.wait(10.0);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(panel(&window).is_none(), "{way}");
+    }
+}
+
+#[test]
+fn the_second_click_on_the_tile_does_nothing() {
+    let f = fixture("assist-double-tile", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    let tile = named(&window, en(Msg::AssistOpen)).rect.center();
+    twice(&mut window, tile, tile);
+    window.draw();
+    assert!(panel(&window).is_some(), "the double click closed what it opened");
+    twice(&mut window, tile, tile);
+    window.draw();
+    assert!(panel(&window).is_none(), "the double click opened what it closed");
+}
+
+#[test]
+fn the_second_click_does_not_move_the_drafted_plan() {
+    let f = fixture("assist-double-move", Lang::En);
+    let draft = wdc_core::plan::Draft { plan: f.mixed_plan(3), not_included: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(std::sync::Arc::new(draft)));
+    f.core.set_view(View::Plan);
+    f.hello(false);
+    let mut window = open(&f, 1120.0, 900.0);
+    let button = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Move") && w.text != en(Msg::AssistMove)).expect("a move button").rect.center();
+    double_click_under_its_x(&mut window, button);
+    let s = f.core.shared.lock().unwrap();
+    assert!(s.approval.running.is_empty() && s.approval.approval.is_none(), "the double click acted");
+}
+
+#[test]
+fn the_second_click_does_not_ask_to_delete_from_the_quarantine() {
+    let f = fixture("assist-double-ask", Lang::En);
+    held(&f, 3);
+    let mut window = open(&f, 1120.0, 900.0);
+    let button = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Delete")).expect("a delete button").rect.center();
+    double_click_under_its_x(&mut window, button);
+    let s = f.core.shared.lock().unwrap();
+    assert!(s.quarantine.confirm.is_none() && !s.quarantine.preparing(), "the double click asked");
+}
+
+/// The panel moved so that its X stands over the button `under` finds, then a double click there.
+fn double_click_under_its_x(window: &mut Window, under: impl Fn(&Window) -> Pos2) {
+    let target = under(window);
+    stand(window, "moved");
+    let close = named(window, en(Msg::AssistClose)).rect.center();
+    let from = bar(window);
+    drag(window, from, from + (target - close));
+    let close = named(window, en(Msg::AssistClose)).rect.center();
+    let below = under(window);
+    assert!(close.distance(below) < 20.0, "{close:?} {below:?}");
+    twice(window, close, below);
+    window.draw();
+    assert!(panel(window).is_none(), "the first click closed it");
+}
