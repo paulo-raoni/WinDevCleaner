@@ -122,6 +122,10 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
         harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
         harness.run_steps(STEPS);
     }
+    for name in state.presses {
+        harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or_else(|| format!("nothing to press: {}", name.text(lang)))?;
+        harness.run_steps(STEPS);
+    }
     if let Some(name) = state.tip {
         let at = harness.query_all(By::new().role(Role::Tab).label(name.text(lang))).next().ok_or("no such destination")?.rect().center();
         match state.tip_at {
@@ -226,7 +230,10 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
     // always has.
     let shown = app.shared.lock().unwrap().view == View::Agent;
     let list = if shown {
-        let heading = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect().bottom()).fold(0.0, f32::max);
+        // The assistant's heading stands beside the list, not above it.
+        let beside = harness.query_all(By::new().role(Role::Dialog)).map(|n| n.rect()).next();
+        let headings = harness.query_all(By::new().role(Role::Heading)).map(|n| n.rect());
+        let heading = headings.filter(|r| !beside.is_some_and(|b| b.contains(r.center()))).map(|r| r.bottom()).fold(0.0, f32::max);
         let gear = lang.t(Msg::SettingsTitle);
         let strip = harness.query_all_by_label(gear).map(|n| n.rect().bottom() + 4.0).next().ok_or_else(|| format!("no {gear:?} on the strip"))?;
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
