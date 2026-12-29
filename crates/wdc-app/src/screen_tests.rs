@@ -1255,10 +1255,11 @@ fn later(window: &mut Window) {
     }
 }
 
-/// The agent was neither disconnected nor paused, and its request still waits.
+/// The agent was neither disconnected nor paused, and its request still waits. A disconnection
+/// refuses at once, before the session lets the agent go.
 fn untouched(f: &Fixture, id: u64) -> bool {
     let link = f.core.control.state();
-    link.client.is_some() && !link.paused && f.card().is_some_and(|c| c.id == id && !c.busy) && f.messages().is_empty()
+    link.client.is_some() && !link.paused && !link.refusing && f.card().is_some_and(|c| c.id == id && !c.busy) && f.messages().is_empty()
 }
 
 #[test]
@@ -1329,8 +1330,6 @@ fn a_second_click_does_not_pause_or_disconnect_on_the_screen_that_came_under_it(
         window.click_at(at);
         assert!(untouched(&f, id), "{:?}: the second click was taken", Lang::En.t(name));
         assert!(f.core.shared.lock().unwrap().view == View::Plan, "{:?}: the second click left the request", Lang::En.t(name));
-        // A disconnection refuses at once, before the session has let the agent go.
-        assert!(!f.core.control.state().refusing, "{:?}: the second click was taken", Lang::En.t(name));
         later(&mut window);
         window.click_at(at);
         // The session notices a disconnection on its own thread.
