@@ -31,14 +31,19 @@ pub(super) fn label(view: View) -> Msg {
     }
 }
 
+/// The folder a request of the screen `view` names: the one Explain has on view.
+pub(super) fn folder(core: &AppCore, view: View) -> Option<String> {
+    match view {
+        View::Explain => core.shared.lock().unwrap().explain.explanation.as_ref().map(|e| e.path.clone()),
+        _ => None,
+    }
+}
+
 /// What the screen `view` asks of an agent. It never asks for more than looking, planning and
 /// asking for the person's approval. Explain's names the folder on view, on a line of its own and
 /// marked as a name: it comes from outside the app, and nothing in it can start another line.
 pub(super) fn request(lang: Lang, core: &Arc<AppCore>, view: View) -> String {
-    let folder = match view {
-        View::Explain => core.shared.lock().unwrap().explain.explanation.as_ref().map(|e| e.path.clone()),
-        _ => None,
-    };
+    let folder = folder(core, view);
     let words = match view {
         View::Space | View::Settings => Msg::AskSpace,
         View::Growth => Msg::AskGrowth,
@@ -184,18 +189,24 @@ impl Balloon {
 }
 
 /// The box of a request: what it is, the request as it will be copied, "Copy" and where it goes.
+/// `wide` is whether "Copy" takes the whole width, else it stands at the box's right edge.
 /// Returns the button.
-pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied: &mut bool, heading: egui::FontId) -> egui::Response {
+pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied: &mut bool, heading: egui::FontId, wide: bool) -> egui::Response {
     let p = Palette::of(ui);
     let words = egui::RichText::new(lang.t(Msg::AskHeading)).font(heading).color(p.text);
     let shown = ui.add(egui::Label::new(words).wrap().selectable(false));
     ui.ctx().accesskit_node_builder(shown.id, |n| n.set_role(Role::Heading));
-    card(ui, d, request);
+    let mut font = Text::Body.font(d);
+    if d != Density::Tiny {
+        font.size = 14.0;
+    }
+    card(ui, font, d, request);
     let text = lang.t(if *copied { Msg::AskCopied } else { Msg::AskCopy });
-    let mut button = Button { large: true, ..Button::new(Kind::Primary, if *copied { Icon::Check } else { Icon::List }, text, d) };
+    let mut button = Button { large: true, ..Button::new(Kind::Primary, if *copied { Icon::Check } else { Icon::Copy }, text, d) };
     let size = button.measure(ui, ui.available_width());
-    button.size = Some(vec2(ui.available_width(), size.y));
-    let response = ui.push_id("ask-copy", |ui| ui.add(button)).inner;
+    button.size = wide.then(|| vec2(ui.available_width(), size.y));
+    let add = |ui: &mut Ui| ui.push_id("ask-copy", |ui| ui.add(button)).inner;
+    let response = if wide { add(ui) } else { ui.with_layout(egui::Layout::top_down(egui::Align::Max), add).inner };
     if response.clicked() && !second_click(ui, &response) {
         ui.ctx().copy_text(request.to_string());
         *copied = true;
@@ -211,12 +222,8 @@ pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied
 }
 
 /// A request in a box, which can be selected.
-pub(super) fn card(ui: &mut Ui, d: Density, text: &str) {
+pub(super) fn card(ui: &mut Ui, font: egui::FontId, d: Density, text: &str) {
     let p = Palette::of(ui);
-    let mut font = Text::Body.font(d);
-    if d != Density::Tiny {
-        font.size = 14.0;
-    }
     egui::Frame::new()
         .fill(p.bg)
         .stroke(Stroke::new(1.0, p.border))

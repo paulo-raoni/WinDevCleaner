@@ -8,7 +8,7 @@ ICONS = ("plug unplug clock package trash-2 list-checks hard-drive info undo-2 t
          "check x pause play scan-face sun moon languages user circle-alert "
          "chart-pie trending-up circle-question-mark layout-grid app-window "
          "chevron-right chevron-down code globe puzzle cpu history refresh-cw lock memory-stick bug settings "
-         "message-square-text grip-vertical panel-right picture-in-picture-2")
+         "message-square-text grip-vertical panel-right picture-in-picture-2 copy")
 
 def cut(font, unicodes, out, features):
     options = subset.Options()

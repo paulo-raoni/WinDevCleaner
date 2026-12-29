@@ -17,7 +17,7 @@ use super::ask::{self, Balloon};
 use super::frame::destination_id;
 use super::kit::widgets::{focus_ring, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
-use super::shared::second_click;
+use super::shared::{second_click, take_repeats};
 use super::tips;
 use crate::core::{AppCore, View};
 
@@ -128,6 +128,15 @@ impl Layout {
 /// What tells whether the panel is where it was, for the second click of a double click.
 pub(super) type Signature = (bool, bool, Option<(i32, i32)>, u32);
 
+/// A request ready to copy in the panel: the screen it was asked on, its words and the folder
+/// Explain had on view then, which they name.
+#[derive(Clone)]
+struct Ready {
+    view: View,
+    request: String,
+    folder: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Assistant {
     open: bool,
@@ -142,8 +151,9 @@ pub(super) struct Assistant {
     over: bool,
     /// The person's changes of screen, as last seen.
     entered: u64,
-    /// Whether the tile was to be shown, as last seen.
+    /// Whether the tile was to be shown, and after how long it closes by itself, as last seen.
     shown_setting: Option<bool>,
+    closes_setting: Option<Option<u64>>,
     /// Where it stood last, and where the tile did.
     at: Option<Rect>,
     tile_at: Option<Rect>,
@@ -162,8 +172,8 @@ pub(super) struct Assistant {
     /// The wake-up asked in the latest frame, for the moment it closes by itself.
     wake: Option<Duration>,
     layout: Option<Layout>,
-    /// The request a balloon put in the panel, with the screen it was asked on.
-    ready: Option<(View, String)>,
+    /// The request a balloon put in the panel.
+    ready: Option<Ready>,
     /// It was copied; and the focus goes to "Copy".
     copied: bool,
     ready_focus: bool,
@@ -228,8 +238,8 @@ impl Assistant {
             pressed
         });
 
-        // Another screen drops the request.
-        if self.ready.as_ref().is_some_and(|r| r.0 != view) {
+        // Another screen drops the request, and so does another folder on Explain: it names one.
+        if self.ready.as_ref().is_some_and(|r| r.view != view || r.folder != ask::folder(core, view)) {
             self.ready = None;
         }
         if held {
@@ -249,10 +259,18 @@ impl Assistant {
         if f1 {
             self.toggle(ctx, core);
         }
+        // Another time to close by itself starts afresh.
+        if self.closes_setting.replace(prefs.assistant_closes).is_some_and(|was| was != prefs.assistant_closes) {
+            self.used = now;
+        }
         if !self.open {
             return;
         }
         self.note_use(ctx, now);
+        // In place of the screen it does not close by itself, as docked: only while it floats.
+        if matches!(self.layout, Some(Layout::Fill(_))) {
+            self.used = now;
+        }
         let Some(minutes) = prefs.assistant_closes else { return };
         if !self.docked && !self.over && now - self.used >= minutes as f64 * 60.0 - 1e-3 {
             self.close(ctx, core, view);
@@ -336,12 +354,12 @@ impl Assistant {
     }
 
     /// Opens with the request of the screen `view` ready to copy, where an agent is connected.
-    pub(super) fn ask(&mut self, ctx: &egui::Context, view: View, request: String) {
+    pub(super) fn ask(&mut self, ctx: &egui::Context, view: View, request: String, folder: Option<String>) {
         if !self.open {
             self.open = true;
             (self.docked, self.place, self.question, self.over, self.at) = (false, None, None, false, None);
         }
-        (self.ready, self.copied, self.ready_focus, self.wants_focus) = (Some((view, request)), false, true, false);
+        (self.ready, self.copied, self.ready_focus, self.wants_focus) = (Some(Ready { view, request, folder }), false, true, false);
         self.used = ctx.input(|i| i.time);
         ctx.request_repaint();
     }
@@ -393,7 +411,11 @@ impl Assistant {
     pub(super) fn chose(&mut self, ctx: &egui::Context) {
         let window = ctx.viewport_rect().size();
         match (self.layout, self.docked) {
-            (Some(Layout::Docked(_)), true) if Density::of(window.x, window.y) != Density::Regular => self.docked = false,
+            (Some(Layout::Docked(_)), true) if Density::of(window.x, window.y) != Density::Regular => {
+                // It floats from now: its time starts.
+                self.docked = false;
+                self.used = ctx.input(|i| i.time);
+            }
             (Some(Layout::Fill(_)), false) => self.forget(),
             _ => {}
         }
@@ -406,7 +428,7 @@ impl Assistant {
     /// Escape, before any screen is drawn: it closes the grip's menu, else the panel if the
     /// focus was in it, and then does nothing else for as long as the key is held.
     pub(super) fn escape(&mut self, ctx: &egui::Context, core: &Arc<AppCore>) {
-        let repeated = self.take_repeats(ctx);
+        let repeated = take_repeats(ctx, &mut self.held_escape);
         let pressed = |ctx: &egui::Context| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let mut done = false;
         if self.open && egui::Popup::is_id_open(ctx, menu_id()) {
@@ -425,24 +447,6 @@ impl Assistant {
         if let Some(id) = self.kept_focus.filter(|_| done || repeated) {
             ctx.memory_mut(|m| m.request_focus(id));
         }
-    }
-
-    fn take_repeats(&mut self, ctx: &egui::Context) -> bool {
-        if !self.held_escape {
-            return false;
-        }
-        ctx.input_mut(|i| {
-            let mut repeated = false;
-            i.events.retain(|e| match e {
-                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } => {
-                    self.held_escape &= *pressed && *repeat;
-                    repeated |= self.held_escape;
-                    !self.held_escape
-                }
-                _ => true,
-            });
-            repeated
-        })
     }
 
     /// Where the panel stands, once the navigation is drawn: `free` is what is left of the window
@@ -552,7 +556,7 @@ impl Assistant {
         self.follow_focus(ctx, layout);
         // One wake-up, for the moment it closes by itself.
         self.wake = None;
-        if self.drawn && !self.docked && !self.over {
+        if self.drawn && !self.docked && !self.over && !matches!(layout, Layout::Fill(_)) {
             if let Some(minutes) = core.prefs().assistant_closes {
                 let left = (minutes as f64 * 60.0 - (now - self.used)).max(0.0);
                 self.wake = Some(Duration::from_secs_f64(left));
@@ -635,7 +639,11 @@ impl Assistant {
             }
             let height = ui.available_height();
             ui.spacing_mut().scroll.bar_inner_margin = 0.0;
-            let scroll = egui::ScrollArea::vertical().id_salt(("assistant-body", view as u8)).auto_shrink([false, false]).max_height(height);
+            let mut scroll = egui::ScrollArea::vertical().id_salt(("assistant-body", view as u8)).auto_shrink([false, false]).max_height(height);
+            // A request just put in it is read from its heading down.
+            if self.ready_focus {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
             super::kit::scroll(&mut ui, scroll, |ui| {
                 if fills {
                     self.bar(ui, lang, core, d, layout, bar);
@@ -783,14 +791,14 @@ impl Assistant {
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, gap);
-            if let Some((_, request)) = self.ready.clone().filter(|r| r.0 == current && connected) {
+            let ready = self.ready.clone().filter(|r| r.view == current && connected);
+            let asked_here = ready.is_some();
+            if let Some(Ready { request, .. }) = &ready {
                 let heading = font(Text::Section, d);
-                let copy = ask::ask_box(ui, lang, d, &request, &mut self.copied, heading);
+                let copy = inset(ui, |ui| ask::ask_box(ui, lang, d, request, &mut self.copied, heading, true));
                 self.ids.push(copy.id);
                 if std::mem::take(&mut self.ready_focus) {
                     copy.request_focus();
-                    ui.scroll_to_cursor(Some(egui::Align::Min));
-                    ui.scroll_to_rect(Rect::from_min_size(ui.max_rect().min, vec2(1.0, 1.0)), Some(egui::Align::Min));
                     ui.ctx().request_repaint();
                 }
                 let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -826,8 +834,9 @@ impl Assistant {
                     }
                 }
             }
-            // Where there is no screen's balloon, the panel holds it.
-            if current != View::Settings {
+            // Where there is no screen's balloon, the panel holds it; not the one whose request
+            // is in it already.
+            if current != View::Settings && !asked_here {
                 let tail = core.prefs().assistant_shown;
                 let balloon = Balloon { view: current, tail: None, focus: false };
                 let size = balloon.size(ui, lang, d, ui.available_width());
@@ -938,4 +947,22 @@ fn flight_copy(ctx: &egui::Context, lang: Lang, view: View, rect: Rect) {
     painter.rect(rect, 14.0, p.card, Stroke::new(1.5, p.teal), StrokeKind::Inside);
     let words = painter.with_clip_rect(rect.shrink(2.0));
     words.text(rect.center(), egui::Align2::CENTER_CENTER, lang.t(ask::label(view)), egui::FontId::proportional(13.0), p.text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the second click of a double click goes by: each of these changes what is under it.
+    #[test]
+    fn the_signature_tells_where_it_stands_whether_docked_and_what_was_asked() {
+        let open = || Assistant { open: true, ..Default::default() };
+        let base = open().signature();
+        assert_ne!(base, Assistant::default().signature(), "open");
+        assert_ne!(base, Assistant { docked: true, ..open() }.signature(), "docked");
+        let at = |x| Assistant { place: Some(pos2(x, 10.0)), ..open() }.signature();
+        assert_ne!(base, at(10.0), "moved");
+        assert_ne!(at(10.0), at(34.0), "moved again");
+        assert_ne!(base, Assistant { asked: 1, ..open() }.signature(), "asked");
+    }
 }

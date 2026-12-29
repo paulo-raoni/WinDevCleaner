@@ -16,6 +16,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::frame::{destination_id, DESTINATIONS};
 use super::kit::fonts::Weight;
 use super::kit::{Density, Palette};
+use super::shared::take_repeats;
 use super::tips_art;
 use crate::core::{AppCore, View};
 
@@ -164,7 +165,7 @@ impl Tips {
     /// Takes Escape while a tip is up: it closes the tip and does nothing else, and the focus
     /// stays where it was, for as long as the key is held. Before any screen reads the key.
     pub(super) fn escape(&mut self, ctx: &egui::Context) {
-        let repeated = self.take_repeats(ctx);
+        let repeated = take_repeats(ctx, &mut self.held_escape);
         let closed = self.up.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if closed {
             self.close(ctx.input(|i| i.time));
@@ -175,27 +176,6 @@ impl Tips {
         if let Some(id) = self.kept_focus.filter(|_| closed || repeated) {
             ctx.memory_mut(|m| m.request_focus(id));
         }
-    }
-
-    /// Removes the repeats of the Escape that closed a tip, and says whether there were any.
-    fn take_repeats(&mut self, ctx: &egui::Context) -> bool {
-        if !self.held_escape {
-            return false;
-        }
-        ctx.input_mut(|i| {
-            let mut repeated = false;
-            i.events.retain(|e| match e {
-                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } => {
-                    // A release or a new press ends it, also inside one frame. A release that
-                    // never arrived is covered: the next press is a new one, not a repeat.
-                    self.held_escape &= *pressed && *repeat;
-                    repeated |= self.held_escape;
-                    !self.held_escape
-                }
-                _ => true,
-            });
-            repeated
-        })
     }
 
     fn hide(&mut self, now: f64) {

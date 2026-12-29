@@ -68,6 +68,7 @@ icons! {
     Grip = '\u{e0eb}',
     Dock = '\u{e431}',
     Float = '\u{e3af}',
+    Copy = '\u{e09e}',
 }
 
 impl Icon {

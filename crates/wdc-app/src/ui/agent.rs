@@ -210,9 +210,9 @@ impl Screen {
         (self.asked, self.command, self.wants_focus) = (None, None, false);
     }
 
-    /// Whether the request, or the way to ask it, stands on this screen: it then has no balloon.
-    pub(super) fn holds_request(&self, core: &AppCore) -> bool {
-        self.asked.is_some() && (none_connected(core) || core.control.state().client.is_some())
+    /// Whether a request stands on this screen: it then has no balloon.
+    pub(super) fn holds_request(&self) -> bool {
+        self.asked.is_some()
     }
 
     /// Draws the screen. Returns where "Not now" takes the person back to.
@@ -225,7 +225,7 @@ impl Screen {
         let open = core.shared.lock().unwrap().agent.open;
         let none = none_connected(core);
         let connected = core.control.state().client.is_some();
-        let pending = self.asked.clone().filter(|_| none || connected);
+        let pending = self.asked.clone();
         let (title, lead, error) = state(lang, core, pending.is_some());
         let width = rows::column_width(ui);
         let finding = (density != Density::Regular)
@@ -240,6 +240,7 @@ impl Screen {
             (true, _) => self.connect_height,
             // In a smaller window the link to the settings scrolls with the list too.
             (false, Density::Regular) => 0.0,
+            (false, _) if pending.is_some() => 0.0,
             (false, _) => link_height(ui, lang, density),
         };
         let grown = self.finding.zip(finding).map_or(0.0, |(old, new)| new - old) + above - self.above;
@@ -253,9 +254,10 @@ impl Screen {
         let mut back = None;
         let head = |ui: &mut Ui| {
             rows::finding(ui, density, &title, lead.as_deref(), error.as_deref(), None);
-            // With no agent the link ends what tells how to connect one.
-            if !none {
-                settings_link(ui, lang, core, density);
+            // With no agent the link ends what tells how to connect one, and after a request it
+            // follows the request.
+            if !none && pending.is_none() {
+                settings_link(ui, lang, core, density, false);
             }
         };
         let body = |ui: &mut Ui, list: &mut rows::List| {
@@ -269,12 +271,22 @@ impl Screen {
                 if pending.is_some() {
                     return;
                 }
-            } else if let Some((_, request)) = &pending {
+            } else if let Some((from, request)) = &pending {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = density.pick(9.0, 6.0, 4.0);
-                    ask::ask_box(ui, lang, density, request, &mut self.copied, Text::Section.font(density));
+                    if connected {
+                        ask::ask_box(ui, lang, density, request, &mut self.copied, Text::Section.font(density), false);
+                    } else {
+                        // Refused, or the link is broken: the request waits, with no way in.
+                        waiting(ui, density, request);
+                        if not_now(ui, lang, density, std::mem::take(&mut self.wants_focus)) {
+                            back = Some(*from);
+                        }
+                    }
                 });
-                ui.add_space(density.pick(14.0, 8.0, 4.0));
+                // It ends the screen of a request that waits for a way in.
+                settings_link(ui, lang, core, density, !connected);
+                ui.add_space(density.pick(6.0, 4.0, 2.0));
             }
             if entries.is_empty() {
                 rows::para(ui, density, Text::Line, lang.t(Msg::AppNoActivity), p.text_2);
@@ -306,96 +318,134 @@ impl Screen {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = gap;
             if let Some((_, request)) = pending {
-                ask::card(ui, d, &format!("\u{201c}{request}\u{201d}"));
+                waiting(ui, d, request);
             }
             line(ui, Text::Line, &format!("1. {}", lang.t(Msg::ConnectRun)), p.text_2);
-            for (n, (agent, command)) in COMMANDS.into_iter().enumerate() {
-                self.command_row(ui, lang, d, n, agent, command);
-            }
+            self.commands(ui, lang, d);
             line(ui, Text::Line, &format!("2. {}", lang.t(Msg::ConnectReturn)), p.text_2);
             line(ui, Text::Open, lang.t(Msg::ConnectZip), p.text_2);
             if let Some((from, _)) = pending {
-                let button = Button::new(Kind::Quiet, Icon::Back, lang.t(Msg::ConnectNotNow), d);
-                let response = ui.add(button);
-                if response.gained_focus() {
-                    response.scroll_to_me(None);
-                }
-                if response.clicked() && !second_click(ui, &response) {
+                if not_now(ui, lang, d, false) {
                     back = Some(*from);
                 }
             }
             line(ui, Text::Open, lang.t(Msg::ConnectPrivacy), p.text_2);
-            settings_link(ui, lang, core, d);
+            settings_link(ui, lang, core, d, true);
         });
         back
     }
 
-    /// One agent's command, which can be selected, with "Copy command" beside or under it.
-    fn command_row(&mut self, ui: &mut Ui, lang: Lang, d: Density, n: usize, agent: &str, command: &str) {
+    /// Each agent's name over a box as wide as the column, with its command, which can be
+    /// selected, at the left and "Copy command" at the right; where the two do not fit side by
+    /// side, the button goes under the command. Both boxes are laid out alike.
+    fn commands(&mut self, ui: &mut Ui, lang: Lang, d: Density) {
         let p = Palette::of(ui);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-            ui.add(egui::Label::new(Text::OpenStrong.rich(d, agent).color(p.text)).wrap());
-            let copied = self.command == Some(n);
-            let text = lang.t(if copied { Msg::AskCopied } else { Msg::ConnectCopyCommand });
-            let name = format!("{text} ({agent})");
-            let icon = if copied { Icon::Check } else { Icon::Code };
-            let button = Button { name: Some(&name), ..Button::new(Kind::Secondary, icon, text, d) };
-            let taken = button.measure(ui, ui.available_width()).x;
-            let font = Text::OpenPath.font(d);
-            let wide = ui.painter().layout_no_wrap(command.to_string(), font.clone(), p.text).size().x;
-            let boxed = 16.0;
-            let beside = wide + boxed + 8.0 + taken <= ui.available_width();
-            let shown = |ui: &mut Ui| {
-                // In a box, as what is meant to be taken as it is.
-                let room = ui.available_width() - boxed;
-                let frame = egui::Frame::new().stroke(egui::Stroke::new(1.0, p.border)).corner_radius(6.0);
-                frame.inner_margin(egui::Margin::symmetric(7, 3)).show(ui, |ui| {
-                    let mut job = egui::text::LayoutJob::simple(command.to_string(), font.clone(), p.text, room);
+        let font = command_font(d);
+        let (margin, between) = (d.pick(10.0, 8.0, 6.0), 12.0);
+        let copy = Button { large: true, ..Button::new(Kind::Secondary, Icon::Copy, lang.t(Msg::ConnectCopyCommand), d) };
+        let button = copy.measure(ui, ui.available_width()).x;
+        let wide = COMMANDS.iter().map(|c| ui.painter().layout_no_wrap(c.1.to_string(), font.clone(), p.text).size().x);
+        let room = ui.available_width() - 2.0 * (margin + 1.0);
+        let beside = wide.fold(0.0, f32::max) + between + button <= room;
+        for (n, (agent, command)) in COMMANDS.into_iter().enumerate() {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(between, 4.0);
+                let mut name = Text::OpenStrong.font(d);
+                if d != Density::Tiny {
+                    name.size = 14.0;
+                }
+                ui.add(egui::Label::new(egui::RichText::new(agent).font(name).color(p.text)).wrap());
+                let frame = egui::Frame::new().stroke(egui::Stroke::new(1.0, p.border)).corner_radius(9.0);
+                frame.inner_margin(margin).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let shown = |ui: &mut Ui| {
+                        let mut job = egui::text::LayoutJob::simple(command.to_string(), font.clone(), p.text, ui.available_width());
+                        if beside {
+                            job.wrap.max_width = f32::INFINITY;
+                        }
+                        ui.add(egui::Label::new(job).selectable(true));
+                    };
                     if beside {
-                        job.wrap.max_width = f32::INFINITY;
+                        let height = Button::base_height(d);
+                        let across = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), across, |ui| {
+                            shown(ui);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.copy_command(ui, lang, d, n, agent, command));
+                        });
+                    } else {
+                        shown(ui);
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| self.copy_command(ui, lang, d, n, agent, command));
                     }
-                    ui.add(egui::Label::new(job).selectable(true));
                 });
-            };
-            let press = |ui: &mut Ui| {
-                let response = ui.push_id(("copy-command", n), |ui| ui.add(button)).inner;
-                if n == 0 && std::mem::take(&mut self.wants_focus) {
-                    response.request_focus();
-                    ui.ctx().request_repaint();
-                }
-                if response.gained_focus() {
-                    response.scroll_to_me(None);
-                }
-                if response.clicked() && !second_click(ui, &response) {
-                    ui.ctx().copy_text(command.to_string());
-                    self.command = Some(n);
-                    ui.ctx().request_repaint();
-                }
-            };
-            if beside {
-                ui.horizontal(|ui| {
-                    shown(ui);
-                    press(ui);
-                });
-            } else {
-                shown(ui);
-                press(ui);
-            }
-        });
+            });
+        }
     }
+
+    fn copy_command(&mut self, ui: &mut Ui, lang: Lang, d: Density, n: usize, agent: &str, command: &str) {
+        let copied = self.command == Some(n);
+        let text = lang.t(if copied { Msg::AskCopied } else { Msg::ConnectCopyCommand });
+        let name = format!("{text} ({agent})");
+        let icon = if copied { Icon::Check } else { Icon::Copy };
+        let button = Button { name: Some(&name), large: true, ..Button::new(Kind::Secondary, icon, text, d) };
+        let response = ui.push_id(("copy-command", n), |ui| ui.add(button)).inner;
+        if n == 0 && std::mem::take(&mut self.wants_focus) {
+            response.request_focus();
+            ui.ctx().request_repaint();
+        }
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if response.clicked() && !second_click(ui, &response) {
+            ui.ctx().copy_text(command.to_string());
+            self.command = Some(n);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// A command to be typed, no smaller than 14 points above the smallest window.
+fn command_font(d: Density) -> egui::FontId {
+    let mut font = Text::OpenPath.font(d);
+    if d != Density::Tiny {
+        font.size = 14.0;
+    }
+    font
+}
+
+/// The request that waits for an agent, in quotes, at the size of a row's line.
+fn waiting(ui: &mut Ui, d: Density, request: &str) {
+    ask::card(ui, Text::Line.font(d), d, &format!("\u{201c}{request}\u{201d}"));
+}
+
+/// "Not now", with the focus if it `wants_focus`. Whether it was pressed.
+fn not_now(ui: &mut Ui, lang: Lang, d: Density, wants_focus: bool) -> bool {
+    let button = Button { large: true, ..Button::new(Kind::Secondary, Icon::Back, lang.t(Msg::ConnectNotNow), d) };
+    let response = ui.add(button);
+    if wants_focus {
+        response.request_focus();
+        ui.ctx().request_repaint();
+    }
+    if response.gained_focus() || wants_focus {
+        response.scroll_to_me(None);
+    }
+    response.clicked() && !second_click(ui, &response)
 }
 
 /// The height the link takes in a head, its room around it.
 fn link_height(ui: &Ui, lang: Lang, density: Density) -> f32 {
-    let button = Button::new(Kind::Quiet, Icon::Settings, lang.t(Msg::AssistSettingsLink), density);
+    let button = link_button(lang, density, false);
     density.pick(6.0, 4.0, 2.0) + button.measure(ui, ui.available_width()).y + density.pick(8.0, 4.0, 2.0)
 }
 
+/// `large` on the connecting screen, where nothing but its small print is under 14 points.
+fn link_button(lang: Lang, density: Density, large: bool) -> Button<'static> {
+    Button { large, ..Button::new(Kind::Quiet, Icon::Settings, lang.t(Msg::AssistSettingsLink), density) }
+}
+
 /// The link to the assistant's settings.
-fn settings_link(ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, density: Density) {
+fn settings_link(ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, density: Density, large: bool) {
     ui.add_space(density.pick(6.0, 4.0, 2.0));
-    let button = Button::new(Kind::Quiet, Icon::Settings, lang.t(Msg::AssistSettingsLink), density);
+    let button = link_button(lang, density, large);
     let response = ui.add(button);
     if response.gained_focus() {
         response.scroll_to_me(None);
@@ -793,11 +843,21 @@ mod tests {
 
     #[test]
     fn an_open_call_says_again_only_what_its_line_cut() {
+        said_once(true);
+    }
+
+    /// Its sister: with no agent connected, what tells how to connect one stands above the list.
+    #[test]
+    fn an_open_call_under_the_way_to_connect_says_again_only_what_its_line_cut() {
+        said_once(false);
+    }
+
+    fn said_once(refused: bool) {
         for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
             let long = format!("demonstration {}end", "of a long result ".repeat(20));
             let whole = "a demonstration result";
             for (n, call, said) in [(0, true, whole), (1, true, long.as_str()), (2, false, whole), (3, false, long.as_str())] {
-                let f = Fixture::new(&format!("agent-said-once-{width}-{n}"));
+                let f = Fixture::new(&format!("agent-said-once-{refused}-{width}-{n}"));
                 let id = if call {
                     let id = f.core.log.push(AGENT, What::Call { tool: tools::PLAN.into(), target: String::new() }, Status::Running);
                     f.core.log.update(id, Status::Done, Some(said.into()), None);
@@ -806,9 +866,16 @@ mod tests {
                     f.core.log.push(AGENT, What::Disconnected { reason: said.into() }, Status::Info)
                 };
                 f.core.shared.lock().unwrap().agent.open = Some(id);
-                // Refused, so that nothing stands above the list.
-                f.core.control.disconnect();
-                let window = open(&f, width, height);
+                // Refused, nothing stands above the list.
+                if refused {
+                    f.core.control.disconnect();
+                }
+                let mut window = open(&f, width, height);
+                if !refused {
+                    assert!(window.find(Lang::En.t(Msg::ConnectTitle)).is_some(), "the premise: {:#?}", window.widgets);
+                    scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+                    scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+                }
                 let in_tree = window.widgets.iter().filter(|w| w.text.contains(said)).count();
                 if said == whole {
                     let drawn = window.painted.iter().filter(|p| p.text.contains(said)).count();
@@ -824,16 +891,32 @@ mod tests {
 
     #[test]
     fn a_call_cut_only_in_its_name_does_not_say_its_result_again() {
+        cut_in_its_name(true);
+    }
+
+    #[test]
+    fn a_call_under_the_way_to_connect_does_not_say_its_result_again() {
+        cut_in_its_name(false);
+    }
+
+    fn cut_in_its_name(refused: bool) {
         let result = "a demonstration result";
         for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
-            let f = Fixture::new(&format!("agent-name-cut-{width}"));
+            let f = Fixture::new(&format!("{refused}-agent-name-cut-{width}"));
             let target = format!(r"C:\demo\{}", "long-folder-".repeat(20));
             let id = f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target }, Status::Running);
             f.core.log.update(id, Status::Done, Some(result.into()), None);
             f.core.shared.lock().unwrap().agent.open = Some(id);
-            // Refused, so that nothing stands above the list.
-            f.core.control.disconnect();
-            let window = open(&f, width, height);
+            // Refused, nothing stands above the list.
+            if refused {
+                f.core.control.disconnect();
+            }
+            let mut window = open(&f, width, height);
+            if !refused {
+                assert!(window.find(Lang::En.t(Msg::ConnectTitle)).is_some(), "the premise: {:#?}", window.widgets);
+                scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+                scroll(&mut window, eframe::egui::pos2(width / 2.0, height / 2.0));
+            }
             // The premise: the name is cut and the line is whole.
             assert!(window.painted.iter().any(|p| p.elided && p.text.starts_with("Look at ")), "{width}: {:#?}", window.painted);
             assert!(window.painted.iter().any(|p| !p.elided && p.text.contains(result)), "{width}: {:#?}", window.painted);

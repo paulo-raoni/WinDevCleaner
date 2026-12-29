@@ -66,7 +66,7 @@ fn balloons() -> Vec<State> {
         regular(explain("connect-explain")).press(&[Msg::AskDoExplain]),
         regular(plan("connect-plan")).press(&[Msg::AskDoPlan]),
         regular(quarantine("connect-quarantine")).press(&[Msg::AskDoQuarantine]),
-        regular(system("connect-system")).press(&[Msg::AskDoSystem]),
+        regular(system("connect-system")).press(&[Msg::AskDoSystem]).above(),
         regular(programs("connect-programs")).press(&[Msg::AskDoPrograms]),
         regular(nav("connect-nav")),
         at(nav("connect-nav-least"), 900.0, 600.0),

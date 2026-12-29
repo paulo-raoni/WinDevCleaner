@@ -163,7 +163,7 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;
-    mask_clocks(&harness, &app, lang, &mut img)?;
+    mask_clocks(&harness, &app, lang, state.above, &mut img)?;
     Ok(img)
 }
 
@@ -235,7 +235,7 @@ const BLEED: f32 = 2.0;
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
 /// moved still shows as a difference), and [`BLEED`] at its right. Only the Agent screen shows
 /// clocks, one label per entry; one scrolled out of the list is not painted over.
-fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &mut RgbaImage) -> Result<(), String> {
+fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, above: bool, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
     let mut clocks: Vec<&str> = entries.iter().map(|e| e.clock.as_str()).collect();
     clocks.sort_unstable();
@@ -252,7 +252,9 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
         let gear = lang.t(Msg::SettingsTitle);
         let strip = harness.query_all_by_label(gear).map(|n| n.rect().bottom() + 4.0).next().ok_or_else(|| format!("no {gear:?} on the strip"))?;
         let navigation = harness.query_all_by_label(lang.t(Msg::NavAgent)).map(|n| n.rect().top()).fold(f32::MAX, f32::min);
-        Some((heading.max(strip), navigation - 4.0))
+        // With a balloon the list ends above its row.
+        let balloon = harness.query_all_by_label(lang.t(Msg::AskDoAgent)).map(|n| n.rect().top() - 2.0).fold(f32::MAX, f32::min);
+        Some((heading.max(strip), (navigation - 4.0).min(balloon)))
     } else {
         None
     };
@@ -283,12 +285,14 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, img: &m
             }
         }
     }
-    // Where what tells how to connect stands above the list, rows below the window have no label:
-    // then every clock that is painted has one.
+    // A label more than there are entries is always wrong. Fewer is for a state where something
+    // stands above the list, whose rows below the window have no label: then every clock that is
+    // painted has one.
     let painted_clocks = list.map_or(0, |(top, bottom)| {
         texts.iter().filter(|(text, at)| clocks.contains(&text.as_str()) && at.bottom() > top && at.top() < bottom).count()
     });
-    if found != if shown { entries.len() } else { 0 } && (!shown || painted_clocks > found) {
+    let expected = if shown { entries.len() } else { 0 };
+    if found > expected || (found < expected && (!above || painted_clocks > found)) {
         return Err(format!("{found} clock labels for {} activity entries", entries.len()));
     }
     Ok(())

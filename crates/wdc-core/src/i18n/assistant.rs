@@ -294,11 +294,11 @@ messages! {
         "Connect an agent",
         "Conectar um agente";
     ConnectRun =>
-        "In a terminal, in your project's folder, run your agent's command:",
-        "No terminal, na pasta do seu projeto, rode o comando do seu agente:";
+        "In a terminal, run your agent's command:",
+        "No terminal, rode o comando do seu agente:";
     ConnectReturn =>
-        "Start your agent again in that folder, then come back here.",
-        "Abra o agente de novo nessa pasta e volte aqui.";
+        "Start your agent again in the same folder, then come back here.",
+        "Abra o agente de novo na mesma pasta e volte aqui.";
     ConnectZip =>
         "Using the zip? Write the full path of wdc.exe.",
         "Usa o zip? Escreva o caminho completo do wdc.exe.";

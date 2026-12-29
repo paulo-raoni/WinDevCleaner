@@ -122,6 +122,7 @@ impl WdcApp {
     pub fn new(core: Arc<AppCore>) -> WdcApp {
         let ctx = core.context();
         kit::install(&ctx);
+        ctx.add_plugin(shared::SecondClicks);
         // The app's own zoom keeps the window at 320x200 points at least.
         let double_click = crate::platform::double_click_delay();
         ctx.options_mut(|o| {
@@ -211,6 +212,11 @@ impl eframe::App for WdcApp {
 impl WdcApp {
     /// Draws the window into `ui`.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        self.screens(ui);
+        shared::watch_assistant(ui.ctx(), self.assistant.signature());
+    }
+
+    fn screens(&mut self, ui: &mut egui::Ui) {
         let core = self.core.clone();
         let lang = core.lang();
         kit::apply(ui, core.platform.read());
@@ -300,7 +306,7 @@ impl WdcApp {
             && view != View::Settings
             && density != kit::Density::Tiny
             && !self.assistant.is_open()
-            && !(view == View::Agent && self.agent.holds_request(&core)))
+            && !(view == View::Agent && self.agent.holds_request()))
         .then(|| ask::Balloon { view, tail: used.tile.map(|t| t.center().x), focus: std::mem::take(&mut self.to_balloon) });
         // Where the screen's balloon was, if it was pressed.
         let mut pressed = None;
@@ -378,7 +384,8 @@ impl WdcApp {
         let connected = core.control.state().client.is_some();
         let to = if connected { tile } else { ctx.read_response(frame::destination_id(View::Agent)).map(|r| r.rect) };
         if connected {
-            self.assistant.ask(ctx, view, request);
+            let folder = ask::folder(core, view);
+            self.assistant.ask(ctx, view, request, folder);
         } else {
             self.assistant.leave();
             self.agent.ask(view, request);

@@ -1219,3 +1219,172 @@ fn double_click_under_its_x(window: &mut Window, under: impl Fn(&Window) -> Pos2
     window.draw();
     assert!(panel(window).is_none(), "the first click closed it");
 }
+
+/// A double click whose first closes the panel does nothing on a row under it, which asks for no
+/// second click of its own; a single click elsewhere works at once, and so do double clicks that
+/// move nothing.
+#[test]
+fn the_second_click_does_nothing_on_any_row_that_comes_under_the_pointer() {
+    let f = fixture("assist-double-row", Lang::En);
+    crate::frame_tests::fill_every_screen(&f);
+    f.core.set_view(View::System);
+    let mut window = open(&f, 1120.0, 900.0);
+    let row = |w: &Window| {
+        let ours = |name: &str| [Msg::AssistOpen, Msg::AssistQCleansWindows].iter().any(|m| en(*m) == name);
+        w.rows().into_iter().find(|r| !ours(&r.text)).expect("a row")
+    };
+    let first = row(&window);
+    stand(&mut window, "moved");
+    let close = named(&window, en(Msg::AssistClose)).rect.center();
+    let from = bar(&window);
+    drag(&mut window, from, from + (first.rect.center() - close));
+    let close = named(&window, en(Msg::AssistClose)).rect.center();
+    let under = window.find(&first.text).expect("the row").rect.center();
+    assert!(close.distance(under) < 5.0, "{close:?} {under:?}");
+    twice(&mut window, close, under);
+    window.draw();
+    assert!(panel(&window).is_none());
+    let expanded = |w: &Window| w.find(&first.text).expect("the row").expanded;
+    guard_assert!("panel-second", expanded(&window) == Some(false), "the double click opened the row under it");
+    // A click of its own, elsewhere on the row and at once.
+    let elsewhere = under - vec2(100.0, 0.0);
+    window.click_at(elsewhere);
+    window.draw();
+    assert_eq!(expanded(&window), Some(true), "a new click works at once");
+    // A double click that moves nothing is two clicks, as ever.
+    twice(&mut window, elsewhere, elsewhere);
+    window.draw();
+    assert_eq!(expanded(&window), Some(true), "opened and closed again, or closed and opened");
+    window.wait(1.0);
+    window.click_at(elsewhere);
+    window.draw();
+    assert_eq!(expanded(&window), Some(false));
+}
+
+#[test]
+fn the_second_click_does_not_scan_again_on_what_the_closed_panel_uncovered() {
+    let f = fixture("assist-double-scan", Lang::En);
+    let mut window = open(&f, 1120.0, 900.0);
+    let scan = |w: &Window| w.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Scan")).expect("a scan button").rect.center();
+    double_click_under_its_x(&mut window, scan);
+    let idle = f.core.shared.lock().unwrap().space.scanning.is_none();
+    guard_assert!("panel-second", idle, "the double click scanned");
+}
+
+/// Undocked by itself, and given another time to close, it counts from then.
+#[test]
+fn its_time_starts_afresh_when_it_undocks_by_itself_and_when_the_time_changes() {
+    let f = fixture("assist-fresh-undock", Lang::En);
+    let mut window = open(&f, 640.0, 400.0);
+    f1(&mut window);
+    click(&mut window, en(Msg::AssistDock));
+    window.frame(vec![Event::PointerMoved(pos2(1.0, 1.0))]);
+    window.wait(600.0);
+    window.click_at(named(&window, "Space").rect.center());
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(matches!(window.app.assistant(), Layout::Beside(_)), "closed as it undocked: {:?}", window.app.assistant());
+    window.wait(65.0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(panel(&window).is_none(), "then after its time");
+
+    for (was, is) in [(None, Some(1)), (Some(5), Some(1))] {
+        let f = fixture(&format!("assist-fresh-time-{was:?}"), Lang::En);
+        f.core.set_assistant_closes(was);
+        let mut window = open(&f, 1120.0, 720.0);
+        f1(&mut window);
+        window.frame(vec![Event::PointerMoved(pos2(20.0, 300.0))]);
+        window.wait(200.0);
+        window.frame(Vec::new());
+        assert!(panel(&window).is_some());
+        f.core.set_assistant_closes(is);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(panel(&window).is_some(), "{was:?}: closed at once");
+        window.wait(65.0);
+        window.frame(Vec::new());
+        window.frame(Vec::new());
+        assert!(panel(&window).is_none(), "{was:?}: then after its time");
+    }
+}
+
+#[test]
+fn in_the_screens_place_it_does_not_close_by_itself() {
+    let f = fixture("assist-fill-stays", Lang::En);
+    let mut window = open(&f, 480.0, 300.0);
+    f1(&mut window);
+    assert!(matches!(window.app.assistant(), Layout::Fill(_)), "{:?}", window.app.assistant());
+    window.frame(vec![Event::PointerMoved(pos2(1.0, 1.0))]);
+    assert_eq!(rest(&mut window), NEVER, "no wake-up");
+    window.wait(600.0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(panel(&window).is_some());
+    // Floating again, its time starts there.
+    window.size = vec2(1120.0, 720.0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(matches!(window.app.assistant(), Layout::Beside(_)), "{:?}", window.app.assistant());
+    window.wait(65.0);
+    window.frame(Vec::new());
+    window.frame(Vec::new());
+    assert!(panel(&window).is_none());
+}
+
+/// The pointer that leaves after a long rest over it starts the time there, and no wake-up is
+/// asked while it rests.
+#[test]
+fn the_pointer_over_it_asks_no_wake_up_and_its_leaving_starts_the_time() {
+    let f = fixture("assist-over-leaves", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    f1(&mut window);
+    let over = panel(&window).unwrap().center();
+    window.frame(vec![Event::PointerMoved(over)]);
+    rest(&mut window);
+    assert_eq!(window.app.assistant_wake(), None);
+    window.wait(600.0);
+    window.frame(vec![Event::PointerMoved(pos2(20.0, 300.0))]);
+    window.frame(Vec::new());
+    assert!(panel(&window).is_some(), "it closed as the pointer left");
+}
+
+#[test]
+fn a_moved_panel_stays_where_it_is_for_a_control_it_does_not_cover() {
+    let f = fixture("assist-focus-clear", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    f1(&mut window);
+    let from = bar(&window);
+    drag(&mut window, from, from - vec2(150.0, 80.0));
+    let at = window.app.assistant();
+    assert!(matches!(at, Layout::Over(_)));
+    let gear = window.tab_to_named(en(Msg::SettingsTitle));
+    assert!(!window.rect_of(gear).intersects(panel(&window).unwrap()));
+    window.draw();
+    assert_eq!(window.app.assistant(), at);
+}
+
+/// What the screen's own button does in this very frame may be a decision: neither the panel nor
+/// the balloon is drawn in it.
+#[test]
+fn a_decision_the_screen_itself_began_draws_no_panel_and_no_balloon_in_that_frame() {
+    for open_panel in [true, false] {
+        let f = fixture(&format!("assist-second-reading-{open_panel}"), Lang::En);
+        held(&f, 3);
+        let mut window = open(&f, 1120.0, 900.0);
+        if open_panel {
+            f1(&mut window);
+        }
+        let balloon = en(Msg::AskDoQuarantine);
+        assert!(window.find(balloon).is_some());
+        let delete = window.widgets.iter().find(|w| w.role == Role::Button && w.text.starts_with("Delete")).expect("a delete button").rect.center();
+        window.wait(1.0);
+        window.click_at(delete);
+        {
+            let s = f.core.shared.lock().unwrap();
+            assert!(s.quarantine.preparing() || s.quarantine.confirm.is_some(), "the premise: it began");
+        }
+        assert!(window.find(balloon).is_none(), "{open_panel}: the balloon in the frame that began it");
+        assert!(window.find(en(Msg::AssistClose)).is_none(), "{open_panel}: the panel in the frame that began it");
+    }
+}

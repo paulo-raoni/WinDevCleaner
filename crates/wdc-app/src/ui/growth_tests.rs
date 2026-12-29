@@ -174,17 +174,23 @@ fn the_folders_left_out_are_counted_in_a_sentence_with_no_command_line_hint() {
 
 #[test]
 fn the_changes_are_in_columns_the_largest_first_and_the_date_is_told() {
-    // 40 points taller than the smallest window: the balloon's row takes them from the list.
-    for (width, height) in [(1120.0, 720.0), (640.0, 440.0)] {
-        let (_f, window) = shown(&format!("growth-columns-{width}"), four(), width, height);
-        let names = ["fresh", "bigger", "smaller", "gone"].map(|n| painted(&window, n).left());
-        let sizes = [plus(400), plus(200), minus(100), minus(50)].map(|s| painted(&window, &s).right());
-        for i in 1..4 {
-            assert!((names[i] - names[0]).abs() <= 1.0, "{names:?}");
-            assert!((sizes[i] - sizes[0]).abs() <= 1.0, "{sizes:?}");
-        }
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let (_f, mut window) = shown(&format!("growth-columns-{width}"), four(), width, height);
         assert!(window.find("Since 1 January, 03:04").is_some(), "{:#?}", window.widgets);
         assert_eq!(rows(&window)[0], "fresh");
+        let shows = |w: &Window, text: &str| w.painted.iter().find(|p| p.text == text && p.clip.intersects(p.ink)).map(|p| p.ink);
+        let (first, figure) = (painted(&window, "fresh").left(), painted(&window, &plus(400)).right());
+        // In the smallest window the balloon's row takes from the list: the last row is scrolled to.
+        for (n, (name, size)) in [("fresh", plus(400)), ("bigger", plus(200)), ("smaller", minus(100)), ("gone", minus(50))].into_iter().enumerate() {
+            if shows(&window, name).is_none() {
+                assert!(n > 0, "{width}: the first row is out of sight");
+                scroll_down(&mut window);
+            }
+            let at = shows(&window, name).unwrap_or_else(|| panic!("{width}: no {name}: {:#?}", window.painted));
+            assert!((at.left() - first).abs() <= 1.0, "{width} {name}: {at:?} {first}");
+            let at = shows(&window, &size).unwrap_or_else(|| panic!("{width}: no {size}"));
+            assert!((at.right() - figure).abs() <= 1.0, "{width} {name}: {at:?} {figure}");
+        }
     }
 }
 

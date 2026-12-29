@@ -12,6 +12,7 @@ use crate::core::View;
 use crate::frame_tests::fill_every_screen;
 use crate::platform::Settings;
 use crate::testing::*;
+use crate::ui::kit::Icon;
 use crate::ui::Layout;
 
 /// Each screen that has a balloon, with the balloon's words.
@@ -399,5 +400,266 @@ fn the_grid_keeps_the_balloon_on_the_screens_right_edge() {
             edges.push((screen, balloon.right()));
         }
         assert!(edges.iter().all(|e| (e.1 - edges[0].1).abs() <= 1.0), "{width}: {edges:?}");
+    }
+}
+
+/// Explains the folder `name` of the fixture.
+fn explain(f: &Fixture, name: &str) -> String {
+    let cache = f.cache(name);
+    f.core.call_tool("explain", &serde_json::json!({ "path": cache.to_string_lossy() }), &AtomicBool::new(false)).unwrap();
+    f.core.shared.lock().unwrap().explain.explanation.as_ref().expect("an explanation").path.clone()
+}
+
+#[test]
+fn another_folder_on_explain_drops_the_request_in_the_panel_and_keeps_the_card() {
+    for connected in [true, false] {
+        let f = fixture(&format!("balloon-other-folder-{connected}"), Lang::En, false);
+        let first = explain(&f, "CachedData");
+        let _agent = connected.then(|| Agent::connect(&f));
+        let mut window = open(&f, View::Explain, 1120.0, 720.0);
+        press(&mut window, Lang::En.t(Msg::AskDoExplain));
+        let held = |window: &Window| window.widgets.iter().any(|w| w.text.contains(Lang::En.t(Msg::AskExplainFolder)) && w.text.contains(&first));
+        assert!(held(&window), "{:#?}", window.widgets);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            let mut explanation = (**s.explain.explanation.as_ref().expect("an explanation")).clone();
+            explanation.path = r"C:\Users\demo\another".into();
+            s.explain.explanation = Some(Arc::new(explanation));
+        }
+        window.draw();
+        // The card on the Agent screen is what the person sees, and keeps its folder.
+        assert_eq!(held(&window), !connected, "{:#?}", window.widgets);
+        assert!(window.find(Lang::En.t(Msg::AskHeading)).is_none());
+    }
+}
+
+#[test]
+fn refused_or_with_a_link_error_the_request_waits_under_what_is_wrong_with_no_steps() {
+    for (refused, (width, height)) in [true, false].into_iter().flat_map(|r| SIZES.map(|s| (r, s))) {
+        for lang in [Lang::En, Lang::PtBr] {
+            let said = format!("{refused} {width} {lang:?}");
+            let f = fixture(&format!("balloon-refused-{refused}-{width}-{}", lang.tag()), lang, false);
+            let title = if refused {
+                f.core.control.disconnect();
+                lang.t(Msg::AppScreenRefused)
+            } else {
+                f.core.shared.lock().unwrap().link_error = Some("demonstration error".into());
+                lang.t(Msg::AppScreenLinkError)
+            };
+            let mut window = open(&f, View::System, width, height);
+            use_balloon(&mut window, lang.t(Msg::AskDoSystem), false);
+            assert_eq!(view(&f), View::Agent, "{said}");
+            let heading = window.headings()[0].clone();
+            assert_eq!(heading.replace('\u{a0}', " "), title, "{said}: what is wrong comes first");
+            let card = window.widget(&quoted(&request(lang, View::System))).rect;
+            let back = window.widget(lang.t(Msg::ConnectNotNow)).rect;
+            assert!(card.bottom() <= back.top(), "{said}: {card:?} {back:?}");
+            assert!(focus_on(&window, lang.t(Msg::ConnectNotNow)), "{said}: the focus on Not now");
+            assert!(window.find(lang.t(Msg::AskDoAgent)).is_none(), "{said}: a balloon");
+            assert!(COMMANDS.iter().all(|c| window.find(c.1).is_none()), "{said}: connecting steps");
+            assert!(!window.shows(lang.t(Msg::ConnectReturn)), "{said}: connecting steps");
+            window.key(Key::Enter);
+            window.draw();
+            assert_eq!(view(&f), View::System, "{said}");
+        }
+    }
+}
+
+#[test]
+fn another_screen_and_not_now_drop_what_was_asked_of_the_agent_screen() {
+    let f = fixture("balloon-leave", Lang::En, false);
+    let mut window = open(&f, View::System, 1120.0, 720.0);
+    press(&mut window, Lang::En.t(Msg::AskDoSystem));
+    let asked = quoted(&request(Lang::En, View::System));
+    assert!(window.find(&asked).is_some());
+    f.core.set_view(View::Space);
+    window.draw();
+    f.core.set_view(View::Agent);
+    window.draw();
+    assert!(window.find(&asked).is_none() && window.find(Lang::En.t(Msg::ConnectNotNow)).is_none(), "it stayed: {:#?}", window.widgets);
+
+    // Asked on the Agent screen itself, "Not now" stays there.
+    press(&mut window, Lang::En.t(Msg::AskDoAgent));
+    assert!(window.find(&quoted(&request(Lang::En, View::Agent))).is_some());
+    press(&mut window, Lang::En.t(Msg::ConnectNotNow));
+    assert!(window.find(Lang::En.t(Msg::ConnectNotNow)).is_none(), "it stayed: {:#?}", window.widgets);
+}
+
+#[test]
+fn with_the_tile_hidden_nothing_flies() {
+    let f = fixture("balloon-hidden-flight", Lang::En, true);
+    f.core.set_assistant_shown(false);
+    let mut window = open(&f, View::System, 1120.0, 720.0);
+    let from = window.widget(Lang::En.t(Msg::AskDoSystem)).rect;
+    window.wait(1.0);
+    window.click_at(from.center());
+    window.frame(Vec::new());
+    assert!(!flying(&window), "{:#?}", window.painted);
+}
+
+/// The boxes outlined in one point, as wide as `width` at least.
+fn outlined(window: &Window, width: f32) -> Vec<Rect> {
+    let found = window.shapes.iter().filter_map(|s| match &s.shape {
+        eframe::egui::Shape::Rect(r) if (r.stroke.width - 1.0).abs() < 0.1 && r.rect.width() >= width => Some(r.rect),
+        _ => None,
+    });
+    found.collect()
+}
+
+/// The smallest outlined box round `inside`.
+fn smallest_box(window: &Window, inside: Rect) -> Rect {
+    let held = outlined(window, inside.width()).into_iter().filter(|r| r.contains_rect(inside));
+    held.min_by(|a, b| a.area().total_cmp(&b.area())).expect("a box")
+}
+
+#[test]
+fn each_command_is_one_box_over_the_column_with_its_button_at_the_right() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (480.0, 900.0), (320.0, 900.0)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let said = format!("{width} {lang:?}");
+            let f = fixture(&format!("balloon-boxes-{width}-{}", lang.tag()), lang, false);
+            let window = open(&f, View::Agent, width, height);
+            let column = window.widget(lang.t(Msg::ConnectPrivacy)).rect;
+            let mut ends = Vec::new();
+            for (agent, command) in COMMANDS {
+                let name = window.widget(agent).rect;
+                let typed = window.widget(command).rect;
+                let button = window.widget(&format!("{} ({agent})", lang.t(Msg::ConnectCopyCommand))).rect;
+                let held = outlined(&window, column.width()).into_iter().filter(|r| r.contains_rect(typed) && r.contains_rect(button));
+                let around = held.min_by(|a, b| a.area().total_cmp(&b.area()));
+                let around = around.unwrap_or_else(|| panic!("{said}: no box round {command} and its button: {typed:?} {button:?}"));
+                assert!(name.bottom() <= around.top(), "{said}: {name:?} {around:?}");
+                let beside = typed.right() <= button.left();
+                assert!(beside || typed.bottom() <= button.top(), "{said}: {typed:?} {button:?}");
+                assert!(width < 640.0 || (beside && (typed.center().y - button.center().y).abs() <= 2.0), "{said}: {typed:?} {button:?}");
+                assert!((around.right() - button.right()) <= 12.0, "{said}: {around:?} {button:?}");
+                ends.push(button.right());
+            }
+            assert!((ends[0] - ends[1]).abs() <= 1.0, "{said}: {ends:?}");
+        }
+    }
+}
+
+/// The size of every text painted, icons aside.
+fn sizes(window: &Window) -> Vec<(f32, String)> {
+    fn walk(shape: &eframe::egui::Shape, out: &mut Vec<(f32, String)>) {
+        match shape {
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            eframe::egui::Shape::Text(t) => {
+                let icons = crate::ui::kit::fonts::icon_family();
+                out.extend(t.galley.job.sections.iter().filter(|s| s.format.font_id.family != icons).map(|s| (s.format.font_id.size, t.galley.job.text.clone())));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    window.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+    out
+}
+
+#[test]
+fn the_connecting_screen_has_no_small_text_but_the_zip_hint_and_the_privacy_sentence() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = fixture(&format!("balloon-sizes-{width}-{}", lang.tag()), lang, false);
+            let mut window = open(&f, View::System, width, height);
+            use_balloon(&mut window, lang.t(Msg::AskDoSystem), false);
+            let line = crate::ui::kit::Text::Line.font(crate::ui::kit::Density::of(width, height)).size;
+            let asked = quoted(&request(lang, View::System));
+            let steps = [format!("1. {}", lang.t(Msg::ConnectRun)), format!("2. {}", lang.t(Msg::ConnectReturn)), asked];
+            let mut own: Vec<String> = steps.to_vec();
+            own.extend([Msg::ConnectZip, Msg::ConnectPrivacy, Msg::ConnectCopyCommand, Msg::ConnectNotNow, Msg::AssistSettingsLink].map(|m| lang.t(m).to_string()));
+            own.extend(COMMANDS.iter().flat_map(|c| [c.0.to_string(), c.1.to_string()]));
+            let found = sizes(&window);
+            for text in own {
+                let of: Vec<f32> = found.iter().filter(|f| f.1 == text).map(|f| f.0).collect();
+                // What is scrolled out of the window is not painted.
+                let least = if [Msg::ConnectZip, Msg::ConnectPrivacy].iter().any(|m| lang.t(*m) == text) { 13.0 } else { 14.0 };
+                assert!(of.iter().all(|s| *s >= least), "{width} {lang:?}: {text:?} at {of:?}");
+                if steps.contains(&text) {
+                    assert!(of.iter().all(|s| *s == line), "{width} {lang:?}: {text:?} at {of:?}, a row's line is {line}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn both_copy_buttons_have_the_copy_icon() {
+    let glyph = Icon::Copy.glyph().to_string();
+    let others = [Icon::List.glyph().to_string(), Icon::Code.glyph().to_string()];
+    let icons_in = |window: &Window, at: Rect| {
+        window.painted.iter().filter(|p| at.expand(1.0).contains(p.ink.center())).map(|p| p.text.clone()).collect::<Vec<_>>()
+    };
+    let f = fixture("balloon-copy-icon", Lang::En, false);
+    let window = open(&f, View::Agent, 1120.0, 720.0);
+    for (agent, _) in COMMANDS {
+        let button = window.widget(&format!("{} ({agent})", Lang::En.t(Msg::ConnectCopyCommand))).rect;
+        let drawn = icons_in(&window, button);
+        assert!(drawn.contains(&glyph) && !others.iter().any(|o| drawn.contains(o)), "{agent}: {drawn:?}");
+    }
+    let f = fixture("balloon-copy-icon-box", Lang::En, false);
+    let _agent = Agent::connect(&f);
+    let mut window = open(&f, View::System, 1120.0, 720.0);
+    press(&mut window, Lang::En.t(Msg::AskDoSystem));
+    let drawn = icons_in(&window, window.widget(Lang::En.t(Msg::AskCopy)).rect);
+    assert!(drawn.contains(&glyph) && !others.iter().any(|o| drawn.contains(o)), "{drawn:?}");
+}
+
+#[test]
+fn a_request_waiting_on_the_agent_screen_stands_first_with_copy_at_its_boxs_right() {
+    for (width, height) in SIZES {
+        let f = fixture(&format!("balloon-waiting-{width}"), Lang::En, false);
+        let mut window = open(&f, View::System, width, height);
+        press(&mut window, Lang::En.t(Msg::AskDoSystem));
+        let _agent = Agent::connect(&f);
+        window.draw();
+        let card = window.widget(&request(Lang::En, View::System)).rect;
+        let copy = window.widget(Lang::En.t(Msg::AskCopy)).rect;
+        let box_right = smallest_box(&window, card).right();
+        assert!(copy.width() < card.width() / 2.0, "{width}: {copy:?} {card:?}");
+        assert!((copy.right() - box_right).abs() <= 1.0 && copy.top() >= card.bottom(), "{width}: {copy:?} {card:?} {box_right}");
+        if let Some(link) = window.find(Lang::En.t(Msg::AssistSettingsLink)) {
+            assert!(link.rect.top() >= copy.bottom(), "{width}: {:?} {copy:?}", link.rect);
+        }
+        assert!(width < 900.0 || window.find(Lang::En.t(Msg::AssistSettingsLink)).is_some());
+    }
+}
+
+#[test]
+fn the_box_in_the_panel_shares_the_helps_edge_shows_its_heading_whole_and_has_no_balloon() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let said = format!("{width} {lang:?}");
+            let f = fixture(&format!("balloon-panel-edge-{width}-{}", lang.tag()), lang, false);
+            let _agent = Agent::connect(&f);
+            explain(&f, "CachedData");
+            let mut window = open(&f, View::Explain, width, height);
+            press(&mut window, lang.t(Msg::AskDoExplain));
+            let Layout::Beside(at) = window.app.assistant() else { panic!("{said}: {:?}", window.app.assistant()) };
+            let left = |text: &str| {
+                let found = window.painted.iter().find(|p| p.text == text && at.expand(1.0).contains(p.ink.center()));
+                found.unwrap_or_else(|| panic!("{said}: {text:?} is not painted")).ink
+            };
+            let heading = left(lang.t(Msg::AskHeading));
+            // Where the help is scrolled out of a small window: the panel's padding and the inset.
+            let inner = at.left() + 1.0 + if width >= 900.0 { 12.0 } else { 8.0 } + 8.0;
+            let shown = window.painted.iter().find(|p| p.text == lang.t(Msg::AssistHelpHeading) && p.clip.intersects(p.ink));
+            assert!(width < 900.0 || shown.is_some(), "{said}");
+            let edge = shown.map_or(inner, |p| p.ink.left());
+            assert!((edge - inner).abs() <= 2.0, "{said}: {edge} {inner}");
+            assert!((heading.left() - edge).abs() <= 2.0, "{said}: {heading:?} {edge}");
+            let paste = window.painted.iter().find(|p| p.text == lang.t(Msg::AskPaste) && p.clip.intersects(p.ink));
+            assert!(width < 900.0 || paste.is_some(), "{said}");
+            assert!(paste.is_none_or(|p| (p.ink.left() - edge).abs() <= 2.0), "{said}: {paste:?}");
+            let card = window.widget(&window.widgets.iter().find(|w| w.text.starts_with(lang.t(Msg::AskToolsOnly))).expect("the request").text).rect;
+            let boxed = smallest_box(&window, card);
+            assert!((boxed.left() - (edge - 1.0)).abs() <= 2.0, "{said}: {boxed:?} {edge}");
+            // Under the bar, with its padding.
+            let title = window.widgets.iter().find(|w| w.text == lang.t(Msg::AssistTitle) && w.role == Role::Label).expect("the bar").rect;
+            let bar = if width >= 900.0 { at.top() + 56.0 } else { at.top() + 38.0 };
+            assert!(title.bottom() < bar && heading.top() >= bar + 6.0, "{said}: {heading:?} {bar}");
+            assert!(window.find(lang.t(Msg::AskDoExplain)).is_none(), "{said}: its balloon is in it still");
+        }
     }
 }

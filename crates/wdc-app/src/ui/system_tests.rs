@@ -241,18 +241,44 @@ fn aligned(window: &Window, said: &str) {
 
 #[test]
 fn rows_have_one_shape_on_the_three_screens_in_every_size_open_or_not() {
+    one_shape(true, &[View::System, View::Programs, View::Agent]);
+}
+
+/// Its sister: with no agent connected, what tells how to connect one stands above the list.
+#[test]
+fn the_agents_rows_have_their_shape_under_the_way_to_connect() {
+    one_shape(false, &[View::Agent]);
+}
+
+fn one_shape(refused: bool, views: &[View]) {
     for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (427.0, 267.0), (320.0, 200.0)] {
         for lang in [Lang::En, Lang::PtBr] {
-            let f = Fixture::new(&format!("rows-shape-{width}-{}", lang.tag()));
+            let f = Fixture::new(&format!("rows-shape-{refused}-{width}-{}", lang.tag()));
             *f.core.lang.lock().unwrap() = lang;
             fill(&f);
-            // Refused, so that the Agent screen has nothing above its list.
-            f.core.control.disconnect();
+            // Refused, the Agent screen has nothing above its list.
+            if refused {
+                f.core.control.disconnect();
+            }
             let mut window = Window::new(&f, width, height);
-            for view in [View::System, View::Programs, View::Agent] {
+            for &view in views {
                 f.core.set_view(view);
                 let said = format!("{width} {lang:?} {view:?}");
                 window.draw();
+                if !refused {
+                    assert!(window.find(lang.t(Msg::ConnectTitle)).is_some(), "{said}: the premise");
+                    // Down to the rows: the first of them to the top of the view, so that none is
+                    // left behind the strip.
+                    let strip = window.widget(lang.t(Msg::SettingsTitle)).rect.bottom();
+                    let by = rows_of(&window)[0].rect.top() - strip - 8.0;
+                    window.frame(vec![
+                        egui::Event::PointerMoved(egui::pos2(width / 2.0, height / 2.0)),
+                        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -by), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() },
+                    ]);
+                    for _ in 0..30 {
+                        window.frame(Vec::new());
+                    }
+                }
                 aligned(&window, &said);
                 let before = rows_of(&window);
                 // Open the first row by the keyboard: it may be below the fold.
@@ -969,7 +995,8 @@ fn rows_come_in_once_for_what_is_shown_and_at_once_without_motion() {
                 f.core.log.update(id, Status::Done, None, None);
             }
             f.core.platform.replace(moving(animations));
-            let mut window = Window::new(&f, 1120.0, 900.0);
+            // Tall enough for the rows under what tells how to connect an agent.
+            let mut window = Window::new(&f, 1120.0, 1400.0);
             window.draw();
             f.core.set_view(View::Space);
             window.draw();
