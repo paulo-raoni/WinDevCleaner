@@ -233,12 +233,17 @@ impl Drop for Agent {
 
 /// Connects [`AGENT`] to the app and waits until the app has logged it.
 pub fn connect_agent(app: &Arc<AppCore>) -> Agent {
+    connect_agent_as(app, AGENT)
+}
+
+/// Connects a demonstration agent of this name.
+pub fn connect_agent_as(app: &Arc<AppCore>, name: &str) -> Agent {
     let ((to_app, from_agent), (to_agent, from_app)) = (mpsc::channel(), mpsc::channel());
     let mut server = Line(from_agent, to_agent);
     let (control, handler) = (app.control.clone(), app.clone() as Arc<dyn AgentHandler>);
     std::thread::spawn(move || link::serve_session(&mut server, &control, handler.as_ref()));
     let conn: Box<dyn LineConn> = Box::new(Line(from_app, to_app));
-    let client = link::Client::handshake(conn, AGENT).expect("the app welcomes the demo agent");
+    let client = link::Client::handshake(conn, name).expect("the app welcomes the demo agent");
     wait("the connection in the log", || app.log.entries().iter().any(|e| e.what == What::Connected));
     Agent { client, control: app.control.clone() }
 }

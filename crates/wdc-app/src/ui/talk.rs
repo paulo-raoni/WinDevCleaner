@@ -187,7 +187,7 @@ impl Talking {
         !self.draft.is_empty() || talk.entries.iter().any(|e| matches!(e.sent(), Some(Sent::Waiting | Sent::Given)))
     }
 
-    /// Every message and reply, oldest first. Returns whether a button under one was pressed.
+    /// These messages and replies, oldest first. Returns whether a button under one was pressed.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn history(
         &mut self,
@@ -196,6 +196,7 @@ impl Talking {
         d: Density,
         core: &Arc<AppCore>,
         talk: &Snapshot,
+        entries: &[Entry],
         paused: bool,
         ids: &mut Vec<egui::Id>,
     ) -> Did {
@@ -203,7 +204,7 @@ impl Talking {
         let gap = d.pick(8.0, 6.0, 4.0);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (n, entry) in talk.entries.iter().enumerate() {
+            for (n, entry) in entries.iter().enumerate() {
                 if n > 0 {
                     ui.add_space(gap);
                 }

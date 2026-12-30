@@ -968,3 +968,19 @@ fn high_contrast_uses_the_systems_colours_alone_and_the_bubbles_read() {
         }
     }
 }
+
+#[test]
+fn what_is_written_to_a_stopped_agent_is_in_view_under_the_notice() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let f = fixture(&format!("talk-under-{width}"), Lang::En);
+        let _agent = make(&f, "stopped");
+        let mut window = panel_open(&f, width, height);
+        type_in(&mut window, "still here?");
+        window.key(Key::Enter);
+        window.draw();
+        let visible = |start: &str| window.painted.iter().find(|p| p.text == start && p.clip.contains_rect(p.ink)).map(|p| p.ink);
+        let written = visible("still here?").unwrap_or_else(|| panic!("{width}: not in view"));
+        let copy = window.widget(Lang::En.t(Msg::AskCopy)).rect;
+        assert!(written.top() > copy.bottom(), "{width}: {written:?} {copy:?}");
+    }
+}

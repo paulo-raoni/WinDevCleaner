@@ -1,14 +1,19 @@
 //! The assistant: beside every screen, with an answer open, moved, docked, in small windows and
 //! its section of Settings.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use eframe::egui::Color32;
+use serde_json::json;
 use wdc_app::platform::{Settings, SystemColors};
 use wdc_core::i18n::{Lang, Msg};
+use wdc_core::link::AgentHandler;
+use wdc_core::tools;
 
 use super::{Keep, State};
 use crate::core::AppCore;
+use crate::demo::{self, Agent};
 
 const OPEN: &[Msg] = &[Msg::AssistOpen];
 const ANSWER: &[Msg] = &[Msg::AssistOpen, Msg::AssistQScan];
@@ -38,6 +43,157 @@ fn contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
     };
     app.platform.replace(Some(Settings { animations: false, contrast: Some(c), software: false }));
     (super::space::states().into_iter().find(|s| s.name == "loaded").expect("a state of that name").fill)(app, lang)
+}
+
+const TALK_DOCKED: &[Msg] = &[Msg::AssistOpen, Msg::AssistDock];
+
+/// The loaded Space screen.
+fn loaded(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    (super::space::states().into_iter().find(|s| s.name == "loaded").expect("a state of that name").fill)(app, lang)
+}
+
+/// The agent waits for a message.
+fn listen(app: &AppCore) {
+    app.wait_asked(&json!({ "do": "ask" })).expect("the demo agent asks");
+}
+
+/// The agent's wait ended at its time: it still counts as listening for a while.
+fn returned(app: &AppCore) {
+    app.wait_asked(&json!({ "do": "end" })).expect("the demo agent's wait ends");
+}
+
+fn reply(app: &AppCore, text: &str) {
+    app.call(tools::REPLY, &json!({ "text": text }), &AtomicBool::new(false)).expect("the demo agent replies");
+}
+
+/// The words of the demonstration conversation.
+fn words(lang: Lang) -> [&'static str; 4] {
+    match lang {
+        Lang::En => [
+            "What takes the most room?",
+            "The caches of the demonstration editor. I can draft a plan that moves them to quarantine; nothing changes until you approve it in the app.",
+            "Draft it, please.",
+            "Are you still there?",
+        ],
+        Lang::PtBr => [
+            "O que ocupa mais espaço?",
+            "Os caches do editor de demonstração. Posso montar um plano para movê-los para a quarentena; nada muda até você aprovar no app.",
+            "Pode montar o plano.",
+            "Você ainda está aí?",
+        ],
+    }
+}
+
+/// A connected agent that listened, was asked and answered.
+fn talked(app: &Arc<AppCore>, lang: Lang) -> Agent {
+    loaded(app, lang);
+    let agent = demo::connect_agent(app);
+    let [asked, answer, ..] = words(lang);
+    listen(app);
+    app.write_to_agent(asked).expect("written");
+    listen(app);
+    reply(app, answer);
+    agent
+}
+
+fn never(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    loaded(app, lang);
+    Some(demo::connect_agent(app))
+}
+
+fn listening(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    loaded(app, lang);
+    let agent = demo::connect_agent(app);
+    returned(app);
+    Some(agent)
+}
+
+fn conversation(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = talked(app, lang);
+    returned(app);
+    Some(agent)
+}
+
+fn working(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = talked(app, lang);
+    app.write_to_agent(words(lang)[2]).expect("written");
+    listen(app);
+    Some(agent)
+}
+
+/// The one state that needs time to pass: an ask with nothing heard after it for over 5 s.
+/// No reply here: one would count the agent as working for half a minute.
+fn stopped(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    loaded(app, lang);
+    let agent = demo::connect_agent(app);
+    listen(app);
+    app.write_to_agent(words(lang)[0]).expect("written");
+    listen(app);
+    listen(app);
+    std::thread::sleep(std::time::Duration::from_millis(5200));
+    app.write_to_agent(words(lang)[3]).expect("written");
+    Some(agent)
+}
+
+fn paused(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = talked(app, lang);
+    app.pause_agent();
+    app.write_to_agent(words(lang)[2]).expect("written");
+    returned(app);
+    Some(agent)
+}
+
+/// A message of a session that ended, with another agent connected and listening.
+fn not_delivered(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let agent = talked(app, lang);
+    app.write_to_agent(words(lang)[2]).expect("written");
+    drop(agent);
+    let agent = demo::connect_agent_as(app, "Second Demo Agent");
+    returned(app);
+    Some(agent)
+}
+
+fn talk_contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = conversation(app, lang);
+    let c = SystemColors {
+        window: Color32::BLACK,
+        window_text: Color32::WHITE,
+        highlight: Color32::from_rgb(26, 235, 255),
+        highlight_text: Color32::BLACK,
+        hotlight: Color32::YELLOW,
+        gray_text: Color32::from_rgb(63, 242, 63),
+    };
+    app.platform.replace(Some(Settings { animations: false, contrast: Some(c), software: false }));
+    keep
+}
+
+/// The conversation with the agent in the panel.
+fn talk() -> Vec<State> {
+    let at = |name, fill, width, height| State::new(name, fill).size(width, height).press(OPEN);
+    let regular = |name, fill| at(name, fill, 1120.0, 720.0);
+    vec![
+        State::new("talk-count", conversation),
+        State::new("talk-count-tiny", conversation).size(320.0, 200.0),
+        regular("talk-never", never),
+        regular("talk-listening", listening),
+        regular("talk-conversation", conversation),
+        regular("talk-working", working),
+        regular("talk-stopped", stopped),
+        regular("talk-paused", paused),
+        regular("talk-not-delivered", not_delivered),
+        State::new("talk-request", conversation).press(IN_PANEL),
+        regular("talk-docked", conversation).press(TALK_DOCKED),
+        regular("talk-high-contrast", talk_contrast),
+        at("talk-least", conversation, 900.0, 600.0),
+        at("talk-small", conversation, 640.0, 400.0),
+        at("talk-small-stopped", stopped, 640.0, 400.0),
+        at("talk-small-never", never, 640.0, 400.0),
+        State::new("talk-small-request", conversation).size(640.0, 400.0).press(IN_PANEL),
+        at("talk-fill", conversation, 480.0, 300.0),
+        at("talk-tiny", conversation, 320.0, 200.0),
+        at("talk-tiny-never", never, 320.0, 200.0),
+        at("talk-tiny-not-delivered", not_delivered, 320.0, 200.0),
+    ]
 }
 
 /// The loaded Space screen with the tile hidden.
@@ -158,5 +314,6 @@ pub fn states() -> Vec<State> {
     ]
     .into_iter()
     .chain(balloons())
+    .chain(talk())
     .collect()
 }

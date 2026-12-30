@@ -22,7 +22,7 @@ use super::talk::{self, Did, Talking};
 use super::tips;
 use crate::core::talk::Snapshot;
 use crate::core::{AppCore, View};
-use wdc_core::talk::Phase;
+use wdc_core::talk::{Phase, Sent};
 
 /// The panel's width where it floats or docks, and its height at the most.
 const WIDTH: f32 = 340.0;
@@ -853,7 +853,7 @@ impl Assistant {
                 rule(ui, p);
             }
             if !talk.entries.is_empty() {
-                let did = inset(ui, |ui| self.talk.history(ui, lang, d, core, talk, state.paused, &mut self.ids));
+                let did = inset(ui, |ui| self.talk.history(ui, lang, d, core, talk, &talk.entries, state.paused, &mut self.ids));
                 if matches!(did, Did::Changed) {
                     self.count_asked();
                 }
@@ -972,11 +972,23 @@ impl Assistant {
                 if balloon && d == Density::Tiny {
                     pressed = self.balloon(ui, lang, core, d, current);
                 }
-                if matches!(self.talk.history(ui, lang, d, core, talk, paused, &mut self.ids), Did::Changed) {
-                    self.count_asked();
+                // What still waits for an agent that stopped listening stays under the notice,
+                // where the end of the list shows what was just written.
+                let stopped = talk.phase == Phase::Stopped;
+                let waiting = talk.entries.iter().rev().take_while(|e| stopped && e.sent() == Some(Sent::Waiting)).count();
+                let (before, after) = talk.entries.split_at(talk.entries.len() - waiting);
+                let mut did = Did::Nothing;
+                if !before.is_empty() {
+                    did = self.talk.history(ui, lang, d, core, talk, before, paused, &mut self.ids);
                 }
-                if talk.phase == Phase::Stopped {
+                if stopped {
                     self.talk.stopped_notice(ui, lang, d, &mut self.ids);
+                }
+                if !after.is_empty() {
+                    self.talk.history(ui, lang, d, core, talk, after, paused, &mut self.ids);
+                }
+                if matches!(did, Did::Changed) {
+                    self.count_asked();
                 }
                 if ready {
                     self.asked_box(ui, lang, core, d, current);
