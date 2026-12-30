@@ -284,6 +284,8 @@ pub(super) struct Tile {
     pub open: bool,
     /// An agent is connected: a dot, and the description says so.
     pub connected: bool,
+    /// The agent's replies not seen: their count stands in the dot's place.
+    pub new_replies: usize,
 }
 
 /// What the person did with the navigation in this frame.
@@ -439,6 +441,11 @@ fn help_tile(ui: &mut egui::Ui, lang: Lang, rect: egui::Rect, tile: &Tile, label
     if tile.connected {
         said = format!("{said} {}", lang.t(Msg::AssistAgentConnected));
     }
+    match tile.new_replies {
+        0 => {}
+        1 => said = format!("{said} {}", lang.t(Msg::TalkNewOne)),
+        n => said = format!("{said} {}", lang.fmt(Msg::TalkNewMany, &[("n", &n.to_string())])),
+    }
     ui.ctx().accesskit_node_builder(id, |n| {
         n.set_expanded(tile.open);
         n.set_description(said);
@@ -461,7 +468,16 @@ fn help_tile(ui: &mut egui::Ui, lang: Lang, rect: egui::Rect, tile: &Tile, label
     } else {
         Icon::Say.paint(painter, rect.center(), size, ink);
     }
-    if tile.connected {
+    if tile.new_replies > 0 {
+        let count = if tile.new_replies > 9 { "9+".to_string() } else { tile.new_replies.to_string() };
+        let mut font = Text::Strong.font(d);
+        font.size = d.pick(14.0, 14.0, 11.0);
+        let text = painter.layout_no_wrap(count, font, p.on_primary);
+        let size = vec2((text.size().x + 8.0).max(text.size().y), text.size().y);
+        let at = egui::Rect::from_min_size(egui::pos2(rect.right() - size.x, rect.top()), size);
+        painter.rect(at, size.y / 2.0, p.primary, egui::Stroke::new(1.0, p.card), egui::StrokeKind::Outside);
+        painter.galley(at.center() - text.size() / 2.0, text, p.on_primary);
+    } else if tile.connected {
         let at = egui::pos2(rect.right() - d.pick(8.0, 5.0, 4.0), rect.top() + d.pick(7.0, 4.0, 3.0));
         painter.circle_filled(at, d.pick(4.5, 3.5, 3.0), p.teal);
     }

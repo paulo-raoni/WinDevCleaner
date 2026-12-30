@@ -276,7 +276,7 @@ impl Screen {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = density.pick(9.0, 6.0, 4.0);
                     if connected {
-                        ask::ask_box(ui, lang, density, request, &mut self.copied, Text::Section.font(density), false);
+                        ask::ask_box(ui, lang, density, ask::REQUEST, request, &mut self.copied, Text::Section.font(density), false);
                     } else {
                         // Refused, or the link is broken: the request waits, with no way in.
                         waiting(ui, density, request);

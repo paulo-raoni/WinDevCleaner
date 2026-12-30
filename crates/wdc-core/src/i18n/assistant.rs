@@ -311,4 +311,97 @@ messages! {
     ConnectPrivacy =>
         "Through WinDevCleaner, the agent and its company see names, paths and sizes of files and folders, and your programs. Not what is inside the files.",
         "Pelo WinDevCleaner, o agente e a empresa dele veem nomes, caminhos e tamanhos de arquivos e pastas, e os seus programas. Não o conteúdo dos arquivos.";
+    TalkHeading =>
+        "Talk to your agent here",
+        "Converse aqui com o seu agente";
+    TalkListenSentence =>
+        "Listen to WinDevCleaner and talk with me through the app.",
+        "Fique ouvindo o WinDevCleaner e converse comigo pelo app.";
+    TalkPasteOnce =>
+        "Paste it once into your agent.",
+        "Cole uma vez no seu agente.";
+    TalkKeepListening =>
+        "Then keep listening to WinDevCleaner.",
+        "Depois, fique ouvindo o WinDevCleaner.";
+    TalkWith =>
+        "Talking with {writer}",
+        "Falando com {writer}";
+    TalkListening =>
+        "listening to you",
+        "ouvindo você";
+    TalkWorking =>
+        "working\u{2026}",
+        "trabalhando\u{2026}";
+    TalkStopped =>
+        "The agent stopped listening. Call it again in its own window.",
+        "O agente parou de ouvir. Chame de novo na janela dele.";
+    TalkPaused =>
+        "Paused: the agent waits.",
+        "Pausado: o agente espera.";
+    TalkAgent =>
+        "Agent",
+        "Agente";
+    TalkAgentNamed =>
+        "Agent {name}",
+        "Agente {name}";
+    TalkSaid =>
+        "{writer} said:",
+        "{writer} disse:";
+    TalkYou =>
+        "You",
+        "Você";
+    TalkYouSaid =>
+        "You:",
+        "Você:";
+    TalkWaiting =>
+        "Waiting its turn",
+        "Esperando a vez";
+    TalkWaitingStopped =>
+        "Not delivered: it gets this when it listens again.",
+        "Não entregue: ele recebe quando voltar a ouvir.";
+    TalkWaitingPaused =>
+        "Paused: it gets this when you resume.",
+        "Pausado: ele recebe quando você retomar.";
+    TalkNoAnswer =>
+        "No answer.",
+        "Sem resposta.";
+    TalkNotDelivered =>
+        "Not delivered",
+        "Não entregue";
+    TalkSendTo =>
+        "Send to {writer}",
+        "Enviar para {writer}";
+    TalkDiscard =>
+        "Discard",
+        "Descartar";
+    TalkField =>
+        "Message to the agent",
+        "Mensagem para o agente";
+    TalkSend =>
+        "Send",
+        "Enviar";
+    TalkApprovesNothing =>
+        "Writing here approves nothing.",
+        "Escrever aqui não aprova nada.";
+    TalkAtLimit =>
+        "4,000 characters: that is the limit.",
+        "4.000 caracteres: é o limite.";
+    TalkTooLong =>
+        "Over 4,000 characters: not sent. Make it shorter.",
+        "Mais de 4.000 caracteres: não enviado. Encurte.";
+    TalkFull =>
+        "20 messages are waiting or not delivered: not sent. Wait, or discard one.",
+        "20 mensagens esperam ou não foram entregues: não enviado. Espere ou descarte uma.";
+    TalkNoSession =>
+        "No agent is connected: not sent.",
+        "Nenhum agente conectado: não enviado.";
+    TalkDismiss =>
+        "Dismiss",
+        "Dispensar";
+    TalkNewOne =>
+        "1 new answer",
+        "1 resposta nova";
+    TalkNewMany =>
+        "{n} new answers",
+        "{n} respostas novas";
 }

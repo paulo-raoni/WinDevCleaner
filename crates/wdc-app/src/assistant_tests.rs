@@ -428,7 +428,7 @@ fn entry(i: usize) -> wdc_core::quarantine::Entry {
     }
 }
 
-fn held(f: &Fixture, n: usize) {
+pub(crate) fn held(f: &Fixture, n: usize) {
     f.hello(true);
     wdc_core::quarantine::record(&f.data, &(0..n).map(entry).collect::<Vec<_>>()).unwrap();
     f.core.set_view(View::Quarantine);

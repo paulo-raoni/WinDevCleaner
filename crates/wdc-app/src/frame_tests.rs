@@ -666,7 +666,7 @@ fn a_cut_text_is_reachable_by_its_name_or_by_the_whole_it_was_declared_for() {
     window.draw();
     let at = egui::Rect::from_min_size(egui::pos2(10.0, 100.0), egui::vec2(80.0, 16.0));
     let cut = Painted { text: r"Explained pip\Cache".into(), ink: at, clip: at, elided: true };
-    let widget = |text: &str, rect| Widget { text: text.into(), rect, disabled: false, role: Role::Button, selected: None, checked: None, expanded: None, description: None };
+    let widget = |text: &str, rect| Widget { text: text.into(), rect, disabled: false, role: Role::Button, selected: None, checked: None, expanded: None, description: None, value: None, presses: false, live: false };
     let (here, elsewhere) = (at.expand(4.0), at.translate(egui::vec2(0.0, 200.0)));
     let whole = r"Explained C:\Users\demo\pip\Cache";
     let declared = vec![(cut.text.clone(), whole.to_string())];
@@ -733,7 +733,7 @@ fn a_title_declares_its_short_form_itself() {
             let b = node.bounds().expect("bounds");
             let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
             let name = node.label().expect("a name").to_string();
-            window.widgets = vec![Widget { text: name, rect, disabled: false, role: Role::Heading, selected: None, checked: None, expanded: None, description: None }];
+            window.widgets = vec![Widget { text: name, rect, disabled: false, role: Role::Heading, selected: None, checked: None, expanded: None, description: None, value: None, presses: false, live: false }];
             window.painted = out.shapes.iter().filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) => {
                     ink = t.visual_bounding_rect();

@@ -367,6 +367,8 @@ impl Talk {
         // The one that is put back goes first, so that this same ask can give it again.
         let mut changed = args.get("back").and_then(Value::as_u64).is_some_and(|id| self.back(id));
         let before = self.shown;
+        // An ask can also end the wait for an answer, with the phase as it was.
+        let unanswered = self.no_answers();
         let mut given = None;
         let mut answer = json!({ "status": "nothing" });
         match todo {
@@ -379,8 +381,12 @@ impl Talk {
             Some("end") => self.end(now),
             _ => {}
         }
-        changed |= given.is_some() || self.shown != before;
+        changed |= given.is_some() || self.shown != before || self.no_answers() != unanswered;
         Ok(Asked { answer, given, changed })
+    }
+
+    fn no_answers(&self) -> usize {
+        self.entries.iter().filter(|e| e.sent() == Some(Sent::NoAnswer)).count()
     }
 
     fn push(&mut self, text: String, from: From) -> u64 {
@@ -604,6 +610,35 @@ mod tests {
         assert_eq!(t.phase(at(n, 229)), Phase::Working, "from the last sign");
         t.ask(false, at(n, 230));
         assert_eq!(t.phase(at(n, 236)), Phase::Stopped, "an ask ends it");
+    }
+
+    #[test]
+    fn an_ask_that_ends_the_wait_for_an_answer_says_the_window_changed() {
+        let (mut t, n) = session("a");
+        t.write("q").unwrap();
+        let ask = |t: &mut Talk, s| t.wait_asked(&json!({ "do": "ask" }), false, at(n, s)).unwrap();
+        assert!(ask(&mut t, 0).changed, "given");
+        ask(&mut t, 1);
+        let before = t.phase(at(n, 1));
+        let last = ask(&mut t, 11);
+        assert_eq!(states(&t), [Sent::NoAnswer]);
+        assert_eq!(t.phase(at(n, 11)), before, "the phase alone would not tell");
+        assert!(last.changed);
+        assert!(!ask(&mut t, 12).changed, "and once");
+    }
+
+    #[test]
+    fn sending_again_starts_the_reply_limit_again() {
+        let (mut t, n) = session("a");
+        let id = t.write("q").unwrap();
+        t.disconnected();
+        t.connected("a");
+        for _ in 0..MOST_REPLIES {
+            t.reply("r", n).unwrap();
+        }
+        assert!(t.reply("r", n).is_err());
+        assert!(t.send_again(id));
+        assert!(t.reply("r", n).is_ok());
     }
 
     #[test]
