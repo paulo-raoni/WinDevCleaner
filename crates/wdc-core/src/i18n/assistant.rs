@@ -402,8 +402,8 @@ messages! {
         "No agent is connected: not sent.",
         "Nenhum agente conectado: não enviada.";
     TalkHint =>
-        "Write to the agent",
-        "Escreva para o agente";
+        "Write here",
+        "Escreva aqui";
     TalkDismiss =>
         "Dismiss",
         "Dispensar";

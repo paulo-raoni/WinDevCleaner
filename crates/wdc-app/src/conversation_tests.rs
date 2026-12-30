@@ -123,6 +123,19 @@ fn panel(window: &Window) -> Option<Rect> {
     }
 }
 
+/// The outline of the field's box, beside Send.
+fn field_box(window: &Window, lang: Lang) -> Rect {
+    let send = window.widget(lang.t(Msg::TalkSend)).rect;
+    window
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.bottom() - send.bottom()).abs() < 1.0 && r.rect.right() < send.left() && r.stroke.width > 0.0 => Some(r.rect),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no box beside Send {send:?}"))
+}
+
 /// No two texts of the panel lie over each other, none is cut at a side, and nothing of the
 /// screen is under it.
 fn clean(window: &Window, said: &str, wrong: &mut Vec<String>) {
@@ -1052,15 +1065,7 @@ fn the_field_is_as_tall_as_send_with_one_row_in_the_middle_and_its_hint_is_no_dr
             let _agent = make(&f, "listening");
             let mut window = panel_open(&f, width, height);
             let send = window.widget(lang.t(Msg::TalkSend)).rect;
-            let outline = window
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Rect(r) if (r.rect.bottom() - send.bottom()).abs() < 1.0 && r.rect.right() < send.left() && r.stroke.width > 0.0 => Some(r.rect),
-                    _ => None,
-                })
-                .next()
-                .unwrap_or_else(|| panic!("{said}: no box beside Send {send:?}"));
+            let outline = field_box(&window, lang);
             assert!(outline.height() >= send.height() - 0.5, "{said}: {outline:?} {send:?}");
             let hint = lang.t(Msg::TalkHint);
             let start: String = hint.chars().take(8).collect();
@@ -1072,6 +1077,48 @@ fn the_field_is_as_tall_as_send_with_one_row_in_the_middle_and_its_hint_is_no_dr
             type_in(&mut window, "x");
             assert!(window.painted.iter().all(|p| p.text != hint), "{said}");
         }
+    }
+}
+
+#[test]
+fn a_press_anywhere_in_the_fields_box_writes_in_it() {
+    let mut wrong = Vec::new();
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        for from_the_top in [true, false] {
+            let said = format!("{width}x{height}, from the top {from_the_top}");
+            let f = fixture(&format!("talk-box-{width}-{from_the_top}"), Lang::En);
+            let _agent = make(&f, "listening");
+            let mut window = panel_open(&f, width, height);
+            let outline = field_box(&window, Lang::En);
+            // Opening put the focus in the field: it is taken elsewhere first.
+            press(&mut window, Lang::En.t(Msg::TalkApprovesNothing));
+            assert_ne!(window.focused(), Some(field_id()), "{said}");
+            let y = if from_the_top { outline.top() + 2.0 } else { outline.bottom() - 2.0 };
+            window.wait(1.0);
+            window.click_at(Pos2::new(outline.center().x, y));
+            window.draw();
+            if window.focused() != Some(field_id()) {
+                wrong.push(format!("{said}: not focused: {outline:?}"));
+            }
+            type_in(&mut window, "typed");
+            if draft(&window, Lang::En) != "typed" {
+                wrong.push(format!("{said}: the draft is {:?}", draft(&window, Lang::En)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_hint_is_whole_in_a_small_window() {
+    for lang in LANGS {
+        let f = fixture(&format!("talk-hint-{}", lang.tag()), lang);
+        let _agent = make(&f, "listening");
+        let window = panel_open(&f, 640.0, 400.0);
+        let hint = lang.t(Msg::TalkHint);
+        let drawn = window.painted.iter().find(|p| p.text == hint).unwrap_or_else(|| panic!("{lang:?}: no hint"));
+        assert!(!drawn.elided && drawn.clip.contains_rect(drawn.ink), "{lang:?}: {drawn:?}");
+        assert!(field_box(&window, lang).contains_rect(drawn.ink), "{lang:?}: {drawn:?}");
     }
 }
 

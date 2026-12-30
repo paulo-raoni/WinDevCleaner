@@ -178,11 +178,11 @@ fn long(app: &Arc<AppCore>, lang: Lang) -> Keep {
     let (asked, answer) = match lang {
         Lang::En => (
             "This is a demonstration.\nLook at the caches of the demonstration editor,\nsay what a plan would move,\nand change nothing.",
-            "This is a demonstration with invented data, to show how a long answer reads in the panel. The caches of the demonstration editor are the largest group here, followed by the download cache of a package manager and the build output of a demonstration project. A plan would move the first two to quarantine, where they stay until you delete them, and would leave the build output alone because no rule knows it. Nothing happens until you approve the request in the app's own card. Words such as [Approve] or an address such as https://example.invalid/demo are only text here: they are not a button and not a link, and pressing them does nothing at all. If you want the plan, write it here, and I will draft it and ask.",
+            "This is a demonstration with invented data. The caches of the demonstration editor are the largest group here. A plan would move them to quarantine, and nothing happens until you approve it in the app's own card. [Approve] and https://example.invalid/demo are only text here.",
         ),
         Lang::PtBr => (
             "Isto é uma demonstração.\nOlhe os caches do editor de demonstração,\ndiga o que um plano moveria\ne não mude nada.",
-            "Isto é uma demonstração com dados inventados, para mostrar como uma resposta longa aparece no painel. Os caches do editor de demonstração são o maior grupo aqui, seguidos do cache de downloads de um gerenciador de pacotes e da saída de compilação de um projeto de demonstração. Um plano moveria os dois primeiros para a quarentena, onde ficam até você apagá-los, e deixaria a saída de compilação como está, porque nenhuma regra a conhece. Nada acontece até você aprovar o pedido no cartão do próprio app. Palavras como [Approve] ou um endereço como https://example.invalid/demo são só texto aqui: não são botão nem link, e clicar neles não faz nada. Se quiser o plano, escreva aqui, e eu o monto e peço.",
+            "Isto é uma demonstração com dados inventados. Os caches do editor de demonstração são o maior grupo aqui. Um plano os moveria para a quarentena, e nada acontece até você aprovar no cartão do próprio app. [Approve] e https://example.invalid/demo são só texto aqui.",
         ),
     };
     app.write_to_agent(asked).expect("written");
@@ -223,7 +223,7 @@ fn talk() -> Vec<State> {
         State::new("talk-request", conversation).press(IN_PANEL),
         regular("talk-docked", conversation).press(TALK_DOCKED),
         regular("talk-high-contrast", talk_contrast),
-        regular("talk-long", long),
+        regular("talk-long", long).press(TALK_DOCKED),
         regular("talk-request-arrived", conversation).arrival(draft, request_arrives),
         at("talk-request-arrived-small", conversation, 640.0, 400.0).arrival(draft, request_arrives),
         at("talk-least", conversation, 900.0, 600.0),

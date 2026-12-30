@@ -318,7 +318,12 @@ mod tests {
         assert_eq!(ask(&f)["status"], "message");
         f.core.pause_agent();
         agent.call(tools::REPLY, json!({ "text": "done" }));
-        until("the reply to reach the pause", || f.core.log.entries().last().is_some_and(|e| e.result.is_none() && matches!(&e.what, wdc_core::activity::What::Call { tool, .. } if tool == tools::REPLY)));
+        // The log has the entry before the conversation has the call: only a counted call keeps
+        // the agent working this long after the message was given.
+        until("the call to be counted", || {
+            f.core.fake.advance(Duration::from_secs(200));
+            f.core.conversation().phase == Phase::Working
+        });
         f.core.fake.advance(Duration::from_secs(3600));
         f.core.idle();
         assert_eq!(f.core.conversation().phase, Phase::Working);

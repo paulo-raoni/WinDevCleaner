@@ -32,8 +32,12 @@ fn say_id(entry: u64) -> egui::Id {
 
 /// The most rows of the field before it scrolls.
 const MOST_ROWS: usize = 4;
-/// What the field's box keeps around its text.
+/// What the field's box keeps over and under its text.
 const FIELD_PAD: f32 = 5.0;
+/// What it keeps at the left and at the right.
+fn field_side(d: Density) -> i8 {
+    d.pick(8, 8, 6)
+}
 /// The room between the composer's parts.
 const BETWEEN: f32 = 4.0;
 
@@ -351,7 +355,7 @@ impl Talking {
         let field = (width - send.x - 6.0).max(40.0);
         let font = font(Text::Body, d);
         let row = ui.fonts_mut(|f| f.row_height(&font));
-        let inner = (field - 2.0 * FIELD_PAD - super::kit::gutter()).max(1.0);
+        let inner = (field - 2.0 * f32::from(field_side(d)) - super::kit::gutter()).max(1.0);
         let rows = ui.painter().layout(self.draft.clone(), font, egui::Color32::PLACEHOLDER, inner).rows.len();
         let text = rows.clamp(1, most) as f32 * row;
         (vec2(field, (text + 2.0 * FIELD_PAD).ceil().max(send.y)), send, text)
@@ -404,25 +408,29 @@ impl Talking {
         }
 
         ui.painter().rect_filled(outer, 8.0, p.bg);
-        // The rows stand in the middle of a box that is taller than them.
-        let inner = outer.shrink2(vec2(FIELD_PAD, ((outer.height() - text) / 2.0).max(0.0)));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("talk-field-box"));
+        // The rows stand in the middle of a box that is taller than them. What is around them is
+        // the field's own margin, not the box's, so that a press anywhere in the box is the
+        // field's.
+        let spare = (outer.height() - text).max(0.0);
+        let top = (spare / 2.0).floor();
+        let side = field_side(d);
+        let around = egui::Margin { left: side, right: side, top: top as i8, bottom: (spare - top).floor() as i8 };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(outer).id_salt("talk-field-box"));
         // Nothing moves and nothing blinks: a waiting panel draws no frames.
         child.visuals_mut().text_cursor.blink = false;
         let before = self.draft.clone();
-        let scroll = egui::ScrollArea::vertical().id_salt("talk-field-scroll").auto_shrink([false, false]).max_height(inner.height());
+        let scroll = egui::ScrollArea::vertical().id_salt("talk-field-scroll").auto_shrink([false, false]).max_height(outer.height());
         let output = super::kit::scroll(&mut child, scroll, |ui| {
             // One row, ending in a sign where the field is too narrow for it: left to itself the
             // hint would wrap out of the box.
             let mut hint = LayoutJob::simple_singleline(lang.t(Msg::TalkHint).to_string(), font(Text::Body, d), p.text_3);
-            hint.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
+            hint.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width() - 2.0 * f32::from(side));
             let hint = ui.painter().layout_job(hint);
             egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .font(font(Text::Body, d))
                 .text_color(p.text)
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin::ZERO)
+                .frame(egui::Frame::NONE.inner_margin(around))
                 .desired_width(ui.available_width())
                 .desired_rows(1)
                 .hint_text(hint)
