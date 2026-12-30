@@ -478,6 +478,48 @@ mod tests {
         assert!(!control.state().refusing);
     }
 
+    #[test]
+    fn a_handler_without_waits_answers_as_an_old_app() {
+        let control = LinkControl::new();
+        let handler = Arc::new(Echo { log: Mutex::new(vec![]) });
+        let (mut server_side, client_side) = pair();
+        let (c2, h2) = (control.clone(), handler.clone());
+        let t = std::thread::spawn(move || serve_session(&mut server_side, &c2, h2.as_ref()));
+        let mut client = Client::handshake(client_side, "Test Agent").unwrap();
+        let got = client.call(crate::tools::WAIT_FOR_MESSAGE, serde_json::json!({ "do": "ask" }));
+        assert_eq!(got, CallOutcome::Failed("unknown tool `wait_for_message`".into()));
+        client.bye();
+        t.join().unwrap();
+    }
+}
+
+/// The tests of a wait through the session: on every platform, over lines in memory.
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    struct Line {
+        rx: mpsc::Receiver<String>,
+        tx: mpsc::Sender<String>,
+    }
+    impl LineConn for Line {
+        fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+            match self.rx.recv_timeout(timeout) {
+                Ok(line) => Ok(Some(line)),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            }
+        }
+        fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+            self.tx.send(line.to_string()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    fn pair() -> (Line, Line) {
+        let ((to_server, from_client), (to_client, from_server)) = (mpsc::channel(), mpsc::channel());
+        (Line { rx: from_client, tx: to_client }, Line { rx: from_server, tx: to_server })
+    }
+
     /// Records what reached the app of waits and calls.
     #[derive(Default)]
     struct Waiting {
@@ -548,19 +590,5 @@ mod tests {
         t.join().unwrap();
         let log = handler.log.lock().unwrap().clone();
         assert_eq!(log[2..], ["not given".to_string(), "disconnected".to_string()]);
-    }
-
-    #[test]
-    fn a_handler_without_waits_answers_as_an_old_app() {
-        let control = LinkControl::new();
-        let handler = Arc::new(Echo { log: Mutex::new(vec![]) });
-        let (mut server_side, client_side) = pair();
-        let (c2, h2) = (control.clone(), handler.clone());
-        let t = std::thread::spawn(move || serve_session(&mut server_side, &c2, h2.as_ref()));
-        let mut client = Client::handshake(client_side, "Test Agent").unwrap();
-        let got = client.call(crate::tools::WAIT_FOR_MESSAGE, serde_json::json!({ "do": "ask" }));
-        assert_eq!(got, CallOutcome::Failed("unknown tool `wait_for_message`".into()));
-        client.bye();
-        t.join().unwrap();
     }
 }

@@ -726,6 +726,17 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_that_ended_any_other_way_hands_nothing_over() {
+        use wait::testing::Way;
+        let given: Vec<(Way, Option<String>)> = [Way::Replaced, Way::InputGone, Way::Time]
+            .into_iter()
+            .map(|way| (way, wait::testing::hand_over_ended(&Shared::new(), 3, way)))
+            .filter(|(_, got)| got.is_some())
+            .collect();
+        assert!(given.is_empty(), "an ended wait was given a message: {given:?}");
+    }
+
+    #[test]
     fn a_wait_returns_before_each_clients_own_limit() {
         let t = wait::Times::default();
         let secs = |name: &str| t.for_client(name).as_secs();

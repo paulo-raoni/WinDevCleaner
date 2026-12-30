@@ -117,20 +117,31 @@ fn announced(ui: &Ui, id: egui::Id) {
 }
 
 /// "Talking with <name>" and what the agent does, in words.
-pub(super) fn header(ui: &mut Ui, lang: Lang, d: Density, talk: &Snapshot, paused: bool) {
+pub(super) fn header(ui: &mut Ui, lang: Lang, d: Density, talk: &Snapshot, paused: bool, pinned: bool) {
     let p = Palette::of(ui);
     let Some(name) = &talk.name else { return };
     let with = lang.fmt(Msg::TalkWith, &[("writer", &writer(lang, name))]);
     heading_line(ui, &with, font(Text::Strong, d), p.text);
+    if talk.phase == Phase::Stopped {
+        if !pinned {
+            stopped_line(ui, lang, d);
+        }
+        return;
+    }
     let state = match talk.phase {
-        // Its notice says it.
-        Phase::Stopped => return,
         _ if paused => Msg::TalkPaused,
         Phase::Working => Msg::TalkWorking,
-        Phase::Listening | Phase::Never => Msg::TalkListening,
+        Phase::Listening | Phase::Never | Phase::Stopped => Msg::TalkListening,
     };
     let shown = heading_line(ui, lang.t(state), font(Text::Body, d), p.text_2);
     announced(ui, shown.id);
+}
+
+/// The header's state of an agent that stopped listening. The notice under it is what a screen
+/// reader hears announced, so this one is not.
+pub(super) fn stopped_line(ui: &mut Ui, lang: Lang, d: Density) {
+    let p = Palette::of(ui);
+    heading_line(ui, lang.t(Msg::TalkHeaderStopped), font(Text::Body, d), p.amber);
 }
 
 /// What a state line says under a message of the person.
@@ -139,6 +150,8 @@ fn state_of(sent: Sent, talk: &Snapshot, paused: bool) -> Option<Msg> {
     match sent {
         Sent::Waiting if stopped => Some(Msg::TalkWaitingStopped),
         Sent::Waiting if paused => Some(Msg::TalkWaitingPaused),
+        // Connected is not listening.
+        Sent::Waiting if talk.name.is_some() && talk.phase == Phase::Never => Some(Msg::TalkWaitingNever),
         Sent::Waiting => Some(Msg::TalkWaiting),
         Sent::NoAnswer => Some(Msg::TalkNoAnswer),
         Sent::NotDelivered => Some(Msg::TalkNotDelivered),
@@ -331,23 +344,25 @@ impl Talking {
         note.into_iter().chain([lay(Msg::TalkApprovesNothing, p.text_2)]).collect()
     }
 
-    /// The field's width beside Send, and its height for the draft, of `most` rows at the most.
-    fn field_size(&self, ui: &Ui, lang: Lang, d: Density, width: f32, most: usize) -> (egui::Vec2, egui::Vec2) {
+    /// The field's width beside Send, and its height for the draft, of `most` rows at the most
+    /// and never less than Send's; then Send's size, and the height of the rows.
+    fn field_size(&self, ui: &Ui, lang: Lang, d: Density, width: f32, most: usize) -> (egui::Vec2, egui::Vec2, f32) {
         let send = Self::send_button(lang, d).measure(ui, width);
         let field = (width - send.x - 6.0).max(40.0);
         let font = font(Text::Body, d);
         let row = ui.fonts_mut(|f| f.row_height(&font));
         let inner = (field - 2.0 * FIELD_PAD - super::kit::gutter()).max(1.0);
         let rows = ui.painter().layout(self.draft.clone(), font, egui::Color32::PLACEHOLDER, inner).rows.len();
-        (vec2(field, (rows.clamp(1, most) as f32 * row + 2.0 * FIELD_PAD).ceil()), send)
+        let text = rows.clamp(1, most) as f32 * row;
+        (vec2(field, (text + 2.0 * FIELD_PAD).ceil().max(send.y)), send, text)
     }
 
     /// The height the field, Send and the lines under them take, `room` being all there is.
     pub(super) fn composer_height(&self, ui: &Ui, lang: Lang, d: Density, width: f32, room: f32) -> (f32, usize) {
         let lines: f32 = self.lines(ui, lang, d, width).iter().map(|g| g.size().y + BETWEEN).sum();
         let most = Self::rows_that_fit(ui, d, room - lines - d.pick(90.0, 60.0, 30.0));
-        let (field, send) = self.field_size(ui, lang, d, width, most);
-        (field.y.max(send.y) + lines, most)
+        let (field, _, _) = self.field_size(ui, lang, d, width, most);
+        (field.y + lines, most)
     }
 
     /// The field, Send and what is under them. Returns whether a message went.
@@ -366,9 +381,8 @@ impl Talking {
         let id = field_id();
         ids.push(id);
         let width = ui.available_width();
-        let (field, send_size) = self.field_size(ui, lang, d, width, most);
-        let height = field.y.max(send_size.y);
-        let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let (field, send_size, text) = self.field_size(ui, lang, d, width, most);
+        let (row, _) = ui.allocate_exact_size(vec2(width, field.y), Sense::hover());
         let outer = Rect::from_min_size(pos2(row.left(), row.bottom() - field.y), field);
 
         // As it was before what was pressed above could ask for the focus: that press is not
@@ -390,13 +404,19 @@ impl Talking {
         }
 
         ui.painter().rect_filled(outer, 8.0, p.bg);
-        let inner = outer.shrink(FIELD_PAD);
+        // The rows stand in the middle of a box that is taller than them.
+        let inner = outer.shrink2(vec2(FIELD_PAD, ((outer.height() - text) / 2.0).max(0.0)));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("talk-field-box"));
         // Nothing moves and nothing blinks: a waiting panel draws no frames.
         child.visuals_mut().text_cursor.blink = false;
         let before = self.draft.clone();
         let scroll = egui::ScrollArea::vertical().id_salt("talk-field-scroll").auto_shrink([false, false]).max_height(inner.height());
         let output = super::kit::scroll(&mut child, scroll, |ui| {
+            // One row, ending in a sign where the field is too narrow for it: left to itself the
+            // hint would wrap out of the box.
+            let mut hint = LayoutJob::simple_singleline(lang.t(Msg::TalkHint).to_string(), font(Text::Body, d), p.text_3);
+            hint.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
+            let hint = ui.painter().layout_job(hint);
             egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .font(font(Text::Body, d))
@@ -405,6 +425,7 @@ impl Talking {
                 .margin(egui::Margin::ZERO)
                 .desired_width(ui.available_width())
                 .desired_rows(1)
+                .hint_text(hint)
                 .char_limit(MOST_TEXT)
                 .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
                 .show(ui)

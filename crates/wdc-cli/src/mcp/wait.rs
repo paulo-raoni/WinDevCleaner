@@ -424,4 +424,28 @@ pub(crate) mod testing {
         std::mem::forget(waiting);
         got
     }
+
+    /// The ways other than a cancellation that a wait can end before the last look.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Way {
+        Replaced,
+        InputGone,
+        Time,
+    }
+
+    /// A wait that ended this way, holding a message.
+    pub(crate) fn hand_over_ended(shared: &Arc<Shared>, id: u64, way: Way) -> Option<String> {
+        let time = if matches!(way, Way::Time) { Duration::ZERO } else { Duration::from_secs(60) };
+        let waiting = Waiting::begin(shared, time, Box::new(|| false));
+        let newer = matches!(way, Way::Replaced).then(|| Waiting::begin(shared, time, Box::new(|| false)));
+        if matches!(way, Way::InputGone) {
+            shared.input_ended.send_replace(true);
+        }
+        let held = Held { id, text: "typed".into(), wait: waiting.0.clone() };
+        shared.out.lock().unwrap().held = Some(held);
+        let got = waiting.hand_over(&RequestId::Number(1));
+        std::mem::forget(waiting);
+        std::mem::forget(newer);
+        got
+    }
 }

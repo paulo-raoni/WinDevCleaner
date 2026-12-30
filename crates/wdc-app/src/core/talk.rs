@@ -93,6 +93,7 @@ impl AppCore {
         let mut state = self.talk_lock();
         if tool == tools::REPLY {
             state.reply_entry = Some(entry);
+            state.talk.reply_started(now);
         } else {
             state.talk.call_started(now);
         }
@@ -105,6 +106,7 @@ impl AppCore {
         let reply = state.reply_entry == Some(entry);
         if reply {
             state.reply_entry = None;
+            state.talk.reply_finished(now);
         } else {
             state.talk.call_finished(now);
         }
@@ -306,6 +308,24 @@ mod tests {
         assert_eq!(ask(&f)["status"], "nothing");
         f.core.wait_not_given();
         assert_eq!(f.core.conversation().entries[0].sent(), Some(Sent::Given));
+    }
+
+    #[test]
+    fn a_reply_waiting_at_the_pause_keeps_the_agent_working_however_long() {
+        let f = Fixture::new("talk-reply-paused");
+        let mut agent = Agent::connect(&f);
+        f.core.write_to_agent("one").unwrap();
+        assert_eq!(ask(&f)["status"], "message");
+        f.core.pause_agent();
+        agent.call(tools::REPLY, json!({ "text": "done" }));
+        until("the reply to reach the pause", || f.core.log.entries().last().is_some_and(|e| e.result.is_none() && matches!(&e.what, wdc_core::activity::What::Call { tool, .. } if tool == tools::REPLY)));
+        f.core.fake.advance(Duration::from_secs(3600));
+        f.core.idle();
+        assert_eq!(f.core.conversation().phase, Phase::Working);
+        f.core.resume_agent();
+        assert_eq!(agent.result().unwrap(), json!({ "status": "shown" }));
+        f.core.fake.advance(Duration::from_secs(30));
+        assert_eq!(f.core.conversation().phase, Phase::Stopped, "its end is no other call");
     }
 
     #[test]

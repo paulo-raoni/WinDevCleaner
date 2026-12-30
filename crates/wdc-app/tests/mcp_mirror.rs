@@ -566,13 +566,14 @@ fn conversation(protocol: Protocol, tag: &str) {
     let wait = |mcp: &mut McpClient| {
         mcp.send_request("tools/call", serde_json::json!({ "name": "wait_for_message", "arguments": {} }))
     };
-    let listening = || {
+    let until_phase = |what: &str, done: &dyn Fn(Phase) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(60);
-        while core.conversation().phase != Phase::Listening {
-            assert!(Instant::now() < deadline, "the agent never listened");
+        while !done(core.conversation().phase) {
+            assert!(Instant::now() < deadline, "{what}");
             std::thread::sleep(Duration::from_millis(20));
         }
     };
+    let listening = || until_phase("the agent never listened", &|p| p == Phase::Listening);
 
     let first = wait(&mut mcp);
     listening();
@@ -585,6 +586,9 @@ fn conversation(protocol: Protocol, tag: &str) {
     let said: Vec<String> = core.conversation().entries.iter().map(|e| e.text.clone()).collect();
     assert_eq!(said, ["what is big?", "the caches"]);
 
+    // The first wait's last ask still counts for a few seconds: once it no longer does, only the
+    // second wait can make the agent listen again.
+    until_phase("the first wait's asks never grew old", &|p| p != Phase::Listening);
     let second = wait(&mut mcp);
     listening();
     let r = mcp.call("quarantine", serde_json::json!({}));

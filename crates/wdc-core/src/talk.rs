@@ -316,6 +316,22 @@ impl Talk {
         Ok(())
     }
 
+    /// A `reply` begins: it is under way, at the pause gate too, so the agent is working. It is
+    /// not "any other call": its end leaves no sign of its own, so what follows is what the reply
+    /// itself left.
+    pub fn reply_started(&mut self, now: Instant) {
+        // GUARD-BEGIN(talk-replying)
+        self.calls += 1;
+        // GUARD-END(talk-replying)
+        self.shown = self.phase(now);
+    }
+
+    /// A `reply` ends, shown or refused.
+    pub fn reply_finished(&mut self, now: Instant) {
+        self.calls = self.calls.saturating_sub(1);
+        self.shown = self.phase(now);
+    }
+
     /// Any other call of the agent begins.
     pub fn call_started(&mut self, now: Instant) {
         self.calls += 1;
@@ -596,6 +612,32 @@ mod tests {
         t.reply("r", at(n, 600)).unwrap();
         assert_eq!(t.phase(at(n, 629)), Phase::Working);
         assert_eq!(t.phase(at(n, 630)), Phase::Stopped);
+    }
+
+    #[test]
+    fn a_reply_under_way_is_working_however_long_and_its_end_is_not_another_call() {
+        let (mut t, n) = session("a");
+        t.write("q").unwrap();
+        t.ask(false, n);
+        t.reply_started(at(n, 100));
+        let far = at(n, 5000);
+        let phase = t.phase(far);
+        guard_assert!("talk-replying", phase == Phase::Working, "a reply at the pause is under way: {phase:?}");
+        // A shown one counts for its 30 s and no longer.
+        t.reply("r", far).unwrap();
+        t.reply_finished(far);
+        assert_eq!(t.phase(at(n, 5029)), Phase::Working);
+        assert_eq!(t.phase(at(n, 5030)), Phase::Stopped);
+        // A refused one adds nothing.
+        t.reply_started(at(n, 6000));
+        t.reply_finished(at(n, 6001));
+        assert_eq!(t.phase(at(n, 6001)), Phase::Stopped);
+        // The end of a session leaves none counted.
+        t.reply_started(at(n, 7000));
+        t.disconnected();
+        t.connected("a");
+        t.ask(false, at(n, 7001));
+        assert_eq!(t.phase(at(n, 7006)), Phase::Stopped);
     }
 
     #[test]

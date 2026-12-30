@@ -939,10 +939,18 @@ impl Assistant {
         let fixed = above >= d.pick(160.0, 120.0, 90.0) && bar.is_none();
         let mut pressed = None;
         let mut top = area.top();
+        // Where the header scrolls with what was said, that the agent stopped stays in view.
+        let pinned = !fixed && talk.phase == Phase::Stopped;
+        if pinned {
+            let at = Rect::from_min_max(pos2(inner.left(), top + 2.0), pos2(inner.right(), area.bottom()));
+            let mut head = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("talk-stopped-head"));
+            talk::stopped_line(&mut head, lang, d);
+            top = head.min_rect().bottom();
+        }
         if fixed {
             let mut head = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(inner.left(), top + gap), pos2(inner.right(), area.bottom()))).id_salt("talk-head"));
             head.spacing_mut().item_spacing.y = 0.0;
-            talk::header(&mut head, lang, d, talk, paused);
+            talk::header(&mut head, lang, d, talk, paused, false);
             top = head.min_rect().bottom() + gap;
         }
         let list = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), (area.bottom() - pad - composer - gap).max(top)));
@@ -964,7 +972,7 @@ impl Assistant {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, gap);
                 if !fixed {
-                    talk::header(ui, lang, d, talk, paused);
+                    talk::header(ui, lang, d, talk, paused, pinned);
                 }
                 let ready = self.ready.as_ref().is_some_and(|r| r.view == current);
                 let balloon = current != View::Settings && !ready;

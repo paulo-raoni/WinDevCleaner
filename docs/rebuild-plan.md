@@ -1176,6 +1176,12 @@ paste).
   after another call and 30 s after a reply. Otherwise it stopped listening. A message has no answer
   once waits went on for 10 s past the first after it was given, since a client may send `reply` and
   the next wait together.
+- **A reply waiting at the pause is under way** (the agent is working, shown as paused), however
+  long: it is the person who holds it, so nothing says the agent stopped. Its end is no other call.
+- **A connected agent that never listened** has its messages wait "until it listens": connected is
+  not listening.
+- **That the agent stopped is in view in the header**, in words, since the notice can scroll away;
+  only the notice is announced.
 - **Held messages.** A session's end holds what was not delivered: it is never given to a later
   agent by itself, even one of the same name (the name is self-reported); the person sends it to the
   present one or discards it.

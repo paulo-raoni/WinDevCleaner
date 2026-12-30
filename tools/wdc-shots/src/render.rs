@@ -148,6 +148,14 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             }
         }
     }
+    if let Some(arrival) = state.arrival {
+        let (app, _) = filled.as_ref().ok_or("the app was not built")?;
+        // Opening the panel in a conversation put the focus in its field.
+        harness.event(egui::Event::Text((arrival.draft)(lang).to_string()));
+        harness.run_steps(STEPS);
+        (arrival.arrives)(app, lang);
+        harness.run_steps(STEPS);
+    }
     let late = state.late_agent.then(|| filled.as_ref().map(|(app, _)| crate::demo::connect_agent(app))).flatten();
     if late.is_some() {
         harness.run_steps(STEPS);

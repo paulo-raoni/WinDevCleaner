@@ -335,6 +335,9 @@ messages! {
     TalkStopped =>
         "The agent stopped listening. Call it again in its own window.",
         "O agente parou de ouvir. Chame de novo na janela dele.";
+    TalkHeaderStopped =>
+        "stopped listening",
+        "parou de ouvir";
     TalkPaused =>
         "Paused: the agent waits.",
         "Pausado: o agente espera.";
@@ -356,6 +359,9 @@ messages! {
     TalkWaiting =>
         "Waiting its turn",
         "Esperando a vez";
+    TalkWaitingNever =>
+        "Waiting: it gets this when it listens to you.",
+        "Esperando: ele recebe quando ouvir você.";
     TalkWaitingStopped =>
         "Not delivered: it gets this when it listens again.",
         "Não entregue: ele recebe quando voltar a ouvir.";
@@ -388,13 +394,16 @@ messages! {
         "4.000 caracteres: é o limite.";
     TalkTooLong =>
         "Over 4,000 characters: not sent. Make it shorter.",
-        "Mais de 4.000 caracteres: não enviado. Encurte.";
+        "Mais de 4.000 caracteres: não enviada. Encurte.";
     TalkFull =>
         "20 messages are waiting or not delivered: not sent. Wait, or discard one.",
-        "20 mensagens esperam ou não foram entregues: não enviado. Espere ou descarte uma.";
+        "20 mensagens esperam ou não foram entregues: não enviada. Espere ou descarte uma.";
     TalkNoSession =>
         "No agent is connected: not sent.",
-        "Nenhum agente conectado: não enviado.";
+        "Nenhum agente conectado: não enviada.";
+    TalkHint =>
+        "Write to the agent",
+        "Escreva para o agente";
     TalkDismiss =>
         "Dismiss",
         "Dispensar";

@@ -165,7 +165,7 @@ fn small_texts(window: &Window, at: Rect, lang: Lang) -> Vec<(f32, String)> {
     }
     let mut out = Vec::new();
     window.shapes.iter().for_each(|s| walk(&s.shape, at, &mut out));
-    let states = [Msg::TalkWaiting, Msg::TalkWaitingPaused, Msg::TalkWaitingStopped, Msg::TalkNoAnswer, Msg::TalkNotDelivered, Msg::AssistReady].map(|m| lang.t(m));
+    let states = [Msg::TalkWaiting, Msg::TalkWaitingPaused, Msg::TalkWaitingNever, Msg::TalkWaitingStopped, Msg::TalkNoAnswer, Msg::TalkNotDelivered, Msg::AssistReady].map(|m| lang.t(m));
     out.retain(|(size, text)| *size < if states.contains(&text.as_str()) { 13.0 } else { 14.0 });
     out
 }
@@ -300,7 +300,7 @@ fn each_state_says_what_it_is() {
         assert!(window.find(&with).is_some(), "{:#?}", window.widgets);
         assert!(window.widget(t(Msg::TalkListening)).live);
         check("working", &[Msg::TalkWorking], &[Msg::TalkWaiting]);
-        check("stopped", &[Msg::TalkStopped, Msg::TalkListenSentence, Msg::TalkWaitingStopped, Msg::TalkField], &[Msg::TalkListening]);
+        check("stopped", &[Msg::TalkHeaderStopped, Msg::TalkStopped, Msg::TalkListenSentence, Msg::TalkWaitingStopped, Msg::TalkField], &[Msg::TalkListening]);
         check("paused", &[Msg::TalkPaused, Msg::TalkWaitingPaused], &[Msg::TalkListening]);
         let (window, _f) = check("not-delivered", &[Msg::TalkNotDelivered, Msg::TalkDiscard], &[]);
         let send_to = t(Msg::TalkSendTo).replace("{writer}", &writer(lang, "Other Agent"));
@@ -962,11 +962,140 @@ fn high_contrast_uses_the_systems_colours_alone_and_the_bubbles_read() {
             ("a state line", p.text_3, p.card),
             ("the field's words", p.text, p.bg),
             ("a note", p.amber, p.card),
+            ("the header's stopped line", p.amber, p.card),
         ] {
             let c = contrast(fg, bg);
             assert!(c >= 4.5, "{theme}: {what} is {c:.2}:1");
         }
     }
+}
+
+#[test]
+fn a_reply_at_the_pause_shows_paused_and_not_stopped_however_long() {
+    for lang in LANGS {
+        let f = fixture(&format!("talk-gate-{}", lang.tag()), lang);
+        let mut agent = Agent::connect(&f);
+        listen(&f);
+        f.core.write_to_agent("one").unwrap();
+        listen(&f);
+        f.core.pause_agent();
+        agent.call(tools::REPLY, json!({ "text": "late words" }));
+        until("the reply to reach the pause", || {
+            f.core.log.entries().iter().any(|e| matches!(&e.what, wdc_core::activity::What::Call { tool, .. } if tool == tools::REPLY))
+        });
+        // The log has the entry before the conversation has the call.
+        until("the call to be counted", || {
+            f.core.fake.advance(Duration::from_secs(200));
+            f.core.conversation().phase == wdc_core::talk::Phase::Working
+        });
+        f.core.fake.advance(Duration::from_secs(3600));
+        f.core.idle();
+        f.core.write_to_agent("two").unwrap();
+        let mut window = panel_open(&f, 1120.0, 720.0);
+        assert!(window.find(lang.t(Msg::TalkPaused)).is_some(), "{lang:?}: {:#?}", window.widgets);
+        assert!(window.find(lang.t(Msg::TalkStopped)).is_none() && window.find(lang.t(Msg::TalkHeaderStopped)).is_none());
+        assert!(window.find(lang.t(Msg::TalkWaitingPaused)).is_some(), "{lang:?}: {:#?}", window.widgets);
+        assert!(window.find(&said(lang, AGENT, "late words")).is_none());
+        f.core.resume_agent();
+        agent.result().unwrap();
+        window.draw();
+        assert!(window.find(&said(lang, AGENT, "late words")).is_some(), "{lang:?}: {:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn a_message_to_an_agent_that_never_listened_says_it_waits_for_it_to_listen() {
+    for lang in LANGS {
+        let f = fixture(&format!("talk-unheard-{}", lang.tag()), lang);
+        let agent = make(&f, "not-delivered");
+        drop(agent);
+        until("the agent to leave", || f.core.conversation().name.is_none());
+        let _third = Agent::connect_as(&f, "Third Agent");
+        let id = f.core.conversation().entries.iter().find(|e| e.sent() == Some(Sent::NotDelivered)).unwrap().id;
+        assert!(f.core.send_again(id));
+        let mut window = panel_open(&f, 1120.0, 720.0);
+        assert!(window.find(lang.t(Msg::TalkWaitingNever)).is_some(), "{lang:?}: {:#?}", window.widgets);
+        assert!(window.find(lang.t(Msg::TalkWaiting)).is_none());
+        f.core.pause_agent();
+        window.draw();
+        assert!(window.find(lang.t(Msg::TalkWaitingPaused)).is_some() && window.find(lang.t(Msg::TalkWaitingNever)).is_none());
+    }
+}
+
+#[test]
+fn a_stopped_agent_is_said_at_the_top_in_view_and_announced_once() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (480.0, 300.0), (320.0, 200.0)] {
+        for lang in LANGS {
+            let said = format!("{width}x{height} {lang:?}");
+            let f = fixture(&format!("talk-header-{width}-{}", lang.tag()), lang);
+            let _agent = make(&f, "stopped");
+            let window = panel_open(&f, width, height);
+            let line = lang.t(Msg::TalkHeaderStopped);
+            let at = panel(&window).unwrap();
+            let seen = window.painted.iter().any(|p| p.text == line && p.clip.contains_rect(p.ink) && at.contains_rect(p.ink));
+            assert!(seen, "{said}: not in view: {:#?}", window.painted);
+            assert!(!window.widget(line).live, "{said}: only the notice is announced");
+            if width > 480.0 {
+                assert!(window.widget(lang.t(Msg::TalkStopped)).live, "{said}");
+            }
+            assert_eq!(window.all(line).len(), 1, "{said}");
+        }
+    }
+}
+
+#[test]
+fn the_field_is_as_tall_as_send_with_one_row_in_the_middle_and_its_hint_is_no_draft() {
+    for (width, height) in SIZES {
+        for lang in LANGS {
+            let said = format!("{width}x{height} {lang:?}");
+            let f = fixture(&format!("talk-field-{width}-{}", lang.tag()), lang);
+            let _agent = make(&f, "listening");
+            let mut window = panel_open(&f, width, height);
+            let send = window.widget(lang.t(Msg::TalkSend)).rect;
+            let outline = window
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if (r.rect.bottom() - send.bottom()).abs() < 1.0 && r.rect.right() < send.left() && r.stroke.width > 0.0 => Some(r.rect),
+                    _ => None,
+                })
+                .next()
+                .unwrap_or_else(|| panic!("{said}: no box beside Send {send:?}"));
+            assert!(outline.height() >= send.height() - 0.5, "{said}: {outline:?} {send:?}");
+            let hint = lang.t(Msg::TalkHint);
+            let start: String = hint.chars().take(8).collect();
+            let drawn = window.painted.iter().find(|p| p.text == hint).unwrap_or_else(|| panic!("{said}: no hint {start}"));
+            assert!((drawn.ink.center().y - outline.center().y).abs() <= 3.0, "{said}: {:?} {outline:?}", drawn.ink);
+            assert_eq!(draft(&window, lang), "", "{said}");
+            window.key(Key::Enter);
+            assert!(entries(&f).is_empty(), "{said}: the hint is never sent");
+            type_in(&mut window, "x");
+            assert!(window.painted.iter().all(|p| p.text != hint), "{said}");
+        }
+    }
+}
+
+/// In place of the screen, a conversation keeps the panel's bar above the list where there is
+/// room for it over the field, and lets it scroll away with what was said where there is not.
+#[test]
+fn in_a_conversation_in_a_small_window_the_bar_stays_where_there_is_room() {
+    let mut wrong = Vec::new();
+    for (width, height, stays) in [(480.0, 450.0, true), (320.0, 200.0, false)] {
+        let f = fixture(&format!("talk-bar-{width}"), Lang::En);
+        let _agent = make(&f, "listening");
+        for n in 0..20 {
+            reply(&f, &format!("answer {n} {}", "word ".repeat(40)));
+        }
+        let window = panel_open(&f, width, height);
+        let Layout::Fill(at) = window.app.assistant() else { panic!("{width}x{height}: not in place of the screen: {:?}", window.app.assistant()) };
+        assert_eq!(at.height() >= 240.0, stays, "{width}x{height}: {at:?}");
+        let title = Lang::En.t(Msg::AssistTitle);
+        let shown = window.painted.iter().any(|p| p.text == title && p.clip.contains_rect(p.ink) && at.contains_rect(p.ink));
+        if shown != stays {
+            wrong.push(format!("{width}x{height}: the bar in view is {shown}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

@@ -326,7 +326,7 @@ fn high_contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
     delete_one_not_touched(app, lang)
 }
 
-fn card(app: &AppCore, mut approval: Approval) {
+pub(super) fn card(app: &AppCore, mut approval: Approval) {
     let mut s = app.shared.lock().unwrap();
     s.space.loaded = Some(demo::loaded());
     s.plan.draft = Some(Ok(Arc::new(Draft { plan: demo::plan(), not_included: vec![] })));

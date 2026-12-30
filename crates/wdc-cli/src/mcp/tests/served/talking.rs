@@ -240,6 +240,22 @@ both!(
 );
 
 #[test]
+fn cancelling_another_request_leaves_the_message_given() {
+    let (app, _release, mut s) = app_and_session(Protocol::Current, PATIENT);
+    app.write("one");
+    let wait = s.send_wait();
+    got(&s.response(wait), "one");
+    let other = s.send("tools/list", json!({}));
+    s.response(other);
+    s.cancel(other);
+    assert_eq!(app.states(), [Sent::Given]);
+    // Not given again.
+    nothing_more(&mut s);
+    assert_eq!(app.states(), [Sent::Given]);
+    assert_eq!(s.close(), Ok(()));
+}
+
+#[test]
 fn a_reply_right_after_a_cancellation_finds_the_message_waiting_again() {
     let (app, _release, mut s) = app_and_session(Protocol::Current, PATIENT);
     app.write("one");
