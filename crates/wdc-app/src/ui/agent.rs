@@ -88,6 +88,7 @@ fn plain(lang: Lang, e: &Entry, short: bool) -> String {
             tools::PLAN => lang.t(Msg::AppCallPlan).to_string(),
             tools::QUARANTINE => lang.t(Msg::AppCallQuarantine).to_string(),
             tools::REQUEST_APPLY => lang.t(Msg::AppCallApply).to_string(),
+            tools::REPLY => lang.t(Msg::AppCallReply).to_string(),
             other => format!("{other} {target}"),
         },
     };
@@ -495,6 +496,7 @@ pub(super) fn describe(lang: Lang, e: &Entry) -> String {
             wdc_core::tools::PLAN => lang.t(Msg::AppActPlan).to_string(),
             wdc_core::tools::QUARANTINE => lang.t(Msg::AppActQuarantine).to_string(),
             wdc_core::tools::REQUEST_APPLY => lang.fmt(Msg::AppActRequestApply, &[("hash", &shown_hash(target))]),
+            wdc_core::tools::REPLY => lang.t(Msg::AppCallReply).to_string(),
             other => format!("{other} {target}"),
         },
     };

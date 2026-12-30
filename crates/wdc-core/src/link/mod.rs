@@ -187,10 +187,26 @@ pub trait AgentHandler: Send + Sync {
     /// Runs the call. `cancel` is set if the human disconnects the agent meanwhile.
     fn call(&self, tool: &str, args: &serde_json::Value, cancel: &AtomicBool) -> Result<serde_json::Value, String>;
     fn call_finished(&self, entry: u64, result: &Result<serde_json::Value, String>);
+    /// `wdc mcp` asks for a message on behalf of a waiting agent. It is no call of the agent:
+    /// no activity entry, and it does not wait at the pause gate.
+    fn wait_asked(&self, _args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        Err(format!("unknown tool `{}`", crate::tools::WAIT_FOR_MESSAGE))
+    }
+    /// The answer of the last [`AgentHandler::wait_asked`] did not reach the agent.
+    fn wait_not_given(&self) {}
+    /// The session's poll brought nothing.
+    fn idle(&self) {}
 }
 
 fn send(conn: &mut dyn LineConn, msg: &ServerMsg) -> std::io::Result<()> {
     conn.send_line(&serde_json::to_string(msg).expect("message serializes"))
+}
+
+fn answer(id: u64, result: Result<serde_json::Value, String>) -> ServerMsg {
+    match result {
+        Ok(v) => ServerMsg::Result { id, ok: true, result: v, error: None },
+        Err(e) => ServerMsg::Result { id, ok: false, result: serde_json::Value::Null, error: Some(e) },
+    }
 }
 
 /// Serves one connected agent until it leaves or the human disconnects it.
@@ -233,10 +249,27 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
         }
         let line = match conn.poll_line(Duration::from_millis(100)) {
             Ok(Some(l)) => l,
-            Ok(None) => continue,
+            Ok(None) => {
+                handler.idle();
+                continue;
+            }
             Err(_) => break "the agent closed the connection".to_string(),
         };
         match serde_json::from_str::<ClientMsg>(&line) {
+            // A wait is answered at once: no activity entry, no repaint, no pause gate.
+            // GUARD-BEGIN(talk-no-entry)
+            Ok(ClientMsg::Call { id, tool, args }) if tool == crate::tools::WAIT_FOR_MESSAGE => {
+                let mut result = handler.wait_asked(&args);
+                if control.disconnect_requested() {
+                    handler.wait_not_given();
+                    result = Err(DISCONNECTED_BY_HUMAN.to_string());
+                }
+                if send(conn, &answer(id, result)).is_err() {
+                    handler.wait_not_given();
+                    break "the agent closed the connection".to_string();
+                }
+            }
+            // GUARD-END(talk-no-entry)
             Ok(ClientMsg::Call { id, tool, args }) => {
                 let paused = control.paused();
                 let entry = handler.call_started(&client, &tool, &args, paused);
@@ -261,11 +294,7 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
                     result = Err(DISCONNECTED_BY_HUMAN.to_string());
                 }
                 handler.call_finished(entry, &result);
-                let msg = match result {
-                    Ok(v) => ServerMsg::Result { id, ok: true, result: v, error: None },
-                    Err(e) => ServerMsg::Result { id, ok: false, result: serde_json::Value::Null, error: Some(e) },
-                };
-                if send(conn, &msg).is_err() {
+                if send(conn, &answer(id, result)).is_err() {
                     break "the agent closed the connection".to_string();
                 }
             }
@@ -447,5 +476,91 @@ mod tests {
         t.join().unwrap();
         control.allow();
         assert!(!control.state().refusing);
+    }
+
+    /// Records what reached the app of waits and calls.
+    #[derive(Default)]
+    struct Waiting {
+        log: Mutex<Vec<String>>,
+        /// Disconnects while a wait is being answered.
+        disconnect: Mutex<Option<Arc<LinkControl>>>,
+    }
+    impl Waiting {
+        fn note(&self, s: String) {
+            self.log.lock().unwrap().push(s);
+        }
+    }
+    impl AgentHandler for Waiting {
+        fn connected(&self, _: &str) {}
+        fn disconnected(&self, _: &str, _: &str) {
+            self.note("disconnected".into());
+        }
+        fn call_started(&self, _: &str, tool: &str, _: &serde_json::Value, _: bool) -> u64 {
+            self.note(format!("start {tool}"));
+            1
+        }
+        fn call_resumed(&self, _: u64) {}
+        fn call(&self, _: &str, _: &serde_json::Value, _: &AtomicBool) -> Result<serde_json::Value, String> {
+            Err("not a wait".into())
+        }
+        fn call_finished(&self, _: u64, _: &Result<serde_json::Value, String>) {}
+        fn wait_asked(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+            self.note(format!("asked {args}"));
+            if let Some(control) = self.disconnect.lock().unwrap().as_ref() {
+                control.disconnect();
+            }
+            Ok(serde_json::json!({ "status": "nothing" }))
+        }
+        fn wait_not_given(&self) {
+            self.note("not given".into());
+        }
+    }
+
+    #[test]
+    fn a_wait_makes_no_entry_and_does_not_stop_at_the_pause() {
+        let control = LinkControl::new();
+        let handler = Arc::new(Waiting::default());
+        let (mut server_side, client_side) = pair();
+        let (c2, h2) = (control.clone(), handler.clone());
+        let t = std::thread::spawn(move || serve_session(&mut server_side, &c2, h2.as_ref()));
+        let mut client = Client::handshake(client_side, "Test Agent").unwrap();
+        control.pause();
+        // Resumes after a while in any case, so that a wait stuck at the gate does not hang.
+        let watchdog = control.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            watchdog.resume();
+        });
+        let ask = serde_json::json!({ "do": "ask" });
+        let got = client.call(crate::tools::WAIT_FOR_MESSAGE, ask);
+        let log = handler.log.lock().unwrap().clone();
+        wdc_testkit::guard_assert!(
+            "talk-no-entry",
+            !log.iter().any(|l| l.starts_with("start ")) && control.state().paused,
+            "a wait makes no activity entry and does not wait at the pause: {log:?}"
+        );
+        assert_eq!(got, CallOutcome::Ok(serde_json::json!({ "status": "nothing" })));
+        assert_eq!(log, [r#"asked {"do":"ask"}"#]);
+
+        *handler.disconnect.lock().unwrap() = Some(control.clone());
+        let got = client.call(crate::tools::WAIT_FOR_MESSAGE, serde_json::json!({ "do": "ask" }));
+        assert!(matches!(got, CallOutcome::Gone(_)), "{got:?}");
+        t.join().unwrap();
+        let log = handler.log.lock().unwrap().clone();
+        assert_eq!(log[2..], ["not given".to_string(), "disconnected".to_string()]);
+    }
+
+    #[test]
+    fn a_handler_without_waits_answers_as_an_old_app() {
+        let control = LinkControl::new();
+        let handler = Arc::new(Echo { log: Mutex::new(vec![]) });
+        let (mut server_side, client_side) = pair();
+        let (c2, h2) = (control.clone(), handler.clone());
+        let t = std::thread::spawn(move || serve_session(&mut server_side, &c2, h2.as_ref()));
+        let mut client = Client::handshake(client_side, "Test Agent").unwrap();
+        let got = client.call(crate::tools::WAIT_FOR_MESSAGE, serde_json::json!({ "do": "ask" }));
+        assert_eq!(got, CallOutcome::Failed("unknown tool `wait_for_message`".into()));
+        client.bye();
+        t.join().unwrap();
     }
 }

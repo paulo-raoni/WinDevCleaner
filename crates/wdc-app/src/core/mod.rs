@@ -20,6 +20,7 @@ pub mod seen;
 pub mod snapshot;
 pub mod space;
 pub mod system;
+pub mod talk;
 
 pub(crate) use agent::start_agent_link;
 pub(crate) use approval::Card;
@@ -89,6 +90,8 @@ pub struct AppCore {
     pub(crate) lang: Mutex<Lang>,
     pub shared: Mutex<Shared>,
     pub platform: Platform,
+    /// The conversation with the connected agent; see [`talk`] for how its lock is taken.
+    talk: Mutex<talk::State>,
     /// What the person chose, as the settings file holds it.
     prefs: Mutex<prefs::State>,
     pub log: activity::Log,
@@ -117,6 +120,7 @@ impl AppCore {
             ctx,
             platform: Platform::default(),
             prefs: Default::default(),
+            talk: Default::default(),
             log: activity::Log::new(&data_dir),
             data_dir,
             lang: Mutex::new(lang),

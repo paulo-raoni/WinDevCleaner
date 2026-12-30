@@ -3,6 +3,7 @@
 
 use std::fmt::Write;
 
+use wdc_core::fmt::disturbs;
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::PlanRefusal;
 
@@ -42,14 +43,6 @@ impl Who {
             Who::Agent(name) => lang.fmt(Msg::NoticeByAgent, &[("client", &shown_name(name))]),
         }
     }
-}
-
-/// A character that could break, reorder or hide the words around it: a line break or another
-/// control, or an invisible format or direction character.
-fn disturbs(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// An agent's name without the characters that disturb.

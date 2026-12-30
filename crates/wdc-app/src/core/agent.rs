@@ -21,7 +21,10 @@ pub struct State {
 impl AppCore {
     pub fn pause_agent(&self) {
         if let Some(client) = self.control.state().client {
+            // Under the conversation's lock: no ask gives a message once this has returned.
+            let talk = self.talk_lock();
             self.control.pause();
+            drop(talk);
             self.log.push(&client, What::Paused, Status::Info);
         }
         self.ctx.request_repaint();
@@ -51,7 +54,8 @@ fn call_target(tool: &str, args: &Value) -> String {
     match tool {
         tools::SCAN => tools::parse_scan_args(args).map(|a| a.target).unwrap_or_default(),
         tools::TREE => args.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
-        tools::DIFF | tools::SYSTEM_ITEMS | tools::PROGRAMS => String::new(),
+        // A reply's words are never in the log.
+        tools::DIFF | tools::SYSTEM_ITEMS | tools::PROGRAMS | tools::REPLY => String::new(),
         tools::EXPLAIN => args.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
         tools::REQUEST_APPLY => args.get("plan").and_then(Value::as_str).unwrap_or_default().to_string(),
         _ => String::new(),
@@ -60,11 +64,13 @@ fn call_target(tool: &str, args: &Value) -> String {
 
 impl AgentHandler for AppCore {
     fn connected(&self, client: &str) {
+        self.talk_connected(client);
         self.log.push(client, What::Connected, Status::Info);
         self.ctx.request_repaint();
     }
 
     fn disconnected(&self, client: &str, reason: &str) {
+        self.talk_disconnected();
         self.log.push(client, What::Disconnected { reason: reason.to_string() }, Status::Info);
         self.ctx.request_repaint();
     }
@@ -77,6 +83,7 @@ impl AgentHandler for AppCore {
         // GUARD-BEGIN(activity-mirror)
         entry = self.log.push(client, What::Call { tool: tool.to_string(), target: call_target(tool, args) }, status);
         // GUARD-END(activity-mirror)
+        self.talk_call_started(tool, entry);
         self.ctx.request_repaint();
         entry
     }
@@ -97,12 +104,22 @@ impl AgentHandler for AppCore {
             tools::PLAN => self.agent_plan(args),
             tools::QUARANTINE => self.agent_quarantine(),
             tools::REQUEST_APPLY => self.agent_request_apply(args, cancel),
+            tools::REPLY => self.agent_reply(args, cancel),
             other => Err(format!("unknown tool `{other}`")),
         }
     }
 
     fn call_finished(&self, entry: u64, result: &Result<Value, String>) {
         let lang = self.lang();
+        // A reply's entry says no more than its name; its words are in the conversation only.
+        if self.talk_call_finished(entry) {
+            match result {
+                Ok(_) => self.log.update(entry, Status::Done, None, None),
+                Err(e) => self.log.update(entry, Status::Failed, Some(e.clone()), None),
+            }
+            self.ctx.request_repaint();
+            return;
+        }
         match result {
             Ok(v) => {
                 let totals = tools::scan_totals(v);
@@ -158,6 +175,18 @@ impl AgentHandler for AppCore {
             Err(e) => self.log.update(entry, Status::Failed, Some(e.clone()), None),
         }
         self.ctx.request_repaint();
+    }
+
+    fn wait_asked(&self, args: &Value) -> Result<Value, String> {
+        self.talk_wait_asked(args)
+    }
+
+    fn wait_not_given(&self) {
+        self.talk_wait_not_given();
+    }
+
+    fn idle(&self) {
+        self.talk_idle();
     }
 }
 

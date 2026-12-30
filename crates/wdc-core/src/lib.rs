@@ -24,6 +24,7 @@ pub mod scan;
 pub mod scope;
 pub mod snapshot;
 pub mod system;
+pub mod talk;
 pub mod time;
 pub mod tools;
 
