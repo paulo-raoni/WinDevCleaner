@@ -571,8 +571,6 @@ mod tests {
     #[test]
     fn a_reply_is_cleaned_and_bounded() {
         let ok = |t: &str| parse_reply_args(&json!({ "text": t }));
-        assert_eq!(ok("a\r\nb\rc\td").unwrap(), "a\nb\nc d");
-        assert_eq!(ok("a\n\n \n\n\nb").unwrap(), "a\n\nb");
         let hostile: String = (0..32u32)
             .chain([0x7f, 0x85, 0xad, 0x61c, 0x180e, 0x200b, 0x200f, 0x2028, 0x202e, 0x2064, 0x2066, 0x206f, 0xfeff, 0xfff9, 0xe0001])
             .filter_map(char::from_u32)
@@ -583,6 +581,8 @@ mod tests {
             cleaned.chars().all(|c| c == '\n' || !crate::fmt::disturbs(c)) && cleaned.contains("<U+202E>"),
             "{cleaned:?}"
         );
+        assert_eq!(ok("a\r\nb\rc\td").unwrap(), "a\nb\nc d");
+        assert_eq!(ok("a\n\n \n\n\nb").unwrap(), "a\n\nb");
         for bad in [json!(null), json!({}), json!({ "text": 1 }), json!({ "text": "x", "to": "y" }), json!(["x"])] {
             assert!(parse_reply_args(&bad).is_err(), "{bad}");
         }
