@@ -73,6 +73,13 @@ mod tests {
     }
 
     #[test]
+    fn a_sample_without_its_operation_count_fails() {
+        // Two priorities and one count: nothing says how much work the second one followed.
+        let j = judge_background(&[100], &[0, 0], 100_000, 200);
+        assert_eq!(j.failure.as_deref(), Some("2 priorities for 1 operation counts"), "{j:?}");
+    }
+
+    #[test]
     fn a_run_never_seen_in_background_mode_fails() {
         fails(&[(0, 2), (100, 2)], "never seen");
     }
