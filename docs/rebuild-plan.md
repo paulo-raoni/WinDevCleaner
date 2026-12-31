@@ -1232,13 +1232,13 @@ of waiting with a real client; the real app with a real client (the Windows test
 - **The images** are in `docs/images`, under 10 MB, and `tools/wdc-shots/images.sh` draws them all
   again. Nothing ships them.
 - **The README is short** and the manual is in `docs/`.
+- **A paused agent that leaves ends its session:** its waiting call is not run and another agent can
+  connect. `wdc mcp` leaves when its client's input ends, even with a call waiting in the app.
 
 Left as it is, with the reason:
 
 - **Notices push the content:** an overlay would hide rows and change what counts as seen.
 - **Two row types:** see "Two rows on purpose".
-- **A paused agent that is gone** is noticed on Resume or Disconnect: see "A reply waiting at the
-  pause" in "What slice 19 decided".
 
 **Not proven by this slice:** Windows Hello, Narrator, high contrast and 100% to 200% on a real
 Windows PC; CPU during a transition on a PC with a graphics card; the real app talking with a real
