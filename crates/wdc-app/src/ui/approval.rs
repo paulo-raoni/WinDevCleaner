@@ -299,7 +299,11 @@ fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
 
 /// How many items stay where they are, and how many the draft left out: one line, if any.
 pub(super) fn stays_line(lang: Lang, plan: &Plan, left_out: usize) -> Option<String> {
-    let n = plan.items.len() - actable(plan).count() + left_out;
+    stays_said(lang, plan.items.len() - actable(plan).count() + left_out)
+}
+
+/// The same, of `n` items that are counted already.
+pub(super) fn stays_said(lang: Lang, n: usize) -> Option<String> {
     (n > 0).then(|| counted(lang, n, Msg::AppPlanStayOne, Msg::AppPlanStay))
 }
 

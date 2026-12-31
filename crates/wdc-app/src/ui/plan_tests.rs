@@ -12,6 +12,7 @@ use wdc_core::plan::{Draft, NotIncluded, Plan};
 use wdc_core::scan::{DirNode, RootReport, ScanReport, Totals, NO_PARENT};
 
 use super::says;
+use crate::core::act::Act;
 use crate::core::{Loaded, View};
 use crate::platform::{Settings, SystemColors};
 use crate::ui::kit::palette::tests::contrast;
@@ -135,7 +136,7 @@ fn what_an_act_cannot_touch_is_said_and_nothing_to_move_offers_no_act() {
     let f = Fixture::new("plan-partial");
     let mut items = f.long_plan(3).items;
     items[0].rule_id = "demo-unknown-rule".into();
-    let (moves, deletes, can) = says(Lang::En, &Plan::new(items.clone(), 0));
+    let (moves, deletes, can) = says(Lang::En, &Act::for_plan(&Plan::new(items.clone(), 0), true));
     assert!(can);
     assert_eq!(moves, Lang::En.t(Msg::AppPlanShortMove));
     assert_eq!(deletes, Lang::En.fmt(Msg::AppPlanShortDelete, &[("size", "1.91 MB")]));
@@ -666,4 +667,30 @@ fn the_heading_is_read_before_draft_another_at_every_density() {
         let at = |name: &str| window.read.iter().position(|n| n == name).unwrap_or_else(|| panic!("{width}: {name} in {:#?}", window.read));
         assert!(at(&heading) < at(Lang::En.t(Msg::AppDraftAnother)), "{width}: {:#?}", window.read);
     }
+}
+
+#[test]
+fn the_act_of_a_drafted_plan_is_made_once_for_each_draft() {
+    let f = drafted("plan-act-once", 3, 0, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    let made = || crate::core::act::MADE.with(|made| made.get());
+    let before = made();
+    for _ in 0..5 {
+        window.frame(Vec::new());
+    }
+    assert_eq!(made(), before, "acts made while the plan was drawn");
+    // The words follow the language, from the act already made.
+    *f.core.lang.lock().unwrap() = Lang::PtBr;
+    window.draw();
+    assert_eq!(made(), before, "acts made for another language");
+    let moves = Lang::PtBr.t(Msg::AppPlanShortMove);
+    assert!(window.painted.iter().any(|p| p.text == moves), "{moves}: {:#?}", window.painted);
+    let plan = Plan::new(f.long_plan(2).items, 0);
+    let made_before = made();
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+    for _ in 0..5 {
+        window.frame(Vec::new());
+    }
+    assert_eq!(made(), made_before + 1, "one act for a new draft");
 }
