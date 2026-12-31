@@ -11,10 +11,20 @@ check (`ci/guard-check.sh`), which removes each guarding line of the product cod
 tests that depend on it to fail; it runs in three parts side by side (`PART` and `PARTS`). Scope is in
 [the rebuild plan](rebuild-plan.md); the working rules are in [AGENTS.md](../AGENTS.md).
 
-`tools/wdc-shots` draws every screen and state of the app offscreen with fictional data and compares
-two sets of images pixel by pixel. From its folder, `cargo run --release -- render OUT` writes the
-images and `cargo run --release -- compare BEFORE AFTER --diff DIR` compares them; the `ui-shots`
-workflow does both on `windows-latest`.
+`tools/wdc-shots` draws the app offscreen with fictional data. From its folder, with
+`cargo run --release -- COMMAND`:
+
+- `render OUT` writes an image of every screen and state; `--only TEXT` keeps the names that hold
+  the text, `--size WxH` (in points) and `--scale N` draw each in that window, and `--contrast` draws
+  it in black high contrast.
+- `compare BEFORE AFTER --diff DIR` compares two such sets pixel by pixel; the `ui-shots` workflow
+  renders and compares on `windows-latest`.
+- `gallery OUT` draws the chosen images of [`docs/images`](images/README.md).
+- `demo OUT` writes the frames of the moving demo, and `tools/wdc-shots/demo.sh` turns them into
+  `docs/images/readme/demo.webp` (it needs `ffmpeg`).
+
+`tools/wdc-shots/images.sh`, from the repository's root, draws all of `docs/images` again: the
+gallery, then the demo.
 
 Workspace:
 

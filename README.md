@@ -21,7 +21,7 @@ It finds where the space went, says why an item is there, and cleans the known c
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/hero-light.png">
-  <img src="docs/images/readme/hero-dark.png" alt="The disk screen of WinDevCleaner: a ring of the largest folders scanned, the others together, and the free space of the volume in the centre">
+  <img src="docs/images/readme/hero-dark.png" alt="The disk screen of WinDevCleaner: a ring and a list of the top folders of a scan with their sizes and shares, the quarantine in amber and the free space of the volume in the centre">
 </picture>
 <p align="center"><sub>The disk screen, with demonstration data.</sub></p>
 
@@ -29,7 +29,7 @@ It finds where the space went, says why an item is there, and cleans the known c
 > the older look. This page shows the next version, on `main`. 1.0.0 does not have the new look, Settings, the
 > assistant or the conversation with an agent ([changelog, Unreleased](CHANGELOG.md#unreleased)).
 
-<img src="docs/images/readme/demo.webp" alt="WinDevCleaner in use: it shows where the space is, explains an item, lays out a plan to approve and holds what was moved in quarantine, ready to restore">
+<img src="docs/images/readme/demo.webp" alt="WinDevCleaner in use: it scans, shows where the space is and lays out a plan; the person reads the decision, opening one item, and confirms with Windows Hello; then one item is restored from quarantine">
 <p align="center"><sub>Real frames of the app, with demonstration data.</sub></p>
 
 ## Why WinDevCleaner?
@@ -58,7 +58,7 @@ The largest folders and files, as sizes on disk, with hard links counted once. A
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-space-light.png">
-  <img src="docs/images/readme/feature-space-dark.png" alt="The screen that shows where the space is">
+  <img src="docs/images/readme/feature-space-dark.png" alt="The disk screen in a small window: AppData takes more than half of what was read, above the largest folders and their sizes">
 </picture>
 
 </td>
@@ -69,7 +69,7 @@ The rule that knows it, its evidence and what deleting it would free. A large fo
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-explain-light.png">
-  <img src="docs/images/readme/feature-explain-dark.png" alt="The screen that explains one folder">
+  <img src="docs/images/readme/feature-explain-dark.png" alt="The Explain screen says that the pip cache can be cleaned and restored afterwards, with its size and whole path">
 </picture>
 
 </td>
@@ -82,7 +82,7 @@ A plan says what would go and why, with sizes. Nothing in it is moved until you 
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-decision-light.png">
-  <img src="docs/images/readme/feature-decision-dark.png" alt="The approval screen, with the items of a plan and the Approve and Reject buttons">
+  <img src="docs/images/readme/feature-decision-dark.png" alt="A request from an agent to move three caches to quarantine, with their sizes and the buttons Reject and Approve with Windows Hello">
 </picture>
 
 </td>
@@ -93,7 +93,7 @@ Cleaning renames items into a quarantine on the same drive. Restore puts one bac
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-quarantine-light.png">
-  <img src="docs/images/readme/feature-quarantine-dark.png" alt="The quarantine screen, with the items it holds">
+  <img src="docs/images/readme/feature-quarantine-dark.png" alt="The quarantine screen: two caches that can be deleted now, each with a Restore button, and a button to delete them">
 </picture>
 
 </td>
@@ -106,7 +106,7 @@ Talk with your connected agent in the app's panel. What you write there approves
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-conversation-light.png">
-  <img src="docs/images/readme/feature-conversation-dark.png" alt="The assistant panel with a conversation between the person and an agent">
+  <img src="docs/images/readme/feature-conversation-dark.png" alt="The assistant panel over the disk screen: the person asks what takes the most room and the connected agent answers">
 </picture>
 
 </td>
@@ -117,7 +117,7 @@ A scan runs in Windows background mode, on one thread unless you ask for more. S
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-scan-light.png">
-  <img src="docs/images/readme/feature-scan-dark.png" alt="The screen while a scan is running">
+  <img src="docs/images/readme/feature-scan-dark.png" alt="A scan in progress: 3 of 11 folders read, what was found so far, and the note that nothing changes on the disk">
 </picture>
 
 </td>
@@ -176,7 +176,7 @@ With the zip, write the full path of `wdc.exe` instead of `wdc`.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/conversation-light.png">
-  <img src="docs/images/readme/conversation-dark.png" alt="A conversation with a connected agent in the app's panel">
+  <img src="docs/images/readme/conversation-dark.png" alt="The disk screen with the assistant panel docked beside it: two questions, the connected agent's answers and the note that writing there approves nothing">
 </picture>
 <p align="center"><sub>Next version, with demonstration data.</sub></p>
 
@@ -243,7 +243,8 @@ No to both. A few things need an administrator and are only reported or left to 
 
 **Why did cleaning free no space?**
 Quarantine is a rename on the same drive. The space returns when you purge the items: any time after 7 days, or sooner
-if you approve it. Nothing is purged by itself.
+if you approve it (items moved in the app also need every row opened and read at that move, or they wait the 7 days).
+Nothing is purged by itself.
 
 **Where did the old Python tool go?**
 It was replaced. See [what it did, and what was dropped and why](docs/old-tool.md).
