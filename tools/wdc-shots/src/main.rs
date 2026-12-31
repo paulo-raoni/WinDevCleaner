@@ -15,6 +15,9 @@
 //! numbered frames of the moving demo and `frames.txt`, how long each stays; `demo.sh` turns
 //! them into `demo.webp` with ffmpeg.
 //!
+//! To draw all of `docs/images` again, one command, from the repository's root:
+//! `tools/wdc-shots/images.sh`
+//!
 //! It never scans, applies, restores, purges, reads the registry or asks Windows Hello: it only
 //! fills the public state of the app.
 

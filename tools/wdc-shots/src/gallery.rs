@@ -302,5 +302,10 @@ mod tests {
             }
         }
         assert_eq!(found, wanted());
+        let size = |file: &str| std::fs::metadata(docs.join(file)).unwrap_or_else(|e| panic!("{file}: {e}")).len();
+        let demo = size("readme/demo.webp");
+        assert!(demo <= 3_000_000, "the demo is {demo} bytes");
+        let all = found.iter().map(|f| size(f)).sum::<u64>() + demo + size("README.md");
+        assert!(all <= 10_000_000, "docs/images is {all} bytes");
     }
 }
