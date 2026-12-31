@@ -1236,3 +1236,58 @@ fn rows_come_in_and_bars_grow_once_per_comparison_and_only_where_motion_is_allow
         assert_eq!(widest(&window) < 159.0, animations, "{name}: {}", widest(&window));
     }
 }
+
+#[test]
+fn two_rows_that_would_read_the_same_are_told_apart_by_a_longer_end_of_their_paths() {
+    let at = |path: &str, change, old, new| {
+        let mut d = dir("x", change, old, new);
+        d.path = path.into();
+        d
+    };
+    let dirs = vec![
+        at(r"C:\demo\a\web\dist", Change::Grown, 1, 90),
+        // Of the other group, and of another size.
+        at(r"C:\demo\b\web\dist", Change::Shrunk, 60, 1),
+        at(r"C:\web\out", Change::New, 0, 50),
+        at(r"D:\web\out", Change::New, 0, 40),
+        at(r"C:\demo\alone\web\log", Change::Grown, 1, 30),
+    ];
+    let twin = |path: &str| {
+        let mut f = file("x", Change::New, 0, 20);
+        f.path = path.into();
+        f
+    };
+    let files = vec![twin(r"C:\demo\one\setup.bin"), twin(r"C:\demo\two\setup.bin"), twin(r"C:\demo\one\other.bin")];
+    let f = Fixture::new("growth-twins");
+    put(&f, diff(MIB, dirs, files, 0));
+    let mut window = window(&f, 1120.0, 2000.0);
+    window.click(Lang::En.t(Msg::AppGrowthFiles));
+    window.draw();
+    let within = |msg: Msg, parent: &str| Lang::En.fmt(msg, &[("parent", parent)]);
+    for text in [
+        within(Msg::AppGrowthInParent, r"a\web"),
+        within(Msg::AppGrowthInParent, r"b\web"),
+        within(Msg::AppGrowthNewIn, r"C:\web"),
+        within(Msg::AppGrowthNewIn, r"D:\web"),
+        r"one\setup.bin".to_string(),
+        r"two\setup.bin".to_string(),
+        // Without a twin, as before.
+        within(Msg::AppGrowthInParent, "web"),
+        "other.bin".to_string(),
+    ] {
+        painted(&window, &text);
+    }
+    let size = |mib: i64| fmt::signed(Lang::En, mib * MIB);
+    let new = |name: &str| format!("{name}, {}, {}", Lang::En.t(Msg::AppGrowthNewFile), fmt::bytes(Lang::En, 20 * MIB as u64));
+    for label in [
+        row_in(Lang::En, "dist", r"a\web", Msg::AppGrowthGrown, &size(89)),
+        row_in(Lang::En, "dist", r"b\web", Msg::AppGrowthShrunk, &size(-59)),
+        row_in(Lang::En, "out", r"C:\web", Msg::AppGrowthNew, &size(50)),
+        row_in(Lang::En, "out", r"D:\web", Msg::AppGrowthNew, &size(40)),
+        row_in(Lang::En, "log", "web", Msg::AppGrowthGrown, &size(29)),
+        new(r"one\setup.bin"),
+        new(r"two\setup.bin"),
+    ] {
+        assert!(window.find(&label).is_some(), "{label}: {:#?}", window.widgets);
+    }
+}

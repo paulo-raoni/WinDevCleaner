@@ -2,6 +2,7 @@
 //! thing that grew or shrank. `core/growth.rs` computes what is listed; this file draws it, in the
 //! language of the request's screens.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, accesskit::Role, pos2, vec2, Color32, Rect, Ui, WidgetInfo};
@@ -13,7 +14,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::kit::text::title;
 use super::kit::widgets::{cap_middle, focus_ring, share_bar, trend, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
-use super::list::{button, opener, several, toggled};
+use super::list::{button, ends, opener, several, toggled};
 use super::shared::item_words;
 use super::space::short;
 use crate::core::growth::{date, listed, not_enough, Clock, Item, Listed};
@@ -40,7 +41,7 @@ fn tile_side(d: Density) -> f32 {
 const STEP: f32 = 16.0;
 
 /// The groups of the list.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Group {
     Grew,
     Shrank,
@@ -51,6 +52,8 @@ enum Group {
 pub(super) struct Screen {
     /// The comparison the state below is about, and what is listed of it.
     known: Option<(Arc<Diff>, Arc<Listed>)>,
+    /// The rows of it that read the same as another: the end of each one's path that does not.
+    apart: Arc<Apart>,
     /// What its date is told by.
     clock: Clock,
     /// Which comparison this is, for the clocks of its motion.
@@ -175,7 +178,8 @@ impl Screen {
         if !self.known.as_ref().is_some_and(|(k, _)| Arc::ptr_eq(k, &diff)) {
             let made = Arc::new(listed(&diff, core.data_dir()));
             let clock = clock.unwrap_or_else(|| Clock::at(&diff.from.created));
-            *self = Screen { known: Some((diff.clone(), made)), clock, showing: self.showing + 1, to_top: true, ..Default::default() };
+            let apart = Arc::new(apart(&made));
+            *self = Screen { known: Some((diff.clone(), made)), apart, clock, showing: self.showing + 1, to_top: true, ..Default::default() };
         }
         let listed = self.known.as_ref().map(|k| k.1.clone()).unwrap_or_default();
         if let Some(path) = show {
@@ -302,7 +306,7 @@ impl Screen {
     /// A row that comes in, and under it its detail when it is open.
     #[allow(clippy::too_many_arguments)]
     fn entry(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, how: &mut Entry, group: Group, i: usize, scale: u64, item: &Item) {
-        let said = said(lang, item, scale);
+        let said = said(lang, item, scale, self.apart.get(&(group, i)).map(String::as_str));
         motion::enter(ui, how.came, how.place, how.moving, |ui| self.row(ui, how.d, how.column, how.grown, group, i, &said));
         how.place += 1;
         if self.open == Some((group, i)) {
@@ -525,12 +529,37 @@ fn parent(path: &str) -> Option<String> {
     (!parent.is_empty()).then(|| shown_path(&parent))
 }
 
-/// What the row of a change says, its bar against the largest change `scale`.
-fn said(lang: Lang, item: &Item, scale: u64) -> Said {
+/// For a row, by its group and place, the longer end of its path.
+type Apart = HashMap<(Group, usize), String>;
+
+/// The rows of one folder or file whose name and sentence are another's too, whatever their sizes
+/// and across the three groups. The words are compared in English: which rows are alike does not
+/// depend on the language.
+fn apart(listed: &Listed) -> Apart {
+    let (mut at, mut alike, mut paths) = (Vec::new(), Vec::new(), Vec::new());
+    for (group, items) in [(Group::Grew, &listed.grew), (Group::Shrank, &listed.shrank), (Group::Files, &listed.files)] {
+        for (i, item) in items.iter().enumerate() {
+            let Some(path) = item.path().filter(|_| item.folders.len() == 1) else { continue };
+            let said = said(Lang::En, item, listed.scale, None);
+            at.push((group, i));
+            alike.push(format!("{}\n{}", said.name, said.sentence));
+            paths.push(path);
+        }
+    }
+    let named: Vec<(&str, &str, bool)> = alike.iter().zip(&paths).map(|(words, path)| (words.as_str(), *path, false)).collect();
+    at.into_iter().zip(ends(&named)).filter_map(|(at, end)| Some((at, end?))).collect()
+}
+
+/// What the row of a change says, its bar against the largest change `scale`. `longer` is the end
+/// of its path that tells it from a row that would read the same.
+fn said(lang: Lang, item: &Item, scale: u64, longer: Option<&str>) -> Said {
     let up = matches!(item.change, Change::New | Change::Grown);
     let last = item.path().map(|path| shown_path(short(path)));
-    let above = item.path().and_then(parent);
     let new_file = item.file && item.change == Change::New;
+    let above = longer.and_then(|end| end.rsplit_once('\\')).map(|(above, _)| {
+        shown_path(&if above.ends_with(':') { format!("{above}\\") } else { above.to_string() })
+    });
+    let above = above.or_else(|| item.path().and_then(parent));
     let words = item.rule.as_deref().and_then(|id| item_words(lang, id).map(|(name, _)| (id, name)));
     // A message about the folder it is in, or `alone` for a path of one part.
     let within = |msg: Msg, alone: &str| match &above {
@@ -566,13 +595,14 @@ fn said(lang: Lang, item: &Item, scale: u64) -> Said {
                 Change::Removed => within(Msg::AppGrowthRemovedFrom, lang.t(Msg::AppGrowthRemovedAlone)),
                 Change::Grown | Change::Shrunk => within(Msg::AppGrowthInParent, ""),
             };
-            (last.clone(), sentence)
+            // Its sentence names no folder: the longer end stands for the name.
+            (longer.filter(|_| new_file).map_or_else(|| last.clone(), shown_path), sentence)
         }
     };
     let size = size_of(lang, item);
     let mut label = vec![name.clone()];
     // Of a new large file the sentence does not say where it is.
-    if new_file {
+    if new_file && longer.is_none() {
         label.extend(above.as_ref().map(|_| within(Msg::AppGrowthInParent, "")));
     }
     label.push(sentence.clone());
