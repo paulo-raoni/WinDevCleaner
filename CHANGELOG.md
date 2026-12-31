@@ -41,6 +41,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 ### Fixed
 
 - `wdc mcp` works with clients of the MCP revision 2026-07-28 as well as older ones.
+- A paused agent that leaves ends its session: the pause is cleared, its waiting call is not run and another agent can connect.
 
 ## [1.0.0] - 2026-11-29
 

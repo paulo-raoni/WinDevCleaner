@@ -12,7 +12,7 @@
 //! app never falls back to headless. Every tool result says which of the three it is (`app`).
 
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::{
@@ -115,6 +115,18 @@ struct Shared {
     input_ended: watch::Sender<bool>,
     /// The app does not know `wait_for_message`.
     old_app: AtomicBool,
+    /// Whether a call is in the app when the client leaves.
+    leave: Mutex<Leave>,
+    /// The client left while a call was in the app: the process does not wait for it.
+    left_call: AtomicBool,
+}
+
+#[derive(Default)]
+struct Leave {
+    /// The client's input has ended and drained: nothing more is sent to the app.
+    leaving: bool,
+    /// A call is in the app, which answers it when it can: a paused agent's waits.
+    in_app: bool,
 }
 
 impl Shared {
@@ -127,6 +139,8 @@ impl Shared {
             latest_wait: watch::Sender::new(0),
             input_ended: watch::Sender::new(false),
             old_app: AtomicBool::new(false),
+            leave: Default::default(),
+            left_call: AtomicBool::new(false),
         })
     }
 
@@ -136,6 +150,13 @@ impl Shared {
 
     fn publish(&self, mode: AppMode) {
         self.published.send_replace(Some(mode));
+    }
+
+    /// From now on no call is sent to the app. True when one is in it.
+    fn start_leaving(&self) -> bool {
+        let mut leave = self.leave.lock().unwrap();
+        leave.leaving = true;
+        leave.in_app
     }
 }
 
@@ -356,7 +377,7 @@ fn blocking_call(
     // GUARD-BEGIN(mcp-back-first)
     wait::flush(&mut b, shared);
     // GUARD-END(mcp-back-first)
-    let result = run_call(&mut b, tool, args, probe, &|mode| shared.publish(mode));
+    let result = run_call(&mut b, tool, args, probe, &|mode| shared.publish(mode), &shared.leave);
     // After the call: it may have turned an attached agent into a blocked one.
     let mode = b.mode();
     shared.publish(mode.clone());
@@ -371,6 +392,7 @@ fn run_call(
     args: Value,
     probe: Probe,
     publish: &dyn Fn(AppMode),
+    leave: &Mutex<Leave>,
 ) -> Result<Value, String> {
     upgrade_if_headless(backend, probe);
     publish(backend.mode());
@@ -381,7 +403,7 @@ fn run_call(
             // Refused here, before it is sent.
             tools::parse_reply_args(&args).map(Value::String)
         }
-        Backend::App { client, upgraded } => match client.call(tool, args) {
+        Backend::App { client, upgraded } => match call_in_app(client, tool, args, leave)? {
             CallOutcome::Ok(v) => {
                 if tool == tools::SCAN {
                     *upgraded = false;
@@ -440,6 +462,20 @@ fn run_call(
             other => Err(format!("unknown tool `{other}`")),
         },
     }
+}
+
+/// Sends one call to the app and waits for its answer, unless the client is leaving.
+fn call_in_app(client: &mut AppClient, tool: &str, args: Value, leave: &Mutex<Leave>) -> Result<CallOutcome, String> {
+    {
+        let mut leave = leave.lock().unwrap();
+        if leave.leaving {
+            return Err("the MCP client is gone".into());
+        }
+        leave.in_app = true;
+    }
+    let outcome = client.call(tool, args);
+    leave.lock().unwrap().in_app = false;
+    Ok(outcome)
 }
 
 impl ServerHandler for WdcServer {
@@ -536,7 +572,8 @@ impl ServerHandler for WdcServer {
     }
 }
 
-/// Serves one client until it closes its side, then says goodbye to the app.
+/// Serves one client until it closes its side, then says goodbye to the app. With a call still
+/// in the app there is no goodbye: `left_call` is set and this returns at once.
 async fn serve<R, W>(server: WdcServer, read: R, write: W) -> Result<(), String>
 where
     R: AsyncRead + Send + Unpin + 'static,
@@ -550,12 +587,29 @@ where
         Err(ServerInitializeError::ConnectionClosed(_)) if shared.published().is_some() => Ok(()),
         Err(e) => Err(e.to_string()),
     };
+    // The call in the app holds the backend until it is answered, which may be never.
+    // GUARD-BEGIN(mcp-leaves-call)
+    if shared.start_leaving() {
+        shared.left_call.store(true, Ordering::SeqCst);
+        return outcome;
+    }
+    // GUARD-END(mcp-leaves-call)
     let mut backend = shared.backend.lock().unwrap();
     wait::flush(&mut backend, &shared);
     if let Backend::App { client, .. } = &mut *backend {
         client.bye();
     }
     outcome
+}
+
+/// Ends the runtime. Dropping it waits for the blocking tasks, and one that holds a call still
+/// in the app is not waited for: the end of the process closes its connection.
+fn finish(runtime: tokio::runtime::Runtime, left_call: bool) {
+    // GUARD-BEGIN(mcp-runtime-left)
+    if left_call {
+        runtime.shutdown_background();
+    }
+    // GUARD-END(mcp-runtime-left)
 }
 
 pub fn run(show: bool) -> ExitCode {
@@ -568,15 +622,18 @@ pub fn run(show: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let shared = Shared::new();
     let server = WdcServer {
         show,
-        shared: Shared::new(),
+        shared: shared.clone(),
         choose: Arc::new(choose_backend),
         probe: Arc::new(try_app),
         times: Default::default(),
         answered: Arc::new(|| {}),
     };
-    match runtime.block_on(serve(server, tokio::io::stdin(), tokio::io::stdout())) {
+    let served = runtime.block_on(serve(server, tokio::io::stdin(), tokio::io::stdout()));
+    finish(runtime, shared.left_call.load(Ordering::SeqCst));
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wdc mcp: {e}");
@@ -588,6 +645,7 @@ pub fn run(show: bool) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use std::time::Duration;
     use wdc_core::link::{ClientMsg, ServerMsg};
 
@@ -615,7 +673,7 @@ mod tests {
     #[test]
     fn a_blocked_agent_stays_blocked_when_the_app_probe_finds_nothing() {
         let mut b = Backend::Blocked("disconnected by the user".into());
-        let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None), &|_| {});
+        let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None), &|_| {}, &Default::default());
         assert!(r.unwrap_err().contains("refused this agent"));
         assert_eq!(label(&b), "blocked", "a blocked agent never becomes headless");
         assert_eq!(b.mode().reason.as_deref(), Some("disconnected by the user"));
@@ -719,6 +777,38 @@ mod tests {
     }
 
     #[test]
+    fn a_leaving_server_sends_no_call_to_the_app() {
+        let calls: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+        let conn: Box<dyn LineConn + Send> = Box::new(Answering { calls: calls.clone(), lines: Default::default() });
+        let mut b = Backend::App { client: Box::new(Client::handshake(conn, "unit").unwrap()), upgraded: false };
+        let shared = Shared::new();
+        assert!(!shared.start_leaving(), "no call is in the app");
+        let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None), &|_| {}, &shared.leave);
+        assert!(r.is_err(), "{r:?}");
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_call_left_in_the_app_does_not_hold_the_end_of_the_runtime() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (started, has_started) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        runtime.spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = held.recv();
+        });
+        has_started.recv_timeout(Duration::from_secs(10)).expect("the task starts");
+        let (ended, has_ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            finish(runtime, true);
+            let _ = ended.send(());
+        });
+        let left = has_ended.recv_timeout(Duration::from_secs(10));
+        drop(release);
+        wdc_testkit::guard_assert!("mcp-runtime-left", left.is_ok(), "the end of the runtime waited for the task");
+    }
+
+    #[test]
     fn a_cancelled_wait_hands_nothing_over() {
         let shared = Shared::new();
         let got = wait::testing::hand_over_cancelled(&shared, 3);
@@ -797,6 +887,8 @@ mod tests {
             connected: Mutex<Vec<String>>,
             /// Tool and whether it arrived while the agent was paused.
             calls: Mutex<Vec<(String, bool)>>,
+            /// The tools the app ran.
+            ran: Mutex<Vec<String>>,
             pause_on_connect: Mutex<Option<Arc<LinkControl>>>,
             /// The app's side of the conversation, the real one.
             talk: Mutex<Talk>,
@@ -830,6 +922,7 @@ mod tests {
             }
             fn call_resumed(&self, _: u64) {}
             fn call(&self, tool: &str, args: &Value, cancel: &AtomicBool) -> Result<Value, String> {
+                self.ran.lock().unwrap().push(tool.to_string());
                 if tool == tools::REPLY {
                     let text = tools::parse_reply_args(args)?;
                     if cancel.load(Ordering::SeqCst) {
@@ -1145,6 +1238,49 @@ mod tests {
             assert_eq!(s.close(), Ok(()));
         }
         both!(a_paused_call, a_paused_call_waits_while_discover_answers, a_paused_call_waits_while_initialize_answers);
+
+        fn a_client_gone_during_a_pause(p: Protocol) {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(p, &app, named("gone"));
+            s.hello();
+            app.control.pause();
+            s.send_call(tools::QUARANTINE);
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            // Nothing resumes before the server has returned.
+            let Session { tx, rx: _rx, ended, .. } = s;
+            drop(tx);
+            let returned = ended.recv_timeout(DEADLINE);
+            guard_assert!("mcp-leaves-call", returned == Ok(Ok(())), "the server did not return: {returned:?}");
+            // What the end of the process does to the connection.
+            app.close();
+            wait_for("the app's session to end", || app.control.state().client.is_none());
+            let ran = app.record.ran.lock().unwrap().clone();
+            assert!(ran.is_empty(), "the call of a client that left ran: {ran:?}");
+        }
+        both!(a_client_gone_during_a_pause, input_that_ends_while_a_call_waits_at_the_pause_ends_the_server, input_that_ends_while_a_call_waits_at_the_pause_ends_the_server_after_a_handshake);
+
+        /// A headless call is waited for: it ends on its own.
+        #[test]
+        fn a_headless_call_under_way_when_input_ends_still_finishes() {
+            let app = FakeApp::new(false);
+            let _release = Release(app.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("headless"));
+            s.hello();
+            let shared = s.shared.clone();
+            let held = shared.backend.lock().unwrap();
+            let call = s.send_call(tools::QUARANTINE);
+            let Session { tx, rx, ended, .. } = s;
+            let input_ended = shared.input_ended.subscribe();
+            drop(tx);
+            wait_for("the input to end", || *input_ended.borrow());
+            drop(held);
+            let answer = rx.recv_timeout(DEADLINE).expect("the call is answered");
+            assert_eq!(answer["id"].as_u64(), Some(call), "{answer}");
+            assert_eq!(mode(&answer["result"]), "headless", "{answer}");
+            assert_eq!(ended.recv_timeout(DEADLINE), Ok(Ok(())));
+            assert!(!shared.left_call.load(Ordering::SeqCst));
+        }
 
         /// Nothing has been published while the first call is still choosing: what arrives then
         /// is answered when the choice is made, not when that call ends.

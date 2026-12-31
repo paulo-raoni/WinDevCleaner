@@ -7,8 +7,9 @@
 //!
 //! Wire format: one JSON object per line, in both directions.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -81,7 +82,6 @@ struct Inner {
 #[derive(Default)]
 pub struct LinkControl {
     inner: Mutex<Inner>,
-    cv: Condvar,
     cancel: Arc<AtomicBool>,
 }
 
@@ -97,13 +97,11 @@ impl LinkControl {
     /// "Pause agent": the agent's next calls wait until resumed.
     pub fn pause(&self) {
         self.inner.lock().unwrap().state.paused = true;
-        self.cv.notify_all();
     }
 
     /// "Resume agent".
     pub fn resume(&self) {
         self.inner.lock().unwrap().state.paused = false;
-        self.cv.notify_all();
     }
 
     /// "Disconnect agent": the connected agent gets an error, a running call is cancelled,
@@ -116,14 +114,11 @@ impl LinkControl {
             i.disconnect = true;
             self.cancel.store(true, Ordering::SeqCst);
         }
-        drop(i);
-        self.cv.notify_all();
     }
 
     /// "Allow agent connections" after a disconnect.
     pub fn allow(&self) {
         self.inner.lock().unwrap().state.refusing = false;
-        self.cv.notify_all();
     }
 
     /// Cancellation flag for the running call; set when the human disconnects the agent.
@@ -154,8 +149,6 @@ impl LinkControl {
             i.state.paused = false;
             i.disconnect = false;
         }
-        drop(i);
-        self.cv.notify_all();
     }
 
     fn disconnect_requested(&self) -> bool {
@@ -166,13 +159,10 @@ impl LinkControl {
         self.inner.lock().unwrap().state.paused
     }
 
-    /// Blocks while the agent is paused. Returns false if the human disconnected meanwhile.
-    fn wait_while_paused(&self) -> bool {
-        let mut i = self.inner.lock().unwrap();
-        while i.state.paused && !i.disconnect {
-            i = self.cv.wait_timeout(i, Duration::from_millis(500)).unwrap().0;
-        }
-        !i.disconnect
+    /// `paused` and `disconnect`, read together.
+    fn gate(&self) -> (bool, bool) {
+        let i = self.inner.lock().unwrap();
+        (i.state.paused, i.disconnect)
     }
 }
 
@@ -209,6 +199,58 @@ fn answer(id: u64, result: Result<serde_json::Value, String>) -> ServerMsg {
     }
 }
 
+const CLOSED: &str = "the agent closed the connection";
+const ENDED: &str = "the agent ended the session";
+const INVALID: &str = "the agent sent an invalid message";
+
+/// The most lines kept for later while a call waits at the pause gate.
+const QUEUE_LIMIT: usize = 64;
+
+/// How the wait of a paused agent's call ended.
+enum Gate {
+    Run,
+    Disconnected,
+    /// The session is over, for this reason; the call is not run.
+    Over(&'static str),
+}
+
+/// Why the client is gone, if this poll says it is.
+fn client_gone(polled: &std::io::Result<Option<String>>) -> Option<&'static str> {
+    match polled {
+        Err(_) => Some(CLOSED),
+        Ok(Some(line)) if matches!(serde_json::from_str::<ClientMsg>(line), Ok(ClientMsg::Bye)) => Some(ENDED),
+        Ok(_) => None,
+    }
+}
+
+/// Holds a paused agent's call until the human resumes or disconnects, or the client leaves.
+/// The connection is read meanwhile; other lines are queued, in order, for after the call.
+fn wait_at_gate(conn: &mut dyn LineConn, control: &LinkControl, queued: &mut VecDeque<String>) -> Gate {
+    loop {
+        let (paused, disconnect) = control.gate();
+        if disconnect {
+            return Gate::Disconnected;
+        }
+        // One last short look after a resume: the client may have left just before it.
+        let polled = conn.poll_line(Duration::from_millis(if paused { 100 } else { 1 }));
+        // GUARD-BEGIN(pause-client-gone)
+        if let Some(reason) = client_gone(&polled) {
+            return Gate::Over(reason);
+        }
+        // GUARD-END(pause-client-gone)
+        if let Ok(Some(line)) = polled {
+            if queued.len() == QUEUE_LIMIT {
+                return Gate::Over(INVALID);
+            }
+            queued.push_back(line);
+            continue;
+        }
+        if !paused {
+            return if control.disconnect_requested() { Gate::Disconnected } else { Gate::Run };
+        }
+    }
+}
+
 /// Serves one connected agent until it leaves or the human disconnects it.
 pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &dyn AgentHandler) {
     // The first line must be a hello, within a few seconds.
@@ -242,18 +284,23 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
     }
     handler.connected(&client);
 
+    // Lines read while a call waited at the pause gate.
+    let mut queued: VecDeque<String> = VecDeque::new();
     let reason = loop {
         if control.disconnect_requested() {
             let _ = send(conn, &ServerMsg::Disconnected { reason: DISCONNECTED_BY_HUMAN.to_string() });
             break DISCONNECTED_BY_HUMAN.to_string();
         }
-        let line = match conn.poll_line(Duration::from_millis(100)) {
-            Ok(Some(l)) => l,
-            Ok(None) => {
-                handler.idle();
-                continue;
-            }
-            Err(_) => break "the agent closed the connection".to_string(),
+        let line = match queued.pop_front() {
+            Some(l) => l,
+            None => match conn.poll_line(Duration::from_millis(100)) {
+                Ok(Some(l)) => l,
+                Ok(None) => {
+                    handler.idle();
+                    continue;
+                }
+                Err(_) => break CLOSED.to_string(),
+            },
         };
         match serde_json::from_str::<ClientMsg>(&line) {
             // A wait is answered at once: no activity entry, no repaint, no pause gate.
@@ -266,7 +313,7 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
                 }
                 if send(conn, &answer(id, result)).is_err() {
                     handler.wait_not_given();
-                    break "the agent closed the connection".to_string();
+                    break CLOSED.to_string();
                 }
             }
             // GUARD-END(talk-no-entry)
@@ -276,16 +323,19 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
                 // A paused agent's calls wait here until the human resumes or disconnects.
                 // GUARD-BEGIN(pause-gate)
                 if paused {
-                    if !control.wait_while_paused() {
-                        let err = Err(DISCONNECTED_BY_HUMAN.to_string());
-                        handler.call_finished(entry, &err);
-                        let _ = send(
-                            conn,
-                            &ServerMsg::Result { id, ok: false, result: serde_json::Value::Null, error: Some(DISCONNECTED_BY_HUMAN.into()) },
-                        );
-                        continue;
+                    match wait_at_gate(conn, control, &mut queued) {
+                        Gate::Run => handler.call_resumed(entry),
+                        Gate::Disconnected => {
+                            let err = Err(DISCONNECTED_BY_HUMAN.to_string());
+                            handler.call_finished(entry, &err);
+                            let _ = send(conn, &answer(id, err));
+                            continue;
+                        }
+                        Gate::Over(reason) => {
+                            handler.call_finished(entry, &Err(reason.to_string()));
+                            break reason.to_string();
+                        }
                     }
-                    handler.call_resumed(entry);
                 }
                 // GUARD-END(pause-gate)
                 let cancel = control.cancel_flag();
@@ -295,12 +345,12 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
                 }
                 handler.call_finished(entry, &result);
                 if send(conn, &answer(id, result)).is_err() {
-                    break "the agent closed the connection".to_string();
+                    break CLOSED.to_string();
                 }
             }
-            Ok(ClientMsg::Bye) => break "the agent ended the session".to_string(),
+            Ok(ClientMsg::Bye) => break ENDED.to_string(),
             Ok(ClientMsg::Hello { .. }) | Err(_) => {
-                break "the agent sent an invalid message".to_string();
+                break INVALID.to_string();
             }
         }
     };
@@ -590,5 +640,245 @@ mod wait_tests {
         t.join().unwrap();
         let log = handler.log.lock().unwrap().clone();
         assert_eq!(log[2..], ["not given".to_string(), "disconnected".to_string()]);
+    }
+}
+
+/// The tests of a paused session and its client, over lines in memory.
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use wdc_testkit::guard_assert;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    struct Line {
+        rx: mpsc::Receiver<String>,
+        tx: mpsc::Sender<String>,
+        /// Told of each line the session reads.
+        read: Option<mpsc::Sender<String>>,
+    }
+    impl LineConn for Line {
+        fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+            match self.rx.recv_timeout(timeout) {
+                Ok(line) => {
+                    if let Some(read) = &self.read {
+                        let _ = read.send(line.clone());
+                    }
+                    Ok(Some(line))
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            }
+        }
+        fn send_line(&mut self, line: &str) -> std::io::Result<()> {
+            self.tx.send(line.to_string()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    /// Records, in order, what reached the app.
+    #[derive(Default)]
+    struct App {
+        log: Mutex<Vec<String>>,
+    }
+    impl App {
+        fn note(&self, s: String) {
+            self.log.lock().unwrap().push(s);
+        }
+        fn log(&self) -> Vec<String> {
+            self.log.lock().unwrap().clone()
+        }
+        /// Whether anything ran or was resumed.
+        fn ran(&self) -> bool {
+            self.log().iter().any(|l| l == "resumed" || l.starts_with("run "))
+        }
+    }
+    impl AgentHandler for App {
+        fn connected(&self, _: &str) {}
+        fn disconnected(&self, _: &str, reason: &str) {
+            self.note(format!("disconnected: {reason}"));
+        }
+        fn call_started(&self, _: &str, tool: &str, _: &serde_json::Value, _: bool) -> u64 {
+            self.note(format!("start {tool}"));
+            1
+        }
+        fn call_resumed(&self, _: u64) {
+            self.note("resumed".into());
+        }
+        fn call(&self, tool: &str, _: &serde_json::Value, _: &AtomicBool) -> Result<serde_json::Value, String> {
+            self.note(format!("run {tool}"));
+            Ok(serde_json::Value::Null)
+        }
+        fn call_finished(&self, _: u64, r: &Result<serde_json::Value, String>) {
+            self.note(format!("finished ok={}", r.is_ok()));
+        }
+    }
+
+    /// Lets a waiting call go when the test ends, also by a failed assertion.
+    struct Release(Arc<LinkControl>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.resume();
+        }
+    }
+
+    /// A session on its own thread, and the client's end of its connection.
+    struct Session {
+        client: Line,
+        over: mpsc::Receiver<()>,
+        read: mpsc::Receiver<String>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    fn line(msg: ClientMsg) -> String {
+        serde_json::to_string(&msg).unwrap()
+    }
+
+    fn call(id: u64, tool: &str) -> String {
+        line(ClientMsg::Call { id, tool: tool.into(), args: serde_json::Value::Null })
+    }
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + DEADLINE;
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A connected client whose call of `scan` waits at the pause gate.
+    fn paused_call(control: &Arc<LinkControl>, app: &Arc<App>) -> Session {
+        let ((to_server, from_client), (to_client, from_server)) = (mpsc::channel(), mpsc::channel());
+        let (read_tx, read) = mpsc::channel();
+        let mut served = Line { rx: from_client, tx: to_client, read: Some(read_tx) };
+        let mut client = Line { rx: from_server, tx: to_server, read: None };
+        let (over_tx, over) = mpsc::channel();
+        let (c, a) = (control.clone(), app.clone());
+        let thread = std::thread::spawn(move || {
+            serve_session(&mut served, &c, a.as_ref());
+            let _ = over_tx.send(());
+        });
+        client.send_line(&line(ClientMsg::Hello { client: "Test Agent".into(), client_version: "1".into() })).unwrap();
+        assert!(client.poll_line(DEADLINE).unwrap().is_some(), "no welcome");
+        control.pause();
+        client.send_line(&call(1, "scan")).unwrap();
+        wait_for("the call to reach the app", || app.log() == ["start scan"]);
+        Session { client, over, read, thread }
+    }
+
+    #[test]
+    fn a_paused_session_ends_when_its_client_leaves_and_another_can_attach() {
+        let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+        let _release = Release(control.clone());
+        let s = paused_call(&control, &app);
+        drop(s.client);
+        let over = s.over.recv_timeout(DEADLINE);
+        guard_assert!("pause-client-gone", over.is_ok(), "the session of a client that left goes on: {:?}", app.log());
+        s.thread.join().unwrap();
+        assert_eq!(control.state(), LinkState::default());
+        control.resume();
+        assert_eq!(app.log(), ["start scan", "finished ok=false", "disconnected: the agent closed the connection"]);
+
+        // A second client attaches and its call runs.
+        let second = paused_call_after(&control, &app);
+        assert_eq!(second, ["start tree", "run tree", "finished ok=true"]);
+    }
+
+    /// What the app records of a call by a client that attaches now.
+    fn paused_call_after(control: &Arc<LinkControl>, app: &Arc<App>) -> Vec<String> {
+        let before = app.log().len();
+        let ((to_server, from_client), (to_client, from_server)) = (mpsc::channel(), mpsc::channel());
+        let mut served = Line { rx: from_client, tx: to_client, read: None };
+        let conn = Line { rx: from_server, tx: to_server, read: None };
+        let (c, a) = (control.clone(), app.clone());
+        let thread = std::thread::spawn(move || serve_session(&mut served, &c, a.as_ref()));
+        let mut client = Client::handshake(conn, "Second").unwrap();
+        assert_eq!(client.call("tree", serde_json::Value::Null), CallOutcome::Ok(serde_json::Value::Null));
+        let got = app.log()[before..].to_vec();
+        client.bye();
+        thread.join().unwrap();
+        got
+    }
+
+    /// The client leaves and the resume comes before the next poll, without any timing.
+    #[test]
+    fn a_resume_right_after_the_client_left_runs_nothing() {
+        struct Leaving {
+            polls: u32,
+            control: Arc<LinkControl>,
+        }
+        impl LineConn for Leaving {
+            fn poll_line(&mut self, _: Duration) -> std::io::Result<Option<String>> {
+                self.polls += 1;
+                match self.polls {
+                    1 => Ok(Some(line(ClientMsg::Hello { client: "Gone".into(), client_version: "1".into() }))),
+                    2 => {
+                        self.control.pause();
+                        Ok(Some(call(1, "scan")))
+                    }
+                    // Here the client leaves, and the person resumes.
+                    3 => {
+                        self.control.resume();
+                        Ok(None)
+                    }
+                    _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
+                }
+            }
+            fn send_line(&mut self, _: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (control, app) = (LinkControl::new(), App::default());
+        serve_session(&mut Leaving { polls: 0, control: control.clone() }, &control, &app);
+        guard_assert!("pause-client-gone", !app.ran(), "the call of a client that left ran: {:?}", app.log());
+        assert_eq!(app.log(), ["start scan", "finished ok=false", "disconnected: the agent closed the connection"]);
+        assert_eq!(control.state(), LinkState::default());
+    }
+
+    #[test]
+    fn a_waiting_call_runs_once_on_resume_and_a_line_sent_meanwhile_comes_after_it() {
+        let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+        let _release = Release(control.clone());
+        let mut s = paused_call(&control, &app);
+        s.client.send_line(&call(2, "tree")).unwrap();
+        while s.read.recv_timeout(DEADLINE).expect("the second call is read at the gate") != call(2, "tree") {}
+        assert_eq!(app.log(), ["start scan"]);
+        control.resume();
+        for id in [1, 2] {
+            let got = s.client.poll_line(DEADLINE).unwrap().expect("an answer");
+            assert!(matches!(serde_json::from_str(&got), Ok(ServerMsg::Result { id: i, ok: true, .. }) if i == id), "{got}");
+        }
+        s.client.send_line(&line(ClientMsg::Bye)).unwrap();
+        s.thread.join().unwrap();
+        assert_eq!(
+            app.log(),
+            [
+                "start scan",
+                "resumed",
+                "run scan",
+                "finished ok=true",
+                "start tree",
+                "run tree",
+                "finished ok=true",
+                "disconnected: the agent ended the session"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_goodbye_or_too_many_lines_during_a_pause_end_the_session() {
+        for (lines, reason) in [
+            (vec![line(ClientMsg::Bye)], "the agent ended the session"),
+            (vec![call(2, "tree"); QUEUE_LIMIT + 1], "the agent sent an invalid message"),
+        ] {
+            let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+            let _release = Release(control.clone());
+            let mut s = paused_call(&control, &app);
+            for l in &lines {
+                s.client.send_line(l).unwrap();
+            }
+            s.over.recv_timeout(DEADLINE).expect("the session ends");
+            assert_eq!(app.log(), ["start scan".to_string(), "finished ok=false".into(), format!("disconnected: {reason}")]);
+        }
     }
 }
