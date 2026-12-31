@@ -18,6 +18,7 @@ use wdc_core::rules::{Class, Context, RuleSet};
 use wdc_testkit::{fresh_dir, remove_tree};
 
 use crate::core::{AppCore, Approval};
+use crate::platform::Settings;
 use crate::ui::WdcApp;
 
 /// How long a test waits for another thread before it gives up.
@@ -135,6 +136,9 @@ impl Fixture {
         std::fs::create_dir_all(base.join("u").join("AppData").join("Local").join("Temp")).unwrap();
         let core = Arc::new(AppCore::new(egui::Context::default(), data.clone(), Lang::En));
         *core.fake.context.lock().unwrap() = context(&base);
+        // The machine's own settings (high contrast, animations off) decide nothing in a test: one
+        // that is about them sets its own.
+        core.platform.replace(Some(Settings { animations: true, contrast: None, software: false }));
         Fixture { core, base, data }
     }
 
