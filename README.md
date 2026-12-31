@@ -243,8 +243,8 @@ No to both. A few things need an administrator and are only reported or left to 
 
 **Why did cleaning free no space?**
 Quarantine is a rename on the same drive. The space returns when you purge the items: any time after 7 days, or sooner
-if you approve it (items moved in the app also need every row opened and read at that move, or they wait the 7 days).
-Nothing is purged by itself.
+if you approve it (items only moved in the app also need every row opened and read at that move, or they wait the
+7 days: next version). Nothing is purged by itself.
 
 **Where did the old Python tool go?**
 It was replaced. See [what it did, and what was dropped and why](docs/old-tool.md).

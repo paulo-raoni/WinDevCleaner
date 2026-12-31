@@ -12,8 +12,8 @@ What the tool checks before it touches anything, and where its protection ends. 
   quarantine through the same handle. Anything that changed is skipped and reported.
 - Everything goes to quarantine first. `restore` puts an item back while it is held, if its place is
   free. `purge` deletes after 7 days; earlier only if you approve it: caches (old temporary files
-  count as one) and install leftovers, and, for items moved in the app, only if every row was opened
-  and read when they were moved.
+  count as one) and install leftovers, and, for items only moved in the app, only if every row was
+  opened and read when they were moved.
 - A file in use or access denied is reported and skipped. No program is closed to force it, and
   the tool runs no command (`explain` shows one for you to run, for NVIDIA update artifacts).
 - Free space is measured before and after, and the tool reports expected against actual.

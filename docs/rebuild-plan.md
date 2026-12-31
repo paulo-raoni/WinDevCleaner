@@ -1213,15 +1213,16 @@ of waiting with a real client; the real app with a real client (the Windows test
 
 **What slice 15 decided.**
 
-- **Titles start at one height** on every screen.
+- **Titles start at one height** on every screen, except a request's, which stands under who asks.
 - **In the smallest window the note and the unseen sign stand together;** a note never replaces the
   sign.
 - **The drafted plan's act is made once for each draft.**
 - **Paths that would read the same in a line** (Growth, the agent's activity) show the longer end
   that tells them apart.
 - **The assistant's panel keeps the dock's margin** from the window's edge.
-- **The focused row is brought into view in small windows only** (below 900x600), and the focus
-  stays on an answer when the unseen sign goes.
+- **In the lists of a plan and of a request, the focused row is brought into view in small windows
+  only** (below 900x600); the other lists do it in every window. The focus stays on an answer when
+  the unseen sign goes.
 - **What the check covers:** the screens with and without the panel, a conversation, notices and
   requests, with 3 and 30 rows, in both languages; windows from 320x200 to 1120x720 points at 100%,
   150% and 200%; dark, light and Windows' four high-contrast schemes (not every look in every

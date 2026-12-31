@@ -24,12 +24,9 @@ All notable changes to WinDevCleaner are listed here. The format follows
 ### Changed
 
 - Every screen has a new look, in dark, light and Windows' high contrast.
-- Every screen's title starts at the same height.
+- Every screen's title starts at the same height, except a request's.
 - Paths that would read the same in Growth or in the agent's activity are told apart.
 - The details of an explanation have more room to read.
-- The ring's caption says that the striped slice is what will be deleted for good.
-- After a deletion, the line under the result's figure says "freed" or "deleted", as the figure is.
-- The sign of what was not seen says plainly that deleting is possible only after 7 days.
 - The language and theme buttons left the strip at the top: both are in Settings now.
 - While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
 - When a request deletes right away, Approve is enabled only after every row was wholly on screen in a focused window, two or more old temporary items with all their names, and an item of no known rule whole. Paths, long reasons and costs need not be opened.
