@@ -209,11 +209,11 @@ messages! {
         "The slice set apart moves to the quarantine ring. It stays on the disk and can return.",
         "A fatia destacada vai para o anel da quarentena. Ela continua no disco e pode voltar.";
     AppRingDeleteCaption =>
-        "The striped slice leaves the disk for good.",
-        "A fatia listrada sai do disco de vez.";
+        "The striped slice is what will be deleted for good.",
+        "A fatia listrada é o que será apagado de vez.";
     AppRingSomeCaption =>
-        "The striped slice leaves the disk. The plain one moves to the quarantine ring.",
-        "A fatia listrada sai do disco. A lisa vai para o anel da quarentena.";
+        "The striped slice will be deleted for good. The plain one goes to the quarantine.",
+        "A fatia listrada será apagada de vez. A lisa vai para a quarentena.";
     AppRingOfScan =>
         "Of {size} in the last scan",
         "De {size} na última análise";
