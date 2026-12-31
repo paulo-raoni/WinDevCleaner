@@ -11,7 +11,8 @@ What the tool checks before it touches anything, and where its protection ends. 
   is closed, the extension is still listed as obsolete) and only then renames the item into
   quarantine through the same handle. Anything that changed is skipped and reported.
 - Everything goes to quarantine first. `restore` puts an item back while it is held, if its place is
-  free. `purge` deletes after 7 days; earlier only caches and install leftovers, when you ask.
+  free. `purge` deletes after 7 days; earlier only if you approve it: caches (old temporary files
+  count as one) and install leftovers.
 - A file in use or access denied is reported and skipped. No program is closed to force it, and
   the tool runs no command (`explain` shows one for you to run, for NVIDIA update artifacts).
 - Free space is measured before and after, and the tool reports expected against actual.

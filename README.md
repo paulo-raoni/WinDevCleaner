@@ -21,7 +21,7 @@ It finds where the space went, says why an item is there, and cleans the known c
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/hero-light.png">
-  <img src="docs/images/readme/hero-dark.png" alt="The disk screen of WinDevCleaner: a ring with one segment for each top folder scanned, and the free space of the volume in the centre">
+  <img src="docs/images/readme/hero-dark.png" alt="The disk screen of WinDevCleaner: a ring of the largest folders scanned, the others together, and the free space of the volume in the centre">
 </picture>
 <p align="center"><sub>The disk screen, with demonstration data.</sub></p>
 
@@ -129,12 +129,13 @@ A scan runs in Windows background mode, on one thread unless you ask for more. S
 - **Looking is not touching.** Scan, explain and plan move and delete nothing of yours. They write the tool's own files.
 - **A person says yes.** Moving, restoring and purging need Windows Hello. Where it is not set up: a typed code, or a
   click in the app.
-- **Quarantine comes first.** Before 7 days, only caches and install leftovers can be deleted, and only when you ask.
+- **Quarantine comes first.** Items wait 7 days there, unless you approve deleting them sooner. That covers everything
+  it cleans, old temporary files included, and a deletion cannot be undone.
 - **Checked again.** Each item is rechecked on its real path before it moves. Windows, Program Files, your documents,
   keys and folders with `.git` directly inside are off limits, whatever a rule says.
 - **Agents ask.** Through WinDevCleaner's MCP tools an agent cannot apply, restore or purge. An agent with a shell of
   its own is outside this.
-- **Nothing it shows is run.** It never runs a command it shows you, and never uninstalls a program.
+- **It runs nothing for you.** It shows commands but never runs them, and never uninstalls a program.
 
 What is checked, and where the protection ends: [the safety model](docs/safety.md).
 
@@ -168,9 +169,9 @@ codex mcp add windevcleaner -- wdc mcp
 
 With the zip, write the full path of `wdc.exe` instead of `wdc`.
 
-- **It sees** names, paths and sizes of files and folders, your installed programs, and what you write to it. Not
-  what is inside your files. It may send what it receives to its provider.
-- **It can** scan, explain and draft a plan, and ask you to approve it in the app.
+- **It sees** names, paths and sizes of files and folders, your installed programs, and what you write to it
+  (next version). Not what is inside your files. It may send what it receives to its provider.
+- **It can** scan, explain and draft a plan, and ask you to approve it in the app, deleting right away included.
 - **It can never** apply, restore or purge through these tools.
 
 <picture>
@@ -204,7 +205,7 @@ test tree of 202,108 files and 25,016 folders.
 | Scan, files already cached (median of 5) | 600 ms |
 | Scan, cold (median of 3) | 5,554 ms |
 | Peak private memory of the scan | 15.7 MiB |
-| App idle CPU over 10 s | 0.00% (0.16% with an agent waiting for a message) |
+| App idle CPU over 10 s | 0.00% (with an agent waiting: 0.16%, plus 0.31% for `wdc mcp`) |
 | App private working set: idle / with the scan loaded | 15.7 / 20.6 MiB |
 | App working set: idle / with the scan loaded | 55.4 / 61.1 MiB |
 | App private bytes: idle / with the scan loaded | 90.0 / 94.4 MiB |
@@ -233,19 +234,16 @@ pick an [issue](https://github.com/paulo-raoni/WinDevCleaner/issues).
 
 ## FAQ
 
-**Why does Windows warn about the download?**
-The MSI is not code-signed. Check its hash against `SHA256SUMS.txt`, then choose "More info" and "Run anyway".
-
 **Does it send anything anywhere?**
 The app and `wdc` have no code that connects to the internet: no telemetry, no update check. A connected agent is
-different: it receives names, paths, sizes and what you write to it, and may send them to its provider.
+different: it receives names, paths, sizes and what you write to it (next version), and may send them to its provider.
 
 **Do I need an agent, or administrator rights?**
 No to both. A few things need an administrator and are only reported or left to you, such as reading System Restore.
 
 **Why did cleaning free no space?**
-Quarantine is a rename on the same drive. The space returns when the items are purged: after 7 days, or earlier for
-caches and install leftovers if you ask.
+Quarantine is a rename on the same drive. The space returns when you purge the items: any time after 7 days, or sooner
+if you approve it. Nothing is purged by itself.
 
 **Where did the old Python tool go?**
 It was replaced. See [what it did, and what was dropped and why](docs/old-tool.md).

@@ -82,7 +82,7 @@ wdc purge --now                  # earlier, only caches and install leftovers
 - `restore ID` puts an item back only if its place is free. If the app recreated the folder, both
   are kept and you choose.
 - `purge` deletes quarantined items older than 7 days. `purge --now` (or `apply --purge-now`)
-  deletes earlier, and only items that regenerate on their own (caches) or are install leftovers.
+  deletes earlier, and only caches (old temporary files count as one) or install leftovers.
   Everything else waits the 7 days, and so do items moved in the app without all of their rows
   opened and read (below).
 - Free space on each affected volume is measured before and after `apply` and `purge`, and shown

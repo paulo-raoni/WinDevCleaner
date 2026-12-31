@@ -8,8 +8,8 @@ All building and testing runs in the cloud and on GitHub's `windows-latest` runn
 owner's laptop. The workflow `.github/workflows/windows.yml` builds both executables and the MSI,
 runs the Windows fixtures, the budget check of plan section 6.4 (`tools/wdc-bench`), and the guard
 check (`ci/guard-check.sh`), which removes each guarding line of the product code and requires the
-tests that depend on it to fail; it runs in three parts side by side (`PART` and `PARTS`). The plan is [the rebuild plan](rebuild-plan.md); the
-working rules are in [AGENTS.md](../AGENTS.md).
+tests that depend on it to fail; it runs in three parts side by side (`PART` and `PARTS`). Scope is in
+[the rebuild plan](rebuild-plan.md); the working rules are in [AGENTS.md](../AGENTS.md).
 
 `tools/wdc-shots` draws every screen and state of the app offscreen with fictional data and compares
 two sets of images pixel by pixel. From its folder, `cargo run --release -- render OUT` writes the
