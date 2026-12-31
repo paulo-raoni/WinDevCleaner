@@ -5,12 +5,15 @@
 //! wdc-shots list
 //! wdc-shots render OUT [--only TEXT] [--size WxH] [--scale N] [--contrast]
 //! wdc-shots gallery OUT [--only TEXT]
+//! wdc-shots demo OUT
 //! wdc-shots compare BEFORE AFTER [--diff DIR]
 //! ```
 //!
 //! `render` draws every state; `--size` (in points) and `--scale` put each in that window, and
 //! `--contrast` draws it in Windows' black high contrast (a state that draws itself with the kit
-//! keeps its own colours). `gallery` draws the chosen set of `docs/images`.
+//! keeps its own colours). `gallery` draws the chosen set of `docs/images`. `demo` writes the
+//! numbered frames of the moving demo and `frames.txt`, how long each stays; `demo.sh` turns
+//! them into `demo.webp` with ffmpeg.
 //!
 //! It never scans, applies, restores, purges, reads the registry or asks Windows Hello: it only
 //! fills the public state of the app.
@@ -28,17 +31,19 @@ mod demo;
 mod gallery;
 mod render;
 mod states;
+mod story;
 #[cfg(test)]
 mod sweep;
 
 const USAGE: &str = "usage: wdc-shots list | render OUT [--only TEXT] [--size WxH] [--scale N] [--contrast] \
-| gallery OUT [--only TEXT] | compare BEFORE AFTER [--diff DIR]";
+| gallery OUT [--only TEXT] | demo OUT | compare BEFORE AFTER [--diff DIR]";
 
 #[derive(Debug, PartialEq)]
 enum Command {
     List,
     Render { out: PathBuf, only: Option<String>, options: Options },
     Gallery { out: PathBuf, only: Option<String> },
+    Demo { out: PathBuf },
     Compare { before: PathBuf, after: PathBuf, diff: Option<PathBuf> },
 }
 
@@ -72,6 +77,7 @@ fn parse(args: &[&str]) -> Result<Command, String> {
         }
         ["gallery", out] => Command::Gallery { out: out.into(), only: None },
         ["gallery", out, "--only", text] => Command::Gallery { out: out.into(), only: Some(text.to_string()) },
+        ["demo", out] => Command::Demo { out: out.into() },
         ["compare", before, after] => Command::Compare { before: before.into(), after: after.into(), diff: None },
         ["compare", before, after, "--diff", dir] => Command::Compare { before: before.into(), after: after.into(), diff: Some(dir.into()) },
         _ => return Err(wrong()),
@@ -90,6 +96,7 @@ fn main() -> ExitCode {
         }
         Command::Render { out, only, options } => render::run(&out, only.as_deref(), options),
         Command::Gallery { out, only } => gallery::run(&out, only.as_deref()),
+        Command::Demo { out } => story::run(&out),
         Command::Compare { before, after, diff } => Ok(compare::command(&before, &after, diff.as_deref())),
     });
     done.unwrap_or_else(|why| {
@@ -118,9 +125,11 @@ mod tests {
             &["render", "o", "--scale", "nan"],
             &["render", "o", "--high"],
             &["gallery"],
+            &["demo", "o", "x"],
         ] {
             assert_eq!(parse(wrong), Err(USAGE.to_string()), "{wrong:?}");
         }
         assert_eq!(parse(&["gallery", "o"]), Ok(Command::Gallery { out: "o".into(), only: None }));
+        assert_eq!(parse(&["demo", "o"]), Ok(Command::Demo { out: "o".into() }));
     }
 }
