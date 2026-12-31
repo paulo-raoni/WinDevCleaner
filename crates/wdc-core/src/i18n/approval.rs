@@ -305,11 +305,11 @@ messages! {
         "Row not seen yet.",
         "Falta ver a linha.";
     AppSignThenMove =>
-        "Deleting will wait 7 days.",
-        "Apagar, só após 7 dias.";
+        "You can delete only after 7 days.",
+        "Só dá para apagar após 7 dias.";
     AppSignThenMoveTiny =>
-        "Deleting will wait 7 days.",
-        "Apagar, só após 7 dias.";
+        "Deletable after 7 days.",
+        "Apagar só após 7 dias.";
     AppSignThenDelete =>
         "Scroll through the list to delete.",
         "Role a lista toda para poder apagar.";
@@ -338,8 +338,8 @@ messages! {
         "{n} of {m} in plan unseen.",
         "Falta ver {n} de {m} do plano.";
     AppSignShortMove =>
-        "7-day wait.",
-        "Apagar, só após 7 dias.";
+        "Deletable after 7 days.",
+        "Apagar só após 7 dias.";
     AppSignShortDelete =>
         "Scroll to delete.",
         "Role tudo para apagar.";
