@@ -124,19 +124,29 @@ pub(super) fn known(path: &str, id: &str) -> Explanation {
     e
 }
 
-pub(super) fn condition(passed: bool, found: Found) -> CondResult {
-    let condition = Condition::ProcessNotRunning { names: vec!["code.exe".into()] };
-    CondResult { condition, passed, found, detail: "demonstration".into() }
+/// A condition of the rule as the demonstration finds it: met, with what the rule names.
+fn met(condition: &Condition) -> CondResult {
+    let file = |f: &str| f.rsplit('\\').next().unwrap_or(f).to_string();
+    let found = match condition {
+        Condition::ProcessNotRunning { names } => Found::NotRunning { names: names.clone() },
+        Condition::ListedInFile { file: f, .. } => Found::Listed { file: file(f) },
+        Condition::NotReferencedBy { file: f, .. } => Found::NotReferenced { file: file(f) },
+        Condition::DriverVersionNotNewer { .. } => Found::DriverOlder { artifact: "000.00".into(), installed: "000.01".into() },
+        other => panic!("no demonstration for {other:?}"),
+    };
+    CondResult { condition: condition.clone(), passed: true, found, detail: "demonstration".into() }
 }
 
-pub(super) fn not_running() -> Found {
-    Found::NotRunning { names: vec!["code.exe".into()] }
+/// Gives `e` every condition of its rule, each of them met.
+pub(super) fn all_met(e: &mut Explanation) {
+    let rule = &e.rule.as_ref().expect("an item of a rule").full;
+    e.match_conditions = rule.matches.iter().map(met).collect();
+    e.require_conditions = rule.require.iter().map(met).collect();
 }
 
 fn actionable(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut e = known(r"AppData\Local\pip\Cache", "pip-cache");
-    e.match_conditions = vec![condition(true, Found::NameMatches { pattern: "Cache".into() })];
-    e.require_conditions = vec![condition(true, not_running())];
+    all_met(&mut e);
     e.actionable = true;
     show(app, e);
     None
@@ -144,10 +154,17 @@ fn actionable(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn conditions_failed(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut e = known(r".vscode\extensions\demo.editor-1.0.0", "vscode-obsolete-extension");
-    let found = Found::Running { names: vec!["code.exe".into()] };
-    e.match_conditions = vec![condition(true, Found::Listed { file: ".obsolete".into() })];
-    e.require_conditions = vec![condition(false, found.clone())];
-    e.why_not = vec![WhyNot::ConditionNotMet { condition: e.require_conditions[0].condition.clone(), found }];
+    all_met(&mut e);
+    // The editor is open: the one condition about running programs is not met.
+    let failed = e
+        .require_conditions
+        .iter_mut()
+        .find(|c| matches!(c.condition, Condition::ProcessNotRunning { .. }))
+        .expect("the rule asks that the editor is closed");
+    let Condition::ProcessNotRunning { names } = &failed.condition else { unreachable!() };
+    failed.found = Found::Running { names: names.clone() };
+    failed.passed = false;
+    e.why_not = vec![WhyNot::ConditionNotMet { condition: failed.condition.clone(), found: failed.found.clone() }];
     show(app, e);
     None
 }
@@ -208,6 +225,7 @@ fn hard_links(app: &Arc<AppCore>, _: Lang) -> Keep {
 
 fn partial(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut e = known(r"AppData\Local\uv\cache", "uv-cache");
+    all_met(&mut e);
     e.errors = 3;
     e.complete = false;
     e.why_not = vec![WhyNot::NotFullyReadable];
@@ -218,8 +236,7 @@ fn partial(app: &Arc<AppCore>, _: Lang) -> Keep {
 fn manual_steps(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut e = known(r"demo-ota-artifacts\demo-000.00", "nvidia-ota-artifacts");
     let parent = format!(r"{}\demo-ota-artifacts", demo::HOME);
-    let found = Found::DriverOlder { artifact: "000.00".into(), installed: "000.01".into() };
-    e.require_conditions = vec![condition(true, found)];
+    all_met(&mut e);
     let command = format!("Remove-Item -LiteralPath '{}' -Recurse -Force", e.item);
     e.manual = Some(ManualSteps::Remove { command, parent });
     // What the engine says of such an artifact: its folder is outside every allowed root.

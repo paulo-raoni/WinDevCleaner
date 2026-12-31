@@ -37,7 +37,7 @@ pub fn growth() -> State {
 pub fn explained() -> State {
     State::new("gallery-explain", |app, _| {
         let mut e: Explanation = explain::known(r"AppData\Local\uv\cache", "uv-cache");
-        e.require_conditions = vec![explain::condition(true, explain::not_running())];
+        explain::all_met(&mut e);
         e.actionable = true;
         // The size the plan and the quarantine give the same cache.
         (e.bytes_on_disk, e.logical_bytes, e.expected_freed_bytes) = (GIB + 87 * MIB, GIB, GIB + 87 * MIB);
