@@ -17,6 +17,8 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - A Settings screen, opened by a gear at the top right: language, theme (System, Light or Dark) and whether the tips are animated. The choices apply at once and are kept.
 - A tip over each navigation destination, on pointing at it or reaching it with the keyboard: a drawing, the screen's name and one sentence.
 - An assistant at hand: the tile "Help" beside the navigation, or F1, opens a panel with the app's ready answers about the screen on view. It can be moved, docked at the right, set to close by itself or hidden in Settings.
+- Talk to your connected agent in the assistant's panel: ask it to listen, write to it and read its replies under its name. What is written there approves nothing.
+- Two MCP tools, `wait_for_message` and `reply`, for that conversation; the other nine are unchanged.
 - A balloon on every screen but Settings with a request for your agent, ready to copy; with no agent connected it opens the Agent screen, which now shows the two commands that connect one and what an agent gets to see.
 
 ### Changed

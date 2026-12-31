@@ -9,8 +9,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use wdc_app::core::AppCore;
+use wdc_core::i18n::Lang;
 use wdc_core::link::pipe::{accept, create_instance};
 use wdc_core::link::{serve_session, AgentHandler, LinkControl};
+use wdc_core::talk::Phase;
 
 use wdc_testkit::{facts_by_handle, fresh_dir, guard_assert, target_bin, wait_for_pipe, write_file, McpClient};
 
@@ -542,4 +545,71 @@ fn show(tag: &str, discover_first: bool) {
     drop(tree);
     drop(mcp);
     wdc_testkit::remove_tree(&data);
+}
+
+/// The conversation end to end: the real `wdc mcp`, the real pipe and an app in this process.
+fn conversation(protocol: Protocol, tag: &str) {
+    let data = fresh_dir(&format!("{tag}-data"));
+    let suffix = format!("-{tag}-test-{}", std::process::id());
+    let pipe = wdc_core::link::pipe::pipe_name_with_suffix(&suffix).unwrap();
+    let instance = create_instance(&pipe, true).expect("create pipe");
+    let core = Arc::new(AppCore::new(eframe::egui::Context::default(), data.clone(), Lang::En));
+    let served = core.clone();
+    let server = std::thread::spawn(move || {
+        let mut conn = accept(instance).expect("accept");
+        serve_session(&mut conn, &served.control, served.as_ref());
+    });
+    let env: Vec<(&str, &OsStr)> =
+        vec![("WDC_DATA_DIR", data.as_os_str()), ("WDC_PIPE_SUFFIX", OsStr::new(&suffix))];
+    let mut mcp = McpClient::start(&target_bin("wdc"), &[], &env);
+    greet(&mut mcp, protocol, info("claude-code"));
+    let wait = |mcp: &mut McpClient| {
+        mcp.send_request("tools/call", serde_json::json!({ "name": "wait_for_message", "arguments": {} }))
+    };
+    let until_phase = |what: &str, done: &dyn Fn(Phase) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done(core.conversation().phase) {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let listening = || until_phase("the agent never listened", &|p| p == Phase::Listening);
+
+    let first = wait(&mut mcp);
+    listening();
+    core.write_to_agent("what is big?").expect("a connected agent");
+    let r = mcp.response(first).expect("a result");
+    assert_eq!(r["structuredContent"]["status"], "message", "{r}");
+    assert_eq!(r["structuredContent"]["text"], "what is big?", "{r}");
+    let r = mcp.call("reply", serde_json::json!({ "text": "the caches" }));
+    assert_eq!(r["structuredContent"]["status"], "shown", "{r}");
+    let said: Vec<String> = core.conversation().entries.iter().map(|e| e.text.clone()).collect();
+    assert_eq!(said, ["what is big?", "the caches"]);
+
+    // The first wait's last ask still counts for a few seconds: once it no longer does, only the
+    // second wait can make the agent listen again.
+    until_phase("the first wait's asks never grew old", &|p| p != Phase::Listening);
+    let second = wait(&mut mcp);
+    listening();
+    let r = mcp.call("quarantine", serde_json::json!({}));
+    assert_ne!(r["isError"], true, "{r}");
+    assert!(!mcp.answered(second), "the wait is still open");
+    core.write_to_agent("thanks").expect("a connected agent");
+    let r = mcp.response(second).expect("a result");
+    assert_eq!(r["structuredContent"]["text"], "thanks", "{r}");
+    assert_eq!(mcp.close(), Some(0));
+    let _ = server.join();
+    wdc_testkit::remove_tree(&data);
+}
+
+#[test]
+#[ignore]
+fn a_typed_message_reaches_the_agent_and_its_reply_reaches_the_app() {
+    conversation(Protocol::Handshake, "talk");
+}
+
+#[test]
+#[ignore]
+fn a_typed_message_reaches_a_current_agent_and_its_reply_reaches_the_app() {
+    conversation(Protocol::Current, "talk-current");
 }

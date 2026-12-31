@@ -124,6 +124,9 @@ messages! {
     AppCallApply =>
         "Ask for your approval",
         "Pedir sua aprovação";
+    AppCallReply =>
+        "answered you",
+        "respondeu a você";
     AppEventConnected =>
         "{client} connected",
         "{client} se conectou";

@@ -281,7 +281,9 @@ step in it.
 - **Human controls.** "Pause agent" and "Disconnect agent" buttons are always visible. A paused
   agent's calls wait; a disconnected one gets an error.
 - **What the agent can do.** Everything a human can do in the app: scan, diff, explain, open views,
-  draft and edit plans. To apply, purge or restore it calls `request_apply`, which opens an approval
+  draft and edit plans, and talk with the person in the app: `wait_for_message` gives it what the
+  person typed in the assistant's panel, and `reply` shows its answer there; neither approves or
+  changes anything. To apply, purge or restore it calls `request_apply`, which opens an approval
   card in the app with the plan and its evidence; the human approves with Windows Hello (section 7).
   The agent gets back approved, rejected or timed out. With the app closed, `request_apply` returns
   "needs the human: open the app" and nothing is changed.
@@ -633,7 +635,8 @@ watched in Task Manager for CPU and memory.
 - **Safety.** Section 7 is unchanged: nothing is deleted without a person's approval, quarantine
   comes before deletion, Windows Hello stays, an agent never approves. The engine (scan, rules,
   plan, apply, restore) and the MCP contract are not changed. A slice that seems to need it stops
-  and asks the owner.
+  and asks the owner. The owner approved one addition to the contract on 2026-12-29 (slice 19): the
+  tools `wait_for_message` and `reply`, with the other nine unchanged.
 - **Motion** has a purpose: a line that draws itself, items that enter in sequence, a figure that
   counts, an immediate answer to a press. It runs only during a transition or real work: transitions
   are short (under one second), nothing moves continuously, and then drawing stops completely. A
@@ -746,7 +749,7 @@ stand under "Details".
 | 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn. For the grid: thirteen screens and states at six window sizes in both languages, each with a short and a long page, start and end within 1 point of the edges above; every screen title is painted in the one size |
 | 17. **An assistant at hand** (owner, 2026-12-28) | the assistant panel, Help, balloons and ready help, with its section in Settings | each said in words and reached by keyboard, with no agent connected too |
 | 18. **A connected agent can listen and reply** (owner, 2026-12-28) | nothing new on screen: proof on Windows that a connected Claude Code and Codex can do both | a run on Windows with each of the two |
-| 19. **The conversation** (owner, 2026-12-28) | talking with the agent, only for what passed slice 18 | its change to the MCP contract goes back to the owner first |
+| 19. **The conversation** (owner, 2026-12-28) | talking with the agent, only for what passed slice 18. **Done** | its change to the MCP contract went back to the owner first (approved 2026-12-29) |
 
 **What slice 9 also does.** `ui.rs` and `core.rs` are split by subject; `wdc-app` gets a library
 target with a thin `main.rs`, so that tests and the screenshot tool can reach the app; the messages
@@ -1154,6 +1157,57 @@ paste).
 - **A copy of the balloon flies 0.26 s to the tile** (or to "Agent"), only with motion and with the
   tile shown; the act happens at once. It takes no input, ends at a decision, and nothing under it
   counts as seen.
+
+**What slice 19 decided** (the conversation; everything of slice 17 above stays true).
+
+- **Two tools, and nothing else in the contract.** `wait_for_message` (no arguments) gives only what
+  the person typed in the panel; `reply` (`text`) shows text there. Neither approves, deletes or
+  changes a plan, a view, a notice or a file, because an agent never approves (section 7). While the
+  agent is paused no message is delivered.
+- **The wait returns before the client's own limit:** 20 minutes for `claude-code` (its
+  documentation cuts a silent stdio call after 30, and each return costs a model request), 240 s for
+  a name that starts with `codex` (it cut at 300 s), 50 s for any other (60 is a common default).
+  `wdc mcp` asks the app once a second, only for one exchange, so that a long call is not delayed.
+- **One message per wait, the oldest first, never twice and never lost.** A wait that ends without
+  the agent getting the message (cancelled, replaced, input gone) puts it back.
+- **What the app says the agent does** comes from what it last did. Working: a call runs, or a given
+  message has had no answer and no new wait for under 120 s. Listening: it asked within 5 s, or a wait
+  ended at its time within 15 s, so an ordinary return changes nothing on screen. Working also for 120 s
+  after another call and 30 s after a reply. Otherwise it stopped listening. A message has no answer
+  once waits went on for 10 s past the first after it was given, since a client may send `reply` and
+  the next wait together.
+- **A reply waiting at the pause is under way** (the agent is working, shown as paused), however
+  long: it is the person who holds it, so nothing says the agent stopped. Its end is no other call.
+- **A connected agent that never listened** has its messages wait "until it listens": connected is
+  not listening.
+- **That the agent stopped is in view in the header**, in words, since the notice can scroll away;
+  only the notice is announced.
+- **Held messages.** A session's end holds what was not delivered: it is never given to a later
+  agent by itself, even one of the same name (the name is self-reported); the person sends it to the
+  present one or discards it.
+- **Nothing on disk.** The conversation lives in memory and goes with the app.
+- **Limits:** 4,000 characters a message or a reply (a longer reply is refused, never cut), 20
+  messages under way, 20 replies since the person's last message, 100 entries and 100,000 characters
+  kept.
+- **The agent's words are outside text.** Plain, in one font and colour, in a bubble under "Agent
+  <name>", so that no name reads as the person or the app; no link, button or image is ever made of
+  them, and they appear nowhere but in the panel: no notice, toast or tooltip.
+- **The field stays when the agent stops listening,** with the notice and the sentence to call it
+  again, and what is written waits; it goes when the session ends. It is not there where the agent
+  never listened, where the panel only says how to start a conversation.
+- **A balloon keeps its box to copy.** In a conversation its request stands above the field with
+  "Copy" and "Dismiss": the app puts nothing into the field and sends nothing for the person. Where
+  the agent is connected and never listened, the request also asks it to keep listening.
+- **The draft, cursor and selection stay** through everything, a decision that closes the panel
+  included. A decision closes the panel at its first frame, so no reply is on screen while the
+  person decides, and keys typed then answer nothing.
+- **The panel does not close by itself** with a draft or a message not yet answered. Replies that come
+  while it is closed are counted on the tile ("1" to "9+"); it never opens by itself.
+- **Nothing moves while the agent waits:** no spinner, no blinking cursor, no frame.
+
+**Not proven by this slice:** the desktop apps of the clients; the Codex extension for VS Code; hours
+of waiting with a real client; the real app with a real client (the Windows test drives the real
+`wdc mcp` and pipe with a test client).
 
 ### 11.5 Not in the redesign
 

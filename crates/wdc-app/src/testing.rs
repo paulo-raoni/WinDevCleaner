@@ -344,6 +344,11 @@ pub struct Widget {
     pub checked: Option<bool>,
     pub expanded: Option<bool>,
     pub description: Option<String>,
+    pub value: Option<String>,
+    /// Assistive technology can press it.
+    pub presses: bool,
+    /// It is announced politely when it changes.
+    pub live: bool,
 }
 
 /// A text as it was painted.
@@ -472,7 +477,7 @@ impl Window {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string) })
+                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string), value: n.value().map(str::to_string), presses: n.supports_action(egui::accesskit::Action::Click), live: n.live() == Some(egui::accesskit::Live::Polite) })
             })
             .collect();
         self.runs = update.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::TextRun).filter_map(|(_, n)| n.value().map(str::to_string)).collect();

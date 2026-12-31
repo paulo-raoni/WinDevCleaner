@@ -23,6 +23,7 @@ mod settings;
 mod shared;
 mod space;
 mod system;
+mod talk;
 mod tips;
 mod tips_art;
 mod zoom;
@@ -223,8 +224,12 @@ impl WdcApp {
         ask::take(ui.ctx(), 0.0);
         zoom::handle(ui.ctx());
 
+        // The conversation, copied once a frame at the most, and only for the panel or the tile.
+        let held = assistant::held_back(&core);
+        let mut talk = (!held && (self.assistant.is_open() || core.prefs().assistant_shown)).then(|| core.conversation());
+
         // Before anything is drawn: a decision closes the assistant, F1 opens it.
-        self.assistant.begin(ui.ctx(), &core, assistant::held_back(&core));
+        self.assistant.begin(ui.ctx(), &core, talk.as_ref(), held);
 
         // An open request has the window to itself: the strip, the notices and the request.
         let (view, request, confirm, entered) = {
@@ -277,7 +282,7 @@ impl WdcApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| self.plan.show(ui, lang, &core, area));
             });
             // No navigation: a tip that was up goes.
-            let _ = self.assistant.show(ui.ctx(), lang, &core, true);
+            let _ = self.assistant.show(ui.ctx(), lang, &core, None, true);
             self.tips.show(ui.ctx(), lang, &core, decided);
             return;
         }
@@ -286,6 +291,7 @@ impl WdcApp {
         let tile = (core.prefs().assistant_shown && !held).then(|| frame::Tile {
             open: self.assistant.is_open(),
             connected: core.control.state().client.is_some(),
+            new_replies: talk.as_ref().map_or(0, |t| self.assistant.new_replies(t)),
         });
         let used = frame::navigation(ui, lang, &core, view, &mut self.tips, tile);
         if used.chosen {
@@ -364,7 +370,11 @@ impl WdcApp {
             }
         });
         // After the screen: what it did may be a decision.
-        let in_panel = self.assistant.show(ui.ctx(), lang, &core, assistant::held_back(&core));
+        let held = assistant::held_back(&core);
+        if !held && self.assistant.is_open() && talk.is_none() {
+            talk = Some(core.conversation());
+        }
+        let in_panel = self.assistant.show(ui.ctx(), lang, &core, talk.as_ref(), held);
         if let Some((view, at)) = pressed.or(in_panel) {
             self.balloon_pressed(ui.ctx(), &core, view, at, used.tile);
         }
@@ -380,15 +390,14 @@ impl WdcApp {
     /// A balloon of the screen `view`, at `at`, was pressed: with an agent connected the request
     /// is ready to copy in the panel; with none, on the Agent screen with the way to connect one.
     fn balloon_pressed(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, view: View, at: egui::Rect, tile: Option<egui::Rect>) {
-        let request = ask::request(core.lang(), core, view);
         let connected = core.control.state().client.is_some();
         let to = if connected { tile } else { ctx.read_response(frame::destination_id(View::Agent)).map(|r| r.rect) };
         if connected {
             let folder = ask::folder(core, view);
-            self.assistant.ask(ctx, view, request, folder);
+            self.assistant.ask(ctx, view, folder);
         } else {
             self.assistant.leave();
-            self.agent.ask(view, request);
+            self.agent.ask(view, ask::request(core.lang(), core, view, false));
             core.set_view(View::Agent);
         }
         self.assistant.fly(ctx, core, view, at, to);

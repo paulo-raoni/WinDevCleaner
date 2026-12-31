@@ -65,6 +65,15 @@ pub struct State {
     /// How to connect an agent, or the request's box, stands above the Agent screen's list:
     /// rows of it may be out of the window.
     pub above: bool,
+    /// After the presses, something is typed where the focus is, and then something happens.
+    pub arrival: Option<Arrival>,
+}
+
+/// What happens to a panel with a draft in it.
+#[derive(Clone, Copy)]
+pub struct Arrival {
+    pub draft: fn(Lang) -> &'static str,
+    pub arrives: fn(&Arc<AppCore>, Lang),
 }
 
 /// Draws a state that is no screen.
@@ -78,7 +87,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false, arrival: None }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -100,6 +109,12 @@ impl State {
 
     pub fn late_agent(mut self) -> State {
         self.late_agent = true;
+        self
+    }
+
+    /// The state once `draft` was typed and `arrives` came.
+    pub fn arrival(mut self, draft: fn(Lang) -> &'static str, arrives: fn(&Arc<AppCore>, Lang)) -> State {
+        self.arrival = Some(Arrival { draft, arrives });
         self
     }
 

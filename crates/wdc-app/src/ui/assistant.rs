@@ -18,8 +18,11 @@ use super::frame::destination_id;
 use super::kit::widgets::{focus_ring, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::{second_click, take_repeats};
+use super::talk::{self, Did, Talking};
 use super::tips;
+use crate::core::talk::Snapshot;
 use crate::core::{AppCore, View};
+use wdc_core::talk::{Phase, Sent};
 
 /// The panel's width where it floats or docks, and its height at the most.
 const WIDTH: f32 = 340.0;
@@ -52,6 +55,12 @@ fn font(style: Text, d: Density) -> egui::FontId {
 fn inset<R>(ui: &mut Ui, inside: impl FnOnce(&mut Ui) -> R) -> R {
     let margin = egui::Margin { left: INSET as i8, right: INSET as i8, top: 0, bottom: 0 };
     egui::Frame::new().inner_margin(margin).show(ui, inside).inner
+}
+
+/// A line across what is being drawn.
+fn rule(ui: &mut Ui, p: Palette) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
 }
 
 /// The layer of the panel, and the widgets that are found by id.
@@ -128,12 +137,11 @@ impl Layout {
 /// What tells whether the panel is where it was, for the second click of a double click.
 pub(super) type Signature = (bool, bool, Option<(i32, i32)>, u32);
 
-/// A request ready to copy in the panel: the screen it was asked on, its words and the folder
-/// Explain had on view then, which they name.
+/// A request ready to copy in the panel: the screen it was asked on and the folder Explain had
+/// on view then, which it names.
 #[derive(Clone)]
 struct Ready {
     view: View,
-    request: String,
     folder: Option<String>,
 }
 
@@ -181,11 +189,22 @@ pub(super) struct Assistant {
     asked: u32,
     /// A balloon on its way: since when, from where, to where and whose.
     flight: Option<(f64, Rect, Rect, View)>,
+    /// The conversation with the agent.
+    talk: Talking,
 }
 
 impl Assistant {
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The replies that came while the panel was closed.
+    pub(super) fn new_replies(&self, talk: &Snapshot) -> usize {
+        if self.open {
+            0
+        } else {
+            self.talk.new_replies(talk)
+        }
     }
 
     #[cfg(test)]
@@ -214,7 +233,7 @@ impl Assistant {
 
     /// Looks at what came since the last frame, before anything is drawn: a decision closes the
     /// panel, F1 opens and closes it, and a floating one left alone closes by itself.
-    pub(super) fn begin(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, held: bool) {
+    pub(super) fn begin(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, talk: Option<&Snapshot>, held: bool) {
         ctx.data_mut(|d| d.insert_temp(covering(), Vec::<Rect>::new()));
         let now = ctx.input(|i| i.time);
         let prefs = core.prefs();
@@ -269,6 +288,11 @@ impl Assistant {
         self.note_use(ctx, now);
         // In place of the screen it does not close by itself, as docked: only while it floats.
         if matches!(self.layout, Some(Layout::Fill(_))) {
+            self.used = now;
+        }
+        // A message under way or a draft holds it open, and its time starts when that ends.
+        let busy = talk.is_some_and(|t| self.talk.pending(t));
+        if std::mem::replace(&mut self.talk.was_pending, busy) || busy {
             self.used = now;
         }
         let Some(minutes) = prefs.assistant_closes else { return };
@@ -336,6 +360,7 @@ impl Assistant {
         egui::Popup::close_id(ctx, menu_id());
         (self.open, self.docked, self.focus_in, self.wants_focus, self.over) = (false, false, false, false, false);
         (self.ready, self.ready_focus) = (None, false);
+        self.talk.not_shown();
         ctx.request_repaint();
     }
 
@@ -344,6 +369,7 @@ impl Assistant {
         (self.open, self.docked, self.focus_in, self.wants_focus, self.over) = (false, false, false, false, false);
         (self.moving, self.held_escape, self.kept_focus) = (None, false, None);
         (self.ready, self.ready_focus, self.flight) = (None, false, None);
+        self.talk.forget();
         self.ids.clear();
     }
 
@@ -354,12 +380,12 @@ impl Assistant {
     }
 
     /// Opens with the request of the screen `view` ready to copy, where an agent is connected.
-    pub(super) fn ask(&mut self, ctx: &egui::Context, view: View, request: String, folder: Option<String>) {
+    pub(super) fn ask(&mut self, ctx: &egui::Context, view: View, folder: Option<String>) {
         if !self.open {
             self.open = true;
             (self.docked, self.place, self.question, self.over, self.at) = (false, None, None, false, None);
         }
-        (self.ready, self.copied, self.ready_focus, self.wants_focus) = (Some(Ready { view, request, folder }), false, true, false);
+        (self.ready, self.copied, self.ready_focus, self.wants_focus) = (Some(Ready { view, folder }), false, true, false);
         self.used = ctx.input(|i| i.time);
         ctx.request_repaint();
     }
@@ -517,7 +543,7 @@ impl Assistant {
 
     /// Draws the panel after the screen. `held` is what a second reading says, after what the
     /// screen did. Returns where its balloon was, if it was pressed.
-    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, held: bool) -> Option<(View, Rect)> {
+    pub(super) fn show(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, talk: Option<&Snapshot>, held: bool) -> Option<(View, Rect)> {
         let layout = self.layout.unwrap_or(Layout::Closed);
         let was = std::mem::replace(&mut self.drawn, false);
         if held {
@@ -525,11 +551,15 @@ impl Assistant {
             ctx.data_mut(|d| d.insert_temp(covering(), Vec::<Rect>::new()));
         }
         let mut pressed = None;
-        if let Some(rect) = layout.rect().filter(|_| self.open && !held) {
+        if let Some((rect, talk)) = layout.rect().filter(|_| self.open && !held).zip(talk) {
             self.drawn = true;
-            pressed = self.panel(ctx, lang, core, layout, rect);
+            self.talk.shown(talk);
+            pressed = self.panel(ctx, lang, core, talk, layout, rect);
         } else if !self.open {
             self.ids.clear();
+        }
+        if !self.drawn {
+            self.talk.not_shown();
         }
         // The frame after it went still has its layer: one more, so that what was under it counts.
         if was && !self.drawn {
@@ -556,7 +586,8 @@ impl Assistant {
         self.follow_focus(ctx, layout);
         // One wake-up, for the moment it closes by itself.
         self.wake = None;
-        if self.drawn && !self.docked && !self.over && !matches!(layout, Layout::Fill(_)) {
+        let busy = talk.is_some_and(|t| self.talk.pending(t));
+        if self.drawn && !busy && !self.docked && !self.over && !matches!(layout, Layout::Fill(_)) {
             if let Some(minutes) = core.prefs().assistant_closes {
                 let left = (minutes as f64 * 60.0 - (now - self.used)).max(0.0);
                 self.wake = Some(Duration::from_secs_f64(left));
@@ -581,7 +612,7 @@ impl Assistant {
         }
     }
 
-    fn panel(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, layout: Layout, rect: Rect) -> Option<(View, Rect)> {
+    fn panel(&mut self, ctx: &egui::Context, lang: Lang, core: &Arc<AppCore>, talk: &Snapshot, layout: Layout, rect: Rect) -> Option<(View, Rect)> {
         let window = ctx.viewport_rect();
         let d = Density::of(window.width(), window.height());
         let p = Palette::of_window(ctx);
@@ -631,11 +662,18 @@ impl Assistant {
             ui.set_clip_rect(inner);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let bar = d.pick(54.0, 36.0, 32.0);
+            let talking = talk::talking(talk);
             // In place of the screen the notices can take half the height: the bar scrolls too.
-            if !fills {
+            // In a conversation it stays where there is room for it above the field.
+            let bar_scrolls = fills && !(talking && rect.height() >= 240.0);
+            if !bar_scrolls {
                 self.bar(&mut ui, lang, core, d, layout, bar);
                 let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                 ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
+            }
+            if talking {
+                pressed = self.conversation(&mut ui, lang, core, talk, d, current, bar_scrolls.then_some((layout, bar)));
+                return;
             }
             let height = ui.available_height();
             ui.spacing_mut().scroll.bar_inner_margin = 0.0;
@@ -645,12 +683,12 @@ impl Assistant {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
             super::kit::scroll(&mut ui, scroll, |ui| {
-                if fills {
+                if bar_scrolls {
                     self.bar(ui, lang, core, d, layout, bar);
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                     ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
                 }
-                pressed = self.body(ui, lang, core, d, (view, current), fills);
+                pressed = self.body(ui, lang, core, talk, d, (view, current), fills);
             });
         });
         pressed
@@ -779,30 +817,47 @@ impl Assistant {
         }
         icon.paint(ui.painter(), at.center(), d.pick(18.0, 16.0, 15.0), p.text);
         focus_ring(ui, &response);
+        // In a conversation in place of the screen the bar scrolls with what was said.
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
         response.on_hover_text(name)
     }
 
-    fn body(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (view, current): (View, View), fills: bool) -> Option<(View, Rect)> {
+    #[allow(clippy::too_many_arguments)]
+    fn body(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, talk: &Snapshot, d: Density, (view, current): (View, View), fills: bool) -> Option<(View, Rect)> {
         let p = Palette::of(ui);
         let pad = d.pick(12.0, 8.0, 6.0);
         let gap = d.pick(9.0, 6.0, 4.0);
-        let connected = core.control.state().client.is_some();
+        let state = core.control.state();
+        let connected = state.client.is_some();
         let mut pressed = None;
         egui::Frame::new().inner_margin(pad).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, gap);
             let ready = self.ready.clone().filter(|r| r.view == current && connected);
             let asked_here = ready.is_some();
-            if let Some(Ready { request, .. }) = &ready {
-                let heading = font(Text::Section, d);
-                let copy = inset(ui, |ui| ask::ask_box(ui, lang, d, request, &mut self.copied, heading, true));
+            let heading = font(Text::Section, d);
+            if asked_here {
+                let request = ask::request(lang, core, current, talk.phase == Phase::Never);
+                let copy = inset(ui, |ui| ask::ask_box(ui, lang, d, ask::REQUEST, &request, &mut self.copied, heading, true));
                 self.ids.push(copy.id);
                 if std::mem::take(&mut self.ready_focus) {
                     copy.request_focus();
                     ui.ctx().request_repaint();
                 }
-                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, p.border));
+                rule(ui, p);
+            } else if connected && talk.name.is_some() && talk.phase == Phase::Never {
+                let copy = inset(ui, |ui| self.talk.listen_box(ui, lang, d, heading));
+                self.ids.push(copy.id);
+                rule(ui, p);
+            }
+            if !talk.entries.is_empty() {
+                let did = inset(ui, |ui| self.talk.history(ui, lang, d, core, talk, &talk.entries, state.paused, &mut self.ids));
+                if matches!(did, Did::Changed) {
+                    self.count_asked();
+                }
+                rule(ui, p);
             }
             let heading = lang.t(Msg::AssistHelpHeading);
             let words = egui::RichText::new(heading).font(font(Text::Section, d)).color(p.text);
@@ -837,17 +892,160 @@ impl Assistant {
             // Where there is no screen's balloon, the panel holds it; not the one whose request
             // is in it already.
             if current != View::Settings && !asked_here {
-                let tail = core.prefs().assistant_shown;
-                let balloon = Balloon { view: current, tail: None, focus: false };
-                let size = balloon.size(ui, lang, d, ui.available_width());
-                let (below, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y + 8.0), Sense::hover());
-                let at = Rect::from_min_size(pos2(below.right() - size.x, below.top()), size);
-                let balloon = Balloon { tail: tail.then_some(at.right() - 22.0), ..balloon };
-                self.ids.push(part("balloon"));
-                pressed = balloon.show(ui, lang, d, part("balloon"), at).map(|at| (current, at));
+                pressed = self.balloon(ui, lang, core, d, current);
             }
         });
         pressed
+    }
+
+    /// The balloon of the screen `current`, inside the panel.
+    fn balloon(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, current: View) -> Option<(View, Rect)> {
+        let tail = core.prefs().assistant_shown;
+        let balloon = Balloon { view: current, tail: None, focus: false };
+        let size = balloon.size(ui, lang, d, ui.available_width());
+        let (below, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y + 8.0), Sense::hover());
+        let at = Rect::from_min_size(pos2(below.right() - size.x, below.top()), size);
+        let balloon = Balloon { tail: tail.then_some(at.right() - 22.0), ..balloon };
+        self.ids.push(part("balloon"));
+        let pressed = balloon.show(ui, lang, d, part("balloon"), at).map(|at| (current, at));
+        if ui.memory(|m| m.has_focus(part("balloon"))) && ui.ctx().read_response(part("balloon")).is_some_and(|r| r.gained_focus()) {
+            ui.scroll_to_rect(at, None);
+        }
+        pressed
+    }
+
+    /// The panel while a conversation is on: who it is with, what was said, and the field. What
+    /// else it holds is under what was said, so that it takes no room from the field.
+    #[allow(clippy::too_many_arguments)]
+    fn conversation(
+        &mut self,
+        ui: &mut Ui,
+        lang: Lang,
+        core: &Arc<AppCore>,
+        talk: &Snapshot,
+        d: Density,
+        current: View,
+        bar: Option<(Layout, f32)>,
+    ) -> Option<(View, Rect)> {
+        let paused = core.control.state().paused;
+        let pad = d.pick(12.0, 8.0, 4.0);
+        let gap = d.pick(8.0, 6.0, 4.0);
+        let area = ui.available_rect_before_wrap();
+        let inner = area.shrink2(vec2(pad + INSET * 0.5, 0.0));
+        let room = (area.height() - pad).max(0.0);
+        let (composer, most) = self.talk.composer_height(ui, lang, d, inner.width(), room);
+        let above = (room - composer - gap).max(0.0);
+        // Who it is with stays in view where the list under it keeps a few lines.
+        let fixed = above >= d.pick(160.0, 120.0, 90.0) && bar.is_none();
+        let mut pressed = None;
+        let mut top = area.top();
+        // Where the header scrolls with what was said, that the agent stopped stays in view.
+        let pinned = !fixed && talk.phase == Phase::Stopped;
+        if pinned {
+            let at = Rect::from_min_max(pos2(inner.left(), top + 2.0), pos2(inner.right(), area.bottom()));
+            let mut head = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("talk-stopped-head"));
+            talk::stopped_line(&mut head, lang, d);
+            top = head.min_rect().bottom();
+        }
+        if fixed {
+            let mut head = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(inner.left(), top + gap), pos2(inner.right(), area.bottom()))).id_salt("talk-head"));
+            head.spacing_mut().item_spacing.y = 0.0;
+            talk::header(&mut head, lang, d, talk, paused, false);
+            top = head.min_rect().bottom() + gap;
+        }
+        let list = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), (area.bottom() - pad - composer - gap).max(top)));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("talk-list"));
+        child.set_clip_rect(list.intersect(ui.clip_rect()));
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt("assistant-talk")
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .max_height(list.height());
+        super::kit::scroll(&mut child, scroll, |ui| {
+            if let Some((layout, height)) = bar {
+                let p = Palette::of(ui);
+                self.bar(ui, lang, core, d, layout, height);
+                rule(ui, p);
+            }
+            let margin = egui::Margin::symmetric((pad + INSET * 0.5) as i8, gap as i8);
+            egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(0.0, gap);
+                if !fixed {
+                    talk::header(ui, lang, d, talk, paused, pinned);
+                }
+                let ready = self.ready.as_ref().is_some_and(|r| r.view == current);
+                let balloon = current != View::Settings && !ready;
+                // In the smallest window the latest words keep the end of the list.
+                if balloon && d == Density::Tiny {
+                    pressed = self.balloon(ui, lang, core, d, current);
+                }
+                // What still waits for an agent that stopped listening stays under the notice,
+                // where the end of the list shows what was just written.
+                let stopped = talk.phase == Phase::Stopped;
+                let waiting = talk.entries.iter().rev().take_while(|e| stopped && e.sent() == Some(Sent::Waiting)).count();
+                let (before, after) = talk.entries.split_at(talk.entries.len() - waiting);
+                let mut did = Did::Nothing;
+                if !before.is_empty() {
+                    did = self.talk.history(ui, lang, d, core, talk, before, paused, &mut self.ids);
+                }
+                if stopped {
+                    self.talk.stopped_notice(ui, lang, d, &mut self.ids);
+                }
+                if !after.is_empty() {
+                    self.talk.history(ui, lang, d, core, talk, after, paused, &mut self.ids);
+                }
+                if matches!(did, Did::Changed) {
+                    self.count_asked();
+                }
+                if ready {
+                    self.asked_box(ui, lang, core, d, current);
+                }
+                if balloon && d != Density::Tiny {
+                    pressed = self.balloon(ui, lang, core, d, current);
+                }
+            });
+        });
+        let below = Rect::from_min_max(pos2(inner.left(), list.bottom() + gap), pos2(inner.right(), area.bottom()));
+        let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(below).id_salt("talk-composer"));
+        bottom.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        // The panel's first pass only measures: nothing can take the focus in it.
+        let wants = !bottom.is_sizing_pass() && std::mem::take(&mut self.wants_focus);
+        if self.wants_focus {
+            bottom.ctx().request_repaint();
+        }
+        if self.talk.composer(&mut bottom, lang, d, core, most, wants, &mut self.ids) {
+            self.count_asked();
+        }
+        pressed
+    }
+
+    /// A balloon's request while the agent converses: the box with its request and "Copy", and a
+    /// way to put it away.
+    fn asked_box(&mut self, ui: &mut Ui, lang: Lang, core: &Arc<AppCore>, d: Density, current: View) {
+        let request = ask::request(lang, core, current, false);
+        let heading = font(Text::Section, d);
+        let copy = ask::ask_box(ui, lang, d, ask::REQUEST, &request, &mut self.copied, heading, true);
+        self.ids.push(copy.id);
+        if std::mem::take(&mut self.ready_focus) {
+            copy.request_focus();
+            copy.scroll_to_me(None);
+            ui.ctx().request_repaint();
+        }
+        let text = lang.t(Msg::TalkDismiss);
+        let mut button = Button { large: true, ..Button::new(Kind::Secondary, Icon::Close, text, d) };
+        button.size = Some(vec2(ui.available_width(), button.measure(ui, ui.available_width()).y));
+        let dismiss = ui.push_id("talk-dismiss", |ui| ui.add(button)).inner;
+        self.ids.push(dismiss.id);
+        if dismiss.gained_focus() {
+            dismiss.scroll_to_me(None);
+        }
+        if dismiss.clicked() && !second_click(ui, &dismiss) {
+            self.ready = None;
+            self.wants_focus = true;
+            self.count_asked();
+            ui.ctx().request_repaint();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

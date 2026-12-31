@@ -42,7 +42,9 @@ pub(super) fn folder(core: &AppCore, view: View) -> Option<String> {
 /// What the screen `view` asks of an agent. It never asks for more than looking, planning and
 /// asking for the person's approval. Explain's names the folder on view, on a line of its own and
 /// marked as a name: it comes from outside the app, and nothing in it can start another line.
-pub(super) fn request(lang: Lang, core: &Arc<AppCore>, view: View) -> String {
+/// With `keep_listening`, for an agent that is connected and never waited: it says to wait for
+/// the person after, and Explain's folder line stays last and alone.
+pub(super) fn request(lang: Lang, core: &Arc<AppCore>, view: View, keep_listening: bool) -> String {
     let folder = folder(core, view);
     let words = match view {
         View::Space | View::Settings => Msg::AskSpace,
@@ -56,6 +58,9 @@ pub(super) fn request(lang: Lang, core: &Arc<AppCore>, view: View) -> String {
         View::Agent => Msg::AskAgent,
     };
     let mut request = format!("{} {}", lang.t(Msg::AskToolsOnly), lang.t(words));
+    if keep_listening {
+        request = format!("{request} {}", lang.t(Msg::TalkKeepListening));
+    }
     if let Some(path) = folder {
         #[allow(unused_mut, unused_assignments)]
         let mut name = path.clone();
@@ -188,12 +193,24 @@ impl Balloon {
     }
 }
 
+/// What a box says over the words to copy and under its button.
+pub(super) struct BoxWords {
+    pub heading: Msg,
+    pub paste: Msg,
+}
+
+/// A request to paste.
+pub(super) const REQUEST: BoxWords = BoxWords { heading: Msg::AskHeading, paste: Msg::AskPaste };
+/// The sentence that asks an agent to listen.
+pub(super) const LISTEN: BoxWords = BoxWords { heading: Msg::TalkHeading, paste: Msg::TalkPasteOnce };
+
 /// The box of a request: what it is, the request as it will be copied, "Copy" and where it goes.
 /// `wide` is whether "Copy" takes the whole width, else it stands at the box's right edge.
 /// Returns the button.
-pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied: &mut bool, heading: egui::FontId, wide: bool) -> egui::Response {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, says: BoxWords, request: &str, copied: &mut bool, heading: egui::FontId, wide: bool) -> egui::Response {
     let p = Palette::of(ui);
-    let words = egui::RichText::new(lang.t(Msg::AskHeading)).font(heading).color(p.text);
+    let words = egui::RichText::new(lang.t(says.heading)).font(heading).color(p.text);
     let shown = ui.add(egui::Label::new(words).wrap().selectable(false));
     ui.ctx().accesskit_node_builder(shown.id, |n| n.set_role(Role::Heading));
     let mut font = Text::Body.font(d);
@@ -207,6 +224,9 @@ pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied
     button.size = wide.then(|| vec2(ui.available_width(), size.y));
     let add = |ui: &mut Ui| ui.push_id("ask-copy", |ui| ui.add(button)).inner;
     let response = if wide { add(ui) } else { ui.with_layout(egui::Layout::top_down(egui::Align::Max), add).inner };
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
     if response.clicked() && !second_click(ui, &response) {
         ui.ctx().copy_text(request.to_string());
         *copied = true;
@@ -216,7 +236,7 @@ pub(super) fn ask_box(ui: &mut Ui, lang: Lang, d: Density, request: &str, copied
     if d != Density::Tiny {
         small.size = 14.0;
     }
-    let paste = egui::RichText::new(lang.t(Msg::AskPaste)).font(small).color(p.text_2);
+    let paste = egui::RichText::new(lang.t(says.paste)).font(small).color(p.text_2);
     ui.add(egui::Label::new(paste).wrap());
     response
 }

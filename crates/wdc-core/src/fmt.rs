@@ -77,6 +77,14 @@ pub fn seconds(lang: Lang, ms: u64) -> String {
     localized(lang, &format!("{:.1}", ms as f64 / 1000.0))
 }
 
+/// A character that could break, reorder or hide the words around it: a line break or another
+/// control, or an invisible format or direction character.
+pub fn disturbs(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

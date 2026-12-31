@@ -31,7 +31,7 @@ windows-future = { version = "0.3.2", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 # The MCP SDK moved from 0.x to 3.x in 20 months; the version is pinned (plan, section 6.2).
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1", default-features = false, features = ["rt", "macros", "io-std", "sync"] }
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "io-std", "sync", "time"] }
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "dx12"] }
 # Embeds the icon as a Windows resource; a build dependency of the two executables, Windows hosts only.

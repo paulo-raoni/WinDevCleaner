@@ -263,7 +263,9 @@ inside the files.
 
 Codex and other MCP clients take the same command, whether they speak the MCP revision 2026-07-28 or
 an older one. Tools: `scan`, `tree` (drill into a folder of the latest scan), `diff` (what grew),
-`system_items`, `programs`, `explain`, `plan`, `quarantine` and `request_apply`. The app's view
+`system_items`, `programs`, `explain`, `plan`, `quarantine`, `request_apply`, `wait_for_message` and
+`reply`. With the last two you can talk to your agent in the app: ask it to listen, and write in the
+assistant's panel (F1). What you write there approves nothing. The app's view
 follows the agent, except while you are deciding: it shows the scan, the folder, the comparison, the
 system items, the programs or the plan the agent is reading. With the app open,
 every call runs in the app while you watch, with "Agent connected: <name>", the latest call and

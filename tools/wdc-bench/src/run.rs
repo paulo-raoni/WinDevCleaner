@@ -187,6 +187,16 @@ struct AppBudget {
     scan_bytes_on_disk: Option<u64>,
 }
 
+/// The app and the real `wdc mcp`, over 10 s with the agent inside `wait_for_message`.
+#[derive(Serialize, Default)]
+struct Waiting {
+    error: Option<String>,
+    app_cpu_percent_of_one_core: f64,
+    app_private_working_set_bytes: u64,
+    app_private_bytes: u64,
+    mcp_cpu_percent_of_one_core: f64,
+}
+
 fn idle_cpu(h: windows_sys::Win32::Foundation::HANDLE, seconds: u64) -> f64 {
     let c0 = wdc_testkit::cpu_ms(h);
     std::thread::sleep(Duration::from_secs(seconds));
@@ -199,6 +209,8 @@ fn idle_cpu(h: windows_sys::Win32::Foundation::HANDLE, seconds: u64) -> f64 {
 struct App {
     child: std::process::Child,
     pipe: String,
+    /// What `wdc mcp` needs to find this app and nothing else.
+    suffix: String,
     seconds_to_listen: f64,
 }
 
@@ -217,7 +229,7 @@ impl App {
             .env("WDC_LANG", "en")
             .spawn()
             .map_err(|e| e.to_string())?;
-        let mut app = App { child, pipe, seconds_to_listen: 0.0 };
+        let mut app = App { child, pipe, suffix, seconds_to_listen: 0.0 };
         if !wdc_testkit::wait_for_pipe(&app.pipe, Duration::from_secs(60)) {
             return Err(format!("no agent pipe; exit status {:?}", app.child.try_wait()));
         }
@@ -358,6 +370,99 @@ fn app_budget(args: &Args, root: &Path) -> AppBudget {
     b.peak_working_set_bytes = peak_ws;
     b.peak_private_bytes = peak_private;
     b
+}
+
+/// A real `wdc mcp` on its standard input and output. Stopped when dropped.
+struct Mcp {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Mcp {
+    fn start(wdc: &Path, suffix: &str) -> Result<Mcp, String> {
+        use std::io::BufRead;
+        use std::process::Stdio;
+        let mut child = Command::new(wdc)
+            .arg("mcp")
+            .env("WDC_DATA_DIR", wdc_testkit::fresh_dir("bench-mcp-data"))
+            .env("WDC_PIPE_SUFFIX", suffix)
+            .env("WDC_LANG", "en")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let out = child.stdout.take().ok_or("no standard output")?;
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Mcp { child, lines })
+    }
+
+    fn send(&mut self, message: Value) -> Result<(), String> {
+        use std::io::Write;
+        let stdin = self.child.stdin.as_mut().ok_or("no standard input")?;
+        writeln!(stdin, "{message}").and_then(|()| stdin.flush()).map_err(|e| e.to_string())
+    }
+
+    /// The handshake, and the call that waits for the person.
+    fn wait_for_message(&mut self) -> Result<(), String> {
+        let info = json!({ "name": "wdc-bench", "version": "1" });
+        let params = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info });
+        self.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params }))?;
+        let answer = self.lines.recv_timeout(Duration::from_secs(60)).map_err(|e| format!("no answer to initialize: {e}"))?;
+        if !answer.contains("this session is attached to it") {
+            return Err(format!("not attached to the app: {answer}"));
+        }
+        self.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
+        let call = json!({ "name": "wait_for_message", "arguments": {} });
+        self.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call }))
+    }
+
+    fn handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        use std::os::windows::io::AsRawHandle;
+        self.child.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn waiting_budget(args: &Args) -> Waiting {
+    let mut w = Waiting::default();
+    let mut measure = || -> Result<(), String> {
+        let app = App::start(&args.app)?;
+        std::thread::sleep(Duration::from_secs(5));
+        let mut mcp = Mcp::start(&args.wdc, &app.suffix)?;
+        mcp.wait_for_message()?;
+        // The call reaches the app, and what it changes there is drawn.
+        std::thread::sleep(Duration::from_secs(3));
+        let (app_before, mcp_before) = (wdc_testkit::cpu_ms(app.handle()), wdc_testkit::cpu_ms(mcp.handle()));
+        std::thread::sleep(Duration::from_secs(10));
+        let percent = |before: f64, after: f64| (after - before) / 10_000.0 * 100.0;
+        w.app_cpu_percent_of_one_core = percent(app_before, wdc_testkit::cpu_ms(app.handle()));
+        w.mcp_cpu_percent_of_one_core = percent(mcp_before, wdc_testkit::cpu_ms(mcp.handle()));
+        w.app_private_working_set_bytes = wdc_testkit::private_working_set(app.handle());
+        w.app_private_bytes = wdc_testkit::memory(app.handle()).2;
+        // A measure of anything else than a wait would prove nothing.
+        if let Ok(answer) = mcp.lines.try_recv() {
+            return Err(format!("the wait returned during the measure: {answer}"));
+        }
+        if !matches!(mcp.child.try_wait(), Ok(None)) {
+            return Err("`wdc mcp` exited during the measure".into());
+        }
+        Ok(())
+    };
+    w.error = measure().err();
+    w
 }
 
 /// Result of the parallel-walk measurement (plan 6.3). Informational: only a totals mismatch
@@ -559,6 +664,7 @@ pub fn main() -> i32 {
     let app_size = std::fs::metadata(&args.app).map(|m| m.len()).unwrap_or(0);
 
     let app = app_budget(&args, &root);
+    let waiting = waiting_budget(&args);
     let cpu = args.app_before.as_deref().map(|b| cpu_comparison(&args, b, &root, fixture.expected.bytes_on_disk));
 
     // Evaluate.
@@ -644,6 +750,33 @@ pub fn main() -> i32 {
     } else {
         check(&mut checks, "app started", "yes".into(), app.error.clone().unwrap_or_default(), false);
     }
+    check(
+        &mut checks,
+        "app with an agent waiting for a message (10 s): idle CPU and private working set",
+        format!("<= {APP_IDLE_CPU_PERCENT}% of one core, <= {} MiB", APP_MEMORY_BYTES / MIB),
+        match &waiting.error {
+            Some(e) => format!("not measured: {e}"),
+            None => format!(
+                "{:.2}%, {:.1} MiB (private bytes {:.1} MiB)",
+                waiting.app_cpu_percent_of_one_core,
+                waiting.app_private_working_set_bytes as f64 / MIB as f64,
+                waiting.app_private_bytes as f64 / MIB as f64
+            ),
+        },
+        waiting.error.is_none()
+            && waiting.app_cpu_percent_of_one_core <= APP_IDLE_CPU_PERCENT
+            && waiting.app_private_working_set_bytes <= APP_MEMORY_BYTES,
+    );
+    check(
+        &mut checks,
+        "`wdc mcp` CPU while its agent waits for a message (10 s)",
+        format!("<= {APP_IDLE_CPU_PERCENT}% of one core"),
+        match &waiting.error {
+            Some(e) => format!("not measured: {e}"),
+            None => format!("{:.2}%", waiting.mcp_cpu_percent_of_one_core),
+        },
+        waiting.error.is_none() && waiting.mcp_cpu_percent_of_one_core <= APP_IDLE_CPU_PERCENT,
+    );
     if let Some(c) = &cpu {
         check(
             &mut checks,
@@ -701,6 +834,7 @@ pub fn main() -> i32 {
         "app_exe_bytes": app_size,
         "build_seconds": args.build_seconds,
         "app": app,
+        "agent_waiting": waiting,
         "app_cpu_during_scan": cpu,
         "parallel_walk": parallel,
         "scan_jobs_cold": jobs_cold,

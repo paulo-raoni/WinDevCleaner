@@ -51,10 +51,10 @@ fn greet(c: &mut McpClient, p: Protocol, name: &str) {
     }
 }
 
-const TOOLS: [&str; 9] =
-    ["scan", "tree", "diff", "explain", "system_items", "programs", "plan", "quarantine", "request_apply"];
+const TOOLS: [&str; 11] =
+    ["scan", "tree", "diff", "explain", "system_items", "programs", "plan", "quarantine", "request_apply", "wait_for_message", "reply"];
 
-/// Calls all nine tools on a fake user's folders; returns each tool's result keys.
+/// Calls all eleven tools on a fake user's folders; returns each tool's result keys.
 fn every_tool(p: Protocol, name: &str) -> Vec<(String, Vec<String>)> {
     let base = fresh_dir(&format!("mcp-current-{name}"));
     let profile = base.join("u");
@@ -106,6 +106,10 @@ fn every_tool(p: Protocol, name: &str) -> Vec<(String, Vec<String>)> {
     let asked = call(&mut c, "request_apply", json!({ "plan": plan["hash"] }));
     assert_eq!((&asked["status"], &asked["changed"]), (&json!("needs-human"), &json!(false)), "{asked}");
     assert!(cache.join("x").join("blob.bin").exists(), "nothing moved");
+    for (tool, args) in [("wait_for_message", json!({})), ("reply", json!({ "text": "hello" }))] {
+        let r = call(&mut c, tool, args);
+        assert_eq!(r["status"], "app-closed", "{r}");
+    }
     let called: Vec<&str> = keys.iter().map(|(t, _)| t.as_str()).collect();
     assert!(TOOLS.iter().all(|t| called.contains(t)) && called.len() == TOOLS.len(), "{called:?}");
     assert_eq!(c.close(), Some(0));

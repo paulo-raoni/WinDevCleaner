@@ -20,7 +20,7 @@ PROFILE="${PROFILE:-ci-test}"
 REPORT="${REPORT:-ci-out/guard-check.md}"
 LOGS="${LOGS:-ci-out/guard-logs}"
 
-# guard | package | test target (lib for the library's unit tests) | test name
+# guard | package | test target (lib for the library's unit tests, bin for the executable's) | test name
 CASES=(
   "hardlink-dedup|wdc-core|fixtures|hard_link_with_both_names_inside_the_root_counts_once"
   "hardlink-dedup|wdc-core|fixtures|hard_link_with_a_name_outside_the_root_counts_once_and_reports_both_names"
@@ -142,6 +142,25 @@ CASES=(
   "restore-filled|wdc-app|lib|assistant_tests::a_list_the_panel_stood_in_the_place_of_counts_from_when_it_is_drawn_again"
   "panel-second|wdc-app|lib|assistant_tests::the_second_click_does_nothing_on_any_row_that_comes_under_the_pointer"
   "panel-second|wdc-app|lib|assistant_tests::the_second_click_does_not_tick_the_box_that_the_closed_panel_uncovered"
+  "talk-name|wdc-app|lib|conversation_tests::no_client_name_reads_as_the_person_or_the_app"
+  "talk-draft|wdc-app|lib|conversation_tests::a_decision_in_the_middle_of_a_word_takes_the_panel_at_once_and_keeps_the_draft"
+  "assistant-decision|wdc-app|lib|conversation_tests::a_decision_in_the_middle_of_a_word_takes_the_panel_at_once_and_keeps_the_draft"
+  "talk-never|wdc-app|lib|conversation_tests::no_field_stands_where_the_agent_never_listened"
+  "talk-balloon|wdc-app|lib|conversation_tests::a_balloon_in_a_conversation_leaves_the_draft_and_sends_nothing"
+  "talk-given-once|wdc-core|lib|talk::tests::messages_are_given_in_order_and_each_only_once"
+  "talk-replying|wdc-core|lib|talk::tests::a_reply_under_way_is_working_however_long_and_its_end_is_not_another_call"
+  "talk-paused|wdc-core|lib|talk::tests::nothing_is_given_while_paused"
+  "talk-held|wdc-core|lib|talk::tests::a_message_of_an_ended_session_is_held_until_the_person_sends_it_again"
+  "mcp-back-first|wdc-cli|bin|mcp::tests::a_message_to_put_back_goes_to_the_app_before_a_reply"
+  "mcp-last-look|wdc-cli|bin|mcp::tests::a_cancelled_wait_hands_nothing_over"
+  "mcp-cancelled-back|wdc-cli|bin|mcp::tests::served::talking::a_wait_cancelled_after_its_return_puts_the_message_back"
+  "mcp-cancelled-back|wdc-cli|bin|mcp::tests::served::talking::a_wait_cancelled_after_its_return_puts_the_message_back_after_a_handshake"
+  "talk-no-entry|wdc-core|lib|link::wait_tests::a_wait_makes_no_entry_and_does_not_stop_at_the_pause"
+  "mcp-input-ended|wdc-cli|bin|mcp::tests::served::talking::input_that_ends_during_an_ask_gets_no_message"
+  "mcp-input-ended|wdc-cli|bin|mcp::tests::served::talking::input_that_ends_during_an_ask_gets_no_message_after_a_handshake"
+  "reply-cleaned|wdc-core|lib|tools::tests::a_reply_is_cleaned_and_bounded"
+  "reply-flood|wdc-core|lib|talk::tests::a_thousand_replies_show_twenty_and_the_persons_messages_stay"
+  "mcp-old-app|wdc-cli|bin|mcp::tests::served::talking::an_old_app_is_asked_once_in_the_whole_process"
 )
 
 # The rows of one part. A guard goes with all its rows, and the guards are dealt in the order of
@@ -222,6 +241,7 @@ mkdir -p "$(dirname "$REPORT")" "$LOGS"
 run_test() { # package target name log
   local target=(--test "$2")
   [ "$2" = lib ] && target=(--lib)
+  [ "$2" = bin ] && target=(--bins)
   cargo test --profile "$PROFILE" --locked -p "$1" "${target[@]}" -- --include-ignored --exact "$3" --nocapture >"$4" 2>&1
 }
 
