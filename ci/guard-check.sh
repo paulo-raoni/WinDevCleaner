@@ -112,6 +112,7 @@ CASES=(
   "approval-seen|wdc-app|lib|core::seen::tests::a_row_counts_only_once_its_whole_height_was_shown"
   "approval-drawn|wdc-app|lib|small_tests::what_counts_as_seen_is_what_was_drawn"
   "approval-covered|wdc-app|lib|small_tests::a_row_of_a_request_under_a_tooltip_does_not_count"
+  "unseen-sign-kept|wdc-app|lib|small_tests::the_smallest_window_keeps_the_sign_of_what_was_not_seen_beside_an_error"
   "approval-temp-names|wdc-app|lib|scenarios::a_deletion_of_temporary_items_waits_for_every_name"
   "purge-seen|wdc-app|lib|quarantine_tests::a_deletion_needs_its_whole_list_seen_also_past_the_button"
   "click-proof|wdc-app|lib|scenarios::windows_hello_that_appears_by_the_click_is_asked_to_approve"

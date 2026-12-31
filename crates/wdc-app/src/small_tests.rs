@@ -137,7 +137,7 @@ fn a_small_window_says_each_thing_once_and_whole_in_every_state() {
                 assert!(row.ink.bottom() <= list.top() + 0.5, "{said}: {row:?} {list:?}");
 
                 // The sign: one line.
-                if state != "nothing" && f.card().unwrap().seen.unseen() > 0 && !(tiny && (state == "hello" || state == "error")) {
+                if state != "nothing" && f.card().unwrap().seen.unseen() > 0 {
                     let then = match state {
                         "delete" => [Msg::AppSignThenDelete, Msg::AppSignThenDeleteTiny],
                         // The smallest window without Windows Hello says that the click approves.
@@ -166,7 +166,7 @@ fn a_small_window_says_each_thing_once_and_whole_in_every_state() {
                 sentences.dedup();
                 assert_eq!(all, sentences.len(), "{said}: {:#?}", window.painted);
 
-                if state != "error" {
+                if state != "error" || height == 200.0 {
                     let least = match height as u32 {
                         400 => 80.0,
                         200 => 60.0,
@@ -1020,4 +1020,46 @@ fn the_list_does_not_jump_when_the_header_moves_into_it_and_back() {
     assert!(moved(&window).abs() < 1.0, "back: {}", moved(&window));
     assert!((y(&window) - before).abs() < 1.0, "back: {before} {}", y(&window));
     end(f, agent);
+}
+
+#[test]
+fn the_smallest_window_keeps_the_sign_of_what_was_not_seen_beside_an_error() {
+    let mut wrong = Vec::new();
+    for lang in [Lang::En, Lang::PtBr] {
+        for (state, hello, then) in [
+            ("error", true, Msg::AppSignThenMoveTiny),
+            // Without Windows Hello the sign says that the click approves.
+            ("error", false, Msg::AppSignThenClick),
+            ("hello", true, Msg::AppSignThenMoveTiny),
+        ] {
+            let said = format!("{} {state} {hello}", lang.tag());
+            let (f, agent) = request(&format!("kept-{}-{state}-{hello}", lang.tag()), state, lang);
+            f.hello(hello);
+            f.core.shared.lock().unwrap().approval.approval.as_mut().unwrap().hello = hello;
+            let mut window = Window::new(&f, 320.0, 200.0);
+            window.draw();
+            assert!(f.card().unwrap().seen.unseen() > 0, "{said}");
+            let sign = window.painted.iter().find(|p| p.text.ends_with(lang.t(then)));
+            let whole = sign.is_some_and(|p| !p.elided && p.clip.expand(1.0).contains_rect(p.ink));
+            if !whole {
+                wrong.push(format!("{said}: no whole sign: {:#?}", window.painted));
+                end(f, agent);
+                continue;
+            }
+            let sign = sign.unwrap().ink;
+            // One line of the note stands with it, under it and over the answers.
+            let note = match state {
+                "hello" => lang.t(Msg::AppHelloNow).to_string(),
+                _ => wdc_core::presence::PresenceError::Canceled.text(lang),
+            };
+            let line = window.painted.iter().find(|p| p.text == note && !window.app.request_visible().contains(p.ink.center()));
+            let line = line.unwrap_or_else(|| panic!("{said}: {note}: {:#?}", window.painted));
+            let [yes, _] = answers(if hello { "move" } else { "click" }, lang).map(|name| window.widget(name).rect);
+            assert!(line.ink.height() < 20.0 && line.ink.top() >= sign.bottom() - 1.0 && line.ink.bottom() <= yes.top() + 0.5, "{said}: {line:?} {sign:?}");
+            assert!(window.app.request_visible().height() >= 60.0, "{said}: {}", window.app.request_visible().height());
+            no_line_is_half_drawn(&window, &said);
+            end(f, agent);
+        }
+    }
+    guard_assert!("unseen-sign-kept", wrong.is_empty(), "{}", wrong.join("\n"));
 }
