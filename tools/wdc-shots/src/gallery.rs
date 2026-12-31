@@ -1,7 +1,7 @@
 //! `gallery OUT`: the chosen images, for a portfolio and for the README. The same bytes on every
 //! run: each image is drawn from a data folder of its own and the clocks are painted with their
-//! background. So that `docs/images` stays under 10 MB, the portfolio is drawn at scale 1, the
-//! heroes at 1.5 and every file is indexed, with 256 colours.
+//! background. The portfolio is drawn at scale 1.5 and the hero at 2; so that `docs/images`
+//! stays under 10 MB, every file is indexed, with 256 colours.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,7 +20,7 @@ use crate::ui::kit::{self, Density, Palette, Text};
 type Window = ([f32; 2], f32);
 
 /// The portfolio's window and scale.
-const PORTFOLIO: Window = ([1120.0, 720.0], 1.0);
+const PORTFOLIO: Window = ([1120.0, 720.0], 1.5);
 /// The window and scale of the README's half-width pictures.
 const FEATURE: Window = ([640.0, 400.0], 2.0);
 /// The height of the strip under a portfolio picture, in points.
@@ -68,7 +68,7 @@ fn portfolio() -> Vec<(&'static str, State)> {
 /// The pictures of the README: name, state, window and scale.
 fn readme() -> Vec<(&'static str, State, Window)> {
     vec![
-        ("hero", of("space", "loaded"), (PORTFOLIO.0, 1.5)),
+        ("hero", of("space", "loaded"), (PORTFOLIO.0, 2.0)),
         ("feature-space", of("space", "loaded"), FEATURE),
         ("feature-explain", of("explain", "actionable"), FEATURE),
         ("feature-decision", of("approval", "move"), FEATURE),
