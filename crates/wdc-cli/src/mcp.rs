@@ -468,13 +468,17 @@ fn run_call(
 fn call_in_app(client: &mut AppClient, tool: &str, args: Value, leave: &Mutex<Leave>) -> Result<CallOutcome, String> {
     {
         let mut leave = leave.lock().unwrap();
+        // GUARD-BEGIN(mcp-leaving-refuses)
         if leave.leaving {
             return Err("the MCP client is gone".into());
         }
+        // GUARD-END(mcp-leaving-refuses)
         leave.in_app = true;
     }
     let outcome = client.call(tool, args);
+    // GUARD-BEGIN(mcp-call-left-app)
     leave.lock().unwrap().in_app = false;
+    // GUARD-END(mcp-call-left-app)
     Ok(outcome)
 }
 
@@ -612,6 +616,19 @@ fn finish(runtime: tokio::runtime::Runtime, left_call: bool) {
     // GUARD-END(mcp-runtime-left)
 }
 
+/// Serves one client on the runtime and ends the runtime, without waiting for a call left in
+/// the app.
+fn serve_and_finish<R, W>(runtime: tokio::runtime::Runtime, server: WdcServer, read: R, write: W) -> Result<(), String>
+where
+    R: AsyncRead + Send + Unpin + 'static,
+    W: AsyncWrite + Send + Unpin + 'static,
+{
+    let shared = server.shared.clone();
+    let served = runtime.block_on(serve(server, read, write));
+    finish(runtime, shared.left_call.load(Ordering::SeqCst));
+    served
+}
+
 pub fn run(show: bool) -> ExitCode {
     // Agents may run scans: the whole process stays in background mode.
     wdc_core::background::enter_process_background_mode();
@@ -622,18 +639,15 @@ pub fn run(show: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let shared = Shared::new();
     let server = WdcServer {
         show,
-        shared: shared.clone(),
+        shared: Shared::new(),
         choose: Arc::new(choose_backend),
         probe: Arc::new(try_app),
         times: Default::default(),
         answered: Arc::new(|| {}),
     };
-    let served = runtime.block_on(serve(server, tokio::io::stdin(), tokio::io::stdout()));
-    finish(runtime, shared.left_call.load(Ordering::SeqCst));
-    match served {
+    match serve_and_finish(runtime, server, tokio::io::stdin(), tokio::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wdc mcp: {e}");
@@ -784,8 +798,9 @@ mod tests {
         let shared = Shared::new();
         assert!(!shared.start_leaving(), "no call is in the app");
         let r = run_call(&mut b, tools::QUARANTINE, Value::Null, &|_| Ok(None), &|_| {}, &shared.leave);
+        let sent = calls.lock().unwrap().clone();
+        wdc_testkit::guard_assert!("mcp-leaving-refuses", sent.is_empty(), "a leaving server sent {sent:?}");
         assert!(r.is_err(), "{r:?}");
-        assert!(calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -885,6 +900,8 @@ mod tests {
         #[derive(Default)]
         struct Record {
             connected: Mutex<Vec<String>>,
+            /// Why each session ended.
+            left: Mutex<Vec<String>>,
             /// Tool and whether it arrived while the agent was paused.
             calls: Mutex<Vec<(String, bool)>>,
             /// The tools the app ran.
@@ -912,7 +929,8 @@ mod tests {
                     control.pause();
                 }
             }
-            fn disconnected(&self, _: &str, _: &str) {
+            fn disconnected(&self, _: &str, reason: &str) {
+                self.left.lock().unwrap().push(reason.to_string());
                 self.talk.lock().unwrap().disconnected();
             }
             fn call_started(&self, _: &str, tool: &str, _: &Value, waiting: bool) -> u64 {
@@ -1077,27 +1095,24 @@ mod tests {
                 let shared = server.shared.clone();
                 std::thread::spawn(move || {
                     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-                    let result = runtime.block_on(async move {
-                        let (client_end, server_end) = tokio::io::duplex(1 << 20);
-                        let (read, mut write) = tokio::io::split(client_end);
-                        tokio::spawn(async move {
-                            while let Some(line) = to_server.recv().await {
-                                if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
-                                    return;
-                                }
+                    let (client_end, server_end) = tokio::io::duplex(1 << 20);
+                    let (read, mut write) = tokio::io::split(client_end);
+                    runtime.spawn(async move {
+                        while let Some(line) = to_server.recv().await {
+                            if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                                return;
                             }
-                            let _ = write.shutdown().await;
-                        });
-                        tokio::spawn(async move {
-                            let mut lines = tokio::io::BufReader::new(read).lines();
-                            while let Ok(Some(line)) = lines.next_line().await {
-                                let _ = from_server.send(serde_json::from_str(&line).expect("JSON-RPC message"));
-                            }
-                        });
-                        let (server_read, server_write) = tokio::io::split(server_end);
-                        serve(server, server_read, server_write).await
+                        }
+                        let _ = write.shutdown().await;
                     });
-                    let _ = end.send(result);
+                    runtime.spawn(async move {
+                        let mut lines = tokio::io::BufReader::new(read).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let _ = from_server.send(serde_json::from_str(&line).expect("JSON-RPC message"));
+                        }
+                    });
+                    let (server_read, server_write) = tokio::io::split(server_end);
+                    let _ = end.send(serve_and_finish(runtime, server, server_read, server_write));
                 });
                 Session { protocol, tx, rx, ended, next_id: 1, read: HashMap::new(), shared, info }
             }
@@ -1259,6 +1274,42 @@ mod tests {
             assert!(ran.is_empty(), "the call of a client that left ran: {ran:?}");
         }
         both!(a_client_gone_during_a_pause, input_that_ends_while_a_call_waits_at_the_pause_ends_the_server, input_that_ends_while_a_call_waits_at_the_pause_ends_the_server_after_a_handshake);
+
+        /// Through what `run` does with the runtime: it too comes back, not only `serve`.
+        #[test]
+        fn the_runtime_ends_while_a_call_still_waits_at_the_pause() {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("gone"));
+            s.hello();
+            app.control.pause();
+            s.send_call(tools::QUARANTINE);
+            wait_for("the call to reach the app", || app.calls() == [(tools::QUARANTINE.to_string(), true)]);
+            let Session { tx, rx: _rx, ended, .. } = s;
+            drop(tx);
+            let returned = ended.recv_timeout(DEADLINE);
+            guard_assert!("mcp-runtime-left", returned == Ok(Ok(())), "the runtime did not end: {returned:?}");
+            // Nothing let the call go: the app still holds it, paused.
+            let state = app.control.state();
+            assert!(state.paused && state.client.is_some(), "{state:?}");
+            assert!(app.record.ran.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn after_an_answered_call_the_end_of_input_says_goodbye_to_the_app() {
+            let app = FakeApp::new(true);
+            let _release = Release(app.clone());
+            let mut s = Session::start(Protocol::Current, &app, named("goodbye"));
+            s.hello();
+            let r = s.call(tools::QUARANTINE);
+            assert!(ran_in_app(&r), "{r}");
+            let shared = s.shared.clone();
+            assert_eq!(s.close(), Ok(()));
+            let left = shared.left_call.load(Ordering::SeqCst);
+            guard_assert!("mcp-call-left-app", !left, "an answered call still counts as in the app");
+            wait_for("the app's session to end", || !app.record.left.lock().unwrap().is_empty());
+            assert_eq!(*app.record.left.lock().unwrap(), ["the agent ended the session"]);
+        }
 
         /// A headless call is waited for: it ends on its own.
         #[test]

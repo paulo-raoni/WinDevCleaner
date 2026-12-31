@@ -239,14 +239,21 @@ fn wait_at_gate(conn: &mut dyn LineConn, control: &LinkControl, queued: &mut Vec
         }
         // GUARD-END(pause-client-gone)
         if let Ok(Some(line)) = polled {
+            // GUARD-BEGIN(pause-queue-limit)
             if queued.len() == QUEUE_LIMIT {
                 return Gate::Over(INVALID);
             }
+            // GUARD-END(pause-queue-limit)
             queued.push_back(line);
             continue;
         }
         if !paused {
-            return if control.disconnect_requested() { Gate::Disconnected } else { Gate::Run };
+            // GUARD-BEGIN(pause-last-look)
+            if control.disconnect_requested() {
+                return Gate::Disconnected;
+            }
+            // GUARD-END(pause-last-look)
+            return Gate::Run;
         }
     }
 }
@@ -287,10 +294,12 @@ pub fn serve_session(conn: &mut dyn LineConn, control: &LinkControl, handler: &d
     // Lines read while a call waited at the pause gate.
     let mut queued: VecDeque<String> = VecDeque::new();
     let reason = loop {
+        // GUARD-BEGIN(link-disconnect-first)
         if control.disconnect_requested() {
             let _ = send(conn, &ServerMsg::Disconnected { reason: DISCONNECTED_BY_HUMAN.to_string() });
             break DISCONNECTED_BY_HUMAN.to_string();
         }
+        // GUARD-END(link-disconnect-first)
         let line = match queued.pop_front() {
             Some(l) => l,
             None => match conn.poll_line(Duration::from_millis(100)) {
@@ -841,10 +850,11 @@ mod pause_tests {
         let _release = Release(control.clone());
         let mut s = paused_call(&control, &app);
         s.client.send_line(&call(2, "tree")).unwrap();
-        while s.read.recv_timeout(DEADLINE).expect("the second call is read at the gate") != call(2, "tree") {}
+        s.client.send_line(&call(3, "diff")).unwrap();
+        while s.read.recv_timeout(DEADLINE).expect("both calls are read at the gate") != call(3, "diff") {}
         assert_eq!(app.log(), ["start scan"]);
         control.resume();
-        for id in [1, 2] {
+        for id in [1, 2, 3] {
             let got = s.client.poll_line(DEADLINE).unwrap().expect("an answer");
             assert!(matches!(serde_json::from_str(&got), Ok(ServerMsg::Result { id: i, ok: true, .. }) if i == id), "{got}");
         }
@@ -860,25 +870,105 @@ mod pause_tests {
                 "start tree",
                 "run tree",
                 "finished ok=true",
+                "start diff",
+                "run diff",
+                "finished ok=true",
                 "disconnected: the agent ended the session"
             ]
         );
     }
 
     #[test]
-    fn a_goodbye_or_too_many_lines_during_a_pause_end_the_session() {
-        for (lines, reason) in [
-            (vec![line(ClientMsg::Bye)], "the agent ended the session"),
-            (vec![call(2, "tree"); QUEUE_LIMIT + 1], "the agent sent an invalid message"),
-        ] {
-            let (control, app) = (LinkControl::new(), Arc::new(App::default()));
-            let _release = Release(control.clone());
-            let mut s = paused_call(&control, &app);
-            for l in &lines {
-                s.client.send_line(l).unwrap();
-            }
-            s.over.recv_timeout(DEADLINE).expect("the session ends");
-            assert_eq!(app.log(), ["start scan".to_string(), "finished ok=false".into(), format!("disconnected: {reason}")]);
+    fn a_goodbye_during_a_pause_ends_the_session() {
+        let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+        let _release = Release(control.clone());
+        let mut s = paused_call(&control, &app);
+        s.client.send_line(&line(ClientMsg::Bye)).unwrap();
+        s.over.recv_timeout(DEADLINE).expect("the session ends");
+        assert_eq!(app.log(), ["start scan", "finished ok=false", "disconnected: the agent ended the session"]);
+    }
+
+    #[test]
+    fn too_many_lines_during_a_pause_end_the_session() {
+        let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+        let _release = Release(control.clone());
+        let mut s = paused_call(&control, &app);
+        for _ in 0..=QUEUE_LIMIT {
+            s.client.send_line(&call(2, "tree")).unwrap();
         }
+        let over = s.over.recv_timeout(DEADLINE);
+        guard_assert!("pause-queue-limit", over.is_ok(), "the session keeps any number of lines: {:?}", app.log());
+        assert_eq!(app.log(), ["start scan", "finished ok=false", "disconnected: the agent sent an invalid message"]);
+    }
+
+    #[test]
+    fn a_disconnect_with_lines_queued_runs_none_of_them() {
+        let (control, app) = (LinkControl::new(), Arc::new(App::default()));
+        let _release = Release(control.clone());
+        let mut s = paused_call(&control, &app);
+        s.client.send_line(&call(2, "tree")).unwrap();
+        s.client.send_line(&call(3, "diff")).unwrap();
+        while s.read.recv_timeout(DEADLINE).expect("both calls are read at the gate") != call(3, "diff") {}
+        control.disconnect();
+        // The waiting call's error, then what the session does next.
+        s.client.poll_line(DEADLINE).unwrap().expect("an answer to the waiting call");
+        let next = s.client.poll_line(DEADLINE).unwrap().expect("a second line");
+        guard_assert!("link-disconnect-first", !app.ran(), "a queued call ran after a disconnect: {:?}", app.log());
+        assert_eq!(
+            serde_json::from_str::<ServerMsg>(&next).unwrap(),
+            ServerMsg::Disconnected { reason: DISCONNECTED_BY_HUMAN.into() }
+        );
+        s.over.recv_timeout(DEADLINE).expect("the session ends");
+        assert_eq!(app.log(), ["start scan".to_string(), "finished ok=false".into(), format!("disconnected: {DISCONNECTED_BY_HUMAN}")]);
+    }
+
+    /// A call that waits while the client stays; the person resumes, then disconnects during the
+    /// last short look.
+    struct Scripted {
+        polls: u32,
+        control: Arc<LinkControl>,
+        /// The timeout of each poll made while the agent was paused.
+        paused_timeouts: Vec<Duration>,
+    }
+    impl LineConn for Scripted {
+        fn poll_line(&mut self, timeout: Duration) -> std::io::Result<Option<String>> {
+            self.polls += 1;
+            if self.control.paused() {
+                self.paused_timeouts.push(timeout);
+            }
+            match self.polls {
+                1 => Ok(Some(line(ClientMsg::Hello { client: "Here".into(), client_version: "1".into() }))),
+                2 => {
+                    self.control.pause();
+                    Ok(Some(call(1, "scan")))
+                }
+                3 => Ok(None),
+                4 => Ok(Some(call(2, "tree"))),
+                5 => {
+                    self.control.resume();
+                    Ok(None)
+                }
+                6 => {
+                    self.control.disconnect();
+                    Ok(None)
+                }
+                _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            }
+        }
+        fn send_line(&mut self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_disconnect_during_the_last_look_runs_nothing_and_a_paused_wait_does_not_spin() {
+        let (control, app) = (LinkControl::new(), App::default());
+        let mut conn = Scripted { polls: 0, control: control.clone(), paused_timeouts: vec![] };
+        serve_session(&mut conn, &control, &app);
+        guard_assert!("pause-last-look", !app.ran(), "the call of a disconnected agent ran: {:?}", app.log());
+        assert_eq!(app.log(), ["start scan".to_string(), "finished ok=false".into(), format!("disconnected: {DISCONNECTED_BY_HUMAN}")]);
+        let asked = conn.paused_timeouts;
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert!(asked.iter().all(|t| *t >= Duration::from_millis(100)), "{asked:?}");
     }
 }
