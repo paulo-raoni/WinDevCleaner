@@ -14,7 +14,7 @@ use eframe::egui::{self, accesskit::Role, pos2, vec2, Rect, Sense, Stroke, Strok
 use wdc_core::i18n::{Lang, Msg};
 
 use super::ask::{self, Balloon};
-use super::frame::destination_id;
+use super::frame::{destination_id, dock_margin};
 use super::kit::widgets::{focus_ring, Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
 use super::shared::{second_click, take_repeats};
@@ -486,7 +486,7 @@ impl Assistant {
             Layout::Docked(side)
         } else {
             let filled = Rect::from_x_y_ranges(edges, free.y_range());
-            let margin = d.pick(10.0, 4.0, 4.0);
+            let margin = dock_margin(d);
             let width = if d == Density::Regular { WIDTH } else { NARROW };
             let beside = free.right() - margin - width - APART - edges.min;
             if self.docked && d != Density::Regular {
@@ -787,7 +787,7 @@ impl Assistant {
             n.set_expanded(open);
         });
         let window = ui.ctx().viewport_rect();
-        let margin = d.pick(10.0, 4.0, 4.0);
+        let margin = dock_margin(d);
         egui::Popup::menu(&response).id(menu_id()).show(|ui| {
             ui.spacing_mut().interact_size.y = d.pick(32.0, 26.0, 24.0);
             for (name, x) in [
