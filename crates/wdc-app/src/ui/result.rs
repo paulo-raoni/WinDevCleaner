@@ -527,9 +527,14 @@ impl Screen {
                 (fmt::bytes(lang, after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
             }
             None if o.deleted.is_empty() => (fmt::bytes(lang, r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
+            // Nothing was measured: the figure is what deleting was expected to free, at most, or
+            // the size of what was deleted, and the line under it says which.
             None => {
-                let size = || fmt::bytes(lang, r.purged_bytes.unwrap_or(0));
-                (freed(lang, r, o).unwrap_or_else(size), lang.t(Msg::AppRingLeaves).to_string())
+                let (figure, under) = match freed(lang, r, o) {
+                    Some(figure) => (figure, Msg::AppRingFreed),
+                    None => (fmt::bytes(lang, r.purged_bytes.unwrap_or(0)), Msg::AppRingDeleted),
+                };
+                (figure, lang.t(under).to_string())
             }
         };
         let scope = scanned.as_ref().map(|s| lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))]));

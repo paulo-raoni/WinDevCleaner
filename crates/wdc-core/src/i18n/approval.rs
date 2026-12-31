@@ -202,6 +202,12 @@ messages! {
     AppRingLeaves =>
         "leaves the disk",
         "saem do disco";
+    AppRingFreed =>
+        "freed",
+        "liberados";
+    AppRingDeleted =>
+        "deleted",
+        "apagados";
     AppRingToDelete =>
         "to delete",
         "para apagar";
