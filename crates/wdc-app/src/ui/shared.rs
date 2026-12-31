@@ -250,4 +250,53 @@ mod tests {
         assert_eq!(item_words(Lang::En, "vscode-insiders-caches").unwrap().0, "VS Code Insiders cache");
         assert_eq!(item_words(Lang::PtBr, "cursor-workspace-storage").unwrap().0, "Dados de projetos do Cursor");
     }
+
+    /// The names and lines of the catalogue that no rule gives an item, each with why it stays.
+    const GENERIC: [(Msg, &str); 4] = [
+        (Msg::ItemNameUnknown, "the name of an item of no rule this version has"),
+        (Msg::ItemLineUnknown, "the line of such an item while it is still where it is"),
+        (Msg::ItemLineUnknownLeft, "the line of such an item once it has left"),
+        (Msg::ItemLineTempMove, "the line of the old temporary item when the act only moves it"),
+    ];
+
+    #[test]
+    fn every_name_and_line_of_the_catalogue_is_used_by_a_rule_or_is_generic() {
+        let rules = wdc_core::rules::RuleSet::built_in().rules;
+        let mut unused = Vec::new();
+        let mut seen = 0;
+        for &msg in Msg::ALL {
+            let key = format!("{msg:?}");
+            let used = |r: &wdc_core::rules::Rule| {
+                let app = editor_of(&r.id).map_or("", |(app, _)| app);
+                [Lang::En, Lang::PtBr].into_iter().all(|lang| {
+                    let said = if key.starts_with("ItemNames") {
+                        super::super::list::several(lang, &r.id)
+                    } else if key.starts_with("ItemName") {
+                        item_words(lang, &r.id).map(|(name, _)| name)
+                    } else {
+                        item_words(lang, &r.id).map(|(_, line)| line)
+                    };
+                    said == Some(lang.fmt(msg, &[("app", app)]))
+                })
+            };
+            if key.starts_with("ItemName") || key.starts_with("ItemLine") {
+                seen += 1;
+                if !rules.iter().any(used) && !GENERIC.iter().any(|(generic, _)| *generic == msg) {
+                    unused.push(key);
+                }
+            }
+        }
+        assert!(seen > GENERIC.len(), "no name or line was found in the catalogue");
+        assert!(unused.is_empty(), "no built-in rule uses {unused:?}, and they are not listed as generic");
+    }
+
+    #[test]
+    fn the_tests_list_of_rules_that_move_is_the_built_in_one() {
+        let moving = wdc_core::rules::RuleSet::built_in().rules.into_iter().filter(|r| r.action == wdc_core::rules::Action::Quarantine);
+        let mut built_in: Vec<String> = moving.map(|r| r.id).collect();
+        let mut listed: Vec<String> = crate::testing::MOVING.map(String::from).to_vec();
+        built_in.sort();
+        listed.sort();
+        assert_eq!(listed, built_in, "`MOVING` in testing.rs is not the built-in rules that move");
+    }
 }
