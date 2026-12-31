@@ -44,13 +44,6 @@ All notable changes to WinDevCleaner are listed here. The format follows
 ### Fixed
 
 - `wdc mcp` works with clients of the MCP revision 2026-07-28 as well as older ones.
-- In the smallest window, a note no longer takes the place of the sign of what was not seen.
-- The titles of System and Programs copy without an invisible joining character.
-- The assistant's panel keeps the same margin from the window as the navigation.
-- A paste into the empty message field shows the cursor.
-- In high contrast, the text cursor has the scheme's colour.
-- In a small window, the row with the keyboard focus is scrolled into view.
-- The keyboard focus stays on Reject or Cancel when the sign of what was not seen goes.
 
 ## [1.0.0] - 2026-11-29
 
