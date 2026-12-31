@@ -594,7 +594,7 @@ watched in Task Manager for CPU and memory.
 1. Slices 1 to 5 are merged, each with its tests passing on the Windows runner; slices 6, 7 and 8
    are merged.
 2. Every capability of the old tool that is kept has a replacement; the ones dropped (Deep, Nuclear,
-   Obliterate deletion) are listed in the README with the reason.
+   Obliterate deletion) are listed with the reason in `docs/old-tool.md`, linked from the README.
 3. The README is rewritten for the new tool.
 4. **Final step: delete the `legacy/` folder** in its own commit.
 
