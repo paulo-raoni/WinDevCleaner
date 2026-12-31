@@ -18,7 +18,7 @@ use super::item::{self, Head, Measures};
 use super::kit::widgets::{cap_middle, column};
 use super::kit::{self, Density, Icon, Palette, Text};
 use super::list::icon_of;
-use super::plan::{air, under_head};
+use super::plan::under_head;
 use super::shared::item_words;
 use crate::core::notice::shown_path;
 use crate::core::{AppCore, View};
@@ -278,9 +278,6 @@ fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str, said: Option<&
         _ => (Icon::Info, p.text_2),
     };
     let size = d.pick(34.0, 24.0, 16.0);
-    if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
-    }
     ui.horizontal_top(|ui| {
         let font = Text::Head.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;

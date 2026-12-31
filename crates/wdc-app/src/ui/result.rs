@@ -17,7 +17,7 @@ use super::kit::disk::{Ring, Slice};
 use super::kit::widgets::{Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::list::{Draw, Entry, Ink, List, Says};
-use super::plan::{air, gap, head, page, sentence, under_head, Beside};
+use super::plan::{air, gap, page, sentence, title, under_head, Beside};
 use crate::core::act::sum;
 use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
@@ -327,7 +327,7 @@ impl Screen {
         let list = &mut self.rows;
         page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
             let p = Palette::of(ui);
-            head(ui, d, &heading(lang, &r, &o));
+            title(ui, d, &heading(lang, &r, &o));
             let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
             // Why they wait, in the words of the whole sentence.
             let why = (unexplained > 0).then(|| {

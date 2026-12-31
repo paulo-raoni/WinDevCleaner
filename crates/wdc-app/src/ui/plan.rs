@@ -121,8 +121,9 @@ pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
     kit::text::title(ui, d, text, Default::default());
 }
 
-/// The air of the top of a request, a draft and a result: over the title, under it, between the
-/// lines that follow and before the list.
+/// The air of the top of a request, a draft and a result: under the title, between the lines that
+/// follow and before the list; and over the title of a request, which stands under who asks. Every
+/// other title starts where each screen's does.
 #[derive(Clone, Copy)]
 pub(super) struct Air {
     pub above: f32,
@@ -148,15 +149,6 @@ pub(super) fn gap(ui: &mut egui::Ui, space: f32) {
     ui.add_space((space - ui.spacing().item_spacing.y).max(0.0));
 }
 
-/// The title of a drafted plan or of a result, with its air.
-pub(super) fn head(ui: &mut egui::Ui, d: Density, text: &str) {
-    // A small window's page has nothing over its title to stand off from, and three rows to show.
-    if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
-    }
-    kit::text::title(ui, d, text, Default::default());
-}
-
 /// The line under such a title, which says what can be undone.
 pub(super) fn under_head(ui: &mut egui::Ui, d: Density, text: &str) {
     if d == Density::Tiny {
@@ -172,7 +164,6 @@ pub(super) fn under_head(ui: &mut egui::Ui, d: Density, text: &str) {
 /// with it at the right edge of the content, where both fit side by side; returns whether it does.
 fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, heading: &str) -> bool {
     if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
         let button = Button { large: true, ..Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d) }.measure(ui, f32::INFINITY);
         let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Head.font(d), Color32::PLACEHOLDER).size();
         let width = ui.available_width();
@@ -192,7 +183,7 @@ fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, headin
         kit::text::title(ui, d, heading, Default::default());
         return false;
     }
-    head(ui, d, heading);
+    title(ui, d, heading);
     false
 }
 

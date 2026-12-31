@@ -392,3 +392,32 @@ fn every_screens_title_has_one_size() {
     });
     assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+#[test]
+fn every_screens_title_starts_at_one_height() {
+    let mut wrong = Vec::new();
+    // The top and the line height of the first screen's title, at this size and language.
+    let mut base = std::collections::HashMap::new();
+    sweep(|window, screen, (width, height), said| {
+        // A request's title stands under who asks.
+        if screen == Screen::Request || said.ends_with(" 30") {
+            return;
+        }
+        let at = (width as u32, height as u32, said.contains("PtBr"));
+        let Some(title) = window.widgets.iter().find(|w| w.role == Role::Heading) else {
+            wrong.push(format!("{said}: no title"));
+            return;
+        };
+        let (top, line) = *base.entry(at).or_insert((title.rect.top(), title.rect.height()));
+        // A button level with the title that is taller than its line centres it lower.
+        let beside = window.widgets.iter().find(|w| {
+            let b = w.rect;
+            w.role == Role::Button && (b.left() >= title.rect.right() || b.right() <= title.rect.left()) && b.top() < title.rect.top() + line && b.bottom() > title.rect.top()
+        });
+        let wanted = top + beside.map_or(0.0, |b| ((b.rect.height() - line) / 2.0).max(0.0));
+        if (title.rect.top() - wanted).abs() > 2.0 {
+            wrong.push(format!("{said}: top {}, not {wanted}", title.rect.top()));
+        }
+    });
+    assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
+}
