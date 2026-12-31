@@ -230,6 +230,10 @@ impl Palette {
         v.faint_bg_color = self.card;
         v.code_bg_color = self.raised;
         v.weak_text_color = Some(self.text_3);
+        // egui's own caret is a blue of its own.
+        if self.high_contrast {
+            v.text_cursor.stroke.color = self.text;
+        }
         v.hyperlink_color = self.blue;
         v.warn_fg_color = self.amber;
         v.error_fg_color = self.red;
