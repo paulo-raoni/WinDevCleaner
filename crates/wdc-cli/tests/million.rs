@@ -54,6 +54,12 @@ fn a_million_files_stay_under_the_memory_and_time_limits_in_background_mode() {
     let generation_s = started.elapsed().as_secs_f64();
     let data = wdc_testkit::fresh_dir("million-data");
 
+    // What a start alone costs in I/O operations: the program enters background mode in its
+    // first lines, before it does more than that.
+    let version = measure(Command::new(env!("CARGO_BIN_EXE_wdc")).arg("--version"));
+    assert_eq!(version.exit_code, Some(0), "wdc --version failed: {}", version.stderr);
+    let base = version.io_operations();
+
     // The first scan warms the cache; the second is the warm measurement.
     let (first, _) = run_scan(&root, &data);
     let (m, v) = run_scan(&root, &data);
@@ -77,13 +83,18 @@ fn a_million_files_stay_under_the_memory_and_time_limits_in_background_mode() {
     assert_eq!(totals["dirs"], (DIRS + 1) as u64);
     assert_eq!(totals["errors"], 0);
 
-    // Background mode, observed from outside: every sample of the process' I/O priority is
-    // "very low" (0). Normal priority is 2.
-    guard_assert!("background-mode", !m.io_priority_samples.is_empty(), "no samples taken");
+    // Background mode, observed from outside: the process' I/O priority becomes "very low" (0;
+    // normal is 2) before it has done more than a start and 1% of the run's I/O, and stays so.
+    let background = m.background(base);
+    println!(
+        "background mode: {} I/O operations to start, last sample not 0 at {:?}, first 0 at {:?}, {} in total",
+        background.base, background.last_not_background, background.first_background, background.total
+    );
     guard_assert!(
         "background-mode",
-        m.io_priority_samples.iter().all(|&p| p == 0),
-        "I/O priority samples while scanning: {:?}",
+        background.failure.is_none(),
+        "{} (I/O priorities seen: {:?})",
+        background.failure.clone().unwrap_or_default(),
         m.io_priority_samples.iter().copied().collect::<std::collections::BTreeSet<_>>()
     );
     guard_assert!(
