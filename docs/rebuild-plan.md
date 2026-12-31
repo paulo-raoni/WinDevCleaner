@@ -98,7 +98,7 @@ delete on both. The log reports **10.5 GB** of space while about **1.4 GB** was 
 
 ### 2.3 Obsolete or dead
 
-16. Every target path is hardcoded to `C:\Users\raoni\...` and to 2025 apps (Python 3.10 from the
+16. Every target path is hardcoded to `C:\Users\<name>\...` and to 2025 apps (Python 3.10 from the
     Store, Camtasia, TikTok Live Studio, Streamlabs, Opera).
 17. `config_paths.json` is never read. `limpa_custom.ps1` is never called. `utils.py` is never
     imported. `programs_parser.py` is not reachable from `main.py`.
@@ -595,7 +595,7 @@ watched in Task Manager for CPU and memory.
    are merged.
 2. Every capability of the old tool that is kept has a replacement; the ones dropped (Deep, Nuclear,
    Obliterate deletion) are listed with the reason in `docs/old-tool.md`, linked from the README.
-3. The README is rewritten for the new tool.
+3. The README is rewritten for the new tool, short, with the manual in `docs/` (slice 15).
 4. **Final step: delete the `legacy/` folder** in its own commit.
 
 ## 11. Interface redesign
@@ -745,7 +745,7 @@ stand under "Details".
 | 12. **Where is my space, and what grew?** | the disk screen, the first run, the scan as it advances, and growth | the segments add up to the scan's total less the quarantine; the ring works by keyboard and has names for a screen reader; the budget tool measures the app's CPU during a scan for this version and for 1.0.0 in the same run, and this version uses no more; at most 4 frames per second while scanning |
 | 13. **Undo, or understand an item** | the quarantine and explain screens in the new look | a restore refused because the folder exists again says so with both paths; each item says whether it may be deleted now or in how many days; restore gives the item back, seen in the app |
 | 14. **What else is on this PC, and what is the agent doing?** | the system items, programs, and agent and activity screens in the new look | commands stay selectable text and are never run; a paused, a refused and an absent agent are each stated in words |
-| 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
+| 15. **Ready to show** | the full set of images in English and Portuguese, light and dark, with demonstration data, in the README and ready for a portfolio, the README rewritten | every screen checked at 100%, 150% and 200%, at 640x400, by keyboard and in high contrast; the owner's look on a real Windows PC with Windows Hello and Narrator; the budget compared with version 1.0.0; CPU during a transition measured on a real PC with a graphics card |
 | 16. **Settings and tips** (owner, 2026-12-28) | a gear that opens Settings (language, theme, animate the tips); animated tips on the navigation; one grid for the eight screens, the decisions and the navigation; one size for the titles that own a screen | for Settings: the choices apply on the next frame and are read back after a restart; a broken or unwritable settings file is no error; the gear is absent while the person decides; every way back keeps the screen left; all of it by keyboard down to 320x200, with nothing drawn at rest. For the tips: each stands above its item inside the window with nothing cut, at the three sizes in both languages; none on a decision (a guard); a drawing plays once and then nothing is drawn. For the grid: thirteen screens and states at six window sizes in both languages, each with a short and a long page, start and end within 1 point of the edges above; every screen title is painted in the one size |
 | 17. **An assistant at hand** (owner, 2026-12-28) | the assistant panel, Help, balloons and ready help, with its section in Settings | each said in words and reached by keyboard, with no agent connected too |
 | 18. **A connected agent can listen and reply** (owner, 2026-12-28) | nothing new on screen: proof on Windows that a connected Claude Code and Codex can do both | a run on Windows with each of the two |
@@ -917,6 +917,8 @@ Known limits:
   Below 480x300 it is the title and one line of few words with the time left; the whole lines are
   first in the list, as are any error the sign's place cuts and who asks, where the strip does not
   already name the client. Where the line of who asks is cut, its sentence is whole under "Details".
+- **In the smallest window a note does not replace the sign** (slice 15): while something is unseen,
+  one note stands in one line under the sign.
 - **A notice above a request** is, from 480x300, one line cut with an ellipsis, with how many more
   there are and its "Dismiss" whole; every text of it is whole at the end of the list, after
   "Details", so that nothing old stands between the title's lines and the rows. The
@@ -976,8 +978,8 @@ Known limits of it:
 - **Motion:** the rows come in when the screen is opened; the ring travels only after a change made
   here.
 
-**Slice 15 may also** make the drafted plan's act once for each draft, as a request's is made once
-with its card: the plan screen makes it again for each frame.
+**Slice 15 also** made the drafted plan's act once for each draft, as a request's is made once with
+its card.
 
 **Order:** 9, 10, 11, then 12, 13 and 14 at the same time in separate branches, then 15. A slice
 starts after the one it needs is merged. Each slice is one pull request, in draft until the owner
@@ -1208,6 +1210,39 @@ paste).
 **Not proven by this slice:** the desktop apps of the clients; the Codex extension for VS Code; hours
 of waiting with a real client; the real app with a real client (the Windows test drives the real
 `wdc mcp` and pipe with a test client).
+
+**What slice 15 decided.**
+
+- **Titles start at one height** on every screen.
+- **In the smallest window the note and the unseen sign stand together;** a note never replaces the
+  sign.
+- **The drafted plan's act is made once for each draft.**
+- **Paths that would read the same in a line** (Growth, the agent's activity) show the longer end
+  that tells them apart.
+- **The assistant's panel keeps the dock's margin** from the window's edge.
+- **The focused row is brought into view in small windows only** (below 900x600), and the focus
+  stays on an answer when the unseen sign goes.
+- **What the check covers:** the screens with and without the panel, a conversation, notices and
+  requests, with 3 and 30 rows, in both languages; windows from 320x200 to 1120x720 points at 100%,
+  150% and 200%; dark, light and Windows' four high-contrast schemes (not every look in every
+  window); and, for the screens, Tab and Shift+Tab. It does not cover translucent colours; a
+  disabled control in high contrast is faded, not drawn in GrayText.
+- **Background mode is judged from Windows' own report and the work done,** not from a fixed wait.
+- **The images** are in `docs/images`, under 10 MB, and `tools/wdc-shots/images.sh` draws them all
+  again. Nothing ships them.
+- **The README is short** and the manual is in `docs/`.
+
+Left as it is, with the reason:
+
+- **Notices push the content:** an overlay would hide rows and change what counts as seen.
+- **Two row types:** see "Two rows on purpose".
+- **A paused agent that is gone** is noticed on Resume or Disconnect: see "A reply waiting at the
+  pause" in "What slice 19 decided".
+
+**Not proven by this slice:** Windows Hello, Narrator, high contrast and 100% to 200% on a real
+Windows PC; CPU during a transition on a PC with a graphics card; the real app talking with a real
+agent through `wdc mcp`. The budget job compares with 1.0.0 only the app's CPU during a scan; the
+other figures have fixed limits.
 
 ### 11.5 Not in the redesign
 
