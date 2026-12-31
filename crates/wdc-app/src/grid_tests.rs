@@ -26,7 +26,7 @@ use crate::ui::kit::{Density, Text};
 const SIZES: [(f32, f32); 6] = [(1120.0, 720.0), (1920.0, 1080.0), (900.0, 600.0), (640.0, 400.0), (480.0, 300.0), (320.0, 200.0)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Screen {
+pub(crate) enum Screen {
     Space,
     Growth,
     Explain,
@@ -42,7 +42,7 @@ enum Screen {
     Drafting,
 }
 
-const SCREENS: [Screen; 13] = [
+pub(crate) const SCREENS: [Screen; 13] = [
     Screen::Space,
     Screen::Growth,
     Screen::Explain,
@@ -125,7 +125,7 @@ fn held(f: &Fixture, n: usize) {
 }
 
 /// Something on `screen`: `n` rows of it, few for a page that fits and many for one that scrolls.
-fn fill(f: &Fixture, screen: Screen, n: usize) -> Option<Agent> {
+pub(crate) fn fill(f: &Fixture, screen: Screen, n: usize) -> Option<Agent> {
     let mut agent = None;
     match screen {
         Screen::Space => {

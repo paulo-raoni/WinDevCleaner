@@ -344,7 +344,7 @@ pub(crate) mod tests {
     }
 
     /// The default colours of Windows 11's four contrast themes.
-    fn schemes() -> [(&'static str, SystemColors); 4] {
+    pub(crate) fn schemes() -> [(&'static str, SystemColors); 4] {
         let of = |window, text, highlight, highlight_text, hotlight, gray| SystemColors {
             window: hex(window),
             window_text: hex(text),
