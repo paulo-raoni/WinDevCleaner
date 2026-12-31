@@ -562,7 +562,10 @@ pub(super) fn screen(
         });
         }
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
+        // Ids of their own, whatever is drawn above: the sign leaves once all was seen, and the
+        // focus must stay on its button.
+        let own = egui::UiBuilder::new().max_rect(buttons).scope_id(egui::Id::unique("answers"));
+        ui.scope_builder(own, |ui| {
             // Salted with the decision: a press or a focus of one never activates another's.
             ui.push_id(id, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
