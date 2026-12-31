@@ -421,3 +421,24 @@ fn every_screens_title_starts_at_one_height() {
     });
     assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The titles of System and Programs hold a size, which a no-break space keeps whole: what can be
+/// selected and copied has none.
+#[test]
+fn no_selectable_text_holds_a_joiner() {
+    let mut wrong = Vec::new();
+    for screen in [Screen::System, Screen::Programs] {
+        for (width, height) in SIZES {
+            let f = Fixture::new(&format!("joiner-{screen:?}-{width}"));
+            fill(&f, screen, 5);
+            let mut window = Window::new(&f, width, height);
+            for _ in 0..8 {
+                window.frame(Vec::new());
+            }
+            let title = window.widgets.iter().find(|w| w.role == Role::Heading).unwrap().text.clone();
+            assert!(title.contains(" GB"), "{title}");
+            wrong.extend(window.runs.iter().filter(|r| r.contains('\u{a0}')).map(|r| format!("{screen:?} {width}x{height}: {r:?}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
