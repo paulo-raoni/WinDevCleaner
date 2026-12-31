@@ -1160,3 +1160,21 @@ fn what_is_written_to_a_stopped_agent_is_in_view_under_the_notice() {
         assert!(written.top() > copy.bottom(), "{width}: {written:?} {copy:?}");
     }
 }
+
+#[test]
+fn lines_pasted_into_the_empty_field_show_the_last_one_without_another_key() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        let f = fixture(&format!("talk-paste-{width}"), Lang::En);
+        let _agent = Agent::connect(&f);
+        listen(&f);
+        let mut window = panel_open(&f, width, height);
+        let pasted: Vec<String> = (1..=8).map(|n| format!("demo line {n}")).collect();
+        let pasted = pasted.join("\n");
+        window.frame(vec![Event::Paste(pasted.clone())]);
+        let still = (0..30).any(|_| window.frame(Vec::new()) == Duration::MAX);
+        assert!(still, "{width}: frames are still asked for");
+        let shown = window.painted.iter().find(|p| p.text == pasted).unwrap_or_else(|| panic!("{width}: {:#?}", window.painted));
+        assert!(shown.ink.bottom() <= shown.clip.bottom() + 0.5 && shown.ink.bottom() > shown.clip.top(), "{width}: {shown:?}");
+        assert_eq!(window.frame(Vec::new()), Duration::MAX, "{width}");
+    }
+}

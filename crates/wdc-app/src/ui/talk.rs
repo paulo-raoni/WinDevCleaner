@@ -48,6 +48,8 @@ pub(super) struct Talking {
     /// The field's cursor and selection, as they were when it last had the focus.
     cursor: Option<CCursorRange>,
     had_focus: bool,
+    /// The empty field has just been given text: the next frame scrolls to its cursor.
+    reveal: bool,
     /// An input method is composing: its Enter sends nothing.
     composing: bool,
     refusal: Option<Msg>,
@@ -420,13 +422,14 @@ impl Talking {
         child.visuals_mut().text_cursor.blink = false;
         let before = self.draft.clone();
         let scroll = egui::ScrollArea::vertical().id_salt("talk-field-scroll").auto_shrink([false, false]).max_height(outer.height());
+        let reveal = std::mem::take(&mut self.reveal);
         let output = super::kit::scroll(&mut child, scroll, |ui| {
             // One row, ending in a sign where the field is too narrow for it: left to itself the
             // hint would wrap out of the box.
             let mut hint = LayoutJob::simple_singleline(lang.t(Msg::TalkHint).to_string(), font(Text::Body, d), p.text_3);
             hint.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width() - 2.0 * f32::from(side));
             let hint = ui.painter().layout_job(hint);
-            egui::TextEdit::multiline(&mut self.draft)
+            let output = egui::TextEdit::multiline(&mut self.draft)
                 .id(id)
                 .font(font(Text::Body, d))
                 .text_color(p.text)
@@ -436,11 +439,23 @@ impl Talking {
                 .hint_text(hint)
                 .char_limit(MOST_TEXT)
                 .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
-                .show(ui)
+                .show(ui);
+            if let Some(range) = output.state.cursor.char_range().filter(|_| reveal) {
+                let at = output.galley.pos_from_cursor(range.primary).translate(output.galley_pos.to_vec2());
+                ui.scroll_to_rect_animation(at, None, egui::style::ScrollAnimation::none());
+                ui.ctx().request_repaint();
+            }
+            output
         })
         .inner;
         if let Some((at, _)) = self.draft.char_indices().nth(MOST_TEXT) {
             self.draft.truncate(at);
+        }
+        // The frame that takes a paste into the empty field is laid out as the hint is, so the
+        // view stays at its first line: one more frame goes to the cursor.
+        if before.is_empty() && !self.draft.is_empty() {
+            self.reveal = true;
+            ui.ctx().request_repaint();
         }
         if self.draft != before {
             self.refusal = None;
