@@ -152,6 +152,11 @@ impl State {
         self
     }
 
+    /// The same state again: it is drawn once for each language and theme.
+    pub fn copy(&self) -> State {
+        State { ..*self }
+    }
+
     pub fn size(mut self, width: f32, height: f32) -> State {
         self.size = [width, height];
         self
