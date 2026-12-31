@@ -3116,6 +3116,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "image",
+ "png",
  "serde_json",
  "wdc-app",
  "wdc-core",

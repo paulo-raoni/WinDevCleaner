@@ -30,7 +30,7 @@ fn not_read(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn item(kind: Kind, path: Option<&str>, bytes: Option<u64>, status: Status) -> SystemItem {
+pub(super) fn item(kind: Kind, path: Option<&str>, bytes: Option<u64>, status: Status) -> SystemItem {
     SystemItem {
         kind,
         name: "demonstration".into(),
@@ -43,7 +43,7 @@ fn item(kind: Kind, path: Option<&str>, bytes: Option<u64>, status: Status) -> S
     }
 }
 
-fn show(app: &Arc<AppCore>, items: Vec<SystemItem>, open: Option<Kind>) {
+pub(super) fn show(app: &Arc<AppCore>, items: Vec<SystemItem>, open: Option<Kind>) {
     demo::mark(app);
     let mut s = app.shared.lock().unwrap();
     s.system.items = Some(Arc::new(items));
@@ -68,7 +68,7 @@ fn list(hibernation: SystemItem) -> Vec<SystemItem> {
     ]
 }
 
-fn off() -> SystemItem {
+pub(super) fn off() -> SystemItem {
     item(Kind::HibernationFile, Some(r"C:\hiberfil.sys"), Some(0), Status::Absent)
 }
 

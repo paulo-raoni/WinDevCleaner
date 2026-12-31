@@ -98,7 +98,7 @@ fn some_dirs() -> Vec<DirChange> {
     ]
 }
 
-fn changes(app: &Arc<AppCore>, _: Lang) -> Keep {
+pub(super) fn changes(app: &Arc<AppCore>, _: Lang) -> Keep {
     let files = vec![
         file(r"demo-projects\demo-build\demo.bin", Change::New, 0, GIB),
         file(r"Saved Games\demo.sav", Change::Grown, 20 * MIB, 32 * MIB),

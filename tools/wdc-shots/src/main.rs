@@ -4,12 +4,13 @@
 //! ```text
 //! wdc-shots list
 //! wdc-shots render OUT [--only TEXT] [--size WxH] [--scale N] [--contrast]
+//! wdc-shots gallery OUT [--only TEXT]
 //! wdc-shots compare BEFORE AFTER [--diff DIR]
 //! ```
 //!
 //! `render` draws every state; `--size` (in points) and `--scale` put each in that window, and
 //! `--contrast` draws it in Windows' black high contrast (a state that draws itself with the kit
-//! keeps its own colours).
+//! keeps its own colours). `gallery` draws the chosen set of `docs/images`.
 //!
 //! It never scans, applies, restores, purges, reads the registry or asks Windows Hello: it only
 //! fills the public state of the app.
@@ -24,18 +25,20 @@ use wdc_app::{core, ui};
 
 mod compare;
 mod demo;
+mod gallery;
 mod render;
 mod states;
 #[cfg(test)]
 mod sweep;
 
 const USAGE: &str = "usage: wdc-shots list | render OUT [--only TEXT] [--size WxH] [--scale N] [--contrast] \
-| compare BEFORE AFTER [--diff DIR]";
+| gallery OUT [--only TEXT] | compare BEFORE AFTER [--diff DIR]";
 
 #[derive(Debug, PartialEq)]
 enum Command {
     List,
     Render { out: PathBuf, only: Option<String>, options: Options },
+    Gallery { out: PathBuf, only: Option<String> },
     Compare { before: PathBuf, after: PathBuf, diff: Option<PathBuf> },
 }
 
@@ -67,6 +70,8 @@ fn parse(args: &[&str]) -> Result<Command, String> {
             }
             Command::Render { out: out.into(), only, options }
         }
+        ["gallery", out] => Command::Gallery { out: out.into(), only: None },
+        ["gallery", out, "--only", text] => Command::Gallery { out: out.into(), only: Some(text.to_string()) },
         ["compare", before, after] => Command::Compare { before: before.into(), after: after.into(), diff: None },
         ["compare", before, after, "--diff", dir] => Command::Compare { before: before.into(), after: after.into(), diff: Some(dir.into()) },
         _ => return Err(wrong()),
@@ -84,6 +89,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Command::Render { out, only, options } => render::run(&out, only.as_deref(), options),
+        Command::Gallery { out, only } => gallery::run(&out, only.as_deref()),
         Command::Compare { before, after, diff } => Ok(compare::command(&before, &after, diff.as_deref())),
     });
     done.unwrap_or_else(|why| {
@@ -111,8 +117,10 @@ mod tests {
             &["render", "o", "--scale", "-1"],
             &["render", "o", "--scale", "nan"],
             &["render", "o", "--high"],
+            &["gallery"],
         ] {
             assert_eq!(parse(wrong), Err(USAGE.to_string()), "{wrong:?}");
         }
+        assert_eq!(parse(&["gallery", "o"]), Ok(Command::Gallery { out: "o".into(), only: None }));
     }
 }

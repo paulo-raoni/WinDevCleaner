@@ -133,7 +133,7 @@ fn no_hello(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<Change>, busy: bool) {
+pub(super) fn show(app: &AppCore, items: Vec<Entry>, last_change: Option<Change>, busy: bool) {
     let mut s = app.shared.lock().unwrap();
     s.quarantine.items = Some(Arc::new(items));
     s.quarantine.last_change = last_change;
@@ -149,7 +149,7 @@ fn now() -> u64 {
 }
 
 /// An item moved an hour ago: the view counts its days from the present time.
-fn entry(n: u32, path: &str, rule: &str, bytes: u64) -> Entry {
+pub(super) fn entry(n: u32, path: &str, rule: &str, bytes: u64) -> Entry {
     let id = format!("d3m0d3m0-{n}");
     Entry {
         plan_hash: "d3m0".into(),
@@ -177,7 +177,7 @@ fn entries() -> Vec<Entry> {
     ]
 }
 
-fn aged(days: u64, e: Entry) -> Entry {
+pub(super) fn aged(days: u64, e: Entry) -> Entry {
     Entry { moved_at: now() - days * DAY, ..e }
 }
 
@@ -209,7 +209,7 @@ fn many() -> Vec<Entry> {
 }
 
 /// The last scan, so that the ring has parts.
-fn scanned(app: &AppCore) {
+pub(super) fn scanned(app: &AppCore) {
     app.shared.lock().unwrap().space.loaded = Some(demo::Tree::new().loaded(vec![]));
 }
 

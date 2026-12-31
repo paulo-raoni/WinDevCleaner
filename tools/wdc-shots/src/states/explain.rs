@@ -54,7 +54,7 @@ fn none(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn show(app: &AppCore, e: Explanation) {
+pub(super) fn show(app: &AppCore, e: Explanation) {
     let mut s = app.shared.lock().unwrap();
     s.explain.explanation = Some(Arc::new(e));
     s.view = View::Explain;
@@ -117,19 +117,19 @@ fn rule(id: &str, origin: Origin) -> RuleInfo {
 }
 
 /// An item of the rule `id`.
-fn known(path: &str, id: &str) -> Explanation {
+pub(super) fn known(path: &str, id: &str) -> Explanation {
     let mut e = folder(path);
     e.rule = Some(rule(id, Origin::BuiltIn));
     e.unknown = false;
     e
 }
 
-fn condition(passed: bool, found: Found) -> CondResult {
+pub(super) fn condition(passed: bool, found: Found) -> CondResult {
     let condition = Condition::ProcessNotRunning { names: vec!["code.exe".into()] };
     CondResult { condition, passed, found, detail: "demonstration".into() }
 }
 
-fn not_running() -> Found {
+pub(super) fn not_running() -> Found {
     Found::NotRunning { names: vec!["code.exe".into()] }
 }
 

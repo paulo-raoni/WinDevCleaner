@@ -214,6 +214,14 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, options: Opt
         harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or("no balloon")?;
         harness.run_steps((seconds / TIP_TICK).round() as usize);
     }
+    if state.unfocus {
+        harness.ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        harness.run_steps(STEPS);
+    }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;
