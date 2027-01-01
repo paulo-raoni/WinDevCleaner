@@ -47,82 +47,50 @@ the `wdc` command line, and `wdc mcp` for your AI agent.
 
 ## Features
 
-All pictures in this table show the next version.
+### 📊 Where the space went
 
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**📊 Where the space went**<br>
 The largest folders and files, as sizes on disk, with hard links counted once. A later scan shows what grew.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-space-light.png">
-  <img src="docs/images/readme/feature-space-dark.png" alt="The disk screen in a small window: AppData takes more than half of what was read, above the largest folders and their sizes">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/en/growth-light.png">
+  <img src="docs/images/en/growth-dark.png" alt="The Growth screen: 6.00 GB more than last time, with the folders that grew, among them demo-projects, a new demo-build folder and the pip cache, and one that shrank, each with its change in size">
 </picture>
 
-</td>
-<td width="50%" valign="top">
+### 🔍 Why an item is there
 
-**🔍 Why an item is there**<br>
 The rule that knows it, its evidence and what deleting it would free. A large folder no rule knows is flagged.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-explain-light.png">
-  <img src="docs/images/readme/feature-explain-dark.png" alt="The Explain screen says that the pip cache can be cleaned and restored afterwards, with its size and whole path">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/en/explain-light.png">
+  <img src="docs/images/en/explain-dark.png" alt="The Explain screen says of the uv cache, 1.08 GB, that you can clean this, and shows its path, why it is there, what happens if it goes, how to undo it, the source of the rule and the condition it meets">
 </picture>
 
-</td>
-</tr>
-<tr>
-<td valign="top">
+### ✅ A decision you can read
 
-**✅ A decision you can read**<br>
 A plan says what would go and why, with sizes. Nothing in it is moved until you approve.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-decision-light.png">
-  <img src="docs/images/readme/feature-decision-dark.png" alt="A request from an agent to move three caches to quarantine, with their sizes and the buttons Reject and Approve with Windows Hello">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/en/approve-move-light.png">
+  <img src="docs/images/en/approve-move-dark.png" alt="A request from a connected agent to move 3.79 GB to quarantine: the pip, uv and VS Code caches with their sizes and what happens to each, a ring of the disk, and the buttons Reject and Approve with Windows Hello">
 </picture>
 
-</td>
-<td valign="top">
+### ↩️ Quarantine and undo
 
-**↩️ Quarantine and undo**<br>
 Cleaning renames items into a quarantine on the same drive. Restore puts one back if its place is still free.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-quarantine-light.png">
-  <img src="docs/images/readme/feature-quarantine-dark.png" alt="The quarantine screen: two caches that can be deleted now, each with a Restore button, and a button to delete them">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/en/quarantine-light.png">
+  <img src="docs/images/en/quarantine-dark.png" alt="The Quarantine screen: 3.79 GB that still takes disk space, two caches that can be deleted now and one still waiting the 7 days, each with a Restore button, and a button to delete the two items">
 </picture>
 
-</td>
-</tr>
-<tr>
-<td valign="top">
+### 💬 The agent beside you
 
-**💬 The agent beside you (next version)**<br>
-Talk with your connected agent in the app's panel. What you write there approves nothing.
+Talk with your connected agent in the app's panel. What you write there approves nothing. The picture is under
+[Use it with your agent](#use-it-with-your-agent).
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-conversation-light.png">
-  <img src="docs/images/readme/feature-conversation-dark.png" alt="The assistant panel over the disk screen: the person asks what takes the most room and the connected agent answers">
-</picture>
+### 🪶 Light on the machine
 
-</td>
-<td valign="top">
-
-**🪶 Light on the machine**<br>
 A scan runs in Windows background mode, on one thread unless you ask for more. See [the figures](#measured).
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/feature-scan-light.png">
-  <img src="docs/images/readme/feature-scan-dark.png" alt="A scan in progress: 3 of 11 folders read, what was found so far, and the note that nothing changes on the disk">
-</picture>
-
-</td>
-</tr>
-</table>
 
 ## Safe by design
 
@@ -175,8 +143,8 @@ With the zip, write the full path of `wdc.exe` instead of `wdc`.
 - **It can never** apply, restore or purge through these tools.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/conversation-light.png">
-  <img src="docs/images/readme/conversation-dark.png" alt="The disk screen with the assistant panel docked beside it: two questions, the connected agent's answers and the note that writing there approves nothing">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/en/conversation-light.png">
+  <img src="docs/images/en/conversation-dark.png" alt="The disk screen with the assistant panel docked beside it: two questions, the connected agent's answers, the box to write in and the note that writing there approves nothing">
 </picture>
 <p align="center"><sub>Next version, with demonstration data.</sub></p>
 

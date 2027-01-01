@@ -21,8 +21,6 @@ type Window = ([f32; 2], f32);
 
 /// The portfolio's window and scale.
 const PORTFOLIO: Window = ([1120.0, 720.0], 1.5);
-/// The window and scale of the README's half-width pictures.
-const FEATURE: Window = ([640.0, 400.0], 2.0);
 /// The height of the strip under a portfolio picture, in points.
 const STRIP: f32 = 28.0;
 
@@ -69,13 +67,6 @@ fn portfolio() -> Vec<(&'static str, State)> {
 fn readme() -> Vec<(&'static str, State, Window)> {
     vec![
         ("hero", of("space", "loaded"), (PORTFOLIO.0, 2.0)),
-        ("feature-space", of("space", "loaded"), FEATURE),
-        ("feature-explain", of("explain", "actionable"), FEATURE),
-        ("feature-decision", of("approval", "move"), FEATURE),
-        ("feature-quarantine", own::held_two(), FEATURE),
-        ("feature-conversation", own::conversation_small(), FEATURE),
-        ("feature-scan", of("space", "scan-by-person"), FEATURE),
-        ("conversation", own::conversation(), (PORTFOLIO.0, 1.5)),
     ]
 }
 
@@ -261,10 +252,7 @@ mod tests {
         "space", "growth", "explain", "plan", "approve-move", "approve-delete", "quarantine", "result", "system", "programs", "agent",
         "conversation", "settings",
     ];
-    const README: [&str; 8] = [
-        "hero", "feature-space", "feature-explain", "feature-decision", "feature-quarantine", "feature-conversation", "feature-scan",
-        "conversation",
-    ];
+    const README: [&str; 1] = ["hero"];
 
     fn wanted() -> BTreeSet<String> {
         let mut all = BTreeSet::new();

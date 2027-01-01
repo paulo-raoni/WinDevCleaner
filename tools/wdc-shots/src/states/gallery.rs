@@ -16,7 +16,6 @@ use crate::core::AppCore;
 use crate::demo::{self, GIB, HOME, MIB};
 
 const OPEN: &[Msg] = &[Msg::AssistOpen, Msg::AssistDock];
-const OPEN_ONLY: &[Msg] = &[Msg::AssistOpen];
 
 /// The changes of the demonstration, few enough to be all in sight.
 pub fn growth() -> State {
@@ -145,16 +144,6 @@ fn held() -> Vec<wdc_core::quarantine::Entry> {
     ]
 }
 
-/// Two items in quarantine, both of which may go now.
-pub fn held_two() -> State {
-    State::new("gallery-quarantine", |app, _| {
-        quarantine::scanned(app);
-        let items = held();
-        quarantine::show(app, items, None, false);
-        None
-    })
-}
-
 fn talk(app: &Arc<AppCore>, lang: Lang, turns: &[(&str, &str)]) -> Keep {
     assistant::loaded(app, lang);
     let agent = demo::connect_agent(app);
@@ -194,20 +183,7 @@ fn long_talk(app: &Arc<AppCore>, lang: Lang) -> Keep {
     talk(app, lang, &turns)
 }
 
-fn short_talk(app: &Arc<AppCore>, lang: Lang) -> Keep {
-    let turns = match lang {
-        Lang::En => [("What takes the most room?", "AppData: 38.0 GB of the 61.0 GB read.")],
-        Lang::PtBr => [("O que ocupa mais espaço?", "AppData: 38,0 GB dos 61,0 GB lidos.")],
-    };
-    talk(app, lang, &turns)
-}
-
 /// The conversation with the agent, a question and an answer twice, docked beside the screen.
 pub fn conversation() -> State {
     State::new("gallery-conversation", long_talk).press(OPEN).unfocus()
-}
-
-/// One question and one answer, short enough for a small window.
-pub fn conversation_small() -> State {
-    State::new("gallery-conversation-small", short_talk).press(OPEN_ONLY).unfocus()
 }
