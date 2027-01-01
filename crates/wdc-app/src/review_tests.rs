@@ -409,6 +409,7 @@ fn a_path_or_rule_from_outside_is_shown_and_never_obeyed() {
     let f = Fixture::new("review-hostile-held");
     quarantine::record(&f.data, &[entry(HOSTILE)]).unwrap();
     f.core.set_view(View::Quarantine);
+    until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
     f.core.refresh_quarantine();
     until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
     let mut window = Window::new(&f, 1120.0, 720.0);
@@ -562,6 +563,7 @@ fn sums_of_sizes_stop_at_the_largest_number() {
     let huge = |id: &str| Entry { id: id.into(), bytes_on_disk: u64::MAX, ..entry(r"C:\demo") };
     quarantine::record(&f.data, &[huge("demo-1"), huge("demo-2")]).unwrap();
     f.core.set_view(View::Quarantine);
+    until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
     f.core.refresh_quarantine();
     until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
     let mut window = Window::new(&f, 1120.0, 720.0);
