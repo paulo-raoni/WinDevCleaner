@@ -26,7 +26,7 @@ use crate::ui::kit::{Density, Text};
 const SIZES: [(f32, f32); 6] = [(1120.0, 720.0), (1920.0, 1080.0), (900.0, 600.0), (640.0, 400.0), (480.0, 300.0), (320.0, 200.0)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Screen {
+pub(crate) enum Screen {
     Space,
     Growth,
     Explain,
@@ -42,7 +42,7 @@ enum Screen {
     Drafting,
 }
 
-const SCREENS: [Screen; 13] = [
+pub(crate) const SCREENS: [Screen; 13] = [
     Screen::Space,
     Screen::Growth,
     Screen::Explain,
@@ -125,7 +125,7 @@ fn held(f: &Fixture, n: usize) {
 }
 
 /// Something on `screen`: `n` rows of it, few for a page that fits and many for one that scrolls.
-fn fill(f: &Fixture, screen: Screen, n: usize) -> Option<Agent> {
+pub(crate) fn fill(f: &Fixture, screen: Screen, n: usize) -> Option<Agent> {
     let mut agent = None;
     match screen {
         Screen::Space => {
@@ -391,4 +391,54 @@ fn every_screens_title_has_one_size() {
         }
     });
     assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn every_screens_title_starts_at_one_height() {
+    let mut wrong = Vec::new();
+    // The top and the line height of the first screen's title, at this size and language.
+    let mut base = std::collections::HashMap::new();
+    sweep(|window, screen, (width, height), said| {
+        // A request's title stands under who asks.
+        if screen == Screen::Request || said.ends_with(" 30") {
+            return;
+        }
+        let at = (width as u32, height as u32, said.contains("PtBr"));
+        let Some(title) = window.widgets.iter().find(|w| w.role == Role::Heading) else {
+            wrong.push(format!("{said}: no title"));
+            return;
+        };
+        let (top, line) = *base.entry(at).or_insert((title.rect.top(), title.rect.height()));
+        // A button level with the title that is taller than its line centres it lower.
+        let beside = window.widgets.iter().find(|w| {
+            let b = w.rect;
+            w.role == Role::Button && (b.left() >= title.rect.right() || b.right() <= title.rect.left()) && b.top() < title.rect.top() + line && b.bottom() > title.rect.top()
+        });
+        let wanted = top + beside.map_or(0.0, |b| ((b.rect.height() - line) / 2.0).max(0.0));
+        if (title.rect.top() - wanted).abs() > 2.0 {
+            wrong.push(format!("{said}: top {}, not {wanted}", title.rect.top()));
+        }
+    });
+    assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The titles of System and Programs hold a size, which a no-break space keeps whole: what can be
+/// selected and copied has none.
+#[test]
+fn no_selectable_text_holds_a_joiner() {
+    let mut wrong = Vec::new();
+    for screen in [Screen::System, Screen::Programs] {
+        for (width, height) in SIZES {
+            let f = Fixture::new(&format!("joiner-{screen:?}-{width}"));
+            fill(&f, screen, 5);
+            let mut window = Window::new(&f, width, height);
+            for _ in 0..8 {
+                window.frame(Vec::new());
+            }
+            let title = window.widgets.iter().find(|w| w.role == Role::Heading).unwrap().text.clone();
+            assert!(title.contains(" GB"), "{title}");
+            wrong.extend(window.runs.iter().filter(|r| r.contains('\u{a0}')).map(|r| format!("{screen:?} {width}x{height}: {r:?}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

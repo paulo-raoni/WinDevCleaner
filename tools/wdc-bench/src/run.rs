@@ -658,8 +658,11 @@ pub fn main() -> i32 {
     let fetches = crate::cloud::FETCH_DATA_CALLS.load(std::sync::atomic::Ordering::SeqCst);
 
     // Start-up: `wdc --version`, 21 runs.
-    let startup: Vec<f64> = (0..21).map(|_| measure(Command::new(&args.wdc).arg("--version")).wall_ms).collect();
+    let starts: Vec<Measurement> = (0..21).map(|_| measure(Command::new(&args.wdc).arg("--version"))).collect();
+    let startup: Vec<f64> = starts.iter().map(|m| m.wall_ms).collect();
     let startup_ms = median(startup.clone());
+    // What a start alone costs in I/O operations, for the judgement of background mode below.
+    let start_operations = median(starts.iter().map(|m| m.io_operations() as f64).collect()) as u64;
     let wdc_size = std::fs::metadata(&args.wdc).map(|m| m.len()).unwrap_or(0);
     let app_size = std::fs::metadata(&args.app).map(|m| m.len()).unwrap_or(0);
 
@@ -704,8 +707,26 @@ pub fn main() -> i32 {
         format!("{:.1} MiB", peak_private as f64 / MIB as f64),
         peak_private <= PRIVATE_BYTES,
     );
-    let bg_ok = runs.iter().all(|r| !r.measurement.io_priority_samples.is_empty() && r.measurement.io_priority_samples.iter().all(|&p| p == 0));
-    check(&mut checks, "background mode (I/O priority sampled from outside)", "very low (0) in every sample".into(), if bg_ok { "0 in every sample".into() } else { "not always 0".into() }, bg_ok);
+    let background: Vec<_> = runs.iter().map(|r| r.measurement.background(start_operations)).collect();
+    let bg_ok = !background.is_empty() && background.iter().all(|b| b.failure.is_none());
+    let bg_failure = background.iter().find_map(|b| b.failure.clone());
+    // The run that came closest to the limit, so that the report shows the margin.
+    let latest = background.iter().max_by_key(|b| b.last_not_background);
+    check(
+        &mut checks,
+        "background mode (I/O priority sampled from outside)",
+        "very low (0) once entered, entered within the I/O of a start plus 1% of the run's".into(),
+        match latest {
+            Some(b) => format!(
+                "{}; {start_operations} operations to start; the latest to enter was last seen outside it at {} of {} operations",
+                bg_failure.unwrap_or_else(|| "as required in every run".into()),
+                b.last_not_background.map_or_else(|| "none".into(), |n| n.to_string()),
+                b.total
+            ),
+            None => "no run".into(),
+        },
+        bg_ok,
+    );
     check(&mut checks, "start-up (`wdc --version`, median of 21)", format!("<= {STARTUP_MS} ms"), format!("{startup_ms:.1} ms"), startup_ms <= STARTUP_MS);
     check(&mut checks, "wdc.exe size", format!("<= {} MiB", WDC_EXE_BYTES / MIB), format!("{:.2} MiB", wdc_size as f64 / MIB as f64), wdc_size <= WDC_EXE_BYTES);
     match &fixture.cloud {

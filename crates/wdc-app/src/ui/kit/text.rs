@@ -67,12 +67,18 @@ pub fn title(ui: &mut Ui, density: Density, text: &str, options: TitleOptions<'_
     let colour = options.colour.unwrap_or_else(|| Palette::of(ui).text);
     let job = title_job(density, text, colour, ui.available_width(), options);
     let whole = options.spoken.map_or_else(|| job.text.clone(), str::to_string);
+    let job_joins = job.text.contains('\u{a0}');
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     // What is drawn is a short form of `spoken`: cut, or another text.
     if let Some(spoken) = options.spoken.filter(|spoken| galley.elided || galley.job.text != *spoken) {
         shortened(ui, &galley.job.text, spoken);
     }
-    let response = ui.add(egui::Label::new(galley).show_tooltip_when_elided(false));
+    let mut label = egui::Label::new(galley).show_tooltip_when_elided(false);
+    // What is copied holds no character that only joins.
+    if job_joins {
+        label = label.selectable(false);
+    }
+    let response = ui.add(label);
     // Not a second `widget_info`: it leaves the label's value, and on the frame of a click it is
     // passed over.
     ui.ctx().accesskit_node_builder(response.id, |node| {

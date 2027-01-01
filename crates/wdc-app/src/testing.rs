@@ -18,6 +18,7 @@ use wdc_core::rules::{Class, Context, RuleSet};
 use wdc_testkit::{fresh_dir, remove_tree};
 
 use crate::core::{AppCore, Approval};
+use crate::platform::Settings;
 use crate::ui::WdcApp;
 
 /// How long a test waits for another thread before it gives up.
@@ -135,6 +136,9 @@ impl Fixture {
         std::fs::create_dir_all(base.join("u").join("AppData").join("Local").join("Temp")).unwrap();
         let core = Arc::new(AppCore::new(egui::Context::default(), data.clone(), Lang::En));
         *core.fake.context.lock().unwrap() = context(&base);
+        // The machine's own settings (high contrast, animations off) decide nothing in a test: one
+        // that is about them sets its own.
+        core.platform.replace(Some(Settings { animations: true, contrast: None, software: false }));
         Fixture { core, base, data }
     }
 
@@ -376,10 +380,14 @@ pub struct Window {
     app_core: Arc<AppCore>,
     ctx: egui::Context,
     pub size: egui::Vec2,
+    /// Physical pixels in a point, as Windows' scale.
+    pub scale: f32,
     pub focused: bool,
     pub minimised: bool,
     time: f64,
     pub widgets: Vec<Widget>,
+    /// The egui id of each of `widgets`, in the same order.
+    pub ids: Vec<egui::Id>,
     /// The names of the accessibility tree, in the order it is read.
     pub read: Vec<String>,
     pub painted: Vec<Painted>,
@@ -412,10 +420,12 @@ impl Window {
             app_core: f.core.clone(),
             ctx,
             size: egui::vec2(width, height),
+            scale: 1.0,
             focused: true,
             minimised: false,
             time: 0.0,
             widgets: Vec::new(),
+            ids: Vec::new(),
             read: Vec::new(),
             painted: Vec::new(),
             shapes: Vec::new(),
@@ -427,6 +437,11 @@ impl Window {
             menu: (false, false),
             runs: Vec::new(),
         }
+    }
+
+    /// The egui context the window is drawn in.
+    pub fn app_context(&self) -> &egui::Context {
+        &self.ctx
     }
 
     /// Draws one frame and says when egui wants the next one.
@@ -441,7 +456,7 @@ impl Window {
             ..Default::default()
         };
         let view = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-        view.native_pixels_per_point = Some(1.0);
+        view.native_pixels_per_point = Some(self.scale);
         view.focused = Some(self.focused);
         view.minimized = Some(self.minimised);
         view.occluded = Some(false);
@@ -468,18 +483,20 @@ impl Window {
             }
         });
         let update = out.platform_output.accesskit_update.as_ref().expect("accesskit is on");
-        self.widgets = update
+        (self.ids, self.widgets) = update
             .nodes
             .iter()
             // A text run repeats the text of the widget it belongs to.
             .filter(|(_, n)| n.role() != egui::accesskit::Role::TextRun)
-            .filter_map(|(_, n)| {
+            .filter_map(|(id, n)| {
                 let text = n.label().or_else(|| n.value())?.to_string();
                 let b = n.bounds()?;
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                Some(Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string), value: n.value().map(str::to_string), presses: n.supports_action(egui::accesskit::Action::Click), live: n.live() == Some(egui::accesskit::Live::Polite) })
+                // SAFETY: an id of egui's own tree, so as good as it was when egui made it.
+                let id = unsafe { egui::Id::from_high_entropy_bits(id.0) };
+                Some((id, Widget { text, rect, disabled: n.is_disabled(), role: n.role(), selected: n.is_selected(), checked: n.toggled().map(|t| t == egui::accesskit::Toggled::True), expanded: n.is_expanded(), description: n.description().map(str::to_string), value: n.value().map(str::to_string), presses: n.supports_action(egui::accesskit::Action::Click), live: n.live() == Some(egui::accesskit::Live::Polite) }))
             })
-            .collect();
+            .unzip();
         self.runs = update.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::TextRun).filter_map(|(_, n)| n.value().map(str::to_string)).collect();
         self.read.clear();
         if let Some(tree) = &update.tree {

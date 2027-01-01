@@ -98,7 +98,7 @@ pub fn states() -> Vec<State> {
 }
 
 /// The demonstration plan of items whose rules are all known.
-fn known_plan() -> Plan {
+pub(super) fn known_plan() -> Plan {
     let item = |path: &str, rule: &str, bytes| demo::plan_item(&format!(r"{}\{path}", demo::HOME), rule, rule, bytes);
     Plan::new(
         vec![

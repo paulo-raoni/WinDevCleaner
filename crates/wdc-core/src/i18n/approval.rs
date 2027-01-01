@@ -202,6 +202,12 @@ messages! {
     AppRingLeaves =>
         "leaves the disk",
         "saem do disco";
+    AppRingFreed =>
+        "freed",
+        "liberados";
+    AppRingDeleted =>
+        "deleted",
+        "apagados";
     AppRingToDelete =>
         "to delete",
         "para apagar";
@@ -209,11 +215,11 @@ messages! {
         "The slice set apart moves to the quarantine ring. It stays on the disk and can return.",
         "A fatia destacada vai para o anel da quarentena. Ela continua no disco e pode voltar.";
     AppRingDeleteCaption =>
-        "The striped slice leaves the disk for good.",
-        "A fatia listrada sai do disco de vez.";
+        "The striped slice is what will be deleted for good.",
+        "A fatia listrada é o que será apagado de vez.";
     AppRingSomeCaption =>
-        "The striped slice leaves the disk. The plain one moves to the quarantine ring.",
-        "A fatia listrada sai do disco. A lisa vai para o anel da quarentena.";
+        "The striped slice will be deleted for good. The plain one goes to the quarantine.",
+        "A fatia listrada será apagada de vez. A lisa vai para a quarentena.";
     AppRingOfScan =>
         "Of {size} in the last scan",
         "De {size} na última análise";
@@ -299,11 +305,11 @@ messages! {
         "Row not seen yet.",
         "Falta ver a linha.";
     AppSignThenMove =>
-        "Deleting will wait 7 days.",
-        "Apagar, só após 7 dias.";
+        "You can delete only after 7 days.",
+        "Só dá para apagar após 7 dias.";
     AppSignThenMoveTiny =>
-        "Deleting will wait 7 days.",
-        "Apagar, só após 7 dias.";
+        "Deletable after 7 days.",
+        "Apagar só após 7 dias.";
     AppSignThenDelete =>
         "Scroll through the list to delete.",
         "Role a lista toda para poder apagar.";
@@ -332,8 +338,8 @@ messages! {
         "{n} of {m} in plan unseen.",
         "Falta ver {n} de {m} do plano.";
     AppSignShortMove =>
-        "7-day wait.",
-        "Apagar, só após 7 dias.";
+        "Deletable after 7 days.",
+        "Apagar só após 7 dias.";
     AppSignShortDelete =>
         "Scroll to delete.",
         "Role tudo para apagar.";

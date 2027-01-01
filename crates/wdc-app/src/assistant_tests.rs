@@ -201,7 +201,7 @@ fn it_is_moved_by_drag_by_the_menu_and_by_the_keys_and_stays_whole_inside() {
     let at = panel(&window).unwrap();
     assert!(at.right() <= 1120.0 && at.bottom() <= nav, "{at:?} {nav}");
 
-    for (item, x) in [(Msg::AssistLeft, 10.0), (Msg::AssistCentre, 560.0 - 170.0)] {
+    for (item, x) in [(Msg::AssistLeft, 12.0), (Msg::AssistCentre, 560.0 - 170.0)] {
         click(&mut window, en(Msg::AssistMove));
         click(&mut window, en(item));
         let at = panel(&window).unwrap();
@@ -1431,5 +1431,21 @@ fn a_decision_the_screen_itself_began_draws_no_panel_and_no_balloon_in_that_fram
         }
         assert!(window.find(balloon).is_none(), "{open_panel}: the balloon in the frame that began it");
         assert!(window.find(en(Msg::AssistClose)).is_none(), "{open_panel}: the panel in the frame that began it");
+    }
+}
+
+#[test]
+fn its_right_edge_is_the_docks() {
+    for (width, height) in [(900.0, 600.0), (640.0, 400.0)] {
+        let f = fixture(&format!("assist-margin-{width}"), Lang::En);
+        let mut window = open(&f, width, height);
+        f1(&mut window);
+        let panel = panel(&window).unwrap();
+        // The dock's right edge: 900 wide at most with 12 around it in a full-size window, and 6
+        // from each side of a smaller one.
+        let regular = crate::ui::kit::Density::of(width, height) == crate::ui::kit::Density::Regular;
+        let span = if regular { (width - 24.0).min(900.0) } else { width - 12.0 };
+        let right = (width + span) / 2.0;
+        assert!((panel.right() - right).abs() <= 1.0, "{width}x{height}: {panel:?} {right}");
     }
 }

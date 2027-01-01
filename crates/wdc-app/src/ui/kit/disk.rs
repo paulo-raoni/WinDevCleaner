@@ -1992,6 +1992,8 @@ mod choose_tests {
             Msg::AppPlanRingScanned,
             Msg::AppRingChanges,
             Msg::AppRingLeaves,
+            Msg::AppRingFreed,
+            Msg::AppRingDeleted,
             Msg::AppRingToDelete,
             Msg::AppHeldRingUnder,
             Msg::AppConfirmRingUnder,

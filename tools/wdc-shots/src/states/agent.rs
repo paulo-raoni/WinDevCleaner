@@ -30,7 +30,7 @@ pub fn states() -> Vec<State> {
     ]
 }
 
-fn no_activity(app: &Arc<AppCore>, _: Lang) -> Keep {
+pub(super) fn no_activity(app: &Arc<AppCore>, _: Lang) -> Keep {
     let mut s = app.shared.lock().unwrap();
     s.space.loaded = Some(demo::loaded());
     s.view = View::Agent;
@@ -84,7 +84,7 @@ fn session(app: &Arc<AppCore>, lang: Lang) -> Keep {
     None
 }
 
-fn call(app: &AppCore, tool: &str, target: &str, status: Status, result: Option<String>) {
+pub(super) fn call(app: &AppCore, tool: &str, target: &str, status: Status, result: Option<String>) {
     let id = app.log.push(demo::AGENT, What::Call { tool: tool.into(), target: target.into() }, status);
     app.log.update(id, status, result, None);
 }

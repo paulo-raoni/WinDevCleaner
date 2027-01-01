@@ -666,7 +666,7 @@ fn confirm_header<'a>(
     let line = decide::height_of(ui, whole.as_deref().unwrap_or(&warns), under.font(d), width - beside);
     let listed = notice::in_the_list(ui.ctx());
     // As high as no window is where the notices come with it: it then always scrolls.
-    let height = if listed { f32::INFINITY } else { air.above + title + air.under + line + air.after };
+    let height = if listed { f32::INFINITY } else { title + air.under + line + air.after };
     let draw = Box::new(move |ui: &mut egui::Ui| {
         let p = Palette::of(ui);
         if listed {
@@ -674,7 +674,6 @@ fn confirm_header<'a>(
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
-            ui.add_space(air.above);
             ui.horizontal_top(|ui| {
                 let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), Sense::hover());
                 // Level with the capitals of the title's first line.
@@ -797,7 +796,7 @@ fn click_line(ui: &mut egui::Ui, lang: Lang, d: Density) {
 /// latest change.
 fn head(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, held: &Held, may: usize, changing: Option<u64>) {
     let bytes = sum(held.listing.items.iter().map(|e| e.bytes_on_disk));
-    plan::head(ui, d, &lang.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(lang, bytes))]));
+    plan::title(ui, d, &lang.fmt(Msg::AppHeldTitle, &[("size", &fmt::bytes(lang, bytes))]));
     plan::under_head(ui, d, lang.t(Msg::AppHeldLead));
     // In the smallest window the result comes first: below the button it would be out of sight.
     if d == Density::Tiny {

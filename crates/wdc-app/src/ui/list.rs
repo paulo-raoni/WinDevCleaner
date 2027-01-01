@@ -581,6 +581,12 @@ pub(super) fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: 
     let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, said));
     ui.ctx().accesskit_node_builder(id, |node| node.set_expanded(open));
+    // A small window draws no line that its list's edge would cut: the row Tab goes to is brought
+    // whole into view, or its focus would be where nothing is drawn.
+    let window = ui.ctx().viewport_rect().size();
+    if response.gained_focus() && Density::of(window.x, window.y) != Density::Regular {
+        ui.scroll_to_rect(rect.expand(4.0), None);
+    }
     keep_focus(ui, &response);
     response
 }

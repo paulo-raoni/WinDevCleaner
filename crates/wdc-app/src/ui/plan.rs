@@ -7,7 +7,7 @@ use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke, StrokeKind};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::plan::{Draft, Plan};
+use wdc_core::plan::Draft;
 use wdc_core::scan::ScanReport;
 
 use super::approval::{self, RING, RING_FROM, TRAVEL};
@@ -35,6 +35,37 @@ struct Around {
     held: u64,
 }
 
+/// What the drafted plan's page takes from a walk over the plan's items, made once for a draft.
+/// Nothing here depends on the language, on Windows Hello, on the settings or on the time: the
+/// words are made from it in each frame.
+struct Planned {
+    /// Held, so that another draft never comes to its address.
+    draft: Arc<Draft>,
+    /// What deleting right away would do.
+    act: Act,
+    /// The items the plan can act on, what they take on disk and what deleting them is expected
+    /// to free.
+    movable: usize,
+    bytes: u64,
+    free: u64,
+    /// One slice for each of them, for a ring with no scan around it.
+    slices: Vec<Slice>,
+}
+
+impl Planned {
+    fn of(draft: &Arc<Draft>) -> Planned {
+        let items = || actable(&draft.plan);
+        Planned {
+            draft: draft.clone(),
+            act: Act::for_plan(&draft.plan, true),
+            movable: items().count(),
+            bytes: sum(items().map(|i| i.bytes_on_disk)),
+            free: sum(items().map(|i| i.expected_freed_bytes)),
+            slices: items().map(|i| Slice { bytes: i.bytes_on_disk, delete: false }).collect(),
+        }
+    }
+}
+
 /// What the last scan's ring was worked out from, and what came of it.
 struct Alone {
     scan: Arc<ScanReport>,
@@ -52,6 +83,7 @@ pub(super) struct Screen {
     rows: list::List,
     /// The list of the drafted plan or of the result.
     list: Scroll,
+    planned: Option<Arc<Planned>>,
     around: Option<Around>,
     /// The ring of the last scan alone.
     scanned: Option<Alone>,
@@ -121,8 +153,9 @@ pub(super) fn title(ui: &mut egui::Ui, d: Density, text: &str) {
     kit::text::title(ui, d, text, Default::default());
 }
 
-/// The air of the top of a request, a draft and a result: over the title, under it, between the
-/// lines that follow and before the list.
+/// The air of the top of a request, a draft and a result: under the title, between the lines that
+/// follow and before the list; and over the title of a request, which stands under who asks. Every
+/// other title starts where each screen's does.
 #[derive(Clone, Copy)]
 pub(super) struct Air {
     pub above: f32,
@@ -148,15 +181,6 @@ pub(super) fn gap(ui: &mut egui::Ui, space: f32) {
     ui.add_space((space - ui.spacing().item_spacing.y).max(0.0));
 }
 
-/// The title of a drafted plan or of a result, with its air.
-pub(super) fn head(ui: &mut egui::Ui, d: Density, text: &str) {
-    // A small window's page has nothing over its title to stand off from, and three rows to show.
-    if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
-    }
-    kit::text::title(ui, d, text, Default::default());
-}
-
 /// The line under such a title, which says what can be undone.
 pub(super) fn under_head(ui: &mut egui::Ui, d: Density, text: &str) {
     if d == Density::Tiny {
@@ -172,7 +196,6 @@ pub(super) fn under_head(ui: &mut egui::Ui, d: Density, text: &str) {
 /// with it at the right edge of the content, where both fit side by side; returns whether it does.
 fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, heading: &str) -> bool {
     if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
         let button = Button { large: true, ..Button::new(Kind::Quiet, Icon::List, lang.t(Msg::AppDraftAnother), d) }.measure(ui, f32::INFINITY);
         let text = ui.painter().layout_no_wrap(heading.to_string(), Text::Head.font(d), Color32::PLACEHOLDER).size();
         let width = ui.available_width();
@@ -192,7 +215,7 @@ fn headed(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, headin
         kit::text::title(ui, d, heading, Default::default());
         return false;
     }
-    head(ui, d, heading);
+    title(ui, d, heading);
     false
 }
 
@@ -279,7 +302,11 @@ impl Screen {
     }
 
     fn drafted(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, draft: Arc<Draft>) {
-        let beside = self.beside(lang, core, &draft);
+        let planned = match &self.planned {
+            Some(p) if Arc::ptr_eq(&p.draft, &draft) => p.clone(),
+            _ => self.planned.insert(Arc::new(Planned::of(&draft))).clone(),
+        };
+        let beside = self.beside(lang, core, &planned);
         let id = Arc::as_ptr(&draft) as u64;
         self.rows.prepare(lang, 0, &draft, || approval::entries(&draft.plan, None));
         let motion = core.platform.read().motion();
@@ -288,14 +315,14 @@ impl Screen {
             let plan = &draft.plan;
             if plan.items.is_empty() {
                 let beside_title = headed(ui, lang, core, d, lang.t(Msg::CliPlanEmpty));
-                stays(ui, lang, d, plan, draft.not_included.len());
+                stays(ui, lang, d, &planned, draft.not_included.len());
                 if !beside_title {
                     another(ui, lang, core, d, true);
                 }
             } else {
-                let heading = match actable(plan).next() {
-                    Some(_) => lang.fmt(Msg::AppPlanCanFree, &[("size", &fmt::bytes(lang, can_free(plan)))]),
-                    None => lang.t(Msg::AppPlanCanFreeNothing).into(),
+                let heading = match planned.movable {
+                    0 => lang.t(Msg::AppPlanCanFreeNothing).into(),
+                    _ => lang.fmt(Msg::AppPlanCanFree, &[("size", &fmt::bytes(lang, planned.free))]),
                 };
                 let beside_title = headed(ui, lang, core, d, &heading);
                 let line = lang.t(Msg::AppPlanNothingYet);
@@ -311,12 +338,12 @@ impl Screen {
                         }
                     });
                 }
-                stays(ui, lang, d, plan, draft.not_included.len());
+                stays(ui, lang, d, &planned, draft.not_included.len());
                 match d {
                     Density::Tiny => ui.add_space(2.0),
                     _ => gap(ui, air(ui, d).after),
                 }
-                acts(ui, lang, core, d, plan);
+                acts(ui, lang, core, d, &planned);
                 // The smallest window has the two acts first.
                 if d == Density::Tiny {
                     another(ui, lang, core, d, true);
@@ -327,7 +354,7 @@ impl Screen {
             }
             if (!plan.items.is_empty() || !draft.not_included.is_empty()) && rows.fold(ui, d, lang.t(Msg::AppDetails)) {
                 if !plan.items.is_empty() {
-                    approval::paragraph(ui, lang, d, None, &count_line(lang, plan));
+                    approval::paragraph(ui, lang, d, None, &count_line(lang, &planned));
                     approval::paragraph(ui, lang, d, None, lang.t(Msg::AppPlanWhole));
                 }
                 approval::left_out(ui, lang, d, &draft.not_included);
@@ -355,9 +382,9 @@ impl Screen {
     }
 
     /// The ring of what the plan can move, within the last scan where that holds all of it.
-    fn beside(&mut self, lang: Lang, core: &Arc<AppCore>, draft: &Arc<Draft>) -> Option<Beside> {
-        let items: Vec<_> = actable(&draft.plan).collect();
-        if items.is_empty() {
+    fn beside(&mut self, lang: Lang, core: &Arc<AppCore>, planned: &Planned) -> Option<Beside> {
+        let draft = &planned.draft;
+        if planned.movable == 0 {
             return None;
         }
         let loaded = loaded(core);
@@ -381,17 +408,17 @@ impl Screen {
         }
         let scanned = self.around.as_ref().and_then(|a| a.scanned.clone());
         let held = self.around.as_ref().map_or(0, |a| a.held);
-        let bytes = sum(items.iter().map(|i| i.bytes_on_disk));
+        let bytes = planned.bytes;
         let (slices, caption, scope) = match &scanned {
             Some(s) => (
                 vec![Slice { bytes, delete: false }],
                 lang.t(Msg::AppPlanRingCaption),
                 Some(lang.fmt(Msg::AppRingOfScan, &[("size", &fmt::bytes(lang, s.bytes))])),
             ),
-            None => (items.iter().map(|i| Slice { bytes: i.bytes_on_disk, delete: false }).collect(), lang.t(Msg::AppRingPlanOnly), None),
+            None => (planned.slices.clone(), lang.t(Msg::AppRingPlanOnly), None),
         };
         // The figure of the title.
-        let (centre, under) = (fmt::bytes(lang, can_free(&draft.plan)), lang.t(Msg::AppPlanRingUnder).to_string());
+        let (centre, under) = (fmt::bytes(lang, planned.free), lang.t(Msg::AppPlanRingUnder).to_string());
         let name = [format!("{centre} {under}."), caption.to_string(), scope.clone().unwrap_or_default()].join(" ").trim_end().to_string();
         let travels = scanned.is_some().then(|| egui::Id::unique(("plan-ring", Arc::as_ptr(draft) as usize)));
         let ring = Ring { parts: scanned.map(|s| s.parts).unwrap_or_default(), slices, held, centre, under, name, scene: super::kit::disk::Scene::Asked, large: true, ..Default::default() };
@@ -400,17 +427,12 @@ impl Screen {
 }
 
 /// The line that says how many items stay where they are, under a drafted plan's title.
-fn stays(ui: &mut egui::Ui, lang: Lang, d: Density, plan: &Plan, left_out: usize) {
-    if let Some(line) = approval::stays_line(lang, plan, left_out) {
+fn stays(ui: &mut egui::Ui, lang: Lang, d: Density, planned: &Planned, left_out: usize) {
+    if let Some(line) = approval::stays_said(lang, planned.draft.plan.items.len() - planned.movable + left_out) {
         let p = Palette::of(ui);
         gap(ui, air(ui, d).between);
         ui.add(egui::Label::new(Text::Lead.rich(d, line).color(p.amber)).wrap());
     }
-}
-
-/// What deleting what the plan can act on is expected to free.
-fn can_free(plan: &Plan) -> u64 {
-    sum(actable(plan).map(|i| i.expected_freed_bytes))
 }
 
 /// The last scan, if there is one.
@@ -489,13 +511,13 @@ struct Way {
 }
 
 /// The two acts apart: two cards of the same size, each with one line and its button.
-fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &Plan) {
+fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, planned: &Planned) {
     let p = Palette::of(ui);
-    if actable(plan).next().is_none() {
+    if planned.movable == 0 {
         ui.add(egui::Label::new(Text::Lead.rich(d, lang.t(Msg::AppTitleNothing)).color(p.amber)).wrap());
         return;
     }
-    let (moves, deletes, can_delete) = says(lang, plan);
+    let (moves, deletes, can_delete) = says(lang, &planned.act);
     let ways = [
         Way {
             icon: Icon::Package,
@@ -569,9 +591,9 @@ fn acts(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, plan: &P
 }
 
 /// How many items the draft holds, and how many of them no act touches.
-fn count_line(lang: Lang, plan: &Plan) -> String {
-    let n = plan.items.len();
-    let stay = n - actable(plan).count();
+fn count_line(lang: Lang, planned: &Planned) -> String {
+    let n = planned.draft.plan.items.len();
+    let stay = n - planned.movable;
     if stay == 0 {
         return match n {
             1 => lang.t(Msg::AppPlanCountOne).to_string(),
@@ -588,10 +610,10 @@ fn count_line(lang: Lang, plan: &Plan) -> String {
     }
 }
 
-/// What each act would do with this plan, in the one line of its card: (move, delete, whether it
-/// may delete at all).
-fn says(lang: Lang, plan: &Plan) -> (String, String, bool) {
-    let (deletes, can) = match Act::for_plan(plan, true) {
+/// What each act would do with a plan, in the one line of its card: (move, delete, whether it
+/// may delete at all). `deleting` is the act of deleting it right away.
+fn says(lang: Lang, deleting: &Act) -> (String, String, bool) {
+    let (deletes, can) = match *deleting {
         Act::Delete { freed, .. } => (lang.fmt(Msg::AppPlanShortDelete, &[("size", &fmt::bytes(lang, freed))]), true),
         Act::DeleteSome { delete, items, .. } => {
             (lang.fmt(Msg::AppPlanShortDeleteSome, &[("d", &delete.to_string()), ("n", &items.to_string())]), true)

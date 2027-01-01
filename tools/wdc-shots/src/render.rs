@@ -27,7 +27,37 @@ const TIP_TICK: f32 = 0.05;
 const MASK: Rgba<u8> = Rgba([0x80, 0x00, 0x80, 0xff]);
 
 /// The folder for the app's data, removed when dropped, also when a state panics.
-struct DataDir(PathBuf);
+pub struct DataDir(pub PathBuf);
+
+impl DataDir {
+    /// An empty folder of this run's own in the system's temporary folder.
+    pub fn new(tag: &str) -> Result<DataDir, String> {
+        let data = DataDir(std::env::temp_dir().join(format!("wdc-shots-{tag}-{}", std::process::id())));
+        std::fs::create_dir_all(&data.0).map_err(|e| format!("{}: {e}", data.0.display()))?;
+        Ok(data)
+    }
+}
+
+/// What `render` changes in every state, and how `gallery` draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Options {
+    /// The window in points, in place of the state's.
+    pub size: Option<[f32; 2]>,
+    /// Pixels per point, in place of the state's.
+    pub scale: Option<f32>,
+    /// Draws in high contrast, as `approval-high-contrast` does.
+    pub contrast: bool,
+    /// The activity clocks are painted with the background, not with the flat mark.
+    pub quiet_clocks: bool,
+}
+
+impl Options {
+    fn apply(self, mut state: State) -> State {
+        state.size = self.size.unwrap_or(state.size);
+        state.scale = self.scale.unwrap_or(state.scale);
+        state
+    }
+}
 
 impl Drop for DataDir {
     fn drop(&mut self) {
@@ -35,13 +65,12 @@ impl Drop for DataDir {
     }
 }
 
-pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
+pub fn run(out: &Path, only: Option<&str>, options: Options) -> Result<ExitCode, String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     if std::fs::read_dir(out).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} is not empty", out.display()));
     }
-    let data = DataDir(std::env::temp_dir().join(format!("wdc-shots-{}", std::process::id())));
-    std::fs::create_dir_all(&data.0).map_err(|e| format!("{}: {e}", data.0.display()))?;
+    let data = DataDir::new("render")?;
 
     let mut count = 0;
     let mut adapter = None;
@@ -56,18 +85,7 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
                 if file.exists() {
                     return Err(format!("two states are named {screen}-{}", state.name));
                 }
-                let img = match state.canvas {
-                    Some(canvas) => paint(&state, canvas, lang, theme),
-                    None => {
-                        let own = data.0.join(&name);
-                        let folder = if state.held { &own } else { &data.0 };
-                        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                        if state.held {
-                            wdc_core::quarantine::record(folder, &crate::demo::held()).map_err(|e| format!("{name}: {e}"))?;
-                        }
-                        draw(&state, lang, theme, folder, &mut adapter)
-                    }
-                };
+                let img = image_of(&state, &name, lang, theme, &data.0, options, &mut adapter);
                 let img = img.map_err(|e| format!("{name}: {e}"))?;
                 img.save(file).map_err(|e| format!("{name}: {e}"))?;
                 count += 1;
@@ -82,7 +100,31 @@ pub fn run(out: &Path, only: Option<&str>) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mut Option<String>) -> Result<RgbaImage, String> {
+/// One state drawn: the app with its data in `data` (a folder of the state's own where it holds a
+/// quarantine), or the state's canvas.
+pub fn image_of(
+    state: &State,
+    name: &str,
+    lang: Lang,
+    theme: egui::Theme,
+    data: &Path,
+    options: Options,
+    adapter: &mut Option<String>,
+) -> Result<RgbaImage, String> {
+    let state = &options.apply(state.copy());
+    if let Some(canvas) = state.canvas {
+        return paint(state, canvas, lang, theme);
+    }
+    let own = data.join(name);
+    let folder = if state.held { &own } else { data };
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    if state.held {
+        wdc_core::quarantine::record(folder, &crate::demo::held()).map_err(|e| format!("{name}: {e}"))?;
+    }
+    draw(state, lang, theme, folder, options, adapter)
+}
+
+fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, options: Options, adapter: &mut Option<String>) -> Result<RgbaImage, String> {
     let mut filled = None;
     let mut builder = HarnessBuilder::default();
     if state.tip.is_some() || state.flight.is_some() {
@@ -111,6 +153,10 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
             let mut keep = (state.fill)(&app, lang);
             if state.agent {
                 keep = Some(crate::demo::connect_agent(&app));
+            }
+            if options.contrast {
+                let settings = app.platform.read();
+                app.platform.replace(Some(Settings { contrast: Some(crate::demo::high_contrast_black()), ..settings }));
             }
             if app.shared.lock().unwrap().view == View::Agent {
                 warm_clocks(&cc.egui_ctx);
@@ -168,10 +214,18 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, adapter: &mu
         harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or("no balloon")?;
         harness.run_steps((seconds / TIP_TICK).round() as usize);
     }
+    if state.unfocus {
+        harness.ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        harness.run_steps(STEPS);
+    }
     let mut img = harness.render()?;
     // The agent, when there is one, stays connected until the image is taken.
     let (app, _keep) = filled.ok_or("the app was not built")?;
-    mask_clocks(&harness, &app, lang, state.above, &mut img)?;
+    mask_clocks(&harness, &app, lang, state.above, options.quiet_clocks, &mut img)?;
     Ok(img)
 }
 
@@ -187,7 +241,7 @@ impl eframe::App for Painting {
 /// The interface time one frame of a canvas takes: fine enough to stop on any moment.
 const TICK: f32 = 0.005;
 
-fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) -> Result<RgbaImage, String> {
+pub fn paint(state: &State, canvas: states::Canvas, lang: Lang, theme: egui::Theme) -> Result<RgbaImage, String> {
     let mut harness: Harness<'_, Painting> = HarnessBuilder::default()
         .with_size(state.size)
         .with_pixels_per_point(state.scale)
@@ -243,7 +297,7 @@ const BLEED: f32 = 2.0;
 /// Paints over the clock of every activity entry, where the widget was drawn (a clock that
 /// moved still shows as a difference), and [`BLEED`] at its right. Only the Agent screen shows
 /// clocks, one label per entry; one scrolled out of the list is not painted over.
-fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, above: bool, img: &mut RgbaImage) -> Result<(), String> {
+fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, above: bool, quiet: bool, img: &mut RgbaImage) -> Result<(), String> {
     let entries = app.log.entries();
     let mut clocks: Vec<&str> = entries.iter().map(|e| e.clock.as_str()).collect();
     clocks.sort_unstable();
@@ -286,9 +340,15 @@ fn mask_clocks(harness: &Harness<'_, WdcApp>, app: &AppCore, lang: Lang, above: 
             if let Some((text, at)) = texts.iter().find(|(text, at)| !clocks.contains(&text.as_str()) && at.intersects(mask)) {
                 return Err(format!("the mask of {clock} at {mask:?} covers {text:?} at {at:?}"));
             }
+            // Quiet: the row's own background, taken at the mask's corner, above the digits.
+            let corner = ((mask.min.x * scale).floor().max(0.0) as u32, (mask.min.y * scale).floor().max(0.0) as u32);
+            let fill = match quiet {
+                true => *img.get_pixel(corner.0.min(img.width() - 1), corner.1.min(img.height() - 1)),
+                false => MASK,
+            };
             for y in (mask.min.y * scale).floor() as u32..((mask.max.y * scale).ceil() as u32).min(img.height()) {
                 for x in (mask.min.x * scale).floor().max(0.0) as u32..((mask.max.x * scale).ceil() as u32).min(img.width()) {
-                    img.put_pixel(x, y, MASK);
+                    img.put_pixel(x, y, fill);
                 }
             }
         }

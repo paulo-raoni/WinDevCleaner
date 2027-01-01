@@ -4,6 +4,9 @@
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use eframe::egui::Color32;
+use wdc_app::platform::SystemColors;
+
 use wdc_core::activity::{Status, What};
 use wdc_core::link::{self, AgentHandler, LineConn, LinkControl};
 use wdc_core::plan::{Plan, PlanItem};
@@ -168,6 +171,18 @@ pub fn untouched_plan() -> Plan {
         ],
         T0,
     )
+}
+
+/// Windows' "High contrast black" colours.
+pub fn high_contrast_black() -> SystemColors {
+    SystemColors {
+        window: Color32::BLACK,
+        window_text: Color32::WHITE,
+        highlight: Color32::from_rgb(0x1a, 0xeb, 0xff),
+        highlight_text: Color32::BLACK,
+        hotlight: Color32::from_rgb(0xff, 0xff, 0x00),
+        gray_text: Color32::from_rgb(0x3f, 0xf2, 0x3f),
+    }
 }
 
 /// What a quarantine holds, as the ring shows it.

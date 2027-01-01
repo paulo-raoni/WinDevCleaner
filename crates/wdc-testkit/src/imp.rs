@@ -243,13 +243,37 @@ pub struct Measurement {
     pub read_operations: u64,
     pub read_bytes: u64,
     pub other_operations: u64,
+    pub write_operations: u64,
     /// I/O priority of the process sampled every few milliseconds while it ran (0 = very low).
     pub io_priority_samples: Vec<u32>,
+    /// I/O operations (read, write and other) the process had done just before each of those
+    /// samples.
+    pub io_operations_at_samples: Vec<u64>,
     pub exit_code: Option<i32>,
     #[serde(skip)]
     pub stdout: String,
     #[serde(skip)]
     pub stderr: String,
+}
+
+impl Measurement {
+    /// I/O operations of the whole run: read, write and other.
+    pub fn io_operations(&self) -> u64 {
+        self.read_operations + self.write_operations + self.other_operations
+    }
+
+    /// Whether the run was in background mode, given what a start alone costs (`base`, the
+    /// [`Measurement::io_operations`] of a run of `wdc --version`).
+    pub fn background(&self, base: u64) -> crate::BackgroundJudgement {
+        crate::judge_background(&self.io_operations_at_samples, &self.io_priority_samples, self.io_operations(), base)
+    }
+}
+
+/// The I/O operations a running process has done so far: read, write and other.
+fn operations_so_far(process: HANDLE) -> Option<u64> {
+    let mut io: IO_COUNTERS = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetProcessIoCounters(process, &mut io) };
+    (ok != 0).then(|| io.ReadOperationCount + io.WriteOperationCount + io.OtherOperationCount)
 }
 
 fn ft_ms(ft: windows_sys::Win32::Foundation::FILETIME) -> f64 {
@@ -289,20 +313,22 @@ pub fn measure(command: &mut Command) -> Measurement {
     });
     let h = child.as_raw_handle() as HANDLE;
     let mut samples = Vec::new();
+    let mut operations = Vec::new();
     let status = loop {
         if let Some(st) = child.try_wait().unwrap() {
             break st;
         }
-        // Skip the first 50 ms: the program enters background mode in its first lines.
-        if start.elapsed() > Duration::from_millis(50) {
+        // The operations first: the priority read after them is at least as late as they say.
+        if let Some(done) = operations_so_far(h) {
             if let Some(p) = io_priority(h) {
+                operations.push(done);
                 samples.push(p);
             }
         }
         std::thread::sleep(Duration::from_millis(5));
     };
     let wall_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let mut m = Measurement { wall_ms, io_priority_samples: samples, exit_code: status.code(), ..Default::default() };
+    let mut m = Measurement { wall_ms, io_priority_samples: samples, io_operations_at_samples: operations, exit_code: status.code(), ..Default::default() };
     unsafe {
         let mut c: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
         c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
@@ -320,6 +346,7 @@ pub fn measure(command: &mut Command) -> Measurement {
             m.read_operations = io.ReadOperationCount;
             m.read_bytes = io.ReadTransferCount;
             m.other_operations = io.OtherOperationCount;
+            m.write_operations = io.WriteOperationCount;
         }
     }
     m.stdout = t_out.join().unwrap();

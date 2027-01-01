@@ -1,6 +1,7 @@
 //! The Agent screen: what the state of the agent means, then every entry of the log, newest
 //! first, in words. The strip above names the agent, its state and its last call.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Ui};
@@ -16,6 +17,7 @@ use crate::core::{AppCore, View};
 use super::ask;
 use super::kit::widgets::{Button, Kind};
 use super::kit::{Density, Icon, Palette, Text};
+use super::list::ends;
 use super::shared::second_click;
 use super::system::rows::{self, Figure, Row};
 
@@ -38,6 +40,21 @@ pub(super) struct Screen {
     command: Option<usize>,
     /// The focus goes to the first "Copy command".
     wants_focus: bool,
+    /// Of the paths on view in the last frame, those that read the same as another in a line, each
+    /// with the longer end that tells it apart.
+    apart: Apart,
+}
+
+/// A path of the log, whole, and the end of it a line says in place of its last two parts.
+type Apart = HashMap<String, String>;
+
+/// What tells apart the paths that would read the same among these.
+fn apart(mut paths: Vec<String>) -> Apart {
+    paths.sort_unstable();
+    paths.dedup();
+    let shorts: Vec<String> = paths.iter().map(|p| short_path(p)).collect();
+    let named: Vec<(&str, &str, bool)> = shorts.iter().zip(&paths).map(|(short, path)| (short.as_str(), path.as_str(), false)).collect();
+    paths.iter().zip(ends(&named)).filter_map(|(path, end)| Some((path.clone(), end?))).collect()
 }
 
 /// The agents' names and their commands: the two that README names.
@@ -54,22 +71,45 @@ fn short_path(path: &str) -> String {
     }
 }
 
-/// The folders of a scan in a line: the first, and how many more.
-fn short_roots(target: &str) -> String {
+/// The first folder of a scan's, and how many more there are.
+fn roots(target: &str) -> (&str, usize) {
     let starts = |s: &str| s.starts_with(['\\', '/']) || s.get(1..3) == Some(":\\");
     let more = target.match_indices(", ").filter(|(at, sep)| starts(&target[at + sep.len()..])).count();
     let first = target.match_indices(", ").find(|(at, sep)| starts(&target[at + sep.len()..])).map_or(target, |(at, _)| &target[..at]);
-    match more {
-        0 => short_path(first),
-        n => format!("{} +{n}", short_path(first)),
+    (first, more)
+}
+
+/// The folders of a scan in a line: the first, and how many more.
+#[cfg(test)]
+fn short_roots(target: &str) -> String {
+    scanned(target, short_path)
+}
+
+fn scanned(target: &str, path: impl Fn(&str) -> String) -> String {
+    match roots(target) {
+        (first, 0) => path(first),
+        (first, n) => format!("{} +{n}", path(first)),
     }
 }
 
-/// An entry in plain words that fit any status; `short` shortens the paths in them.
-fn plain(lang: Lang, e: &Entry, short: bool) -> String {
+/// The path an entry says in its line, where it says one.
+fn path_of(e: &Entry) -> Option<&str> {
+    match &e.what {
+        What::Call { tool, target } if tool == tools::SCAN => Some(roots(target).0),
+        What::Call { tool, target } if tool == tools::TREE || tool == tools::EXPLAIN => Some(target),
+        _ => None,
+    }
+}
+
+/// An entry in plain words that fit any status; `short` shortens the paths in them, those it holds
+/// to their longer ends.
+fn plain(lang: Lang, e: &Entry, short: Option<&Apart>) -> String {
     let client = shown_name(&e.client);
     let event = |msg: Msg| lang.fmt(msg, &[("client", &client)]);
-    let path = |target: &str| if short { short_path(target) } else { target.to_string() };
+    let path = |target: &str| match short {
+        Some(apart) => apart.get(target).cloned().unwrap_or_else(|| short_path(target)),
+        None => target.to_string(),
+    };
     let line = match &e.what {
         What::Connected => return event(Msg::AppEventConnected),
         What::Disconnected { .. } => return event(Msg::AppEventDisconnected),
@@ -77,7 +117,7 @@ fn plain(lang: Lang, e: &Entry, short: bool) -> String {
         What::Resumed => return event(Msg::AppEventResumed),
         What::Call { tool, target } => match tool.as_str() {
             tools::SCAN => {
-                let roots = if short { short_roots(target) } else { target.clone() };
+                let roots = if short.is_some() { scanned(target, path) } else { target.clone() };
                 lang.fmt(Msg::AppCallScan, &[("roots", &roots)])
             }
             tools::TREE => lang.fmt(Msg::AppCallTree, &[("path", &path(target))]),
@@ -126,6 +166,9 @@ struct Listed<'a> {
     asked: bool,
     open: Option<u64>,
     toggled: &'a mut Option<Option<u64>>,
+    apart: &'a Apart,
+    /// The paths of the rows on view in this frame.
+    on_view: &'a mut Vec<String>,
 }
 
 impl Listed<'_> {
@@ -135,8 +178,12 @@ impl Listed<'_> {
         let (status, colour, icon) = status_of(lang, e, self.asked, &p);
         let is_open = self.open == Some(e.id);
         // Out of view only the whole form is composed, for assistive technology.
-        let said = plain(lang, e, false);
-        let name = if is_open || rows::next_in_view(ui, density) { plain(lang, e, true) } else { said.clone() };
+        let said = plain(lang, e, None);
+        let in_view = is_open || rows::next_in_view(ui, density);
+        if in_view {
+            self.on_view.extend(path_of(e).map(str::to_string));
+        }
+        let name = if in_view { plain(lang, e, Some(self.apart)) } else { said.clone() };
         let call = matches!(e.what, What::Call { .. });
         let line = match &e.what {
             What::Call { .. } => e.result.as_deref().map(shown_path).unwrap_or_default(),
@@ -253,6 +300,7 @@ impl Screen {
 
         let mut toggled = None;
         let mut back = None;
+        let (longer, mut on_view) = (self.apart.clone(), Vec::new());
         let head = |ui: &mut Ui| {
             rows::finding(ui, density, &title, lead.as_deref(), error.as_deref(), None);
             // With no agent the link ends what tells how to connect one, and after a request it
@@ -263,7 +311,7 @@ impl Screen {
         };
         let body = |ui: &mut Ui, list: &mut rows::List| {
             let p = Palette::of(ui);
-            let mut listed = Listed { lang, density, asked, open, toggled: &mut toggled };
+            let mut listed = Listed { lang, density, asked, open, toggled: &mut toggled, apart: &longer, on_view: &mut on_view };
             let from = ui.cursor().top();
             self.above = above;
             if none {
@@ -299,6 +347,12 @@ impl Screen {
         // One clock for the app's run: what arrives later is just there.
         let enter = Some((egui::Id::unique("agent-enter"), core.platform.read().motion()));
         self.offset = rows::column(ui, density, "agent", offset, enter, head, body);
+        // Only what is on view is looked at, and another frame is drawn only when it changes.
+        let longer = apart(on_view);
+        if longer != self.apart {
+            self.apart = longer;
+            ui.ctx().request_repaint();
+        }
         if let Some(open) = toggled {
             core.shared.lock().unwrap().agent.open = open;
             ui.ctx().request_repaint();
@@ -709,6 +763,20 @@ mod tests {
         assert!(window.painted.iter().any(|p| p.text == r"Look at pip\Cache"), "{:#?}", window.painted);
         let row = window.widgets.iter().find(|w| w.text.starts_with("Look at ")).expect("the row");
         assert!(row.text.contains(target), "{row:?}");
+    }
+
+    #[test]
+    fn two_paths_on_view_that_read_the_same_are_told_apart_in_their_lines() {
+        let f = Fixture::new("agent-twins");
+        let said = [r"C:\demo\a\web\dist", r"C:\demo\b\web\dist", r"C:\demo\c\pip\Cache", r"C:\demo\c\pip\Cache"];
+        for target in said {
+            f.core.log.push(AGENT, What::Call { tool: tools::TREE.into(), target: target.into() }, Status::Done);
+        }
+        let mut window = open(&f, 1120.0, 2000.0);
+        window.draw();
+        for line in [r"Look at a\web\dist", r"Look at b\web\dist", r"Look at pip\Cache"] {
+            assert!(window.painted.iter().any(|p| p.text == line), "{line}: {:#?}", window.painted);
+        }
     }
 
     fn scroll(window: &mut Window, at: eframe::egui::Pos2) {

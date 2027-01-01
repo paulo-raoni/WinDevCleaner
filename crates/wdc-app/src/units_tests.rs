@@ -195,6 +195,7 @@ fn the_screens_with_made_up_data_write_sizes_and_figures_in_their_language() {
         };
         quarantine::record(&f.data, &[held]).unwrap();
         f.core.set_view(View::Quarantine);
+        until("Windows Hello's availability", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
         f.core.refresh_quarantine();
         until("the list", || !f.core.shared.lock().unwrap().quarantine.listing().items.is_empty());
         check(&f, lang, "quarantine", &[size]);

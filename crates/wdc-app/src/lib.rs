@@ -16,6 +16,8 @@ mod frame_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
+mod ready_tests;
+#[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 mod quarantine_tests;

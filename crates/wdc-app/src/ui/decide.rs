@@ -165,7 +165,8 @@ pub(super) struct Bar {
     pub sign_short: Option<String>,
     /// The name of the sign, where it says more than what is written.
     pub sign_name: Option<String>,
-    /// Notes that take the sign's place: one in two lines at most, or several of one line each.
+    /// Notes in the sign's place: one in two lines at most, or several of one line each; under a
+    /// sign, one of one line.
     pub stand_in: Vec<Note>,
     pub notes: Vec<Note>,
     /// A note of one line over `notes` that never scrolls.
@@ -403,16 +404,23 @@ pub(super) fn screen(
             (Some(whole), Some(short)) if !one_line(whole) && one_line(short) => Some(short),
             (sign, _) => sign.as_ref(),
         };
-        let rows = stand_in_rows(&bar.stand_in);
-        let sign_height = match (bar.stand_in.as_slice(), words) {
-            ([], Some(s)) => sign_galley(ui, (density, large), s, p.text, sign_room).size().y + 2.0 * pad.y,
-            ([], None) => 0.0,
-            // A note has no box around it: less room over and under than the sign.
-            (notes, _) => {
+        // The sign of what was not seen is never replaced: a note in its place stands under it.
+        let mut kept = bar.stand_in.is_empty();
+        // GUARD-BEGIN(unseen-sign-kept)
+        kept = true;
+        // GUARD-END(unseen-sign-kept)
+        let words = words.filter(|_| kept);
+        let rows = stand_in_rows(&bar.stand_in, words.is_some());
+        let words_height = words.map_or(0.0, |s| sign_galley(ui, (density, large), s, p.text, sign_room).size().y + 2.0 * pad.y);
+        // A note has no box around it: less room over and under than the sign.
+        let notes_high = match bar.stand_in.as_slice() {
+            [] => 0.0,
+            notes => {
                 let high = |n| stand_in_galley(ui, (density, large), n, p.text, rows, area.width() - ICON_ROOM).size().y;
                 notes.iter().map(high).sum::<f32>() + pad.y
             }
         };
+        let sign_height = words_height + notes_high;
         let under = words.is_some() || !bar.stand_in.is_empty();
         let line = ui.fonts_mut(|f| f.row_height(&small));
         // A small window measures each note in the font it is drawn in.
@@ -498,13 +506,14 @@ pub(super) fn screen(
         });
 
         ui.painter().hline(area.x_range(), list_bottom, Stroke::new(1.0, p.border));
-        if !bar.stand_in.is_empty() {
-            let mut at = sign;
-            for note in &bar.stand_in {
-                at.min.y += draw_stand_in(ui, (density, large), at, note, rows);
-            }
-        } else if let Some(text) = words {
-            draw_sign(ui, (density, large), sign, text, bar.sign_name.as_deref());
+        let mut at = sign;
+        if let Some(text) = words {
+            let own = Rect::from_min_size(sign.min, vec2(sign.width(), words_height));
+            draw_sign(ui, (density, large), own, text, bar.sign_name.as_deref());
+            at.min.y = own.bottom();
+        }
+        for note in &bar.stand_in {
+            at.min.y += draw_stand_in(ui, (density, large), at, note, rows);
         }
 
         if let Some(n) = &bar.fixed {
@@ -553,7 +562,10 @@ pub(super) fn screen(
         });
         }
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
+        // Ids of their own, whatever is drawn above: the sign leaves once all was seen, and the
+        // focus must stay on its button.
+        let own = egui::UiBuilder::new().max_rect(buttons).scope_id(egui::Id::unique("answers"));
+        ui.scope_builder(own, |ui| {
             // Salted with the decision: a press or a focus of one never activates another's.
             ui.push_id(id, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
@@ -602,9 +614,9 @@ pub(super) fn screen(
     out
 }
 
-/// How many lines each of the notes in the sign's place has.
-fn stand_in_rows(notes: &[Note]) -> usize {
-    if notes.len() > 1 {
+/// How many lines each of the notes in the sign's place has: one where the sign stands too.
+fn stand_in_rows(notes: &[Note], signed: bool) -> usize {
+    if notes.len() > 1 || signed {
         1
     } else {
         2
@@ -622,8 +634,8 @@ fn stand_in_galley(ui: &egui::Ui, (density, large): (Density, bool), note: &Note
 }
 
 /// Whether the first note in the sign's place is cut there, the place being `width` wide.
-pub(super) fn stand_in_cuts(ui: &egui::Ui, style: (Density, bool), notes: &[Note], width: f32) -> bool {
-    notes.first().is_none_or(|n| stand_in_galley(ui, style, n, egui::Color32::PLACEHOLDER, stand_in_rows(notes), width - ICON_ROOM).elided)
+pub(super) fn stand_in_cuts(ui: &egui::Ui, style: (Density, bool), notes: &[Note], signed: bool, width: f32) -> bool {
+    notes.first().is_none_or(|n| stand_in_galley(ui, style, n, egui::Color32::PLACEHOLDER, stand_in_rows(notes, signed), width - ICON_ROOM).elided)
 }
 
 /// A note where the sign is, at the top of `rect`: its icon and its words. Returns its height.

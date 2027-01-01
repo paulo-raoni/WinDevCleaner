@@ -18,7 +18,7 @@ use super::item::{self, Head, Measures};
 use super::kit::widgets::{cap_middle, column};
 use super::kit::{self, Density, Icon, Palette, Text};
 use super::list::icon_of;
-use super::plan::{air, under_head};
+use super::plan::under_head;
 use super::shared::item_words;
 use crate::core::notice::shown_path;
 use crate::core::{AppCore, View};
@@ -278,9 +278,6 @@ fn heading(ui: &mut egui::Ui, d: Density, v: Verdict, text: &str, said: Option<&
         _ => (Icon::Info, p.text_2),
     };
     let size = d.pick(34.0, 24.0, 16.0);
-    if d == Density::Regular {
-        ui.add_space(air(ui, d).above);
-    }
     ui.horizontal_top(|ui| {
         let font = Text::Head.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), p.text).size().y;
@@ -379,8 +376,8 @@ fn steps(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
 /// the smallest window.
 fn entry(ui: &mut egui::Ui, lang: Lang, d: Density, label: Msg, inside: impl FnOnce(&mut egui::Ui)) {
     let p = Palette::of(ui);
-    let label = Text::OpenStrong.rich(d, lang.t(label)).color(p.text);
-    ui.add_space(d.pick(8.0, 6.0, 4.0));
+    let label = Text::Strong.rich(d, lang.t(label)).color(p.text);
+    ui.add_space(d.pick(12.0, 8.0, 4.0));
     if d == Density::Tiny {
         ui.add(egui::Label::new(label).wrap());
         inside(ui);
@@ -408,7 +405,7 @@ fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Ve
     }
     let p = Palette::of(ui);
     let gone = matches!(v, Verdict::Gone | Verdict::Link);
-    let body = |ui: &mut egui::Ui, text: &str| words(ui, d, Text::Open, text, p.text);
+    let body = |ui: &mut egui::Ui, text: &str| words(ui, d, Text::Bar, text, p.text);
     if let Some(r) = &e.rule {
         let full = &r.full;
         entry(ui, lang, d, Msg::AppExplainWhy, |ui| body(ui, full.evidence(lang)));
@@ -444,7 +441,7 @@ fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Ve
         entry(ui, lang, d, Msg::AppExplainWhat, |ui| body(ui, &what));
     }
     if let Some(r) = &e.rule {
-        entry(ui, lang, d, Msg::AppExplainSource, |ui| words(ui, d, Text::Open, r.full.source(lang), p.text_2));
+        entry(ui, lang, d, Msg::AppExplainSource, |ui| words(ui, d, Text::Bar, r.full.source(lang), p.text_2));
         entry(ui, lang, d, Msg::AppExplainClass, |ui| body(ui, &format!("{} \u{b7} {}", r.class.text(lang), r.action.text(lang))));
         if let Origin::Local(file) = &r.origin {
             entry(ui, lang, d, Msg::AppExplainRuleFile, |ui| body(ui, &lang.fmt(Msg::AppExplainLocalRule, &[("file", &shown_path(file))])));
@@ -461,7 +458,7 @@ fn details(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, v: Ve
     if !e.why_not.is_empty() {
         entry(ui, lang, d, Msg::AppExplainReasons, |ui| {
             for w in &e.why_not {
-                ui.add(egui::Label::new(Text::Open.rich(d, shown_path(&w.text(lang))).color(p.text)).wrap());
+                ui.add(egui::Label::new(Text::Bar.rich(d, shown_path(&w.text(lang))).color(p.text)).wrap());
             }
         });
     }
@@ -476,15 +473,15 @@ fn condition(ui: &mut egui::Ui, lang: Lang, d: Density, c: &CondResult) {
     let (icon, word, colour) =
         if c.passed { (Icon::Check, Msg::AppExplainMet, p.teal) } else { (Icon::Close, Msg::AppExplainNotMet, p.red) };
     let found = |ui: &mut egui::Ui| {
-        ui.add(egui::Label::new(Text::Open.rich(d, shown_path(&c.found.text(lang))).color(p.text)).wrap());
+        ui.add(egui::Label::new(Text::Bar.rich(d, shown_path(&c.found.text(lang))).color(p.text)).wrap());
     };
     ui.horizontal_top(|ui| {
-        let font = Text::OpenStrong.font(d);
+        let font = Text::Strong.font(d);
         let line = ui.painter().layout_no_wrap("H".into(), font.clone(), colour).size().y;
         let (slot, _) = ui.allocate_exact_size(vec2(16.0, line), Sense::hover());
         icon.paint(ui.painter(), pos2(slot.center().x, slot.top() + cap_middle(ui.painter(), font)), 14.0, colour);
         let said = |ui: &mut egui::Ui| {
-            ui.label(Text::OpenStrong.rich(d, lang.t(word)).color(colour));
+            ui.label(Text::Strong.rich(d, lang.t(word)).color(colour));
         };
         if d == Density::Tiny {
             ui.vertical(|ui| {
@@ -503,11 +500,11 @@ fn hard_links(ui: &mut egui::Ui, lang: Lang, d: Density, e: &Explanation) {
     let p = Palette::of(ui);
     for h in &e.hard_links {
         let said = lang.fmt(Msg::AppExplainLinked, &[("size", &fmt::bytes(lang, h.bytes_on_disk)), ("n", &h.links.to_string())]);
-        ui.add(egui::Label::new(Text::Open.rich(d, said).color(p.text)).wrap());
+        ui.add(egui::Label::new(Text::Bar.rich(d, said).color(p.text)).wrap());
         for name in &h.names {
             ui.add(egui::Label::new(Text::OpenPath.rich(d, shown_path(name)).color(p.text)).wrap());
             if h.names_outside.contains(name) {
-                ui.label(Text::Open.rich(d, lang.t(Msg::AppExplainOutside)).color(p.amber));
+                ui.label(Text::Bar.rich(d, lang.t(Msg::AppExplainOutside)).color(p.amber));
             }
         }
     }

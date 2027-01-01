@@ -23,6 +23,10 @@ All notable changes to WinDevCleaner are listed here. The format follows
 
 ### Changed
 
+- Every screen has a new look, in dark, light and Windows' high contrast.
+- Every screen's title starts at the same height, except a request's.
+- Paths that would read the same in Growth or in the agent's activity are told apart.
+- The details of an explanation have more room to read.
 - The language and theme buttons left the strip at the top: both are in Settings now.
 - While a request is open the Plan screen shows only the request, with Approve and Reject fixed at the bottom.
 - When a request deletes right away, Approve is enabled only after every row was wholly on screen in a focused window, two or more old temporary items with all their names, and an item of no known rule whole. Paths, long reasons and costs need not be opened.
@@ -37,6 +41,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 ### Fixed
 
 - `wdc mcp` works with clients of the MCP revision 2026-07-28 as well as older ones.
+- A paused agent that leaves ends its session: the pause is cleared, its waiting call is not run and another agent can connect.
 
 ## [1.0.0] - 2026-11-29
 

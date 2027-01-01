@@ -14,6 +14,7 @@ mod approval;
 mod assistant;
 mod explain;
 mod frame;
+pub mod gallery;
 mod growth;
 mod kit;
 mod kit_parts;
@@ -67,6 +68,8 @@ pub struct State {
     pub above: bool,
     /// After the presses, something is typed where the focus is, and then something happens.
     pub arrival: Option<Arrival>,
+    /// The focus the set-up left in a field or on a button is taken away before the image.
+    pub unfocus: bool,
 }
 
 /// What happens to a panel with a draft in it.
@@ -87,7 +90,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false, arrival: None }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false, arrival: None, unfocus: false }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -115,6 +118,11 @@ impl State {
     /// The state once `draft` was typed and `arrives` came.
     pub fn arrival(mut self, draft: fn(Lang) -> &'static str, arrives: fn(&Arc<AppCore>, Lang)) -> State {
         self.arrival = Some(Arrival { draft, arrives });
+        self
+    }
+
+    pub fn unfocus(mut self) -> State {
+        self.unfocus = true;
         self
     }
 
@@ -150,6 +158,11 @@ impl State {
     pub fn tip_at(mut self, seconds: f32) -> State {
         self.tip_at = Some(seconds);
         self
+    }
+
+    /// The same state again: it is drawn once for each language and theme.
+    pub fn copy(&self) -> State {
+        State { ..*self }
     }
 
     pub fn size(mut self, width: f32, height: f32) -> State {

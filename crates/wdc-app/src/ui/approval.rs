@@ -226,19 +226,17 @@ fn bar(lang: Lang, density: Density, a: &Card, act: &Act, wait: Option<std::time
         };
         click = Some(note(lang.t(msg).into(), Icon::Info, Tone::Plain));
     }
-    // The smallest window has no room over the answers: what must be said takes the sign's
-    // place, and the line without Windows Hello only once the sign has nothing to say. An error
-    // there leaves that line its own.
+    // The smallest window has no room over the answers: what must be said stands in the sign's
+    // place, or in one line under the sign while something is unseen. The line without Windows
+    // Hello waits until the sign has nothing to say: in a move the sign says it, and a deletion
+    // cannot be approved before that. An error then leaves that line its own.
     let mut stand_in = Vec::new();
     let mut fixed = None;
     if density == Density::Tiny {
-        if !notes.is_empty() {
-            stand_in.extend(notes.drain(..1));
-            stand_in.extend(click);
-        } else if sign.is_none() {
+        stand_in.extend(notes.drain(..).take(1));
+        if sign.is_none() {
             stand_in.extend(click);
         }
-        notes.clear();
     } else if small {
         fixed = click;
     } else {
@@ -301,7 +299,11 @@ fn title(lang: Lang, a: &Card, act: &Act) -> (String, Option<String>) {
 
 /// How many items stay where they are, and how many the draft left out: one line, if any.
 pub(super) fn stays_line(lang: Lang, plan: &Plan, left_out: usize) -> Option<String> {
-    let n = plan.items.len() - actable(plan).count() + left_out;
+    stays_said(lang, plan.items.len() - actable(plan).count() + left_out)
+}
+
+/// The same, of `n` items that are counted already.
+pub(super) fn stays_said(lang: Lang, n: usize) -> Option<String> {
     (n > 0).then(|| counted(lang, n, Msg::AppPlanStayOne, Msg::AppPlanStay))
 }
 
@@ -532,7 +534,7 @@ fn first_in_the_list(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, a: &Car
     let bar = bar(lang, d, a, act, None);
     let failed = a.not_started.as_ref().map(|detail| lang.fmt(Msg::AppNotStarted, &[("detail", detail)]));
     for (n, error) in a.error.iter().map(|e| e.text(lang)).chain(failed).enumerate() {
-        if n == 0 && !decide::stand_in_cuts(ui, (d, true), &bar.stand_in, ui.available_width()) {
+        if n == 0 && !decide::stand_in_cuts(ui, (d, true), &bar.stand_in, bar.sign.is_some(), ui.available_width()) {
             continue;
         }
         ui.horizontal_top(|ui| {

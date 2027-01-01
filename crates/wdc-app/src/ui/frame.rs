@@ -270,11 +270,18 @@ fn open(core: &Arc<AppCore>, view: View) {
     core.set_view(view);
 }
 
+/// The room between the navigation's dock and the window's edges where it spans the window. What
+/// floats in a corner keeps the same.
+pub(super) fn dock_margin(d: Density) -> f32 {
+    d.pick(12.0, 6.0, 6.0)
+}
+
 /// The left and right edges of the navigation's dock in `area`, which spans the window: what
 /// lines up with the dock takes them from here.
 pub(super) fn dock_edges(area: egui::Rect, d: Density) -> egui::Rangef {
     // A floating panel where there is room around it.
-    let width = if d == Density::Regular { (area.width() - 24.0).min(900.0) } else { area.width() - 12.0 };
+    let width = area.width() - 2.0 * dock_margin(d);
+    let width = if d == Density::Regular { width.min(900.0) } else { width };
     let left = area.center().x - width / 2.0;
     egui::Rangef::new(left, left + width)
 }

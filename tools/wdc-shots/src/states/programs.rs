@@ -32,13 +32,13 @@ fn not_read(app: &Arc<AppCore>, _: Lang) -> Keep {
     None
 }
 
-fn show(app: &AppCore, report: Report) {
+pub(super) fn show(app: &AppCore, report: Report) {
     let mut s = app.shared.lock().unwrap();
     s.programs.report = Some(Arc::new(report));
     s.view = View::Programs;
 }
 
-fn program(name: &str, scope: Scope) -> Program {
+pub(super) fn program(name: &str, scope: Scope) -> Program {
     Program {
         key_name: name.into(),
         scope,
@@ -67,7 +67,7 @@ fn programs() -> Vec<Program> {
     vec![editor, program("Demo Viewer", Scope::Machine)]
 }
 
-fn leftover(folder: &str, matched: Field) -> Leftover {
+pub(super) fn leftover(folder: &str, matched: Field) -> Leftover {
     let folder = format!(r"{}\AppData\Roaming\{folder}", demo::HOME);
     Leftover {
         explain: explain_command(&folder),

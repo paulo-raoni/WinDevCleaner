@@ -6,7 +6,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wdc_core::link::pipe::{accept, connect, create_instance, Connect};
-use wdc_core::link::{serve_session, AgentHandler, CallOutcome, Client, LinkControl, DISCONNECTED_BY_HUMAN};
+use wdc_core::link::{
+    serve_session, AgentHandler, CallOutcome, Client, ClientMsg, LineConn, LinkControl, DISCONNECTED_BY_HUMAN,
+};
 use wdc_testkit::{guard_assert, guard_assert_eq};
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -35,6 +37,7 @@ impl AgentHandler for Recorder {
         self.events.lock().unwrap().push("resumed".into());
     }
     fn call(&self, tool: &str, _: &serde_json::Value, _: &AtomicBool) -> Result<serde_json::Value, String> {
+        self.events.lock().unwrap().push(format!("ran:{tool}"));
         Ok(serde_json::json!({ "tool": tool }))
     }
     fn call_finished(&self, _: u64, r: &Result<serde_json::Value, String>) {
@@ -104,6 +107,46 @@ fn a_paused_agents_calls_wait_until_resumed() {
     let ev = handler.events.lock().unwrap().clone();
     assert!(ev.contains(&"started:scan:waiting=true".to_string()), "{ev:?}");
     assert!(ev.contains(&"resumed".to_string()), "{ev:?}");
+}
+
+#[test]
+fn a_paused_agents_session_ends_when_it_leaves() {
+    let control = LinkControl::new();
+    let handler = Arc::new(Recorder::default());
+    let (name, t) = server(control.clone(), handler.clone());
+    let mut conn = match connect(&name).expect("connect") {
+        Connect::Connected(c) => c,
+        Connect::NotRunning => panic!("pipe not found"),
+    };
+    let send = |conn: &mut wdc_core::link::pipe::PipeConn, msg: ClientMsg| {
+        conn.send_line(&serde_json::to_string(&msg).unwrap()).unwrap();
+    };
+    send(&mut conn, ClientMsg::Hello { client: "Codex".into(), client_version: "1".into() });
+    assert!(conn.poll_line(Duration::from_secs(10)).unwrap().is_some(), "no welcome");
+    control.pause();
+    send(&mut conn, ClientMsg::Call { id: 1, tool: "scan".into(), args: serde_json::json!({}) });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !handler.events.lock().unwrap().contains(&"started:scan:waiting=true".to_string()) {
+        assert!(Instant::now() < deadline, "the call did not reach the app");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(conn);
+    // Resumed right after the client left: the call still must not run.
+    control.resume();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !t.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let ev = handler.events.lock().unwrap().clone();
+    guard_assert!(
+        "pause-client-gone",
+        t.is_finished() && !ev.iter().any(|e| e == "resumed" || e.starts_with("ran:")),
+        "the call of a client that left ran, or its session goes on: {ev:?}"
+    );
+    t.join().unwrap();
+    assert_eq!(control.state().client, None);
+    assert_eq!(ev[ev.len() - 2], "finished:ok=false");
+    assert!(ev[ev.len() - 1].starts_with("disconnected:Codex:"), "{ev:?}");
 }
 
 #[test]

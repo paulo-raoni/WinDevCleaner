@@ -49,21 +49,21 @@ fn contrast(app: &Arc<AppCore>, lang: Lang) -> Keep {
 const TALK_DOCKED: &[Msg] = &[Msg::AssistOpen, Msg::AssistDock];
 
 /// The loaded Space screen.
-fn loaded(app: &Arc<AppCore>, lang: Lang) -> Keep {
+pub(super) fn loaded(app: &Arc<AppCore>, lang: Lang) -> Keep {
     (super::space::states().into_iter().find(|s| s.name == "loaded").expect("a state of that name").fill)(app, lang)
 }
 
 /// The agent waits for a message.
-fn listen(app: &AppCore) {
+pub(super) fn listen(app: &AppCore) {
     app.wait_asked(&json!({ "do": "ask" })).expect("the demo agent asks");
 }
 
 /// The agent's wait ended at its time: it still counts as listening for a while.
-fn returned(app: &AppCore) {
+pub(super) fn returned(app: &AppCore) {
     app.wait_asked(&json!({ "do": "end" })).expect("the demo agent's wait ends");
 }
 
-fn reply(app: &AppCore, text: &str) {
+pub(super) fn reply(app: &AppCore, text: &str) {
     app.call(tools::REPLY, &json!({ "text": text }), &AtomicBool::new(false)).expect("the demo agent replies");
 }
 
