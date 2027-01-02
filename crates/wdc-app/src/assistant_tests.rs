@@ -1449,3 +1449,36 @@ fn its_right_edge_is_the_docks() {
         assert!((panel.right() - right).abs() <= 1.0, "{width}x{height}: {panel:?} {right}");
     }
 }
+
+#[test]
+fn tab_stops_only_on_named_controls_and_the_grip_still_moves_it() {
+    let f = fixture("assist-stops", Lang::En);
+    let mut window = open(&f, 1120.0, 720.0);
+    f1(&mut window);
+    let (mut seen, mut wrong) = (Vec::new(), Vec::new());
+    for _ in 0..80 {
+        window.key(Key::Tab);
+        let id = window.focused().expect("a stop");
+        if seen.contains(&id) {
+            break;
+        }
+        seen.push(id);
+        let stop = window.ids.iter().position(|w| *w == id).map(|n| window.widgets[n].clone());
+        let at = window.rect_of(id);
+        // In the focus colour: the ring round it, or the edge of a box or a field inside it.
+        let focus = crate::ui::kit::Palette::dark().focus;
+        let ring = window.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == focus && at.expand(4.5).contains_rect(r.rect))
+        });
+        match stop {
+            Some(w) if !matches!(w.role, Role::Unknown | Role::GenericContainer) && ring => {}
+            other => wrong.push(format!("{at:?} ring {ring}: {other:?}")),
+        }
+    }
+    assert!(seen.len() > 10 && wrong.is_empty(), "{} stops: {wrong:#?}", seen.len());
+
+    let home = panel(&window).unwrap();
+    window.tab_to_named(en(Msg::AssistMove));
+    press(&mut window, Key::ArrowLeft, false);
+    assert_eq!(panel(&window).unwrap().min, home.min - vec2(24.0, 0.0));
+}
