@@ -34,6 +34,7 @@ pub(crate) use kit::gutter;
 pub(crate) use shared::{item_words, uncovered};
 #[cfg(test)]
 pub(crate) use assistant::Layout;
+pub(crate) use zoom::SMALLEST_WINDOW;
 
 use std::sync::Arc;
 
@@ -117,6 +118,8 @@ pub struct WdcApp {
     assistant: assistant::Assistant,
     /// The focus goes to the balloon of the screen that is drawn next.
     to_balloon: bool,
+    /// Windows' scale when the window was last given its smallest size.
+    minimum_for: Option<f32>,
 }
 
 impl WdcApp {
@@ -144,6 +147,7 @@ impl WdcApp {
             tips: Default::default(),
             assistant: Default::default(),
             to_balloon: false,
+            minimum_for: None,
         }
     }
 }
@@ -223,6 +227,7 @@ impl WdcApp {
         let lang = core.lang();
         kit::apply(ui, core.platform.read());
         ask::take(ui.ctx(), 0.0);
+        zoom::keep_minimum(ui.ctx(), &mut self.minimum_for);
         zoom::handle(ui.ctx());
 
         // The conversation, copied once a frame at the most, and only for the panel or the tile.

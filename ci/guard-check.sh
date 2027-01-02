@@ -176,6 +176,7 @@ CASES=(
   "gpu-heap|wdc-app|lib|tests::the_app_asks_for_a_small_descriptor_heap"
   "gpu-indirect|wdc-app|lib|tests::the_app_takes_only_the_check_of_indirect_draws_off_wgpu"
   "atlas-cap|wdc-app|lib|memory_tests::the_font_atlas_is_never_wider_than_the_cap"
+  "minimum-once|wdc-app|lib|minimum_tests::the_smallest_window_is_sent_once_for_each_scale"
 )
 
 # The rows of one part. A guard goes with all its rows, and the guards are dealt in the order of

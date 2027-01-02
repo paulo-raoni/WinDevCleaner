@@ -19,6 +19,8 @@ mod grid_tests;
 #[cfg(test)]
 mod memory_tests;
 #[cfg(test)]
+mod minimum_tests;
+#[cfg(test)]
 mod ready_tests;
 #[cfg(test)]
 mod review_tests;
@@ -101,7 +103,7 @@ fn native_options(savings: Savings) -> eframe::NativeOptions {
             .with_title("WinDevCleaner")
             .with_app_id("WinDevCleaner")
             .with_inner_size([1120.0, 720.0])
-            .with_min_inner_size([640.0, 400.0])
+            .with_min_inner_size(ui::SMALLEST_WINDOW)
             .with_icon(window_icon()),
         ..Default::default()
     };
