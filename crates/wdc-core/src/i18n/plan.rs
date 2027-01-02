@@ -127,6 +127,12 @@ messages! {
     AppResultGoneOne =>
         "1 item is no longer in quarantine.",
         "1 item não está mais na quarentena.";
+    AppResultGoneOther =>
+        "{n} other items are no longer in quarantine.",
+        "Outros {n} itens não estão mais na quarentena.";
+    AppResultGoneOtherOne =>
+        "1 other item is no longer in quarantine.",
+        "Outro item não está mais na quarentena.";
     AppResultMixedGoneDetail =>
         "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}.",
         "Itens movidos para a quarentena: {n} de {m}. Desses, apagados de vez: {d}.";

@@ -673,6 +673,33 @@ fn what_is_said_of_a_move_is_said_of_what_is_still_there() {
     }
 }
 
+/// After a deletion, what was deleted is not in the quarantine either: what else has left it is
+/// said to be other items. Without one, nothing is "other".
+#[test]
+fn what_left_besides_a_deletion_is_said_to_be_others() {
+    let deleted = Arc::new(purged(report(3, 0), vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)]));
+    let alone = Arc::new(report(3, 0));
+    for (lang, after, without) in [
+        (
+            Lang::En,
+            ["1 other item is no longer in quarantine.", "2 other items are no longer in quarantine."],
+            ["1 item is no longer in quarantine.", "2 items are no longer in quarantine."],
+        ),
+        (
+            Lang::PtBr,
+            ["Outro item não está mais na quarentena.", "Outros 2 itens não estão mais na quarentena."],
+            ["1 item não está mais na quarentena.", "2 itens não estão mais na quarentena."],
+        ),
+    ] {
+        for (r, said) in [(&deleted, after), (&alone, without)] {
+            for (gone, sentence) in [&["1"][..], &["1", "2"][..]].into_iter().zip(said) {
+                let window = since_drawn(lang, r, gone);
+                assert!(window.find(sentence).is_some(), "{lang:?} {gone:?} {sentence}: {:#?}", window.widgets);
+            }
+        }
+    }
+}
+
 #[test]
 fn what_was_not_deleted_is_said_of_the_plan_once_some_of_it_left() {
     let refused = vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)];

@@ -956,7 +956,7 @@ fn a_result_of_a_deletion_stays_when_the_rest_is_restored() {
     f.core.set_view(View::Plan);
     let mut window = Window::new(&f, 1120.0, 720.0);
     window.draw();
-    assert!(window.find(Lang::En.t(Msg::AppResultGoneOne)).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(Lang::En.t(Msg::AppResultGoneOtherOne)).is_some(), "{:#?}", window.widgets);
     assert!(window.find(Lang::En.t(Msg::AppResultOpen)).is_none(), "nothing of it is held");
     assert!(window.find(Lang::En.t(Msg::AppResultSeeSpace)).is_some(), "{:#?}", window.widgets);
     assert!(!window.shows("still take"), "{:#?}", window.widgets);

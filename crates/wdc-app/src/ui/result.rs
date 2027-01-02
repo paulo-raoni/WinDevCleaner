@@ -403,8 +403,13 @@ impl Screen {
                 }
             }
             if !o.gone.is_empty() {
-                let n = o.gone.len();
-                lead(ui, &super::approval::counted(lang, n, Msg::AppResultGoneOne, Msg::AppResultGone));
+                // After deletions of this result's own, those are not there either: these are
+                // others.
+                let (one, many) = match o.deleted.is_empty() {
+                    true => (Msg::AppResultGoneOne, Msg::AppResultGone),
+                    false => (Msg::AppResultGoneOtherOne, Msg::AppResultGoneOther),
+                };
+                lead(ui, &super::approval::counted(lang, o.gone.len(), one, many));
             }
             // The smallest window has the buttons before the table where the table is all that
             // needs reading before the lists.
