@@ -16,9 +16,10 @@ const VARIABLE: &str = "WDC_WITHOUT";
 /// frame while it grows: under 30.
 const HEAP_BINDINGS: u32 = 4096;
 
-/// The widest the font atlas may be, and so the highest: 16 MiB at the most, on the processor and
-/// on the graphics card each. As wide as the card allows (8192), it doubles in height as glyphs of
-/// other scales and zooms pile up, up to 256 MiB, and starts again only when nearly full.
+/// The widest the font atlas may be, and with it about the highest: 16 MiB, rarely 32 (`epaint`
+/// can double once more when a row ends exactly at the limit), on the processor and on the
+/// graphics card each. As wide as the card allows (8192), it doubles in height as glyphs of other
+/// scales and zooms pile up, up to 256 MiB, and starts again only when nearly full.
 const ATLAS_SIDE: usize = 2048;
 
 /// Which savings are on.
