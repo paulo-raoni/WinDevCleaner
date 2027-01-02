@@ -28,7 +28,7 @@ use super::kit::{Density, Icon, Palette, Text};
 use super::list;
 use super::system::rows::SHARE_FROM;
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Segment};
+use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Remembered, Segment};
 use crate::core::{AppCore, Loaded, ScanBy, ScanProgress, View};
 
 /// How far under the first run's words its button stands.
@@ -99,6 +99,12 @@ pub(super) struct Screen {
     still: Option<u64>,
     /// The palette's places of the top's named folders.
     places: Places,
+    /// The colours of the last results, for the next scan of the same place.
+    remembered: Remembered,
+    /// The running scan's place has been looked up in them.
+    recalled: bool,
+    /// The result's colours are to be remembered when its top is next drawn.
+    unkept: bool,
     /// The colour each part of the ring was last drawn in: a leaving one keeps it.
     tones: HashMap<Key, usize>,
 }
@@ -289,10 +295,11 @@ impl Screen {
     }
 
     /// A scan, or a result that no scan on this screen led to, starts the colours and the ring
-    /// afresh.
+    /// afresh; what is remembered of its place is then taken back.
     fn afresh(&mut self) {
         self.epoch += 1;
         self.places = Places::default();
+        self.recalled = false;
         self.tones.clear();
     }
 
@@ -320,6 +327,7 @@ impl Screen {
             if !std::mem::take(&mut self.watched) {
                 self.afresh();
             }
+            self.places.recall(self.remembered.of(&loaded.report));
             self.seen_focus = s.space.focus_seq;
             self.go(None);
             self.open_others.clear();
@@ -354,6 +362,7 @@ impl Screen {
             let aside = Aside { held: &held, left: &left, folder: folder.as_deref() };
             let level = space::level(&loaded.report, &loaded.children, &loaded.real, &aside, default_scope, self.at);
             let segments = space::segments(&level);
+            self.unkept = true;
             self.computed = Some(Computed {
                 report: loaded.report.clone(),
                 at: self.at,
@@ -459,6 +468,10 @@ impl Screen {
             None => self.places.assign(&folders, others),
             Some(_) => (0..folders.len()).collect(),
         };
+        // A result alone is remembered, and not that of a scan that was stopped or read nothing.
+        if self.at.is_none() && std::mem::take(&mut self.unkept) && !report.cancelled && !folders.is_empty() {
+            self.remembered.keep(report, &self.places);
+        }
         if others {
             tones.push(if self.at.is_none() { space::SEGMENTS } else { folders.len() });
         }
@@ -575,6 +588,9 @@ impl Screen {
             page.reading = true;
             return page;
         };
+        if !std::mem::replace(&mut self.recalled, true) {
+            self.places.recall(self.remembered.of_scan(&reading.folders));
+        }
         let (ready, n) = (reading.ready(), reading.folders.len());
         let counts = [("done", fmt::count(lang, ready as u64)), ("n", fmt::count(lang, n as u64))];
         let counts: Vec<(&str, &str)> = counts.iter().map(|(name, value)| (*name, value.as_str())).collect();

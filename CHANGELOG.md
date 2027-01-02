@@ -50,6 +50,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - Screen readers are no longer offered to press plain text, and Tab no longer stops on the assistant panel's background and header.
 - What a row opens no longer touches the row's focus ring.
 - Explain's empty page names the control that explains a folder.
+- A folder keeps its colour in Space from one scan of the same place to the next.
 
 ## [1.0.0] - 2026-11-29
 

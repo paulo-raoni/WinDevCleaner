@@ -613,28 +613,90 @@ pub fn files_key(path: &str) -> String {
 }
 
 /// The places of the palette that the named parts of the top have, by folder: one keeps its
-/// place for as long as it is named.
+/// place for as long as it is named, and has the one of the last result of the same place back.
 #[derive(Clone, Debug, Default)]
-pub struct Places(HashMap<String, usize>);
+pub struct Places {
+    held: HashMap<String, usize>,
+    /// What the last result of this place had.
+    recalled: HashMap<String, usize>,
+}
 
 impl Places {
+    /// Takes the places that [`Remembered`] has for what is now scanned or shown.
+    pub fn recall(&mut self, recalled: HashMap<String, usize>) {
+        self.recalled = recalled;
+    }
+
     /// The place of each of `named`, at most [`PLACES`] of them. With `others` the last place is
-    /// theirs, and no named one has it.
+    /// theirs, and no named one has it: the one exception to a folder keeping its colour. One
+    /// that had it takes a free one while there are others, and has it back when there are none.
     pub fn assign(&mut self, named: &[String], others: bool) -> Vec<usize> {
         let limit = if others { SEGMENTS } else { PLACES };
-        self.0.retain(|folder, &mut place| place < limit && named.contains(folder));
+        self.held.retain(|folder, &mut place| place < limit && named.contains(folder));
+        // A remembered folder takes its own place, from a newcomer that had it while it was
+        // not shown.
+        for folder in named {
+            if let Some(&place) = self.recalled.get(folder).filter(|&&p| p < limit) {
+                self.held.retain(|_, p| *p != place);
+                self.held.insert(folder.clone(), place);
+            }
+        }
         named
             .iter()
             .map(|folder| {
-                if let Some(&place) = self.0.get(folder) {
+                if let Some(&place) = self.held.get(folder) {
                     return place;
                 }
-                let place = (0..limit).find(|p| !self.0.values().any(|v| v == p)).unwrap_or(0);
-                self.0.insert(folder.clone(), place);
+                // A newcomer takes one that no remembered folder has, while there is one.
+                let place = (0..limit)
+                    .filter(|p| !self.held.values().any(|v| v == p))
+                    .min_by_key(|p| self.recalled.values().any(|v| v == p))
+                    .unwrap_or(0);
+                self.held.insert(folder.clone(), place);
                 place
             })
             .collect()
     }
+}
+
+/// How many places scanned have their colours remembered.
+const REMEMBERED: usize = 4;
+
+/// The colours of the last result of each of the last places scanned, the newest first: a place
+/// is its roots. In memory only.
+#[derive(Default)]
+pub struct Remembered(Vec<(Vec<String>, HashMap<String, usize>)>);
+
+impl Remembered {
+    /// Keeps what a result's top has; the oldest place goes.
+    pub fn keep(&mut self, report: &ScanReport, places: &Places) {
+        let roots = root_keys(report);
+        self.0.retain(|(of, _)| *of != roots);
+        self.0.insert(0, (roots, places.held.clone()));
+        self.0.truncate(REMEMBERED);
+    }
+
+    /// What a result's place had.
+    pub fn of(&self, report: &ScanReport) -> HashMap<String, usize> {
+        let roots = root_keys(report);
+        self.0.iter().find(|(of, _)| *of == roots).map(|(_, places)| places.clone()).unwrap_or_default()
+    }
+
+    /// What the place of a running scan had: its top folders are those inside the first root
+    /// and the other roots, or the roots themselves (see `Reading::of`).
+    pub fn of_scan(&self, folders: &[Top]) -> HashMap<String, usize> {
+        let listed = |root: &String| folders.iter().any(|f| f.path == *root);
+        let same = |roots: &[String]| {
+            let Some((first, more)) = roots.split_first() else { return false };
+            more.iter().all(listed)
+                && folders.iter().all(|f| roots.contains(&f.path) || parent_of(&f.path) == first)
+        };
+        self.0.iter().find(|(roots, _)| same(roots)).map(|(_, places)| places.clone()).unwrap_or_default()
+    }
+}
+
+fn root_keys(report: &ScanReport) -> Vec<String> {
+    report.roots.iter().map(|r| key(&r.path)).collect()
 }
 
 // The running scan, folder by folder.
@@ -1123,6 +1185,26 @@ mod tests {
         let back = places.assign(&six, false);
         assert!(apart(&back), "{back:?}");
         assert_eq!(back, [5, 0, 2, 3, 4, 1]);
+    }
+
+    #[test]
+    fn the_colours_of_the_last_places_alone_are_remembered() {
+        let root = |path: &str| RootReport { path: path.into(), node: Some(0), bytes_on_disk: 0, files: 0, is_link: false, error: None };
+        let at = |path: &str| ScanReport { roots: vec![root(path)], ..report() };
+        let mut places = Places::default();
+        places.assign(&["demo".to_string()], false);
+        let mut remembered = Remembered::default();
+        for n in 0..4 {
+            remembered.keep(&at(&format!(r"C:\demo-{n}")), &places);
+        }
+        // The same place again takes no room of another.
+        remembered.keep(&at(r"C:\demo-3"), &places);
+        assert_eq!(remembered.0.len(), 4);
+        assert!(!remembered.of(&at(r"C:\demo-0")).is_empty());
+        remembered.keep(&at(r"C:\demo-4"), &places);
+        assert_eq!(remembered.0.len(), 4, "no larger than its bound");
+        assert!(remembered.of(&at(r"C:\demo-0")).is_empty(), "the oldest goes");
+        assert!(!remembered.of(&at(r"C:\demo-1")).is_empty());
     }
 
     #[test]
