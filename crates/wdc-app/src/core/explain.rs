@@ -17,7 +17,7 @@ pub struct State {
 }
 
 impl AppCore {
-    /// Explains a folder for the human (the "?" next to it in the tree).
+    /// Explains a folder for the human ("What is this folder?", inside it on Space).
     pub(crate) fn start_explain(self: &Arc<Self>, path: String) {
         let me = self.clone();
         std::thread::Builder::new()

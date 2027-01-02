@@ -683,3 +683,19 @@ fn the_empty_page_opened_again_starts_at_its_top() {
     window.draw();
     assert_eq!(window.widget(title).rect.top(), top);
 }
+
+#[test]
+fn the_empty_state_names_the_control_that_explains_and_the_screen_it_is_on() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let said = lang.t(Msg::AppExplainNone);
+        for name in [lang.t(Msg::AppSpaceWhat), lang.t(Msg::NavSpace)] {
+            assert!(said.contains(name), "{lang:?}: {said:?} does not name {name:?}");
+        }
+        let f = Fixture::new(&format!("explain-none-{}", lang.tag()));
+        *f.core.lang.lock().unwrap() = lang;
+        f.core.set_view(View::Explain);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.shows(said), "{lang:?}: {:#?}", window.widgets);
+    }
+}
