@@ -2,10 +2,10 @@
 //! the items of one rule whose reason reads the same, closed until it is asked for its paths, and
 //! a group of one with its path and reason in sight.
 //!
-//! The groups are made once for a draft or a snapshot and a language. A line out of sight is not
+//! The groups are made once for a draft or a snapshot and a language: its list starts them anew
+//! for another one, and so they keep nothing of it alive. A line out of sight is not
 //! laid out again: it keeps the height it had and stays in the accessibility tree.
 
-use std::any::Any;
 use std::sync::Arc;
 
 use eframe::egui::{self, pos2, vec2, Rect};
@@ -13,7 +13,7 @@ use eframe::egui::{self, pos2, vec2, Rect};
 use wdc_core::i18n::{Lang, Msg};
 use wdc_core::plan::NotIncluded;
 
-use super::kit::widgets::{cap_middle, focus_ring};
+use super::kit::widgets::{above_opened, cap_middle, focus_ring};
 use super::kit::{Density, Icon, Palette, Text};
 use super::list::{button_reached, several, toggled};
 use super::shared::item_words;
@@ -79,13 +79,11 @@ fn said(lang: Lang, n: usize, name: Option<&str>, reason: &str) -> String {
     said
 }
 
-/// What the groups were made from, kept so that its address cannot name another, and the language.
-type Of = (Arc<dyn Any + Send + Sync>, Lang);
-
 /// The groups of one draft or snapshot, and which of them are open.
 #[derive(Default)]
 pub(super) struct LeftOut {
-    of: Option<Of>,
+    /// The language the groups were made in: none before they are made.
+    lang: Option<Lang>,
     groups: Vec<Group>,
     /// The first item of each open group.
     open: Vec<usize>,
@@ -94,17 +92,13 @@ pub(super) struct LeftOut {
 }
 
 impl LeftOut {
-    pub(super) fn draw<T: Any + Send + Sync>(&mut self, ui: &mut egui::Ui, lang: Lang, d: Density, of: &Arc<T>, left_out: &[NotIncluded]) {
+    pub(super) fn draw<T>(&mut self, ui: &mut egui::Ui, lang: Lang, d: Density, of: &Arc<T>, left_out: &[NotIncluded]) {
         if left_out.is_empty() {
             return;
         }
-        let same = self.of.as_ref().is_some_and(|(kept, _)| std::ptr::addr_eq(Arc::as_ptr(kept), Arc::as_ptr(of)));
-        if !(same && self.of.as_ref().is_some_and(|(_, l)| *l == lang)) {
-            if !same {
-                self.open.clear();
-            }
+        if self.lang != Some(lang) {
             self.groups = groups(lang, left_out);
-            self.of = Some((of.clone(), lang));
+            self.lang = Some(lang);
         }
         let p = Palette::of(ui);
         ui.add_space(8.0);
@@ -135,6 +129,8 @@ impl LeftOut {
                 ui.ctx().request_repaint();
             }
             if open.contains(&group.first) {
+                // Under the row's focus ring, as what any row opens.
+                ui.add_space(above_opened(d));
                 for (n, line) in group.paths.iter_mut().enumerate() {
                     path(ui, d, id.with(n), line);
                 }
@@ -145,18 +141,23 @@ impl LeftOut {
 }
 
 /// One path. Out of sight it is not laid out: it takes the height it had, with its name.
+///
+/// In sight or not it is the first widget of a scope of its own `id`, and so has one accessibility
+/// id: with another for each, a screen reader resting on it would lose its place as the list
+/// scrolls.
 fn path(ui: &mut egui::Ui, d: Density, id: egui::Id, line: &mut Line) {
     let colour = Palette::of(ui).text_2;
-    let width = ui.available_width();
-    if line.height > 0.0 && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(width, line.height))) {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, line.height), egui::Sense::hover());
-        let name = ui.interact(rect, id, egui::Sense::hover());
-        name.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &line.text));
-        return;
-    }
-    #[cfg(test)]
-    LAID.with(|l| l.set(l.get() + 1));
-    line.height = ui.label(Text::OpenPath.rich(d, line.text.as_str()).color(colour)).rect.height();
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+        let width = ui.available_width();
+        if line.height > 0.0 && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(width, line.height))) {
+            let (_, name) = ui.allocate_exact_size(vec2(width, line.height), egui::Sense::hover());
+            name.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &line.text));
+            return;
+        }
+        #[cfg(test)]
+        LAID.with(|l| l.set(l.get() + 1));
+        line.height = ui.label(Text::OpenPath.rich(d, line.text.as_str()).color(colour)).rect.height();
+    });
 }
 
 /// A group's row, under a hairline: the whole of it is one button. Returns whether it is toggled.

@@ -325,6 +325,7 @@ impl List {
         if same != Some(true) {
             self.open = vec![false; self.items.len()];
             self.details = false;
+            self.out = LeftOut::default();
         }
         self.open.resize(self.items.len(), false);
         self.of = Some(((tag, of.clone()), lang));
