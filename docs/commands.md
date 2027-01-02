@@ -30,8 +30,8 @@ each folder's record until it merges them, so it uses more memory than with one 
 the "Scan faster" switch does the same with 4 threads; it is off at every start and not saved.
 
 Each scan saves a compressed snapshot in `%LOCALAPPDATA%\WinDevCleaner\snapshots` (the last 10 are
-kept, and their total size is shown). The app shows the same data as a tree of sizes, with a "?" to
-explain any folder; an agent drills into the latest scan with the MCP tool `tree`, and reads the
+kept, and their total size is shown). The app shows the same data as a tree of sizes, with "What is
+this folder?" inside a folder to explain it; an agent drills into the latest scan with the MCP tool `tree`, and reads the
 system items with `system_items`.
 
 ## What grew: `diff`

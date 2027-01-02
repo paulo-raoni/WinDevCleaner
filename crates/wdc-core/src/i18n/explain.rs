@@ -5,8 +5,8 @@ messages! {
         "Nothing explained yet",
         "Nada explicado ainda";
     AppExplainNone =>
-        "Press “?” next to a folder, or let an agent explain one.",
-        "Clique em “?” ao lado de uma pasta, ou deixe um agente explicar uma.";
+        "Open a folder in Space and press “What is this folder?”, or let an agent explain one.",
+        "Abra uma pasta em Espaço e clique em “O que é esta pasta?”, ou deixe um agente explicar uma.";
     AppExplainSeeFolders =>
         "See my folders",
         "Ver minhas pastas";

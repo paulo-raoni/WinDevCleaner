@@ -382,6 +382,8 @@ pub struct Window {
     pub size: egui::Vec2,
     /// Physical pixels in a point, as Windows' scale.
     pub scale: f32,
+    /// The largest texture the graphics card would take, when a test is about it.
+    pub max_texture_side: Option<usize>,
     pub focused: bool,
     pub minimised: bool,
     time: f64,
@@ -421,6 +423,7 @@ impl Window {
             ctx,
             size: egui::vec2(width, height),
             scale: 1.0,
+            max_texture_side: None,
             focused: true,
             minimised: false,
             time: 0.0,
@@ -451,6 +454,7 @@ impl Window {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             time: Some(self.time),
             focused: self.focused,
+            max_texture_side: self.max_texture_side,
             events,
             system_theme: self.system_theme,
             ..Default::default()
@@ -614,6 +618,16 @@ impl Window {
     pub fn open_details(&mut self, lang: Lang) {
         self.key(egui::Key::End);
         self.click(lang.t(wdc_core::i18n::Msg::AppDetails));
+        self.draw();
+    }
+
+    /// Opens the first group of what was left out, by its button.
+    pub fn open_group(&mut self, lang: Lang) {
+        self.key(egui::Key::End);
+        let shows = lang.t(wdc_core::i18n::Msg::AppLeftOutShow);
+        let button = self.widgets.iter().filter(|w| w.text.starts_with(shows)).min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let name = button.unwrap_or_else(|| panic!("no group in {:#?}", self.widgets)).text.clone();
+        self.click(&name);
         self.draw();
     }
 

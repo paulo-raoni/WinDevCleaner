@@ -168,7 +168,32 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, options: Opt
     if let Some(name) = state.open {
         // By assistive technology's press: no pointer is over the image.
         // An editor's name is filled in as the demonstration's rows have it.
-        harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
+        let label = name.text(lang).replace("{app}", "VS Code");
+        harness.query_all_by_label_contains(&label).next().ok_or("nothing to open")?.click_accesskit();
+        harness.run_steps(STEPS);
+        if state.focused {
+            harness.query_all_by_label_contains(&label).next().ok_or("nothing to focus")?.focus();
+            harness.run_steps(STEPS);
+        }
+    }
+    if let Some(name) = state.then_open {
+        harness.query_all_by_label_contains(name.text(lang)).next().ok_or("nothing more to open")?.click_accesskit();
+        harness.run_steps(STEPS);
+    }
+    if let Some(name) = state.reveal {
+        let top = harness.query_all_by_label_contains(name.text(lang)).next().ok_or("nothing to scroll to")?.rect().top();
+        // The wheel turns over the list, at the right of the window, and the pointer leaves: none
+        // is over the image.
+        harness.hover_at(egui::pos2(state.size[0] * 0.75, state.size[1] * 0.5));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, (state.size[1] * 0.38 - top).min(0.0)),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        });
+        harness.run_steps(STEPS);
+        harness.remove_cursor();
         harness.run_steps(STEPS);
     }
     for name in state.presses {

@@ -22,7 +22,7 @@ use crate::core::act::sum;
 use crate::core::group::{self, Grouped};
 use crate::core::notice::shown_path;
 use crate::core::snapshot::Scanned;
-use crate::core::{AppCore, Snapshot, View};
+use crate::core::{AppCore, Since, Snapshot, View};
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -125,11 +125,15 @@ struct Outcome<'a> {
     partly: Vec<(&'a PurgeOutcome, &'a str)>,
     /// The ids of what was deleted for good.
     deleted: Vec<&'a str>,
+    /// The ids of what was moved and is no longer in the quarantine, and not for this deletion.
+    gone: HashSet<&'a str>,
+    /// What the quarantine holds, of this apply and of others.
+    held_bytes: u64,
 }
 
 impl<'a> Outcome<'a> {
     fn of(r: &'a ApplyReport) -> Outcome<'a> {
-        let mut out = Outcome { refused: vec![], partly: vec![], deleted: vec![] };
+        let mut out = Outcome { refused: vec![], partly: vec![], deleted: vec![], gone: HashSet::new(), held_bytes: r.quarantine_held_bytes };
         for i in r.purge.iter().flat_map(|p| &p.items) {
             match &i.refused {
                 _ if i.purged => out.deleted.push(&i.id),
@@ -139,6 +143,22 @@ impl<'a> Outcome<'a> {
             }
         }
         out
+    }
+
+    /// As it is by now: what has left the quarantine since the apply, and what it holds.
+    fn since(mut self, r: &'a ApplyReport, since: &Since) -> Outcome<'a> {
+        let moved = r.items.iter().filter_map(|i| i.moved.as_ref()).map(|e| e.id.as_str());
+        self.gone = moved.filter(|id| since.gone.contains(*id)).collect();
+        // Whether or not any of it left: other items may have.
+        if let Some(bytes) = since.bytes {
+            self.held_bytes = bytes;
+        }
+        self
+    }
+
+    /// Whether the quarantine holds anything of what this apply moved.
+    fn holds(&self, r: &ApplyReport) -> bool {
+        r.moved > self.deleted.len() + self.gone.len()
     }
 }
 
@@ -161,6 +181,8 @@ fn detail(lang: Lang, r: &ApplyReport, o: &Outcome) -> String {
         0 if o.partly.is_empty() => one_or(r.moved, Msg::AppResultMovedDetailOne, Msg::AppResultMovedDetail),
         0 => one_or(r.moved, Msg::AppResultNoneCompletelyOne, Msg::AppResultNoneCompletely),
         deleted if deleted == r.moved => one_or(deleted, Msg::AppResultDeletedDetailOne, Msg::AppResultDeletedDetail),
+        // Nothing of it stays there to take up the disk.
+        _ if !o.holds(r) => Msg::AppResultMixedGoneDetail,
         _ => Msg::AppResultMixedDetail,
     };
     lang.fmt(msg, &[("n", &n), ("m", &m), ("d", &d)])
@@ -197,10 +219,22 @@ enum Next {
 fn next(r: &ApplyReport, o: &Outcome) -> Next {
     if r.moved == 0 {
         Next::Draft
-    } else if o.deleted.len() == r.moved {
+    } else if o.holds(r) {
+        Next::Quarantine
+    } else if !o.deleted.is_empty() {
         Next::Space
     } else {
-        Next::Quarantine
+        Next::Draft
+    }
+}
+
+/// The heading of what the deletion refused: it does not say "still in quarantine" once one of
+/// them has left it.
+fn refused_heading(o: &Outcome, n: (usize, usize), ink: egui::Color32) -> ((usize, usize), Msg, Msg, egui::Color32) {
+    if o.refused.iter().any(|(i, _)| o.gone.contains(i.id.as_str())) {
+        (n, Msg::AppResultNotDeletedList, Msg::AppResultNotDeletedList, ink)
+    } else {
+        (n, Msg::AppResultRefusedOne, Msg::AppResultRefused, ink)
     }
 }
 
@@ -263,7 +297,9 @@ fn left(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
         rows.push(row(Msg::AppResultInPart, counted_items(lang, partly)));
     }
     if let Some(rest) = r.moved.checked_sub(deleted + partly).filter(|&n| n > 0) {
-        rows.push(row(Msg::AppResultNotDeleted, counted_items(lang, rest)));
+        // Once some have left, "in the quarantine still" is no longer true of all of them.
+        let label = if o.gone.is_empty() { Msg::AppResultNotDeleted } else { Msg::AppResultNotByPlan };
+        rows.push(row(label, counted_items(lang, rest)));
     }
     rows
 }
@@ -280,7 +316,7 @@ fn table(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
         let volume = shown_path(volume.trim_end_matches('\\'));
         rows.push((lang.fmt(Msg::AppResultVolume, &[("volume", &volume)]), measured));
     }
-    rows.push((lang.t(Msg::AppResultHeld).to_string(), amount(lang, r.quarantine_held_bytes)));
+    rows.push((lang.t(Msg::AppResultHeld).to_string(), amount(lang, o.held_bytes)));
     rows
 }
 
@@ -297,7 +333,7 @@ fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, S
         if left(lang, r, o).len() == 1 {
             rows.remove(0);
         }
-        if r.moved == 0 && r.quarantine_held_bytes == 0 {
+        if r.moved == 0 && o.held_bytes == 0 {
             let held = lang.t(Msg::AppResultHeld);
             rows.retain(|(label, _)| label != held);
         }
@@ -307,8 +343,9 @@ fn shown(lang: Lang, d: Density, r: &ApplyReport, o: &Outcome) -> Vec<(String, S
 
 impl Screen {
     /// The result `r`; `newer` says that a plan was drafted while it was on screen.
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, newer: bool) {
-        let o = Outcome::of(&r);
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, scroll: &mut Scroll, r: Arc<ApplyReport>, since: &Since, newer: bool) {
+        let o = Outcome::of(&r).since(&r, since);
         let beside = self.beside(lang, core, &r, &o);
         let counts = &mut self.counts;
         // Once for a result and a language, not on every frame.
@@ -328,7 +365,9 @@ impl Screen {
         page(ui, core, scroll, Arc::as_ptr(&r) as u64, beside, |ui, d| {
             let p = Palette::of(ui);
             title(ui, d, &heading(lang, &r, &o));
-            let unexplained = r.items.iter().filter(|i| i.moved.as_ref().is_some_and(|e| !e.explained)).count();
+            // Of what is still there: what has left waits for nothing.
+            let there = r.items.iter().filter_map(|i| i.moved.as_ref()).filter(|e| !o.gone.contains(e.id.as_str()));
+            let unexplained = there.filter(|e| !e.explained).count();
             // Why they wait, in the words of the whole sentence.
             let why = (unexplained > 0).then(|| {
                 let msg = one_or(unexplained, Msg::AppMovedUnexplainedOne, Msg::AppMovedUnexplained);
@@ -341,7 +380,15 @@ impl Screen {
                 sentence(ui, d, text);
             };
             if moved_alone {
-                under_head(ui, d, lang.t(Msg::AppLineMove));
+                // Only of what is still there, once some has left.
+                let line = match () {
+                    _ if o.gone.is_empty() => Some(Msg::AppLineMove),
+                    _ if o.holds(&r) => Some(Msg::AppResultMovedKept),
+                    _ => None,
+                };
+                if let Some(line) = line {
+                    under_head(ui, d, lang.t(line));
+                }
                 if why.is_some() {
                     lead(ui, lang.t(Msg::AppResultWaits));
                 }
@@ -355,6 +402,15 @@ impl Screen {
                     lead(ui, why);
                 }
             }
+            if !o.gone.is_empty() {
+                // After deletions of this result's own, those are not there either: these are
+                // others.
+                let (one, many) = match o.deleted.is_empty() {
+                    true => (Msg::AppResultGoneOne, Msg::AppResultGone),
+                    false => (Msg::AppResultGoneOtherOne, Msg::AppResultGoneOther),
+                };
+                lead(ui, &super::approval::counted(lang, o.gone.len(), one, many));
+            }
             // The smallest window has the buttons before the table where the table is all that
             // needs reading before the lists.
             let first = d == Density::Tiny && skipped.0 + refused.0 + partly.0 == 0;
@@ -363,7 +419,7 @@ impl Screen {
                 ui.add_space(d.pick(air(ui, d).after - 4.0, 2.0, 2.0));
                 ui.horizontal_wrapped(|ui| {
                     let next = next(&r, &o);
-                    let held = r.quarantine_held_bytes > 0;
+                    let held = o.held_bytes > 0;
                     // The one to take first, then the others.
                     let order = match next {
                         Next::Quarantine => [Next::Quarantine, Next::Draft, Next::Space],
@@ -424,7 +480,7 @@ impl Screen {
             let how = || Draw { d, seen: None, enter: Some(motion), whole: false };
             let attention = [
                 (skipped, Msg::AppResultSkippedOne, Msg::AppResultSkipped, p.amber),
-                (refused, Msg::AppResultRefusedOne, Msg::AppResultRefused, p.amber),
+                refused_heading(&o, refused, p.amber),
                 (partly, Msg::AppResultPartlyOne, Msg::AppResultPartly, p.red),
             ];
             let mut at = 0;
@@ -460,7 +516,12 @@ impl Screen {
         if r.moved == 0 || !o.partly.is_empty() {
             return None;
         }
-        let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).collect();
+        // The ring shows what is in the quarantine or was deleted: what has left it is neither.
+        let moved: Vec<_> = r.items.iter().filter_map(|i| i.moved.as_ref()).filter(|e| !o.gone.contains(e.id.as_str())).collect();
+        if moved.is_empty() {
+            return None;
+        }
+        let moved_bytes = if o.gone.is_empty() { r.moved_bytes } else { sum(moved.iter().map(|e| e.bytes_on_disk)) };
         let quarantine = core.quarantine_version();
         if !self.around.as_ref().is_some_and(|a| Arc::ptr_eq(&a.report, r) && a.quarantine == quarantine) {
             let first_move = moved.iter().map(|e| e.moved_at).min().unwrap_or(0);
@@ -526,7 +587,7 @@ impl Screen {
                 let volume = shown_path(volume.trim_end_matches('\\'));
                 (fmt::bytes(lang, after), lang.fmt(Msg::AppResultFreeOn, &[("volume", &volume)]))
             }
-            None if o.deleted.is_empty() => (fmt::bytes(lang, r.moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
+            None if o.deleted.is_empty() => (fmt::bytes(lang, moved_bytes), lang.t(Msg::AppRingChanges).to_string()),
             // Nothing was measured: the figure is what deleting was expected to free, at most, or
             // the size of what was deleted, and the line under it says which.
             None => {

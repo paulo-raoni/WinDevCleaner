@@ -14,6 +14,7 @@ pub fn states() -> Vec<State> {
     vec![
         State::new("no-agent", no_agent),
         State::new("connected", connected),
+        State::new("agent-gone", agent_gone),
         State::new("paused", paused),
         State::new("refused", refused),
         State::new("link-error", link_error),
@@ -42,6 +43,15 @@ fn wide_window(app: &Arc<AppCore>, lang: Lang) -> Keep {
 fn connected(app: &Arc<AppCore>, lang: Lang) -> Keep {
     no_agent(app, lang);
     Some(demo::connect_agent(app))
+}
+
+/// Nobody connected, with an earlier agent's call in the log: the strip says nothing of it.
+fn agent_gone(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    no_agent(app, lang);
+    app.log.push(demo::AGENT, What::Connected, Status::Info);
+    app.log.push(demo::AGENT, What::Call { tool: tools::SCAN.into(), target: demo::HOME.into() }, Status::Done);
+    app.log.push(demo::AGENT, What::Disconnected { reason: "demonstration data".into() }, Status::Info);
+    None
 }
 
 fn paused(app: &Arc<AppCore>, lang: Lang) -> Keep {

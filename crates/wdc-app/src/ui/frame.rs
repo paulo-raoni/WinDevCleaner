@@ -120,7 +120,8 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow
     let connected = link.client.is_some();
     let error = core.shared.lock().unwrap().link_error.clone();
 
-    let last = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+    // The connected agent's last call, and none once it has gone: the Agent screen keeps them.
+    let last = link.client.as_ref().and_then(|c| core.log.latest(|e| matches!(e.what, What::Call { .. }) && *c == e.client));
     let name = match &link.client {
         Some(client) => {
             let client = shown_name(client);
@@ -264,7 +265,8 @@ pub(super) fn destination_id(view: View) -> egui::Id {
 
 /// The person opens a screen from the navigation.
 fn open(core: &Arc<AppCore>, view: View) {
-    if view == View::Quarantine {
+    // Plan too: its result says what the quarantine holds, which may have changed outside.
+    if matches!(view, View::Quarantine | View::Plan) {
         core.refresh_quarantine();
     }
     core.set_view(view);

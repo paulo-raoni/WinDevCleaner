@@ -21,8 +21,9 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
 use super::decide::{keep_focus, keep_whole};
-use super::kit::widgets::{cap_middle, focus_ring};
+use super::kit::widgets::{above_opened, cap_middle, focus_ring};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
+use super::left_out::LeftOut;
 use super::plan::Rows;
 use super::shared::{editor_of, item_words, rule_of};
 use crate::core::act::acts_on;
@@ -123,6 +124,8 @@ pub(super) struct List {
     open: Vec<bool>,
     /// The row under the list, "Details", is open.
     details: bool,
+    /// What the draft left out, as "Details" holds it.
+    pub(super) out: LeftOut,
 }
 
 /// How a list is drawn this frame.
@@ -322,6 +325,7 @@ impl List {
         if same != Some(true) {
             self.open = vec![false; self.items.len()];
             self.details = false;
+            self.out = LeftOut::default();
         }
         self.open.resize(self.items.len(), false);
         self.of = Some(((tag, of.clone()), lang));
@@ -477,6 +481,9 @@ impl List {
         if open || item.stands {
             // Under the shared folder, the rest of each path stands in from it.
             let shared = item.open.iter().any(|p| matches!(p, Part::Shared(_)));
+            if !fixed {
+                ui.add_space(above_opened(d));
+            }
             // Closed, a row that stands shows its folders alone.
             for (k, part) in item.open.iter().enumerate().filter(|(_, p)| open || p.row() == 1) {
                 let step = if shared && matches!(part, Part::Folder(..)) { d.pick(16.0, 12.0, 8.0) } else { 0.0 };
@@ -570,6 +577,9 @@ pub(super) fn opener(ui: &mut egui::Ui, d: Density, id: egui::Id, label: &str, o
         *open = !*open;
         ui.ctx().request_repaint();
     }
+    if *open {
+        ui.add_space(above_opened(d));
+    }
     *open
 }
 
@@ -577,6 +587,11 @@ pub(super) fn opener(ui: &mut egui::Ui, d: Density, id: egui::Id, label: &str, o
 pub(super) fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> egui::Response {
     // Only a row on screen, or the one that has the focus, takes the Tab focus.
     let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
+    button_reached(ui, id, rect, open, said, reached)
+}
+
+/// The same, where the caller says whether the row takes the Tab focus now.
+pub(super) fn button_reached(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str, reached: bool) -> egui::Response {
     // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab stop).
     let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, said));
@@ -710,6 +725,98 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The ring of a focused row that is open never meets the first line of what it opened, at
+    /// any density: of a list's row, of the line that opens what is said of the whole, and of a
+    /// row of the System items, Programs and Agent screens.
+    #[test]
+    fn the_ring_of_an_open_row_does_not_meet_what_it_opened() {
+        use crate::ui::system::rows::{self, Row};
+
+        let mut failed = Vec::new();
+        for d in [Density::Regular, Density::Compact, Density::Tiny] {
+            for place in ["list", "opener", "rows"] {
+                let ctx = egui::Context::default();
+                super::super::kit::install(&ctx);
+                let mut list = List::default();
+                let of = Arc::new(());
+                let entry = Entry {
+                    rule_id: "vscode-caches".into(),
+                    path: r"C:\Users\demo\cache".into(),
+                    bytes: Some(1),
+                    expected: None,
+                    says: Says::Rule,
+                    left: false,
+                    is_dir: Some(true),
+                    outcome: 0,
+                    deletes: false,
+                    waits: false,
+                };
+                list.prepare(Lang::En, 0, &of, || vec![entry]);
+                list.open = vec![true];
+                let row_id = match place {
+                    "list" => egui::Id::unique(("item-row", list.id(), 0_usize)),
+                    _ => egui::Id::unique("demo-row"),
+                };
+                let (mut row, mut wrong) = (Rect::NOTHING, None);
+                for _ in 0..3 {
+                    let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 900.0));
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    let mut focus = Color32::PLACEHOLDER;
+                    let out = ctx.run_ui(input, |ui| {
+                        focus = Palette::of(ui).focus;
+                        ui.add_space(20.0);
+                        ui.memory_mut(|m| m.request_focus(row_id));
+                        match place {
+                            "list" => list.draw(ui, 0..1, Draw { d, seen: None, enter: None, whole: false }),
+                            "opener" => {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                if opener(ui, d, row_id, "Demo", &mut true) {
+                                    ui.label("first line");
+                                }
+                            }
+                            _ => {
+                                let mut all = rows::List::default();
+                                let demo = Row {
+                                    icon: Icon::Package,
+                                    colour: Color32::WHITE,
+                                    name: "Demo",
+                                    said: "Demo",
+                                    line: "",
+                                    status: None,
+                                    figure: None,
+                                    share: None,
+                                    open: true,
+                                };
+                                let shown = rows::row(ui, &mut all, row_id, d, demo);
+                                rows::details(ui, d, &shown, |ui| {
+                                    rows::para(ui, d, Text::Line, "first line", Color32::WHITE);
+                                });
+                            }
+                        }
+                        row = ui.ctx().read_response(row_id).map_or(Rect::NOTHING, |r| r.rect);
+                    });
+                    let ring = out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus => Some(r.rect),
+                        _ => None,
+                    });
+                    // The first of the texts under the row: the row's own stand inside it.
+                    let under = out.shapes.iter().filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                        _ => None,
+                    });
+                    let first = under.filter(|t| t.top() >= row.bottom() - 0.5).min_by(|a, b| a.top().total_cmp(&b.top()));
+                    wrong = match (ring, first) {
+                        (Some(ring), Some(first)) => ring.intersects(first).then(|| format!("ring {ring:?} meets {first:?}")),
+                        other => Some(format!("no ring or no line: {other:?} under {row:?}")),
+                    };
+                    out.drop_without_applying_deltas();
+                }
+                failed.extend(wrong.map(|wrong| format!("{place} {d:?}: {wrong}")));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[test]

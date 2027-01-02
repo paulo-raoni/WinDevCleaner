@@ -46,6 +46,14 @@ pub struct State {
     /// The first button whose name has this message is pressed before the image: an item's row
     /// is shown open.
     pub open: Option<Msg>,
+    /// After `open`, the first button whose name has this message is pressed too: a row inside
+    /// what `open` opened.
+    pub then_open: Option<Msg>,
+    /// After `open`, the list is scrolled with the wheel until the first thing whose name has this
+    /// message stands near the top.
+    pub reveal: Option<Msg>,
+    /// The row that `open` opened has the keyboard's focus.
+    pub focused: bool,
     /// The quarantine holds [`crate::demo::held`], in a data folder of the state's own.
     pub held: bool,
     /// The pointer rests on the navigation's destination of this name, so that its tip is up.
@@ -90,7 +98,7 @@ pub struct Canvas {
 impl State {
     /// A state drawn in the window's first size.
     pub fn new(name: &'static str, fill: Fill) -> State {
-        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false, arrival: None, unfocus: false }
+        State { name, size: [1120.0, 720.0], scale: 1.0, fill, canvas: None, open: None, then_open: None, reveal: None, focused: false, held: false, tip: None, tip_at: None, presses: &[], agent: false, late_agent: false, flight: None, above: false, arrival: None, unfocus: false }
     }
 
     /// A state drawn by `draw` alone, as it is after `at` seconds.
@@ -102,6 +110,24 @@ impl State {
     pub fn open(mut self, name: Msg) -> State {
         self.open = Some(name);
         self
+    }
+
+    /// The state with a row of this name open too, inside what `open` opened.
+    pub fn then_open(mut self, name: Msg) -> State {
+        self.then_open = Some(name);
+        self
+    }
+
+    /// The state scrolled to what has this name.
+    pub fn reveal(mut self, name: Msg) -> State {
+        self.reveal = Some(name);
+        self
+    }
+
+    /// The row of this name open, with the keyboard's focus on it.
+    pub fn open_focused(mut self, name: Msg) -> State {
+        self.focused = true;
+        self.open(name)
     }
 
     /// The state with an agent connected.

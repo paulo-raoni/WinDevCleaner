@@ -1416,7 +1416,7 @@ fn the_size_of_nested_roots_is_what_is_left_of_each() {
 }
 
 #[test]
-fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
+fn a_new_scan_keeps_a_folders_colour_and_starts_its_ring_afresh() {
     let f = Fixture::new("space-afresh");
     // With motion, or a ring carried over would show nothing of the old one.
     f.core.platform.replace(Some(MOVING));
@@ -1441,8 +1441,368 @@ fn a_new_scan_starts_its_colours_and_its_ring_afresh() {
     progress(&f, "demo-a", 20 * GB);
     // The first frame: a ring carried over would still have the old parts on their way out.
     window.frame(Vec::new());
-    assert_eq!(chip(&window, "demo-b"), segments[0]);
-    assert_eq!(arcs(&window), [segments[0]]);
+    assert_eq!(chip(&window, "demo-b"), segments[1]);
+    assert_eq!(arcs(&window), [segments[1]]);
+}
+
+const HOME: &str = r"C:\Users\demo";
+
+/// The result of a scan of `place` with these folders and their sizes in tenths of a GB.
+fn result_of(place: &str, folders: &[(&str, u64)], cancelled: bool) -> ScanReport {
+    let mut dirs = vec![dir(place, NO_PARENT, folders.iter().map(|f| f.1 * GB / 10).sum())];
+    dirs.extend(folders.iter().map(|&(name, size)| dir(name, 0, size * GB / 10)));
+    let mut out = report(vec![root(place, Some(0))], dirs);
+    out.cancelled = cancelled;
+    out
+}
+
+fn arrive(f: &Fixture, window: &mut Window, place: &str, folders: &[(&str, u64)], cancelled: bool) {
+    load(f, result_of(place, folders, cancelled));
+    let mut s = f.core.shared.lock().unwrap();
+    s.space.scanning = None;
+    s.space.reading = None;
+    drop(s);
+    window.draw();
+}
+
+/// A scan of `place` under way, its folders to finish in the order given.
+struct Walk {
+    place: &'static str,
+    folders: Vec<(&'static str, u64)>,
+    done: usize,
+    total: u64,
+}
+
+impl Walk {
+    fn start(f: &Fixture, window: &mut Window, place: &'static str, folders: &[(&'static str, u64)]) -> Walk {
+        Walk::rooted(f, window, place, folders, &[place])
+    }
+
+    /// A scan of these roots, whose folders are listed under `place`.
+    fn rooted(f: &Fixture, window: &mut Window, place: &'static str, folders: &[(&'static str, u64)], roots: &[&str]) -> Walk {
+        let mut listed: Vec<_> = folders.iter().map(|&(n, _)| (n.to_string(), format!(r"{place}\{n}"))).collect();
+        // The one being read when all the others are done.
+        listed.push(("demo-last".into(), format!(r"{place}\demo-last")));
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+            s.space.reading = Some(Reading::new(listed, true).rooted(roots));
+        }
+        let walk = Walk { place, folders: folders.to_vec(), done: 0, total: 0 };
+        walk.report(f, window, folders[0].0);
+        walk
+    }
+
+    fn report(&self, f: &Fixture, window: &mut Window, current: &str) {
+        let current = format!(r"{}\{current}", self.place);
+        f.core.scan_progress(&Progress { dirs: 1, files: 1, bytes_on_disk: self.total, current });
+        window.draw();
+    }
+
+    /// One more folder is done.
+    fn next(&mut self, f: &Fixture, window: &mut Window) {
+        self.total += self.folders[self.done].1 * GB / 10;
+        self.done += 1;
+        let current = self.folders.get(self.done).map_or("demo-last", |f| f.0);
+        self.report(f, window, current);
+    }
+
+    fn finish(&mut self, f: &Fixture, window: &mut Window) {
+        while self.done < self.folders.len() {
+            self.next(f, window);
+        }
+    }
+}
+
+/// Each of these folders has the place of the palette given.
+#[track_caller]
+fn coloured(window: &Window, expected: &[(&str, usize)]) {
+    let segments = Palette::dark().segments;
+    let found: Vec<_> = expected.iter().map(|&(name, _)| (name, segments.iter().position(|&c| c == chip(window, name)))).collect();
+    assert_eq!(found, expected.iter().map(|&(name, place)| (name, Some(place))).collect::<Vec<_>>());
+}
+
+const THREE: [(&str, u64); 3] = [("demo-a", 300), ("demo-b", 200), ("demo-c", 100)];
+/// [`THREE`] finished in the opposite order, and of other sizes.
+const REVERSED: [(&str, u64); 3] = [("demo-c", 500), ("demo-b", 200), ("demo-a", 100)];
+const KEPT: [(&str, usize); 3] = [("demo-a", 0), ("demo-b", 1), ("demo-c", 2)];
+
+#[test]
+fn folders_keep_their_colours_whatever_order_they_finish_in() {
+    let f = Fixture::new("space-colour-order");
+    let mut window = open(&f, 1120.0, 720.0);
+    let mut walk = Walk::start(&f, &mut window, HOME, &THREE);
+    walk.finish(&f, &mut window);
+    arrive(&f, &mut window, HOME, &THREE, false);
+    coloured(&window, &KEPT);
+    let mut walk = Walk::start(&f, &mut window, HOME, &REVERSED);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-c", 2)]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-c", 2), ("demo-b", 1)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &KEPT);
+    arrive(&f, &mut window, HOME, &REVERSED, false);
+    coloured(&window, &KEPT);
+    // A result that no scan on this screen led to.
+    arrive(&f, &mut window, HOME, &REVERSED, false);
+    coloured(&window, &KEPT);
+}
+
+#[test]
+fn a_new_folder_leaves_the_remembered_places_to_their_folders() {
+    let f = Fixture::new("space-colour-new");
+    let mut window = open(&f, 1120.0, 720.0);
+    // Without others, and then with two that are too small for a part of their own.
+    for (place, small) in [(HOME, &[][..]), (r"C:\demo-other", &[("demo-s", 1), ("demo-t", 1)][..])] {
+        let before: Vec<_> = [("demo-a", 600), ("demo-b", 300)].into_iter().chain(small.iter().copied()).collect();
+        arrive(&f, &mut window, place, &before, false);
+        coloured(&window, &[("demo-a", 0), ("demo-b", 1)]);
+        let after: Vec<_> = [("demo-n", 900), ("demo-b", 300), ("demo-a", 600)].into_iter().chain(small.iter().copied()).collect();
+        let mut walk = Walk::start(&f, &mut window, place, &after);
+        walk.next(&f, &mut window);
+        coloured(&window, &[("demo-n", 2)]);
+        walk.finish(&f, &mut window);
+        coloured(&window, &[("demo-a", 0), ("demo-b", 1), ("demo-n", 2)]);
+        arrive(&f, &mut window, place, &after, false);
+        coloured(&window, &[("demo-a", 0), ("demo-b", 1), ("demo-n", 2)]);
+    }
+}
+
+#[test]
+fn a_new_folder_borrows_a_place_until_its_folder_arrives() {
+    let f = Fixture::new("space-colour-full");
+    let mut window = open(&f, 1120.0, 720.0);
+    // Six folders with a part each, and no others.
+    let six = [("demo-a", 60), ("demo-b", 50), ("demo-c", 40), ("demo-d", 30), ("demo-e", 20), ("demo-g", 10)];
+    arrive(&f, &mut window, HOME, &six, false);
+    coloured(&window, &[("demo-a", 0), ("demo-e", 4), ("demo-g", 5)]);
+    // One of them is gone and a new one finishes first.
+    let after = [("demo-n", 70), ("demo-a", 60), ("demo-b", 50), ("demo-c", 40), ("demo-d", 30), ("demo-e", 20)];
+    let mut walk = Walk::start(&f, &mut window, HOME, &after);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-n", 0)]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 0), ("demo-n", 1)]);
+    walk.finish(&f, &mut window);
+    let end = [("demo-n", 5), ("demo-a", 0), ("demo-b", 1), ("demo-c", 2), ("demo-d", 3), ("demo-e", 4)];
+    coloured(&window, &end);
+    arrive(&f, &mut window, HOME, &after, false);
+    coloured(&window, &end);
+}
+
+/// The last place is the others', when there are any.
+#[test]
+fn the_folder_of_the_last_place_gives_it_to_the_others_and_has_it_back() {
+    let f = Fixture::new("space-colour-last");
+    let mut window = open(&f, 1120.0, 720.0);
+    let six = [("demo-a", 600), ("demo-b", 500), ("demo-c", 400), ("demo-d", 300), ("demo-e", 200), ("demo-g", 100)];
+    arrive(&f, &mut window, HOME, &six, false);
+    // demo-e is too small now, beside another: both are others, and demo-g has a part of its own.
+    let spread = [("demo-g", 100), ("demo-a", 600), ("demo-b", 500), ("demo-c", 400), ("demo-d", 300), ("demo-e", 1), ("demo-s", 1)];
+    let mut walk = Walk::start(&f, &mut window, HOME, &spread);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-g", 5)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &[("demo-a", 0), ("demo-b", 1), ("demo-c", 2), ("demo-d", 3), ("demo-g", 4)]);
+    // No others again: each has its own.
+    arrive(&f, &mut window, HOME, &six, false);
+    coloured(&window, &[("demo-a", 0), ("demo-d", 3), ("demo-e", 4), ("demo-g", 5)]);
+}
+
+#[test]
+fn a_stopped_scan_leaves_the_remembered_colours() {
+    let f = Fixture::new("space-colour-stopped");
+    let mut window = open(&f, 1120.0, 720.0);
+    arrive(&f, &mut window, HOME, &THREE, false);
+    let mut walk = Walk::start(&f, &mut window, HOME, &[("demo-n", 900), ("demo-a", 300)]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-n", 3)]);
+    arrive(&f, &mut window, HOME, &[("demo-n", 900)], true);
+    coloured(&window, &[("demo-n", 3)]);
+    let mut walk = Walk::start(&f, &mut window, HOME, &REVERSED);
+    walk.finish(&f, &mut window);
+    coloured(&window, &KEPT);
+}
+
+#[test]
+fn the_colours_of_a_place_outlast_scans_of_a_few_others() {
+    let places = [r"C:\demo-1", r"C:\demo-2", r"C:\demo-3", r"C:\demo-4", r"C:\demo-5"];
+    // One other place, and then as many as push the first one out.
+    for (others, kept) in [(1, true), (5, false)] {
+        let f = Fixture::new(&format!("space-colour-places-{others}"));
+        let mut window = open(&f, 1120.0, 720.0);
+        arrive(&f, &mut window, HOME, &THREE, false);
+        for place in &places[..others] {
+            let mut walk = Walk::start(&f, &mut window, place, &REVERSED);
+            walk.finish(&f, &mut window);
+            arrive(&f, &mut window, place, &REVERSED, false);
+        }
+        let mut walk = Walk::start(&f, &mut window, HOME, &REVERSED);
+        walk.finish(&f, &mut window);
+        let as_new = [("demo-c", 0), ("demo-b", 1), ("demo-a", 2)];
+        coloured(&window, if kept { &KEPT } else { &as_new });
+    }
+}
+
+/// The result of a scan whose roots are these folders themselves.
+fn roots_arrive(f: &Fixture, window: &mut Window, roots: &[(&str, u64)], cancelled: bool) {
+    let nodes = roots.iter().enumerate().map(|(n, r)| root(r.0, Some(n as u32))).collect();
+    let dirs = roots.iter().map(|&(path, size)| dir(path, NO_PARENT, size * GB / 10)).collect();
+    let mut out = report(nodes, dirs);
+    out.cancelled = cancelled;
+    load(f, out);
+    let mut s = f.core.shared.lock().unwrap();
+    s.space.scanning = None;
+    s.space.reading = None;
+    drop(s);
+    window.draw();
+}
+
+const DEMO_A: &str = r"C:\Users\demo\demo-a";
+const DEMO_B: &str = r"C:\Users\demo\demo-b";
+const DEMO_C: &str = r"C:\Users\demo\demo-c";
+
+#[test]
+fn a_stopped_scan_of_several_roots_keeps_the_colours_of_that_scan() {
+    let f = Fixture::new("space-colour-stopped-roots");
+    let mut window = open(&f, 1120.0, 720.0);
+    roots_arrive(&f, &mut window, &[(DEMO_A, 100), (DEMO_B, 200), (DEMO_C, 300)], false);
+    coloured(&window, &[(DEMO_C, 0), (DEMO_B, 1), (DEMO_A, 2)]);
+    let mut walk = Walk::rooted(&f, &mut window, HOME, &[("demo-a", 100), ("demo-b", 50)], &[DEMO_A, DEMO_B, DEMO_C]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 2)]);
+    // Stopped while the second is read: the third was not reached.
+    roots_arrive(&f, &mut window, &[(DEMO_A, 100), (DEMO_B, 50)], true);
+    coloured(&window, &[(DEMO_A, 2), (DEMO_B, 1)]);
+}
+
+#[test]
+fn several_roots_are_not_taken_for_the_folder_that_holds_them() {
+    let f = Fixture::new("space-colour-roots");
+    let mut window = open(&f, 1120.0, 720.0);
+    roots_arrive(&f, &mut window, &[(DEMO_A, 300), (DEMO_B, 200)], false);
+    coloured(&window, &[(DEMO_A, 0), (DEMO_B, 1)]);
+    // The folder that holds both, scanned later, gives demo-a another place.
+    let home = [("demo-x", 500), ("demo-y", 300), ("demo-a", 100)];
+    let mut walk = Walk::start(&f, &mut window, HOME, &home);
+    walk.finish(&f, &mut window);
+    arrive(&f, &mut window, HOME, &home, false);
+    coloured(&window, &[("demo-a", 2)]);
+    let mut walk = Walk::rooted(&f, &mut window, HOME, &[("demo-a", 300), ("demo-b", 200)], &[DEMO_A, DEMO_B]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 0)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &[("demo-a", 0), ("demo-b", 1)]);
+    roots_arrive(&f, &mut window, &[(DEMO_A, 300), (DEMO_B, 200)], false);
+    coloured(&window, &[(DEMO_A, 0), (DEMO_B, 1)]);
+}
+
+#[test]
+fn a_folder_and_a_root_inside_it_are_not_taken_for_the_folder_alone() {
+    let f = Fixture::new("space-colour-inside");
+    let mut window = open(&f, 1120.0, 720.0);
+    f.core.shared.lock().unwrap().space.default_scope = true;
+    arrive(&f, &mut window, HOME, &[("demo-x", 300), ("demo-a", 200)], false);
+    coloured(&window, &[("demo-a", 1)]);
+    let inner = r"C:\Users\demo\demo-in";
+    let folders = [("demo-a", 300), ("demo-b", 200), ("demo-in", 100)];
+    let mut walk = Walk::rooted(&f, &mut window, HOME, &folders, &[HOME, inner]);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 0)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &[("demo-a", 0), ("demo-b", 1)]);
+    let mut dirs = vec![dir(HOME, NO_PARENT, 60 * GB), dir("demo-a", 0, 30 * GB), dir("demo-b", 0, 20 * GB), dir("demo-in", 0, 10 * GB)];
+    dirs.push(dir(inner, NO_PARENT, 10 * GB));
+    load(&f, report(vec![root(HOME, Some(0)), root(inner, Some(4))], dirs));
+    f.core.shared.lock().unwrap().space.scanning = None;
+    window.draw();
+    coloured(&window, &[("demo-a", 0), ("demo-b", 1)]);
+}
+
+const ELSEWHERE_A: [(&str, u64); 3] = [("demo-a", 100), ("demo-b", 200), ("demo-c", 300)];
+
+#[test]
+fn a_scan_of_another_place_with_no_frame_between_has_its_own_colours() {
+    let f = Fixture::new("space-colour-no-frame");
+    let mut window = open(&f, 1120.0, 720.0);
+    let other = r"C:\demo-other";
+    arrive(&f, &mut window, other, &THREE, false);
+    arrive(&f, &mut window, HOME, &ELSEWHERE_A, false);
+    coloured(&window, &[("demo-c", 0), ("demo-a", 2)]);
+    // No frame is drawn with neither scanning.
+    Walk::start(&f, &mut window, HOME, &ELSEWHERE_A);
+    let mut walk = Walk::start(&f, &mut window, other, &REVERSED);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-c", 2)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &KEPT);
+    arrive(&f, &mut window, other, &REVERSED, false);
+    coloured(&window, &KEPT);
+}
+
+#[test]
+fn the_result_of_a_scan_not_watched_looks_its_own_colours_up() {
+    let f = Fixture::new("space-colour-unseen");
+    let mut window = open(&f, 1120.0, 720.0);
+    let other = r"C:\demo-other";
+    arrive(&f, &mut window, other, &THREE, false);
+    arrive(&f, &mut window, HOME, &ELSEWHERE_A, false);
+    let mut walk = Walk::start(&f, &mut window, HOME, &ELSEWHERE_A);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 2)]);
+    // Another scan, and its result, with no frame of it.
+    f.core.shared.lock().unwrap().space.loaded_scan = 1;
+    arrive(&f, &mut window, other, &REVERSED, false);
+    coloured(&window, &KEPT);
+}
+
+#[test]
+fn the_same_place_scanned_twice_with_no_frame_between_keeps_its_colours() {
+    let f = Fixture::new("space-colour-twice");
+    let mut window = open(&f, 1120.0, 720.0);
+    arrive(&f, &mut window, HOME, &THREE, false);
+    let mut walk = Walk::start(&f, &mut window, HOME, &THREE);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-a", 0)]);
+    let mut walk = Walk::start(&f, &mut window, HOME, &REVERSED);
+    walk.next(&f, &mut window);
+    coloured(&window, &[("demo-c", 2)]);
+    walk.finish(&f, &mut window);
+    coloured(&window, &KEPT);
+    arrive(&f, &mut window, HOME, &REVERSED, false);
+    coloured(&window, &KEPT);
+}
+
+#[test]
+fn the_joined_small_parts_keep_clear_of_remembered_places() {
+    let f = Fixture::new("space-colour-joined");
+    f.core.platform.replace(Some(MOVING));
+    let segments = Palette::dark().segments;
+    let mut window = open(&f, 1120.0, 720.0);
+    // demo-a is remembered in the first place and demo-g in the last.
+    let six = [("demo-a", 60), ("demo-b", 50), ("demo-c", 40), ("demo-d", 30), ("demo-e", 20), ("demo-g", 10)];
+    arrive(&f, &mut window, HOME, &six, false);
+    arrive(&f, &mut window, HOME, &[("demo-a", 60), ("demo-g", 10)], false);
+    coloured(&window, &[("demo-a", 0), ("demo-g", 5)]);
+    // Many wait, so what is small is under the ring's least angle.
+    let mut names: Vec<String> = ["demo-a", "demo-s", "demo-g"].map(String::from).to_vec();
+    names.extend((0..40).map(|i| format!("demo-w{i:02}")));
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.space.scanning = Some(ScanProgress { by: ScanBy::Human, target: "demo".into(), progress: Progress::default() });
+        let listed = names.iter().map(|n| (n.clone(), format!(r"{HOME}\{n}"))).collect();
+        s.space.reading = Some(Reading::new(listed, true));
+    }
+    for (current, total) in [("demo-a", 0), ("demo-s", 1000), ("demo-g", 1020)] {
+        progress(&f, current, total * GB);
+        window.draw();
+    }
+    assert_eq!(arcs(&window), [segments[0], segments[4]]);
+    // The folder of the last place arrives, and the joined parts keep their colour.
+    progress(&f, "demo-w00", 1520 * GB);
+    window.draw();
+    assert_eq!(arcs(&window), [segments[0], segments[5], segments[4]]);
 }
 
 #[test]

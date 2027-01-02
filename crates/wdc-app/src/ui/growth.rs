@@ -12,7 +12,7 @@ use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
 
 use super::kit::text::title;
-use super::kit::widgets::{cap_middle, focus_ring, share_bar, trend, Button, Kind};
+use super::kit::widgets::{above_opened, cap_middle, focus_ring, share_bar, trend, Button, Kind};
 use super::kit::{motion, Density, Icon, Palette, Text};
 use super::list::{button, ends, opener, several, toggled};
 use super::shared::item_words;
@@ -420,6 +420,7 @@ impl Screen {
         let aside = d.pick(16.0_f32, 14.0, 12.0) + gap;
         let base = egui::Id::unique(("growth-detail", self.showing));
         let shown = ui.scope(|ui| {
+            ui.add_space(above_opened(d));
             let several = item.folders.len() > 1;
             let mut n = 0;
             let mut put = |ui: &mut Ui, step: f32, text: &str, font: egui::FontId, colour: Color32, figures: &[(String, Text)]| {

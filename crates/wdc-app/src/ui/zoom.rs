@@ -1,6 +1,30 @@
-//! The keyboard's zoom, limited so that the window never holds less than 320x200 points.
+//! The smallest window, and the keyboard's zoom, limited so that the window never holds less than
+//! 320x200 points.
 
 use eframe::egui::{self, gui_zoom::kb_shortcuts, Vec2};
+
+/// The smallest window, in Windows' own points: the app's zoom does not make it larger.
+pub(crate) const SMALLEST_WINDOW: Vec2 = Vec2::new(640.0, 400.0);
+
+/// Gives the window its smallest size again when Windows' scale is another than the one it was
+/// `sent` for: Windows keeps it in physical pixels, worked out with the scale of that moment, so
+/// on a monitor of another scale the window could shrink to half of it. Not while minimised: winit
+/// then asks for the size the window has, which is none. A maximised window stays maximised.
+pub(super) fn keep_minimum(ctx: &egui::Context, sent: &mut Option<f32>) {
+    let (scale, minimised) = ctx.input(|i| (i.viewport().native_pixels_per_point, i.viewport().minimized == Some(true)));
+    let Some(scale) = scale else { return };
+    if minimised {
+        return;
+    }
+    // GUARD-BEGIN(minimum-once)
+    if *sent == Some(scale) {
+        return;
+    }
+    // GUARD-END(minimum-once)
+    *sent = Some(scale);
+    // The command counts in the app's points, which its zoom makes larger.
+    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(SMALLEST_WINDOW / ctx.zoom_factor()));
+}
 
 /// The smallest window in points the interface is laid out for.
 const LEAST: Vec2 = Vec2::new(320.0, 200.0);

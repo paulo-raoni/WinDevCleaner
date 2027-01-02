@@ -577,7 +577,7 @@ fn a_deletion_waits_for_the_last_row_and_shows_every_sentence_and_reason_whole()
                 assert_eq!(drawn.missing(line), None, "{said}: enabled before a sentence was drawn: {line}");
             }
             // Every row opened, in a window high enough to click each, then read through.
-            window.size.y = 4000.0;
+            window.size.y = 4600.0;
             window.draw();
             for row in window.rows() {
                 window.click(&row.text);

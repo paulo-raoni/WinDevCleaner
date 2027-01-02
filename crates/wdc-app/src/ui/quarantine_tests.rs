@@ -1720,3 +1720,82 @@ fn keys_move_neither_the_held_list_nor_the_empty_page_under_an_open_menu() {
         assert!(window.find(MENU_ENTRY).is_some(), "{key:?} closed the menu");
     }
 }
+
+/// The first line of text under the row `head`, where the row's focus ring meets it.
+fn ring_meets(window: &Window, head: egui::Rect) -> Option<String> {
+    let focus = crate::ui::kit::Palette::dark().focus;
+    let ring = window.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus => Some(r.rect),
+        _ => None,
+    });
+    let ring = ring.unwrap_or_else(|| panic!("no ring: {head:?}"));
+    let first = window.widgets.iter().filter(|w| w.role == Role::Label && w.rect.top() >= head.bottom() - 0.5);
+    let first = first.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).expect("a line under the row");
+    ring.intersects(first.rect).then(|| format!("ring {ring:?} meets {:?} {:?}", first.text, first.rect))
+}
+
+#[test]
+fn the_ring_of_an_open_row_does_not_meet_what_it_opens() {
+    let mut wrong = Vec::new();
+    for (width, height) in [(1120.0, 900.0), (640.0, 400.0), (320.0, 200.0)] {
+        // A row of one item, which says where it was, and a row of two folders.
+        for (items, rule) in [(1, "vscode-caches"), (2, "pip-cache")] {
+            let f = Fixture::new(&format!("quarantine-row-air-{width}-{items}"));
+            show(&f, &(0..items).map(|n| entry(n, rule, 5, DAY)).collect::<Vec<_>>(), true);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            let row = open_first_by_keys(&mut window, &named(Lang::En, rule));
+            window.draw();
+            let head = window.rect_of(row);
+            wrong.extend(ring_meets(&window, head).map(|said| format!("{width} {items}: {said}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn idle_of(f: &Fixture) -> bool {
+    !f.core.shared.lock().unwrap().quarantine.busy
+}
+
+/// The confirmation's "Details" is a row as any other, and opening it leaves the deletion as it
+/// was: the list counts as seen once read through, and the button then deletes what is listed.
+#[test]
+fn the_ring_of_the_confirmations_details_does_not_meet_what_it_opens() {
+    let mut wrong = Vec::new();
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        let f = Fixture::new(&format!("quarantine-details-air-{width}"));
+        let items: Vec<Entry> = (0..40).map(|n| entry(n, "temp-old", 5, 9 * DAY)).collect();
+        show(&f, &items, true);
+        f.core.start_delete(false);
+        until("the confirmation", || f.core.shared.lock().unwrap().quarantine.confirm.is_some());
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        let unseen = || f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").seen.unseen();
+        // The row is reached from the end of the list, which leaves its middle unread.
+        window.key(egui::Key::End);
+        assert!(unseen() > 0, "{width}: the whole list was on screen");
+        let id = window.tab_to_named(Lang::En.t(Msg::AppDetails));
+        window.key(egui::Key::Enter);
+        window.draw();
+        let head = window.rect_of(id);
+        wrong.extend(ring_meets(&window, head).map(|said| format!("{width}: {said}")));
+        // Read through from the top.
+        window.key(egui::Key::Home);
+        for _ in 0..80 {
+            window.key(egui::Key::PageDown);
+        }
+        window.draw();
+        assert_eq!(unseen(), 0, "{width}: the list was read to its end");
+        // And the button deletes what is listed.
+        let open = f.core.shared.lock().unwrap().quarantine.confirm.as_ref().expect("open").id;
+        f.core.confirm_drawn(open);
+        f.core.fake.advance(Duration::from_millis(500));
+        f.core.confirm_delete(open);
+        assert!(f.core.shared.lock().unwrap().quarantine.confirm.is_none(), "{width}: not accepted");
+        until("the question", || !f.core.fake.messages().is_empty());
+        f.core.fake.answer(0, true);
+        until("the deletion", || f.core.shared.lock().unwrap().quarantine.finished() > 0 && idle_of(&f));
+        assert!(quarantine::list(&f.data).is_empty(), "{width}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

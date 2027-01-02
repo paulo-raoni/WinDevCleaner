@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use wdc_core::i18n::Lang;
+use wdc_core::i18n::{Lang, Msg};
 use wdc_core::system::{Kind, Status, SystemItem};
 
 use super::{Keep, State};
@@ -16,6 +16,7 @@ pub fn states() -> Vec<State> {
         State::new("items-small", items).size(640.0, 400.0),
         State::new("items-tiny", items).size(320.0, 200.0),
         State::new("items-open", items_open).size(1120.0, 900.0),
+        State::new("items-open-focused", items).size(1120.0, 900.0).open_focused(Msg::AppItemErrorReports),
         State::new("items-hibernation", items_hibernation).size(1120.0, 900.0),
         State::new("items-open-small", items_open).size(640.0, 400.0),
         State::new("items-nothing", items_nothing),

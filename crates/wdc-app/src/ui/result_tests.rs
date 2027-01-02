@@ -11,7 +11,7 @@ use wdc_core::quarantine::{Entry, PurgeOutcome, PurgeRefusal, PurgeReport, Volum
 use wdc_core::rules::Class;
 
 use super::{detail, heading, next, table, Next, Outcome};
-use crate::core::View;
+use crate::core::{Since, View};
 use crate::platform::Settings;
 use crate::testing::{Fixture, Window};
 use crate::ui::kit::{motion, Palette};
@@ -603,4 +603,128 @@ fn the_results_list_is_made_once_and_not_on_every_frame() {
     window.frame(Vec::new());
     window.frame(Vec::new());
     assert_eq!(super::BUILDS.with(|b| b.get()), built);
+}
+
+/// A deletion that refused two of three, one of which has left the quarantine since: nothing
+/// says of it that it is still there.
+#[test]
+fn what_has_left_the_quarantine_is_not_said_to_be_there() {
+    let mut r = purged(report(3, 0), vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)]);
+    r.items.iter_mut().filter_map(|i| i.moved.as_mut()).for_each(|e| e.explained = false);
+    let r = Arc::new(r);
+    for lang in [Lang::En, Lang::PtBr] {
+        for (gone, next_is) in [(&["1"][..], Next::Quarantine), (&["1", "2"][..], Next::Space)] {
+            let since = Since { held: Default::default(), gone: gone.iter().map(|id| id.to_string()).collect(), bytes: Some((2 - gone.len() as u64) * MIB) };
+            let o = Outcome::of(&r).since(&r, &since);
+            assert!(next(&r, &o) == next_is, "{gone:?}");
+            let still = detail(lang, &r, &o) == lang.fmt(Msg::AppResultMixedDetail, &[("n", "3"), ("m", "3"), ("d", "1")]);
+            assert_eq!(still, gone.len() == 1, "{gone:?}: {}", detail(lang, &r, &o));
+            // The ring has a slice for what is held or was deleted, and none for what left.
+            let ring = super::Screen::default().beside(lang, &Fixture::new("result-gone-ring").core, &r, &o).expect("a ring").ring;
+            assert_eq!(ring.slices.len(), 3 - gone.len(), "{gone:?}");
+            let f = Fixture::new(&format!("result-gone-{}-{}", gone.len(), lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            {
+                let mut s = f.core.shared.lock().unwrap();
+                s.approval.last_apply = Some(r.clone());
+                s.approval.since = Arc::new(since);
+            }
+            f.core.set_view(View::Plan);
+            let mut window = Window::new(&f, 1120.0, 900.0);
+            window.draw();
+            let said = format!("{lang:?} {gone:?}: {:#?}", window.widgets);
+            assert!(window.find(&lang.fmt(Msg::AppResultNotDeletedList, &[("n", "2")])).is_some(), "{said}");
+            assert!(window.find(&lang.fmt(Msg::AppResultRefused, &[("n", "2")])).is_none(), "{said}");
+            assert_eq!(window.find(lang.t(Msg::AppResultOpen)).is_some(), gone.len() == 1, "{said}");
+            // Only what is still moved and held is said to wait.
+            let waits = lang.fmt(Msg::AppMovedUnexplained, &[("n", &(3 - gone.len()).to_string())]);
+            assert!(window.find(&waits).is_some() || (gone.len() == 2 && window.find(lang.t(Msg::AppMovedUnexplainedOne)).is_some()), "{said}");
+        }
+    }
+}
+
+/// The Plan screen with the result `r`, of which `gone` has left the quarantine since, and its
+/// details open.
+fn since_drawn(lang: Lang, r: &Arc<ApplyReport>, gone: &[&str]) -> Window {
+    let f = Fixture::new(&format!("result-since-{}-{}-{}", lang.tag(), r.purge.is_some(), gone.len()));
+    *f.core.lang.lock().unwrap() = lang;
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.approval.last_apply = Some(r.clone());
+        let gone = gone.iter().map(|id| id.to_string()).collect();
+        s.approval.since = Arc::new(Since { held: Default::default(), gone, bytes: Some(MIB) });
+    }
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 900.0);
+    window.draw();
+    window
+}
+
+#[test]
+fn what_is_said_of_a_move_is_said_of_what_is_still_there() {
+    let r = Arc::new(report(3, 0));
+    for lang in [Lang::En, Lang::PtBr] {
+        for gone in [&[][..], &["0"][..]] {
+            let window = since_drawn(lang, &r, gone);
+            let said = format!("{lang:?} {gone:?}: {:#?}", window.widgets);
+            let (all, kept) = (window.find(lang.t(Msg::AppLineMove)), window.find(lang.t(Msg::AppResultMovedKept)));
+            assert_eq!((all.is_some(), kept.is_some()), (gone.is_empty(), !gone.is_empty()), "{said}");
+        }
+    }
+}
+
+/// After a deletion, what was deleted is not in the quarantine either: what else has left it is
+/// said to be other items. Without one, nothing is "other".
+#[test]
+fn what_left_besides_a_deletion_is_said_to_be_others() {
+    let deleted = Arc::new(purged(report(3, 0), vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)]));
+    let alone = Arc::new(report(3, 0));
+    for (lang, after, without) in [
+        (
+            Lang::En,
+            ["1 other item is no longer in quarantine.", "2 other items are no longer in quarantine."],
+            ["1 item is no longer in quarantine.", "2 items are no longer in quarantine."],
+        ),
+        (
+            Lang::PtBr,
+            ["Outro item não está mais na quarentena.", "Outros 2 itens não estão mais na quarentena."],
+            ["1 item não está mais na quarentena.", "2 itens não estão mais na quarentena."],
+        ),
+    ] {
+        for (r, said) in [(&deleted, after), (&alone, without)] {
+            for (gone, sentence) in [&["1"][..], &["1", "2"][..]].into_iter().zip(said) {
+                let window = since_drawn(lang, r, gone);
+                assert!(window.find(sentence).is_some(), "{lang:?} {gone:?} {sentence}: {:#?}", window.widgets);
+            }
+        }
+    }
+}
+
+#[test]
+fn what_was_not_deleted_is_said_of_the_plan_once_some_of_it_left() {
+    let refused = vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)];
+    let r = purged(report(3, 0), refused);
+    for (lang, by_plan, list) in [
+        (Lang::En, "Not deleted by this plan", "Not deleted by this plan: 2"),
+        (Lang::PtBr, "Não apagado por este plano", "Não apagados por este plano: 2"),
+    ] {
+        for gone in [&[][..], &["1"][..]] {
+            let since = Since { held: Default::default(), gone: gone.iter().map(|id| id.to_string()).collect(), bytes: None };
+            let rows = table(lang, &r, &Outcome::of(&r).since(&r, &since));
+            let label = if gone.is_empty() { lang.t(Msg::AppResultNotDeleted) } else { by_plan };
+            assert!(rows.iter().any(|(l, _)| l == label), "{lang:?} {gone:?}: {rows:?}");
+        }
+        assert_eq!(lang.fmt(Msg::AppResultNotDeletedList, &[("n", "2")]), list);
+    }
+}
+
+#[test]
+fn what_is_held_is_what_the_latest_list_says_also_where_nothing_of_this_result_left() {
+    for r in [report(2, 0), report(0, 2)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let since = Since { held: Default::default(), gone: Default::default(), bytes: Some(5 * MIB) };
+            let rows = table(lang, &r, &Outcome::of(&r).since(&r, &since));
+            assert_eq!(value(&rows, lang.t(Msg::AppResultHeld)), wdc_core::fmt::bytes(lang, 5 * MIB), "{} moved", r.moved);
+        }
+    }
 }

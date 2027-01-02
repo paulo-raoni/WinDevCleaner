@@ -1,16 +1,19 @@
 //! An answer means exactly what was seen: requests made the way the person and an agent make
 //! them, answered through the fake Windows Hello, over real folders.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use eframe::egui;
+
 use serde_json::json;
 use wdc_core::activity::Status;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::plan::Plan;
-use wdc_core::presence::Method;
-use wdc_core::quarantine;
+use wdc_core::plan::{Draft, Plan};
+use wdc_core::presence::{Method, Proof};
+use wdc_core::quarantine::{self, PurgeOutcome, PurgeRefusal, PurgeReport};
 use wdc_testkit::guard_assert;
 
 use crate::core::notice::Who;
@@ -803,4 +806,400 @@ fn a_request_that_ends_after_windows_hello_answered_says_nothing_of_its_window()
     f.core.fake.advance(Duration::from_secs(300));
     assert_eq!(status(&mut agent), TIMED_OUT);
     assert!(f.messages()[0].ends_with("nothing was changed."), "{:?}", f.messages());
+}
+
+/// Two or three real caches, moved by the person's own approval: the draft is still the one
+/// that was carried out.
+fn applied(name: &str, lang: Lang, caches: usize) -> (Fixture, Vec<PathBuf>, Arc<Draft>) {
+    let f = Fixture::new(name);
+    *f.core.lang.lock().unwrap() = lang;
+    let mut paths = vec![f.cache("CachedData"), f.cache_of("Cursor"), f.cache_of("Code - Insiders")];
+    paths.truncate(caches);
+    let plan = f.plan(&paths.iter().collect::<Vec<_>>());
+    // A scan from before the move, for what Space says has left it.
+    let roots = json!({ "roots": [f.base.join("u").to_string_lossy()] });
+    f.core.call_tool("scan", &roots, &Default::default()).unwrap();
+    // A move is timed in whole seconds: one in the scan's own second would count as before it.
+    std::thread::sleep(Duration::from_millis(1100));
+    let draft = Arc::new(Draft { plan, not_included: vec![] });
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(draft.clone()));
+    f.core.start_human_apply(false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the result", || result_shown(&f));
+    (f, paths, draft)
+}
+
+fn result_shown(f: &Fixture) -> bool {
+    f.core.shared.lock().unwrap().approval.last_apply.is_some()
+}
+
+fn drafted_hash(f: &Fixture) -> Option<String> {
+    match &f.core.shared.lock().unwrap().plan.draft {
+        Some(Ok(draft)) => Some(draft.plan.hash.clone()),
+        _ => None,
+    }
+}
+
+/// The id in the quarantine of what was moved from `path`.
+fn held_id(f: &Fixture, path: &Path) -> String {
+    let end = path.file_name().unwrap();
+    let held = quarantine::list(&f.data);
+    let found = held.iter().find(|e| Path::new(&e.original).file_name() == Some(end));
+    found.unwrap_or_else(|| panic!("{path:?} is not held: {held:?}")).id.clone()
+}
+
+/// A restore that this app does not make, as `wdc restore` does: the app has to read again.
+fn restore_outside(f: &Fixture, path: &Path) {
+    let id = held_id(f, path);
+    let proof = Proof::new(Method::AppApproval);
+    quarantine::restore(&f.data, &id, &f.core.fake.context.lock().unwrap(), &proof).unwrap();
+    assert!(path.exists());
+}
+
+#[test]
+fn a_result_whose_items_were_all_restored_goes_with_the_draft_that_was_carried_out() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (f, caches, draft) = applied(&format!("app-result-goes-{}", lang.tag()), lang, 2);
+        f.core.refresh_space();
+        assert_eq!(f.core.shared.lock().unwrap().space.left.len(), 2);
+        // The Quarantine screen's own Restore, which asks Windows Hello.
+        f.hello(true);
+        f.core.set_view(View::Quarantine);
+        until("Windows Hello to be known", || f.core.shared.lock().unwrap().quarantine.hello == Some(true));
+        for (n, cache) in caches.iter().enumerate() {
+            assert!(result_shown(&f), "it went with {n} of 2 restored");
+            let id = held_id(&f, cache);
+            let finished = f.core.shared.lock().unwrap().quarantine.finished();
+            f.core.start_restore(&id);
+            until("the question", || f.core.fake.messages().len() > n);
+            f.core.fake.answer(n, true);
+            until("the restore", || f.core.shared.lock().unwrap().quarantine.finished() > finished);
+        }
+        assert!(!result_shown(&f), "the result of what is back stays");
+        assert_eq!(drafted_hash(&f), None, "{} is offered again", draft.plan.hash);
+        f.core.set_view(View::Plan);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        assert!(window.find(lang.t(Msg::AppPlanNoneTitle)).is_some(), "{:#?}", window.widgets);
+        assert!(!window.widget(lang.t(Msg::AppDraftPlan)).disabled);
+        assert!(window.find(lang.t(Msg::AppResultOpen)).is_none() && !window.shows(lang.t(Msg::AppResultMoved)));
+        // Space: what came back has not left the scan.
+        f.core.refresh_space();
+        assert!(f.core.shared.lock().unwrap().space.left.is_empty());
+    }
+}
+
+#[test]
+fn a_result_with_some_items_restored_outside_says_how_many_when_plan_is_opened() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let (f, caches, draft) = applied(&format!("app-result-some-{}", lang.tag()), lang, 3);
+        f.core.set_view(View::Space);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        let one = lang.t(Msg::AppResultGoneOne).to_string();
+        for (restored, said) in [(1, one.clone()), (2, lang.fmt(Msg::AppResultGone, &[("n", "2")]))] {
+            restore_outside(&f, &caches[restored - 1]);
+            // Plan is opened from the navigation: the app reads the quarantine again.
+            window.click(lang.t(Msg::NavSpace));
+            window.draw();
+            window.click(lang.t(Msg::NavPlan));
+            window.draw();
+            assert!(window.find(&said).is_some(), "{restored}: {:#?}", window.widgets);
+            assert!(window.find(lang.t(Msg::AppResultOpen)).is_some(), "{:#?}", window.widgets);
+            assert_eq!(drafted_hash(&f), Some(draft.plan.hash.clone()));
+            if restored == 1 {
+                // What the quarantine holds is what is there now: two of the three.
+                let held: u64 = quarantine::list(&f.data).iter().map(|e| e.bytes_on_disk).sum();
+                window.open_details(lang);
+                window.key(egui::Key::End);
+                let held = wdc_core::fmt::bytes(lang, held);
+                assert!(window.find(&held).is_some(), "{held}: {:#?}", window.widgets);
+            }
+        }
+        assert!(window.find(&one).is_none());
+    }
+}
+
+#[test]
+fn a_draft_that_was_not_carried_out_stays_when_the_result_goes() {
+    let (f, caches, _) = applied("app-result-other-draft", Lang::En, 2);
+    let other = f.long_plan(1);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan: other.clone(), not_included: vec![] })));
+    caches.iter().for_each(|c| restore_outside(&f, c));
+    f.core.refresh_quarantine();
+    assert!(!result_shown(&f));
+    assert_eq!(drafted_hash(&f), Some(other.hash));
+}
+
+#[test]
+fn a_result_of_a_deletion_stays_when_the_rest_is_restored() {
+    let (f, caches, draft) = applied("app-result-deleted", Lang::En, 2);
+    // One of the two deleted for good by the apply itself: its report says so.
+    let deleted = held_id(&f, &caches[0]);
+    let proof = Proof::new(Method::AppApproval);
+    // Eight days on, past the quarantine's wait.
+    let later = wdc_core::time::now_unix_ms() / 1000 + 8 * 24 * 60 * 60;
+    let purge = quarantine::purge(&f.data, Some(std::slice::from_ref(&deleted)), false, later, &proof);
+    assert!(purge.items.iter().any(|i| i.purged), "{purge:?}");
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let report = Arc::make_mut(s.approval.last_apply.as_mut().unwrap());
+        report.purged_bytes = Some(purge.purged_bytes);
+        report.purge = Some(purge);
+        Arc::make_mut(&mut s.approval.since).held.remove(&deleted);
+    }
+    restore_outside(&f, &caches[1]);
+    f.core.refresh_quarantine();
+    assert!(result_shown(&f), "the result of a deletion went");
+    assert_eq!(drafted_hash(&f), Some(draft.plan.hash.clone()));
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    assert!(window.find(Lang::En.t(Msg::AppResultGoneOtherOne)).is_some(), "{:#?}", window.widgets);
+    assert!(window.find(Lang::En.t(Msg::AppResultOpen)).is_none(), "nothing of it is held");
+    assert!(window.find(Lang::En.t(Msg::AppResultSeeSpace)).is_some(), "{:#?}", window.widgets);
+    assert!(!window.shows("still take"), "{:#?}", window.widgets);
+}
+
+/// A deletion that failed half-way may have removed something for good, and what it left is
+/// still in the quarantine: the result stays when all of it is gone from there.
+#[test]
+fn a_result_of_a_deletion_that_failed_half_way_stays() {
+    let (f, caches, _) = applied("app-result-in-part", Lang::En, 1);
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        let report = Arc::make_mut(s.approval.last_apply.as_mut().unwrap());
+        let moved = report.items[0].moved.clone().unwrap();
+        let refused = Some(PurgeRefusal::DeleteFailed { error: "demonstration: access denied".into() });
+        let item = PurgeOutcome { id: moved.id, original: moved.original, bytes_on_disk: moved.bytes_on_disk, purged: false, refused };
+        report.purge = Some(PurgeReport { items: vec![item], purged_bytes: 0, volumes: vec![], quarantine_held_bytes: 0 });
+    }
+    restore_outside(&f, &caches[0]);
+    f.core.refresh_quarantine();
+    assert!(result_shown(&f), "the result of a deletion in part went");
+}
+
+#[test]
+fn a_result_does_not_go_while_a_request_waits() {
+    for end in ["rejected", TIMED_OUT] {
+        let (f, caches, _) = applied(&format!("app-result-waits-{end}"), Lang::En, 1);
+        let next = f.cache_of("Cursor");
+        let mut agent = Agent::connect(&f);
+        agent.apply(&f.plan(&[&next]), false);
+        let id = f.open_id();
+        restore_outside(&f, &caches[0]);
+        f.core.refresh_quarantine();
+        assert!(result_shown(&f), "{end}: it went under an open request");
+        match end {
+            TIMED_OUT => f.core.fake.advance(Duration::from_secs(300)),
+            _ => f.core.reject(id),
+        }
+        assert_eq!(status(&mut agent), end);
+        assert!(!result_shown(&f), "{end}: it stayed once the request was closed");
+    }
+}
+
+#[test]
+fn a_result_learns_of_a_restore_from_the_deletion_list_and_on_the_way_back_from_settings() {
+    for way in ["prepare", "settings"] {
+        let (f, caches, _) = applied(&format!("app-result-{way}"), Lang::En, 1);
+        if way == "prepare" {
+            f.core.set_view(View::Quarantine);
+            until("Windows Hello to be known", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+        } else {
+            f.core.set_view(View::Plan);
+            f.core.open_settings();
+        }
+        restore_outside(&f, &caches[0]);
+        assert!(result_shown(&f), "{way}: nothing was read yet");
+        if way == "prepare" {
+            let id = f.core.test_begin_prepare().expect("free to prepare");
+            f.core.test_prepare(id, true);
+        } else {
+            f.core.close_settings();
+        }
+        assert!(!result_shown(&f), "{way}");
+    }
+}
+
+fn since_gone(f: &Fixture) -> usize {
+    f.core.shared.lock().unwrap().approval.since.gone.len()
+}
+
+fn held_bytes_now(f: &Fixture) -> u64 {
+    quarantine::list(&f.data).iter().map(|e| e.bytes_on_disk).sum()
+}
+
+fn index(f: &Fixture) -> PathBuf {
+    f.data.join("quarantine").join("index.json")
+}
+
+/// The engine gives an empty list for an index it cannot read: by each way the app reads it, that
+/// is not "everything left".
+#[test]
+fn an_index_that_cannot_be_read_hides_neither_the_result_nor_the_draft() {
+    for broken in ["corrupt", "missing"] {
+        for way in ["refresh", "prepare", "restore"] {
+            let (f, caches, draft) = applied(&format!("app-result-index-{broken}-{way}"), Lang::En, 2);
+            f.hello(true);
+            f.core.set_view(View::Quarantine);
+            until("Windows Hello to be known", || f.core.shared.lock().unwrap().quarantine.hello == Some(true));
+            let first = held_id(&f, &caches[0]);
+            let written = std::fs::read_to_string(index(&f)).unwrap();
+            match broken {
+                "corrupt" => std::fs::write(index(&f), "[{").unwrap(),
+                _ => std::fs::remove_file(index(&f)).unwrap(),
+            }
+            match way {
+                "refresh" => f.core.refresh_quarantine(),
+                "prepare" => {
+                    let id = f.core.test_begin_prepare().expect("free to prepare");
+                    f.core.test_prepare(id, true);
+                }
+                _ => {
+                    let finished = f.core.shared.lock().unwrap().quarantine.finished();
+                    f.core.start_restore(&first);
+                    until("the question", || !f.core.fake.messages().is_empty());
+                    f.core.fake.answer(0, true);
+                    until("the restore", || f.core.shared.lock().unwrap().quarantine.finished() > finished);
+                }
+            }
+            let said = format!("{broken} {way}");
+            assert!(result_shown(&f), "{said}: a list that could not be read dropped the result");
+            assert_eq!(drafted_hash(&f), Some(draft.plan.hash.clone()), "{said}");
+            assert_eq!(since_gone(&f), 0, "{said}");
+            // Repaired, the screen is right.
+            std::fs::write(index(&f), &written).unwrap();
+            f.core.set_view(View::Plan);
+            f.core.refresh_quarantine();
+            let mut window = Window::new(&f, 1120.0, 900.0);
+            window.draw();
+            assert!(window.find(Lang::En.t(Msg::AppResultOpen)).is_some(), "{said}: {:#?}", window.widgets);
+            assert!(!window.shows("no longer in quarantine"), "{said}: {:#?}", window.widgets);
+            assert_eq!(since_gone(&f), 0, "{said}");
+        }
+    }
+}
+
+/// The list that was not believed is stored all the same: the next one that is says so even
+/// where it is equal to it.
+#[test]
+fn an_empty_list_that_is_believed_counts_after_one_that_was_not() {
+    for way in ["refresh", "prepare"] {
+        let (f, _, _) = applied(&format!("app-result-index-then-empty-{way}"), Lang::En, 1);
+        f.core.set_view(View::Quarantine);
+        until("Windows Hello to be known", || f.core.shared.lock().unwrap().quarantine.hello.is_some());
+        let read = || match way {
+            "refresh" => f.core.refresh_quarantine(),
+            _ => {
+                let id = f.core.test_begin_prepare().expect("free to prepare");
+                f.core.test_prepare(id, true);
+            }
+        };
+        std::fs::write(index(&f), "[{").unwrap();
+        read();
+        assert!(result_shown(&f), "{way}");
+        // All of it left, and the index says so.
+        std::fs::write(index(&f), "[]").unwrap();
+        read();
+        assert!(!result_shown(&f), "{way}: a real empty quarantine was not noted");
+    }
+}
+
+#[test]
+fn an_id_missing_from_the_list_right_after_the_apply_counts_as_held() {
+    let f = Fixture::new("app-result-missing-at-once");
+    let cache = f.cache("CachedData");
+    let plan = f.plan(&[&cache]);
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+    let (reached, at_read) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    *f.core.fake.after_read.lock().unwrap() = Some((reached, released));
+    f.core.start_human_apply(false);
+    let id = f.settle();
+    f.core.approve(id);
+    // The items are moved, and the list is not read yet.
+    at_read.recv_timeout(Duration::from_secs(60)).expect("the apply reads the quarantine");
+    std::fs::write(index(&f), "[]").unwrap();
+    release.send(()).unwrap();
+    until("the result", || result_shown(&f));
+    f.core.refresh_quarantine();
+    assert!(result_shown(&f), "an item the quarantine was never seen to hold counted as gone");
+    assert_eq!(since_gone(&f), 0);
+}
+
+/// A second apply, of one more cache, by the person.
+fn apply_more(f: &Fixture, path: &PathBuf) {
+    let plan = f.plan(&[path]);
+    let hash = plan.hash.clone();
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+    f.core.start_human_apply(false);
+    let id = f.settle();
+    f.core.approve(id);
+    until("the second result", || f.core.shared.lock().unwrap().approval.last_apply.as_ref().is_some_and(|r| r.plan_hash == hash));
+}
+
+#[test]
+fn held_in_quarantine_follows_what_left_also_where_it_is_not_this_results() {
+    for moved in [true, false] {
+        let (f, caches, _) = applied(&format!("app-result-held-others-{moved}"), Lang::En, 1);
+        let next = f.cache_of("Cursor");
+        if !moved {
+            // Gone before the approval: the apply moves nothing.
+            let plan = f.plan(&[&next]);
+            std::fs::remove_dir_all(&next).unwrap();
+            f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(Draft { plan, not_included: vec![] })));
+            f.core.start_human_apply(false);
+            let id = f.settle();
+            f.core.approve(id);
+            until("the second result", || f.core.shared.lock().unwrap().approval.last_apply.as_ref().is_some_and(|r| r.moved == 0));
+        } else {
+            apply_more(&f, &next);
+        }
+        restore_outside(&f, &caches[0]);
+        f.core.refresh_quarantine();
+        assert!(result_shown(&f));
+        assert_eq!(f.core.shared.lock().unwrap().approval.since.bytes, Some(held_bytes_now(&f)), "{moved}");
+        assert_eq!(held_bytes_now(&f) > 0, moved);
+    }
+}
+
+#[test]
+fn not_now_back_to_the_result_reads_the_quarantine_again() {
+    let (f, caches, _) = applied("app-result-not-now", Lang::En, 2);
+    // Plan's balloon stands where there is no result yet: the result is put aside for the press.
+    let report = {
+        let mut s = f.core.shared.lock().unwrap();
+        s.plan.draft = None;
+        s.approval.last_apply.take()
+    };
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.wait(1.0);
+    window.click(Lang::En.t(Msg::AskDoPlan));
+    window.draw();
+    assert!(f.core.shared.lock().unwrap().view == View::Agent);
+    f.core.shared.lock().unwrap().approval.last_apply = report;
+    restore_outside(&f, &caches[0]);
+    assert_eq!(since_gone(&f), 0, "nothing was read yet");
+    window.wait(1.0);
+    window.click(Lang::En.t(Msg::ConnectNotNow));
+    window.draw();
+    assert!(window.find(Lang::En.t(Msg::AppResultGoneOne)).is_some(), "{:#?}", window.widgets);
+}
+
+#[test]
+fn the_way_from_space_to_the_plan_reads_the_quarantine_again() {
+    let (f, caches, _) = applied("app-result-from-space", Lang::En, 2);
+    f.core.set_view(View::Space);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    restore_outside(&f, &caches[0]);
+    assert_eq!(since_gone(&f), 0, "nothing was read yet");
+    window.wait(1.0);
+    window.click(Lang::En.t(Msg::AppSpaceSee));
+    window.draw();
+    assert!(window.find(Lang::En.t(Msg::AppResultGoneOne)).is_some(), "{:#?}", window.widgets);
 }

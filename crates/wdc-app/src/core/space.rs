@@ -94,6 +94,10 @@ pub struct State {
     pub quarantine: Option<String>,
     /// How far the running scan is, folder by folder.
     pub reading: Option<Reading>,
+    /// Counts the scans started, and the number of the one that gave the loaded result: the
+    /// screen tells by it whether a result is of the scan it watched.
+    pub scans: u64,
+    pub loaded_scan: u64,
     /// What the screen should show, taken once: a folder opened and the small ones listed.
     pub show: Option<Show>,
 }
@@ -181,7 +185,7 @@ impl AppCore {
     pub(crate) fn scan(&self, by: ScanBy, args: &tools::ScanArgs, cancel: Option<&AtomicBool>) -> Value {
         let _one_at_a_time = self.scan_lock.lock().unwrap();
         let _background = wdc_core::background::ThreadBackground::enter();
-        self.announce(by.clone(), args.target.clone(), || Reading::of(args));
+        let number = self.announce(by.clone(), args.target.clone(), || Reading::of(args));
         let mut on_progress = |p: &Progress| self.scan_progress(p);
         let (report, summary) = tools::run_scan(args, &self.data_dir, Some(&mut on_progress), cancel);
         let children = report.children_index();
@@ -199,6 +203,7 @@ impl AppCore {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = None;
             s.space.reading = None;
+            s.space.loaded_scan = number;
             s.space.default_scope = args.default_scope;
             s.space.disk = disk;
             s.space.held = held;
@@ -222,16 +227,20 @@ impl AppCore {
 
     /// Says that a scan runs, and then lists its folders: listing takes a while, and a second
     /// click in that while must find the scan running. The list is asked before the walk starts,
-    /// so that its reports can be told apart folder by folder.
-    fn announce(&self, by: ScanBy, target: String, list: impl FnOnce() -> Reading) {
-        {
+    /// so that its reports can be told apart folder by folder. Gives the scan's number.
+    fn announce(&self, by: ScanBy, target: String, list: impl FnOnce() -> Reading) -> u64 {
+        let number = {
             let mut s = self.shared.lock().unwrap();
             s.space.scanning = Some(ScanProgress { by, target, progress: Progress::default() });
             s.space.reading = None;
-        }
+            s.space.scans += 1;
+            s.space.scans
+        };
         self.ctx.request_repaint();
-        let reading = list();
+        let mut reading = list();
+        reading.scan = number;
         self.shared.lock().unwrap().space.reading = Some(reading);
+        number
     }
 
     /// Keeps the figures of the running scan, and asks for the redraw that shows the latest
@@ -613,28 +622,94 @@ pub fn files_key(path: &str) -> String {
 }
 
 /// The places of the palette that the named parts of the top have, by folder: one keeps its
-/// place for as long as it is named.
+/// place for as long as it is named, and has the one of the last result of the same place back.
 #[derive(Clone, Debug, Default)]
-pub struct Places(HashMap<String, usize>);
+pub struct Places {
+    held: HashMap<String, usize>,
+    /// What the last result of this place had.
+    recalled: HashMap<String, usize>,
+}
 
 impl Places {
+    /// Takes the places that [`Remembered`] has for what is now scanned or shown.
+    pub fn recall(&mut self, recalled: HashMap<String, usize>) {
+        self.recalled = recalled;
+    }
+
     /// The place of each of `named`, at most [`PLACES`] of them. With `others` the last place is
-    /// theirs, and no named one has it.
+    /// theirs, and no named one has it: the one exception to a folder keeping its colour. One
+    /// that had it takes a free one while there are others, and has it back when there are none,
+    /// unless a result with others was remembered meanwhile: that keeps the place it took.
     pub fn assign(&mut self, named: &[String], others: bool) -> Vec<usize> {
         let limit = if others { SEGMENTS } else { PLACES };
-        self.0.retain(|folder, &mut place| place < limit && named.contains(folder));
+        self.held.retain(|folder, &mut place| place < limit && named.contains(folder));
+        // A remembered folder takes its own place, from a newcomer that had it while it was
+        // not shown.
+        for folder in named {
+            if let Some(&place) = self.recalled.get(folder).filter(|&&p| p < limit) {
+                self.held.retain(|_, p| *p != place);
+                self.held.insert(folder.clone(), place);
+            }
+        }
         named
             .iter()
             .map(|folder| {
-                if let Some(&place) = self.0.get(folder) {
+                if let Some(&place) = self.held.get(folder) {
                     return place;
                 }
-                let place = (0..limit).find(|p| !self.0.values().any(|v| v == p)).unwrap_or(0);
-                self.0.insert(folder.clone(), place);
+                // A newcomer takes one that no remembered folder has, while there is one.
+                let place = (0..limit)
+                    .filter(|p| !self.held.values().any(|v| v == p))
+                    .min_by_key(|p| self.recalled.values().any(|v| v == p))
+                    .unwrap_or(0);
+                self.held.insert(folder.clone(), place);
                 place
             })
             .collect()
     }
+
+    /// The place whose colour the joined small parts of a ring with no others take: the highest
+    /// not `drawn` that no remembered folder has, or that folder would change it on arriving.
+    /// Where every one not drawn is remembered, the highest not drawn.
+    pub fn spare(&self, drawn: &[usize]) -> usize {
+        (0..PLACES)
+            .rev()
+            .filter(|p| !drawn.contains(p))
+            .min_by_key(|p| self.recalled.values().any(|v| v == p))
+            .unwrap_or(SEGMENTS)
+    }
+}
+
+/// How many places scanned have their colours remembered.
+const REMEMBERED: usize = 4;
+
+/// The colours of the last result of each of the last places scanned, the newest first: a place
+/// is its roots. In memory only.
+#[derive(Default)]
+pub struct Remembered(Vec<(Vec<String>, HashMap<String, usize>)>);
+
+impl Remembered {
+    /// Keeps what a result's top has; the oldest place goes.
+    pub fn keep(&mut self, report: &ScanReport, places: &Places) {
+        let roots = root_keys(report);
+        self.0.retain(|(of, _)| *of != roots);
+        self.0.insert(0, (roots, places.held.clone()));
+        self.0.truncate(REMEMBERED);
+    }
+
+    /// What a result's place had.
+    pub fn of(&self, report: &ScanReport) -> HashMap<String, usize> {
+        self.of_roots(&root_keys(report))
+    }
+
+    /// What the place with exactly these roots had, as [`Reading`] and a report's roots are keyed.
+    pub fn of_roots(&self, roots: &[String]) -> HashMap<String, usize> {
+        self.0.iter().find(|(of, _)| of == roots).map(|(_, places)| places.clone()).unwrap_or_default()
+    }
+}
+
+fn root_keys(report: &ScanReport) -> Vec<String> {
+    report.roots.iter().map(|r| key(&r.path)).collect()
 }
 
 // The running scan, folder by folder.
@@ -675,6 +750,10 @@ pub struct Done {
 /// figures are approximate.
 #[derive(Clone, Debug, Default)]
 pub struct Reading {
+    /// The roots of the scan, keyed as its report's are: the place it is of.
+    pub(crate) roots: Vec<String>,
+    /// The scan's number (`State::scans`).
+    pub(crate) scan: u64,
     /// The top folders in walk order.
     pub folders: Vec<Top>,
     /// The order is known: with several threads it is not.
@@ -689,26 +768,42 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// `folders` are names and paths, in walk order.
+    /// `folders` are names and paths, in walk order. Their parents stand for the roots, which
+    /// [`Reading::of`] knows and sets itself.
     pub fn new(folders: Vec<(String, String)>, ordered: bool) -> Reading {
-        let folders = folders.into_iter().map(|(name, path)| Top { name, path: key(&path) }).collect();
-        Reading { folders, ordered, ..Default::default() }
+        let folders: Vec<Top> = folders.into_iter().map(|(name, path)| Top { name, path: key(&path) }).collect();
+        let mut roots: Vec<String> = Vec::new();
+        for parent in folders.iter().map(|f| parent_of(&f.path)) {
+            if !roots.iter().any(|r| r == parent) {
+                roots.push(parent.to_string());
+            }
+        }
+        Reading { roots, folders, ordered, ..Default::default() }
+    }
+
+    /// The same scan with its roots given, as a test of several roots needs.
+    #[cfg(test)]
+    pub fn rooted(mut self, roots: &[&str]) -> Reading {
+        self.roots = roots.iter().map(|r| key(r)).collect();
+        self
     }
 
     /// The top folders of a scan about to start: those of the opened root, one level, and the
-    /// other roots as themselves. None where they cannot be read.
+    /// other roots as themselves. None where they cannot be read. The roots are written as the
+    /// report will write them: absolute, then keyed.
     fn of(args: &tools::ScanArgs) -> Reading {
         let roots = &args.options.roots;
         let excluded: Vec<String> = args.options.excluded.iter().map(|e| key(&e.to_string_lossy())).collect();
+        let absolute: Vec<_> = roots.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())).collect();
+        let keys: Vec<String> = absolute.iter().map(|r| key(&r.to_string_lossy())).collect();
         let mut folders = Vec::new();
-        for (n, root) in roots.iter().enumerate() {
-            let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+        for (n, root) in absolute.iter().enumerate() {
             let display = root.to_string_lossy().into_owned();
             if n > 0 || (roots.len() > 1 && !args.default_scope) {
                 folders.push((display.clone(), display));
                 continue;
             }
-            let Ok(listing) = std::fs::read_dir(&root) else { return Reading::default() };
+            let Ok(listing) = std::fs::read_dir(root) else { return Reading { roots: keys, ..Default::default() } };
             for entry in listing.flatten() {
                 // A link is not a folder here: it is not followed.
                 if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -719,7 +814,7 @@ impl Reading {
                 }
             }
         }
-        Reading::new(folders, args.options.jobs <= 1)
+        Reading { roots: keys, ..Reading::new(folders, args.options.jobs <= 1) }
     }
 
     /// Whether folders can be said to be done.
@@ -1126,6 +1221,26 @@ mod tests {
     }
 
     #[test]
+    fn the_colours_of_the_last_places_alone_are_remembered() {
+        let root = |path: &str| RootReport { path: path.into(), node: Some(0), bytes_on_disk: 0, files: 0, is_link: false, error: None };
+        let at = |path: &str| ScanReport { roots: vec![root(path)], ..report() };
+        let mut places = Places::default();
+        places.assign(&["demo".to_string()], false);
+        let mut remembered = Remembered::default();
+        for n in 0..4 {
+            remembered.keep(&at(&format!(r"C:\demo-{n}")), &places);
+        }
+        // The same place again takes no room of another.
+        remembered.keep(&at(r"C:\demo-3"), &places);
+        assert_eq!(remembered.0.len(), 4);
+        assert!(!remembered.of(&at(r"C:\demo-0")).is_empty());
+        remembered.keep(&at(r"C:\demo-4"), &places);
+        assert_eq!(remembered.0.len(), 4, "no larger than its bound");
+        assert!(remembered.of(&at(r"C:\demo-0")).is_empty(), "the oldest goes");
+        assert!(!remembered.of(&at(r"C:\demo-1")).is_empty());
+    }
+
+    #[test]
     fn a_scan_lists_what_is_done_as_its_result_will() {
         let folders = (0..8).map(|i| (format!("demo-{i}"), format!(r"C:\Users\demo\demo-{i}"))).collect();
         let mut reading = Reading::new(folders, true);
@@ -1202,6 +1317,20 @@ mod tests {
         step(&mut r, &mut high, r"C:\Users\demo\c", 9);
         assert!(!r.known() && r.current().is_none() && r.done.is_empty());
         assert!(!Reading::new(Vec::new(), true).known());
+    }
+
+    #[test]
+    fn the_roots_of_a_scan_are_written_as_its_report_writes_them() {
+        let base = std::env::temp_dir().join(format!("wdc-roots-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        // Several roots, one with a trailing separator, and a relative one.
+        let slashed = format!("{}{}", base.to_string_lossy(), std::path::MAIN_SEPARATOR);
+        let roots = [slashed, base.join("a").to_string_lossy().into_owned(), "src".into()];
+        let args = tools::parse_scan_args(&serde_json::json!({ "roots": roots })).unwrap();
+        let reading = Reading::of(&args);
+        assert_eq!(reading.roots.len(), 3);
+        assert_eq!(reading.roots, root_keys(&scan(&args.options, None, None)));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -1411,6 +1540,21 @@ mod tests {
             reading(true)
         });
         assert!(f.core.shared.lock().unwrap().space.reading.is_some());
+    }
+
+    #[test]
+    fn a_result_has_the_number_its_scans_folders_had() {
+        let f = crate::testing::Fixture::new("space-numbers");
+        let folder = f.base.join("u");
+        std::fs::create_dir_all(&folder).unwrap();
+        let args = serde_json::json!({ "roots": [folder.to_string_lossy()] });
+        for number in 1..=2 {
+            f.core.call_tool("scan", &args, &AtomicBool::new(false)).unwrap();
+            assert_eq!(f.core.shared.lock().unwrap().space.loaded_scan, number);
+        }
+        f.core.announce(ScanBy::Human, "demo".into(), || reading(true));
+        let s = f.core.shared.lock().unwrap();
+        assert_eq!((s.space.reading.as_ref().unwrap().scan, s.space.loaded_scan), (3, 2));
     }
 
     #[test]

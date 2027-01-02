@@ -37,11 +37,20 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - While you decide, the agent's calls do not switch the screen; a notice says which screens changed.
 - Where a request, a confirmation or the notices do not fit, a scroll bar is always visible.
 - A deletion that could not be completed says that part of the item may be gone.
+- The app asks the graphics card for less memory.
+- The strip at the top shows the last call of the connected agent only, and none once it has gone.
+- The Plan screen's result follows the quarantine: what has left it is no longer said to be there, and a result with nothing left goes.
+- What a plan left out is grouped by rule and reason in "Details", and each group opens to its paths.
 
 ### Fixed
 
 - `wdc mcp` works with clients of the MCP revision 2026-07-28 as well as older ones.
 - A paused agent that leaves ends its session: the pause is cleared, its waiting call is not run and another agent can connect.
+- The smallest window size holds on a monitor of another scale.
+- Screen readers are no longer offered to press plain text, and Tab no longer stops on the assistant panel's background and header.
+- What a row opens no longer touches the row's focus ring.
+- Explain's empty page names the control that explains a folder.
+- A folder keeps its colour in Space from one scan of the same place to the next.
 
 ## [1.0.0] - 2026-11-29
 

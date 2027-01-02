@@ -79,6 +79,12 @@ messages! {
     AppLeftOutCountOne =>
         "1 item was left out, at the end of the list.",
         "1 item ficou de fora, no fim da lista.";
+    AppLeftOutGroup =>
+        "{n} items",
+        "{n} itens";
+    AppLeftOutShow =>
+        "Show or hide the paths",
+        "Mostrar ou ocultar os caminhos";
     AppLeftOut =>
         "Left out of the plan",
         "Ficaram de fora do plano";

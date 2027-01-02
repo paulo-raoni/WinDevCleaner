@@ -643,8 +643,8 @@ impl Assistant {
                 let at = |v: f32| f64::from(v);
                 n.set_bounds(egui::accesskit::Rect { x0: at(rect.left()), y0: at(rect.top()), x1: at(rect.right()), y1: at(rect.bottom()) });
             });
-            // What is under it takes nothing from the pointer.
-            ui.interact(rect, part("ground"), Sense::click_and_drag());
+            // What is under it takes nothing from the pointer. No focus: a ground is no stop of Tab.
+            ui.interact(rect, part("ground"), Sense::CLICK | Sense::DRAG);
             let radius = if side { 0.0 } else { d.pick(14.0, 11.0, 10.0) };
             if !side && !p.high_contrast {
                 let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(80) };
@@ -700,8 +700,9 @@ impl Assistant {
         let pad = d.pick(6.0, 4.0, 3.0);
         let floating = matches!(layout, Layout::Beside(_) | Layout::Over(_));
         if floating {
-            // Under its buttons: a press on one of them is theirs.
-            let drag = ui.interact(rect, part("bar"), Sense::drag());
+            // Under its buttons: a press on one of them is theirs. The keyboard moves it by its grip,
+            // so the bar takes no focus.
+            let drag = ui.interact(rect, part("bar"), Sense::DRAG);
             if drag.hovered() || drag.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
             }

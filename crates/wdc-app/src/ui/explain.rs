@@ -185,7 +185,7 @@ impl Screen {
     /// The verdict, or that nothing is explained, is the title.
     pub(in crate::ui) const OWNS_TITLE: bool = true;
 
-    /// "Explain": the latest explanation, by the human's "?" or by an agent.
+    /// "Explain": the latest explanation, asked by the person or by an agent.
     pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>) {
         let (e, opened, entered) = {
             let s = core.shared.lock().unwrap();

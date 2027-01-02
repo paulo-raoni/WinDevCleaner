@@ -28,7 +28,7 @@ use super::kit::{Density, Icon, Palette, Text};
 use super::list;
 use super::system::rows::SHARE_FROM;
 use crate::core::notice::{shown_name, shown_path};
-use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Segment};
+use crate::core::space::{self, Aside, Disk, EntryKind, Item, Level, Places, Reading, Remembered, Segment};
 use crate::core::{AppCore, Loaded, ScanBy, ScanProgress, View};
 
 /// How far under the first run's words its button stands.
@@ -99,6 +99,12 @@ pub(super) struct Screen {
     still: Option<u64>,
     /// The palette's places of the top's named folders.
     places: Places,
+    /// The colours of the last results, for the next scan of the same place.
+    remembered: Remembered,
+    /// The number and roots of the scan looked up in them, until its result is drawn.
+    looked: Option<(u64, Vec<String>)>,
+    /// The result's colours are to be remembered when its top is next drawn.
+    unkept: bool,
     /// The colour each part of the ring was last drawn in: a leaving one keeps it.
     tones: HashMap<Key, usize>,
 }
@@ -289,10 +295,11 @@ impl Screen {
     }
 
     /// A scan, or a result that no scan on this screen led to, starts the colours and the ring
-    /// afresh.
+    /// afresh; what is remembered of its place is then taken back.
     fn afresh(&mut self) {
         self.epoch += 1;
         self.places = Places::default();
+        self.looked = None;
         self.tones.clear();
     }
 
@@ -319,6 +326,11 @@ impl Screen {
             self.still = self.watched.then_some(self.result);
             if !std::mem::take(&mut self.watched) {
                 self.afresh();
+            }
+            // The result of the scan looked up keeps what was recalled for it: a stopped one
+            // lacks some of that scan's roots. Any other looks its own up.
+            if self.looked.take().is_none_or(|(scan, _)| scan != s.space.loaded_scan) {
+                self.places.recall(self.remembered.of(&loaded.report));
             }
             self.seen_focus = s.space.focus_seq;
             self.go(None);
@@ -354,6 +366,7 @@ impl Screen {
             let aside = Aside { held: &held, left: &left, folder: folder.as_deref() };
             let level = space::level(&loaded.report, &loaded.children, &loaded.real, &aside, default_scope, self.at);
             let segments = space::segments(&level);
+            self.unkept = true;
             self.computed = Some(Computed {
                 report: loaded.report.clone(),
                 at: self.at,
@@ -459,6 +472,10 @@ impl Screen {
             None => self.places.assign(&folders, others),
             Some(_) => (0..folders.len()).collect(),
         };
+        // A result alone is remembered, and not that of a scan that was stopped or read nothing.
+        if self.at.is_none() && std::mem::take(&mut self.unkept) && !report.cancelled && !folders.is_empty() {
+            self.remembered.keep(report, &self.places);
+        }
         if others {
             tones.push(if self.at.is_none() { space::SEGMENTS } else { folders.len() });
         }
@@ -569,6 +586,17 @@ impl Screen {
             files: Some((counted(lang, sp.progress.files, Msg::AppSpaceFileOne, Msg::AppSpaceFiles), scan_figures(lang, sp))),
             ..Page::default()
         };
+        // Looked up by the scan's roots, and again where they are others: a scan can follow
+        // another with no frame between. Also where no order is known, for the result.
+        if let Some(reading) = reading {
+            match &mut self.looked {
+                Some((scan, roots)) if *roots == reading.roots => *scan = reading.scan,
+                looked => {
+                    self.places.recall(self.remembered.of_roots(&reading.roots));
+                    *looked = Some((reading.scan, reading.roots.clone()));
+                }
+            }
+        }
         let Some(reading) = reading.filter(|r| r.known()) else {
             let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
             page.lead = lang.fmt(Msg::AppSpaceReadingName, &[("name", &shown_path(short(current)))]);
@@ -595,7 +623,7 @@ impl Screen {
         // part's that is drawn.
         let drawn: Vec<usize> =
             named.iter().zip(&places).filter(|(part, _)| page.ring.list.iter().any(|p| p.0 == part.0)).map(|(_, &p)| p).collect();
-        let joined = (0..space::PLACES).rev().find(|p| !drawn.contains(p)).unwrap_or(space::SEGMENTS);
+        let joined = self.places.spare(&drawn);
         page.ring.tones = page
             .ring
             .list
@@ -1426,6 +1454,8 @@ impl Screen {
 /// Opens the Plan screen, with a draft where there is nothing to show there: drafting only
 /// reads.
 fn see_the_plan(core: &Arc<AppCore>) {
+    // As the navigation does on opening Plan.
+    core.refresh_quarantine();
     let empty = {
         let s = core.shared.lock().unwrap();
         let idle = s.approval.approval.is_none() && s.approval.running.is_empty() && s.approval.last_apply.is_none();

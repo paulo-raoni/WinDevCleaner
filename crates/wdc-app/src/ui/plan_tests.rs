@@ -18,7 +18,7 @@ use crate::platform::{Settings, SystemColors};
 use crate::ui::kit::palette::tests::contrast;
 use crate::ui::kit::disk::radii;
 use crate::ui::kit::{Density, Palette};
-use crate::testing::{until, Agent, Fixture, Window};
+use crate::testing::{hostile, shows_and_never_obeys, until, Agent, Fixture, Window};
 
 const SIZES: [(f32, f32); 2] = [(1120.0, 720.0), (640.0, 400.0)];
 
@@ -169,6 +169,7 @@ fn every_item_left_out_can_be_read() {
             let mut window = Window::new(&f, width, height);
             window.draw();
             window.open_details(Lang::En);
+            window.open_group(Lang::En);
             let read = read_through(&mut window);
             for n in 0..60 {
                 let path = format!(r"C:\Users\demo\left-out-{n:02}");
@@ -693,4 +694,340 @@ fn the_act_of_a_drafted_plan_is_made_once_for_each_draft() {
         window.frame(Vec::new());
     }
     assert_eq!(made(), made_before + 1, "one act for a new draft");
+}
+
+/// `counts` items of each rule and reason, left out of a draft that the Plan screen shows.
+fn left_out_of(name: &str, counts: &[(usize, Option<&str>, WhyNot)], lang: Lang) -> Fixture {
+    let f = drafted(name, 2, 0, lang);
+    let not_included = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(g, (n, rule, why))| (0..*n).map(move |i| NotIncluded { path: out_path(g, i), rule_id: rule.map(Into::into), why_not: vec![why.clone()] }))
+        .collect();
+    let draft = Draft { plan: Plan::new(f.long_plan(2).items, 0), not_included };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    f
+}
+
+fn out_path(group: usize, i: usize) -> String {
+    format!(r"C:\Users\demo\out-{group}-{i:03}")
+}
+
+/// 428 items of three rules, the smallest given first.
+fn three_rules() -> [(usize, Option<&'static str>, WhyNot); 3] {
+    [
+        (78, Some("playwright-browsers"), WhyNot::NothingToFree),
+        (200, Some("temp-old"), WhyNot::NothingToFree),
+        (150, Some("vscode-obsolete-extension"), WhyNot::NotFullyReadable),
+    ]
+}
+
+/// The buttons of the three rows, in the order they stand, and which of `three_rules` each is.
+fn three_rows(lang: Lang) -> [(String, usize, usize); 3] {
+    let said: [&str; 3] = match lang {
+        Lang::En => [
+            "Show or hide the paths. 200 items. Old temporary items. Deleting it would free nothing",
+            "Show or hide the paths. 150 items. Old VS Code extensions. Its size is incomplete: some of it could not be read",
+            "Show or hide the paths. 78 items. Playwright downloads. Deleting it would free nothing",
+        ],
+        Lang::PtBr => [
+            "Mostrar ou ocultar os caminhos. 200 itens. Itens temporários antigos. Apagar não liberaria nada",
+            "Mostrar ou ocultar os caminhos. 150 itens. Extensões antigas do VS Code. O tamanho está incompleto: parte dele não pôde ser lida",
+            "Mostrar ou ocultar os caminhos. 78 itens. Downloads do Playwright. Apagar não liberaria nada",
+        ],
+    };
+    let [a, b, c] = said.map(str::to_string);
+    [(a, 1, 200), (b, 2, 150), (c, 0, 78)]
+}
+
+fn paths_named(window: &Window) -> usize {
+    window.widgets.iter().filter(|w| w.text.starts_with(r"C:\Users\demo\out-")).count()
+}
+
+#[test]
+fn what_was_left_out_is_one_closed_row_for_each_rule_and_reason() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = left_out_of(&format!("left-rows-{width}-{}", lang.tag()), &three_rules(), lang);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            window.open_details(lang);
+            let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(lang.t(Msg::AppLeftOutShow))).cloned().collect();
+            rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+            let names: Vec<&str> = rows.iter().map(|w| w.text.as_str()).collect();
+            let expected = three_rows(lang);
+            assert_eq!(names, expected.iter().map(|(said, ..)| said.as_str()).collect::<Vec<_>>(), "{width}");
+            assert!(rows.iter().all(|w| w.role == Role::Button && w.expanded == Some(false)), "{rows:?}");
+            assert_eq!(expected.iter().map(|(.., n)| n).sum::<usize>(), 428);
+            assert_eq!(paths_named(&window), 0, "closed by default");
+            read_through(&mut window);
+            nothing_is_cut_at_a_side(&window, &format!("{width} {lang:?}"));
+        }
+    }
+}
+
+#[test]
+fn every_path_of_a_row_is_reached_by_click_and_by_keyboard() {
+    for (width, height) in SIZES {
+        let f = left_out_of(&format!("left-reach-{width}"), &three_rules(), Lang::En);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        window.open_details(Lang::En);
+        for (said, group, n) in three_rows(Lang::En) {
+            for key in [None, Some(Key::Enter), Some(Key::Space)] {
+                let turn = |window: &mut Window| {
+                    window.key(Key::Home);
+                    match key {
+                        None => {
+                            window.key(Key::End);
+                            // The row may stand above the end, where the one before it is open.
+                            for _ in 0..40 {
+                                if window.find(&said).is_some_and(|w| w.rect.top() >= 60.0 && w.rect.bottom() <= height - 20.0) {
+                                    break;
+                                }
+                                window.key(Key::PageUp);
+                            }
+                            window.click(&said);
+                        }
+                        Some(key) => {
+                            window.tab_to_named(&said);
+                            window.key(key);
+                        }
+                    }
+                    window.draw();
+                };
+                turn(&mut window);
+                assert_eq!(window.widget(&said).expanded, Some(true), "{width} {key:?} {said}");
+                // Each has its name, in sight or not.
+                assert_eq!(paths_named(&window), n, "{width} {key:?}");
+                let read = read_through(&mut window);
+                for i in 0..n {
+                    assert!(read.contains(&out_path(group, i)), "{width} {key:?}: {} is not reached", out_path(group, i));
+                }
+                turn(&mut window);
+                assert_eq!(window.widget(&said).expanded, Some(false), "{width} {key:?} {said}");
+                assert_eq!(paths_named(&window), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn one_item_of_its_kind_shows_its_path_and_reason_at_once() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let f = left_out_of(&format!("left-one-{}", lang.tag()), &[(1, Some("temp-old"), WhyNot::NothingToFree)], lang);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        window.open_details(lang);
+        assert!(window.find(&out_path(0, 0)).is_some(), "{:#?}", window.widgets);
+        assert!(window.find(&WhyNot::NothingToFree.text(lang)).is_some(), "{:#?}", window.widgets);
+        assert!(!window.shows(lang.t(Msg::AppLeftOutShow)), "{:#?}", window.widgets);
+    }
+}
+
+#[test]
+fn with_no_rule_the_reason_leads_the_row() {
+    let cases = [
+        (Lang::En, "Show or hide the paths. 3 items. No rule knows this path"),
+        (Lang::PtBr, "Mostrar ou ocultar os caminhos. 3 itens. Nenhuma regra conhece este caminho"),
+    ];
+    for (lang, said) in cases {
+        // A rule this version does not have has no words either.
+        let counts = [(2, None, WhyNot::NoRule), (1, Some("demo-local-rule"), WhyNot::NoRule)];
+        let f = left_out_of(&format!("left-no-rule-{}", lang.tag()), &counts, lang);
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        window.open_details(lang);
+        window.key(Key::End);
+        assert!(window.find(said).is_some(), "{:#?}", window.widgets);
+        let lead = said.rsplit(". ").next().unwrap();
+        assert!(window.painted.iter().any(|p| p.text == lead), "{lead}: {:#?}", window.painted);
+    }
+}
+
+#[test]
+fn the_left_out_groups_are_made_once_and_only_paths_in_sight_are_laid_out() {
+    let f = left_out_of("left-once", &three_rules(), Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.open_details(Lang::En);
+    window.open_group(Lang::En);
+    let made = || crate::ui::left_out::BUILDS.with(|b| b.get());
+    let laid = || crate::ui::left_out::LAID.with(|l| l.get());
+    let (built, before) = (made(), laid());
+    assert!(built > 0);
+    window.frame(Vec::new());
+    assert_eq!(made(), built, "groups made on a later frame");
+    // Of the 200 that are open.
+    assert!(laid() - before < 80, "{} paths laid out in one frame", laid() - before);
+    assert_eq!(paths_named(&window), 200);
+    // Another language makes them again, once, and what was open stays open.
+    *f.core.lang.lock().unwrap() = Lang::PtBr;
+    window.draw();
+    window.frame(Vec::new());
+    assert_eq!(made(), built + 1);
+    assert_eq!(window.widget(&three_rows(Lang::PtBr)[0].0).expanded, Some(true));
+}
+
+/// The focus ring stands outside a group's row: its first path leaves it room.
+#[test]
+fn the_ring_of_an_open_group_does_not_meet_its_first_path() {
+    let mut wrong = Vec::new();
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0), (320.0, 200.0)] {
+        let f = left_out_of(&format!("left-ring-{width}"), &three_rules(), Lang::En);
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        window.open_details(Lang::En);
+        let (said, group, _) = three_rows(Lang::En)[0].clone();
+        let id = window.tab_to_named(&said);
+        window.key(Key::Enter);
+        window.draw();
+        let head = window.rect_of(id);
+        let focus = Palette::dark().focus;
+        let ring = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus => Some(r.rect),
+            _ => None,
+        });
+        let ring = ring.unwrap_or_else(|| panic!("{width}: no ring round {head:?}"));
+        let first = window.widget(&out_path(group, 0)).rect;
+        assert!(first.top() >= head.bottom() - 0.5, "{width}: the first path is under the row: {first:?} {head:?}");
+        if ring.intersects(first) {
+            wrong.push(format!("{width}: ring {ring:?} meets the first path {first:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn one_rule_with_two_reasons_makes_two_rows_each_with_its_own_reason_and_count() {
+    let counts = [(3, Some("temp-old"), WhyNot::NothingToFree), (2, Some("temp-old"), WhyNot::NotFullyReadable)];
+    let f = left_out_of("left-two-reasons", &counts, Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.open_details(Lang::En);
+    let mut rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(Lang::En.t(Msg::AppLeftOutShow))).cloned().collect();
+    rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+    let names: Vec<&str> = rows.iter().map(|w| w.text.as_str()).collect();
+    let expected = [
+        "Show or hide the paths. 3 items. Old temporary items. Deleting it would free nothing",
+        "Show or hide the paths. 2 items. Old temporary items. Its size is incomplete: some of it could not be read",
+    ];
+    assert_eq!(names, expected);
+}
+
+/// A path and the path a reason names are the disk's own words: shown, never obeyed, whether
+/// their item is alone or in a group.
+#[test]
+fn hostile_paths_of_what_was_left_out_are_never_shown_raw() {
+    for (n, tags) in [(1, ["one", "one-to"]), (3, ["many", "many-to"])] {
+        let f = drafted(&format!("left-hostile-{n}"), 2, 0, Lang::En);
+        let [tag, to] = tags;
+        let why = WhyNot::ResolvesOutsideAllowedRoots { final_path: format!(r"D:\{}", hostile(to)) };
+        let item = NotIncluded { path: format!(r"C:\Users\demo\{}", hostile(tag)), rule_id: Some("temp-old".into()), why_not: vec![why] };
+        let draft = Draft { plan: Plan::new(f.long_plan(2).items, 0), not_included: vec![item; n] };
+        f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+        let mut window = Window::new(&f, 1120.0, 720.0);
+        window.draw();
+        window.open_details(Lang::En);
+        if n > 1 {
+            window.open_group(Lang::En);
+        }
+        window.key(Key::End);
+        shows_and_never_obeys(&window, &tags);
+        let raw: Vec<&String> = window.runs.iter().chain(&window.read).filter(|t| t.contains('\u{202e}')).collect();
+        assert!(raw.is_empty(), "{n}: {raw:?}");
+    }
+}
+
+/// The groups keep nothing of a draft that another one replaced, "Details" opened again or not.
+#[test]
+fn the_draft_before_is_let_go_once_another_one_is_drawn() {
+    let f = left_out_of("left-let-go", &three_rules(), Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.open_details(Lang::En);
+    let old = match &f.core.shared.lock().unwrap().plan.draft {
+        Some(Ok(draft)) => Arc::downgrade(draft),
+        _ => panic!("no draft"),
+    };
+    assert!(old.upgrade().is_some());
+    let draft = Draft { plan: Plan::new(f.long_plan(2).items, 0), not_included: vec![] };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    window.draw();
+    assert_eq!(old.strong_count(), 0, "the draft before is still held");
+}
+
+/// A screen reader resting on a path keeps its place while the list scrolls, and the text is
+/// still one to select, not to press.
+#[test]
+fn a_path_has_one_id_in_sight_and_out_of_it() {
+    let f = left_out_of("left-one-id", &three_rules(), Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.open_details(Lang::En);
+    window.open_group(Lang::En);
+    let (first, last) = (out_path(1, 0), out_path(1, 199));
+    let of = |window: &Window, path: &str| {
+        let at = window.widgets.iter().position(|w| w.text == path).unwrap_or_else(|| panic!("no {path}"));
+        (window.ids[at], window.widgets[at].clone())
+    };
+    let in_sight = |window: &Window, path: &str| window.painted.iter().any(|p| p.text == path && p.clip.contains_rect(p.ink));
+    window.key(Key::End);
+    assert!(in_sight(&window, &last) && !in_sight(&window, &first), "the premise");
+    let (id_last, _) = of(&window, &last);
+    let (id_first, away) = of(&window, &first);
+    // Up to the first of them.
+    for _ in 0..80 {
+        if in_sight(&window, &first) {
+            break;
+        }
+        window.key(Key::PageUp);
+    }
+    assert!(in_sight(&window, &first) && !in_sight(&window, &last), "the premise");
+    let (id_seen, seen) = of(&window, &first);
+    assert_eq!(id_seen, id_first, "another id in sight");
+    assert_eq!(of(&window, &last).0, id_last, "another id out of sight");
+    for widget in [&away, &seen] {
+        assert!(widget.role == Role::Label && !widget.presses, "{widget:?}");
+    }
+    for _ in 0..40 {
+        window.key(Key::Tab);
+        assert!(window.focused().is_none_or(|id| id != id_first && id != id_last), "a path took the focus");
+    }
+    // Still text to select: dragged across, it is copied.
+    for _ in 0..80 {
+        if in_sight(&window, &first) {
+            break;
+        }
+        window.key(Key::PageUp);
+    }
+    let ink = window.painted.iter().find(|p| p.text == first).expect("in sight").ink;
+    window.frame(vec![egui::Event::PointerMoved(ink.left_center())]);
+    window.pointer(ink.left_center(), true);
+    window.frame(vec![egui::Event::PointerMoved(ink.right_center() + egui::vec2(4.0, 0.0))]);
+    window.pointer(ink.right_center() + egui::vec2(4.0, 0.0), false);
+    window.frame(vec![egui::Event::Copy]);
+    assert_eq!(window.copied, [first]);
+}
+
+/// Another draft has its own groups, none of them open: nothing of the one before is listed.
+#[test]
+fn another_draft_starts_its_groups_anew() {
+    let f = left_out_of("left-anew", &three_rules(), Lang::En);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    window.draw();
+    window.open_details(Lang::En);
+    window.open_group(Lang::En);
+    let counts = [(2, Some("temp-old"), WhyNot::NotFullyReadable)];
+    let not_included =
+        counts.iter().flat_map(|(n, rule, why)| (0..*n).map(move |i| NotIncluded { path: out_path(7, i), rule_id: rule.map(Into::into), why_not: vec![why.clone()] })).collect();
+    let draft = Draft { plan: Plan::new(f.long_plan(2).items, 0), not_included };
+    f.core.shared.lock().unwrap().plan.draft = Some(Ok(Arc::new(draft)));
+    window.draw();
+    window.open_details(Lang::En);
+    let rows: Vec<_> = window.widgets.iter().filter(|w| w.text.starts_with(Lang::En.t(Msg::AppLeftOutShow))).collect();
+    let names: Vec<(&str, Option<bool>)> = rows.iter().map(|w| (w.text.as_str(), w.expanded)).collect();
+    let said = "Show or hide the paths. 2 items. Old temporary items. Its size is incomplete: some of it could not be read";
+    assert_eq!(names, [(said, Some(false))]);
+    assert_eq!(paths_named(&window), 0);
 }

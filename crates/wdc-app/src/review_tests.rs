@@ -293,10 +293,41 @@ fn every_item_left_out_is_listed_and_the_card_counts_the_same() {
     // How many stay is said without opening anything.
     assert!(window.find(&Lang::En.fmt(Msg::AppPlanStay, &[("n", "60")])).is_some(), "{:#?}", texts(&window));
     window.open_details(Lang::En);
+    window.open_group(Lang::En);
     assert!(window.shows(&Lang::En.fmt(Msg::AppLeftOutCount, &[("n", "60")])));
     let listed = window.widgets.iter().filter(|w| w.text.starts_with(r"C:\left\")).count();
     assert_eq!(listed, 60);
     end(f, agent);
+}
+
+/// The rows of what was left out are in "Details": opening them sees none of the items for the
+/// person, and answers nothing.
+#[test]
+fn opening_what_was_left_out_changes_nothing_of_what_is_seen_or_answered() {
+    for (width, height) in [(1120.0, 720.0), (640.0, 400.0)] {
+        let (f, agent) = request(&format!("review-left-seen-{width}"), 12, true);
+        {
+            let mut s = f.core.shared.lock().unwrap();
+            let card = s.approval.approval.as_mut().unwrap();
+            let left_out = (0..60)
+                .map(|i| NotIncluded { path: format!(r"C:\left\{i:02}"), rule_id: None, why_not: vec![wdc_core::explain::WhyNot::NoRule] })
+                .collect();
+            card.snapshot = Arc::new(crate::core::Snapshot { left_out, scanned: None, held: 0 });
+        }
+        let mut window = Window::new(&f, width, height);
+        window.draw();
+        window.open_details(Lang::En);
+        let answers = |window: &Window| {
+            let named = |name: &str| window.widgets.iter().find(|w| w.text == name).map(|w| w.disabled);
+            (named("Reject"), named("Delete for good"), named("Approve and delete"))
+        };
+        let before = (unseen(&f), answers(&window));
+        window.open_group(Lang::En);
+        window.key(Key::End);
+        assert_eq!(window.widgets.iter().filter(|w| w.text.starts_with(r"C:\left\")).count(), 60);
+        assert_eq!((unseen(&f), answers(&window)), before, "{width}: {:#?}", texts(&window));
+        end(f, agent);
+    }
 }
 
 #[test]
