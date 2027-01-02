@@ -264,7 +264,8 @@ pub(super) fn destination_id(view: View) -> egui::Id {
 
 /// The person opens a screen from the navigation.
 fn open(core: &Arc<AppCore>, view: View) {
-    if view == View::Quarantine {
+    // Plan too: its result says what the quarantine holds, which may have changed outside.
+    if matches!(view, View::Quarantine | View::Plan) {
         core.refresh_quarantine();
     }
     core.set_view(view);

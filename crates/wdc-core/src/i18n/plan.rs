@@ -121,6 +121,18 @@ messages! {
     AppResultMixedDetail =>
         "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}. What stays in quarantine still takes up the disk.",
         "Itens movidos para a quarentena: {n} de {m}. Desses, apagados de vez: {d}. O que fica na quarentena ainda ocupa o disco.";
+    AppResultGone =>
+        "{n} items are no longer in quarantine.",
+        "{n} itens não estão mais na quarentena.";
+    AppResultGoneOne =>
+        "1 item is no longer in quarantine.",
+        "1 item não está mais na quarentena.";
+    AppResultMixedGoneDetail =>
+        "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}.",
+        "Itens movidos para a quarentena: {n} de {m}. Desses, apagados de vez: {d}.";
+    AppResultNotDeletedList =>
+        "Not deleted: {n}",
+        "Não apagados: {n}";
     AppResultWaits =>
         "Can be deleted after 7 days.",
         "Dá para apagar a partir de 7 dias.";

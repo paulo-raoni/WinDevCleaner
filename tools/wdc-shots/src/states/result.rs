@@ -10,7 +10,7 @@ use wdc_core::quarantine::{Entry, PurgeOutcome, PurgeRefusal, PurgeReport, Volum
 use wdc_core::rules::Class;
 
 use super::{Keep, State};
-use crate::core::{AppCore, View};
+use crate::core::{AppCore, Since, View};
 use crate::demo::{self, GIB, HOME, T0};
 
 pub fn states() -> Vec<State> {
@@ -30,6 +30,8 @@ pub fn states() -> Vec<State> {
         State::new("deleted-open", deleted).size(1120.0, 900.0).open(Msg::ItemNamePip),
         State::new("refused-partial-long", refused_partial).size(1120.0, 1100.0),
         State::new("refused-partial-tiny", refused_partial).size(320.0, 900.0),
+        State::new("moved-some-gone", some_gone),
+        State::new("moved-some-gone-small", some_gone).size(640.0, 400.0),
         State::new("moved-held", moved).held(),
         State::new("deleted-held", deleted).held(),
     ])
@@ -130,6 +132,16 @@ fn show(app: &AppCore, report: ApplyReport) -> Keep {
 
 fn moved(app: &Arc<AppCore>, _: Lang) -> Keep {
     show(app, report(3))
+}
+
+/// A move of which one item has left the quarantine since.
+fn some_gone(app: &Arc<AppCore>, _: Lang) -> Keep {
+    let r = report(3);
+    let there = r.items.iter().filter_map(|i| i.moved.as_ref()).skip(1).map(|e| e.bytes_on_disk).sum();
+    let since = Since { gone: ["0".to_string()].into(), bytes: Some(there), ..Since::default() };
+    show(app, r);
+    app.shared.lock().unwrap().approval.since = Arc::new(since);
+    None
 }
 
 fn skipped(app: &Arc<AppCore>, _: Lang) -> Keep {

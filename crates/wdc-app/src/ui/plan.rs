@@ -255,11 +255,11 @@ impl Screen {
             approval::request(ui, lang, core, (&mut self.scroll, &mut self.request_rows), card, area);
             return;
         }
-        let (drafting, draft, last, newer) = {
+        let (drafting, draft, last, since, newer) = {
             let s = core.shared.lock().unwrap();
             let last = s.approval.last_apply.clone();
             let newer = last.as_ref().zip(s.plan.after.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-            (s.plan.drafting > 0, s.plan.draft.clone(), last, newer)
+            (s.plan.drafting > 0, s.plan.draft.clone(), last, s.approval.since.clone(), newer)
         };
         if let Some((run, secs)) = core.running() {
             let beside = still(lang, &run);
@@ -269,7 +269,7 @@ impl Screen {
             return;
         }
         if let Some(report) = last {
-            self.result.show(ui, lang, core, &mut self.list, report, newer);
+            self.result.show(ui, lang, core, &mut self.list, report, &since, newer);
             return;
         }
         if drafting {

@@ -1,5 +1,6 @@
 //! The approval request, the person's answer to it, and the apply that follows.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -11,11 +12,11 @@ use wdc_core::apply::ApplyReport;
 use wdc_core::i18n::Lang;
 use wdc_core::plan::{Plan, PlanRefusal};
 use wdc_core::presence::{PresenceError, Proof};
-use wdc_core::quarantine;
+use wdc_core::quarantine::{self, PurgeRefusal};
 use wdc_core::rules::RuleSet;
 use wdc_core::tools;
 
-use super::act::{built_in, Act};
+use super::act::{built_in, sum, Act};
 use super::group;
 use super::notice::{shown_hash, Asked, Who, Why};
 use super::seen::Seen;
@@ -233,6 +234,71 @@ pub struct State {
     /// Goes with `approval`, under the same lock.
     open: Option<Open>,
     pub last_apply: Option<Arc<ApplyReport>>,
+    /// What became since of what `last_apply` moved. Shared with the screen, which draws it.
+    pub since: Arc<Since>,
+}
+
+/// What the quarantine still holds of the latest result, as far as the app's latest list says.
+/// An id the quarantine was never seen to hold counts as held.
+#[derive(Clone, Debug, Default)]
+pub struct Since {
+    /// What the apply moved and the quarantine held right after it.
+    pub held: HashSet<String>,
+    /// Those of `held` that the latest list no longer has: restored or deleted since, which of
+    /// the two is not known.
+    pub gone: HashSet<String>,
+    /// What the quarantine holds in that list, once one came after the apply's own.
+    pub bytes: Option<u64>,
+}
+
+impl Since {
+    /// Right after an apply that left `report`, with the quarantine's list as it was then.
+    fn apply(report: &ApplyReport, listed: &[quarantine::Entry]) -> Since {
+        let moved: HashSet<&str> = report.items.iter().filter_map(|i| i.moved.as_ref()).map(|e| e.id.as_str()).collect();
+        let held = listed.iter().filter(|e| moved.contains(e.id.as_str())).map(|e| e.id.clone()).collect();
+        Since { held, ..Since::default() }
+    }
+}
+
+/// Whether the apply deleted something for good, or may have: a deletion that failed half-way.
+fn deleted_some(report: &ApplyReport) -> bool {
+    let mut items = report.purge.iter().flat_map(|p| &p.items);
+    items.any(|i| i.purged || matches!(i.refused, Some(PurgeRefusal::DeleteFailed { .. })))
+}
+
+impl Shared {
+    /// The app stored a new list of the quarantine: notes what of the latest result it no longer
+    /// holds. No disk is read: the list is the one just stored.
+    pub(super) fn quarantine_listed(&mut self) {
+        let Some(items) = self.quarantine.items.clone() else { return };
+        if self.approval.last_apply.is_none() || self.approval.since.held.is_empty() {
+            return;
+        }
+        let listed: HashSet<&str> = items.iter().map(|e| e.id.as_str()).collect();
+        let since = Arc::make_mut(&mut self.approval.since);
+        since.gone = since.held.iter().filter(|id| !listed.contains(id.as_str())).cloned().collect();
+        since.bytes = Some(sum(items.iter().map(|e| e.bytes_on_disk)));
+        self.retire_result();
+    }
+
+    /// A result with nothing left of what it moved, and nothing deleted for good, says nothing
+    /// true any more: it goes, and with it the draft that was carried out, which is not one still
+    /// to do. Not while a request waits.
+    fn retire_result(&mut self) {
+        if self.approval.approval.is_some() {
+            return;
+        }
+        let Some(report) = &self.approval.last_apply else { return };
+        let mut moved = report.items.iter().filter_map(|i| i.moved.as_ref()).peekable();
+        let all_gone = moved.peek().is_some() && moved.all(|e| self.approval.since.gone.contains(&e.id));
+        if !all_gone || deleted_some(report) {
+            return;
+        }
+        if matches!(&self.plan.draft, Some(Ok(draft)) if draft.plan.hash == report.plan_hash) {
+            self.plan.draft = None;
+        }
+        self.approval.last_apply = None;
+    }
 }
 
 /// How long after a request is first drawn an Approve counts.
@@ -345,6 +411,8 @@ impl AppCore {
             if still_open {
                 s.approval.open = None;
                 s.approval.approval = None;
+                // What waited for the request to close.
+                s.retire_result();
             }
             still_open
         };
@@ -552,6 +620,8 @@ impl AppCore {
                 // What an earlier approval did is not to be read as what this one does.
                 s.approval.last_apply = None;
             }
+            // What waited for the request to close.
+            s.retire_result();
             let _ = open.answer.send(Answer { decision, explained: open.explained });
         }
         self.ask_attention();
@@ -590,6 +660,7 @@ impl AppCore {
             s.approval.running.retain(|running| running.id != id);
             if let Applied::Done(rep) = &r {
                 s.approval.last_apply = Some(rep.clone());
+                s.approval.since = Arc::new(Since::apply(rep, &held));
                 s.space.moved(rep);
             }
             s.quarantine.changed(held);

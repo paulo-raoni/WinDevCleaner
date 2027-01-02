@@ -416,7 +416,7 @@ impl WdcApp {
     /// it has none, on the navigation.
     fn not_now(&mut self, ctx: &egui::Context, core: &Arc<AppCore>, to: View) {
         self.agent.leave();
-        if to == View::Quarantine {
+        if matches!(to, View::Quarantine | View::Plan) {
             core.refresh_quarantine();
         }
         core.set_view(to);

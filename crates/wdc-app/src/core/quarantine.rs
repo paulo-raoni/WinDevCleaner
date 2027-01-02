@@ -333,10 +333,12 @@ impl AppCore {
         {
             let mut s = self.shared.lock().unwrap();
             if s.quarantine.finished == read.finished {
-                if s.quarantine.items.as_deref() != Some(&read.items) {
-                    s.quarantine.version += 1;
-                }
+                let changed = s.quarantine.items.as_deref() != Some(&read.items);
                 s.quarantine.items = Some(Arc::new(read.items));
+                if changed {
+                    s.quarantine.version += 1;
+                    s.quarantine_listed();
+                }
             }
         }
         self.ctx.request_repaint();
@@ -384,11 +386,16 @@ impl AppCore {
             if s.view != View::Quarantine || s.quarantine.busy || s.quarantine.preparing != Some(id) {
                 return;
             }
-            let q = &mut s.quarantine;
-            q.preparing = None;
-            if q.finished == finished {
-                q.items = Some(Arc::new(held));
+            s.quarantine.preparing = None;
+            if s.quarantine.finished == finished {
+                let changed = s.quarantine.items.as_deref() != Some(&held);
+                s.quarantine.items = Some(Arc::new(held));
+                if changed {
+                    s.quarantine.version += 1;
+                    s.quarantine_listed();
+                }
             }
+            let q = &mut s.quarantine;
             q.hello = Some(hello);
             if listed.is_empty() {
                 q.last_change = Some(Change::NothingToDelete);
@@ -504,6 +511,7 @@ impl AppCore {
             s.quarantine.asking = false;
             s.quarantine.last_change = Some(done);
             s.quarantine.changed(items);
+            s.quarantine_listed();
         }
         self.ctx.request_repaint();
     }

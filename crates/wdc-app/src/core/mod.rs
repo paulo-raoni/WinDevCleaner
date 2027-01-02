@@ -27,7 +27,7 @@ pub(crate) use approval::Card;
 pub(crate) use approval::counted_parts;
 #[cfg(test)]
 pub(crate) use approval::rows_of;
-pub use approval::{Approval, Decision, Running};
+pub use approval::{Approval, Decision, Running, Since};
 pub use seen::Seen;
 pub use snapshot::Snapshot;
 pub use space::{Loaded, ScanBy, ScanProgress};
@@ -221,6 +221,8 @@ impl AppCore {
         };
         if from == View::Quarantine {
             self.start_learning_hello();
+        }
+        if matches!(from, View::Quarantine | View::Plan) {
             self.refresh_quarantine();
         }
         self.ctx.request_repaint();

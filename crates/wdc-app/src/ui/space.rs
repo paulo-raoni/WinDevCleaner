@@ -1426,6 +1426,8 @@ impl Screen {
 /// Opens the Plan screen, with a draft where there is nothing to show there: drafting only
 /// reads.
 fn see_the_plan(core: &Arc<AppCore>) {
+    // As the navigation does on opening Plan.
+    core.refresh_quarantine();
     let empty = {
         let s = core.shared.lock().unwrap();
         let idle = s.approval.approval.is_none() && s.approval.running.is_empty() && s.approval.last_apply.is_none();
