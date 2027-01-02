@@ -173,6 +173,9 @@ CASES=(
   "reply-cleaned|wdc-core|lib|tools::tests::a_reply_is_cleaned_and_bounded"
   "reply-flood|wdc-core|lib|talk::tests::a_thousand_replies_show_twenty_and_the_persons_messages_stay"
   "mcp-old-app|wdc-cli|bin|mcp::tests::served::talking::an_old_app_is_asked_once_in_the_whole_process"
+  "gpu-heap|wdc-app|lib|tests::the_app_asks_for_a_small_descriptor_heap"
+  "gpu-indirect|wdc-app|lib|tests::the_app_takes_only_the_check_of_indirect_draws_off_wgpu"
+  "atlas-cap|wdc-app|lib|memory_tests::the_font_atlas_is_never_wider_than_the_cap"
 )
 
 # The rows of one part. A guard goes with all its rows, and the guards are dealt in the order of

@@ -382,6 +382,8 @@ pub struct Window {
     pub size: egui::Vec2,
     /// Physical pixels in a point, as Windows' scale.
     pub scale: f32,
+    /// The largest texture the graphics card would take, when a test is about it.
+    pub max_texture_side: Option<usize>,
     pub focused: bool,
     pub minimised: bool,
     time: f64,
@@ -421,6 +423,7 @@ impl Window {
             ctx,
             size: egui::vec2(width, height),
             scale: 1.0,
+            max_texture_side: None,
             focused: true,
             minimised: false,
             time: 0.0,
@@ -451,6 +454,7 @@ impl Window {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             time: Some(self.time),
             focused: self.focused,
+            max_texture_side: self.max_texture_side,
             events,
             system_theme: self.system_theme,
             ..Default::default()

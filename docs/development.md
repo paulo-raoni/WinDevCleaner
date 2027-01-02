@@ -39,6 +39,31 @@ Workspace:
 | `rules` | the rule base (TOML), compiled into the engine |
 | `installer` | the WiX v5 MSI definition |
 
+## Memory on a real computer
+
+The app asks less of the graphics card and of egui than their defaults. The variable `WDC_WITHOUT`
+turns those savings off by name, separated by commas, so that the same executable measures before and
+after:
+
+- `heap`: wgpu's default room for bindings (a 61 MiB descriptor heap on Direct3D 12);
+- `indirect`: wgpu's check of indirect draws, and the compute pipelines it compiles for it;
+- `atlas`: a font atlas as wide as the graphics card allows.
+
+Other names are ignored, and it changes nothing else. In PowerShell, set it and start the app from
+the same window:
+
+```
+$env:WDC_WITHOUT = "heap,indirect,atlas"
+& "$env:LOCALAPPDATA\Programs\WinDevCleaner\WinDevCleaner.exe"
+```
+
+The number to compare is the private working set, which `tools/wdc-bench` checks against the budget:
+Task Manager's "Memory" column, or in PowerShell (the counter's name is that of an English Windows):
+
+```
+(Get-Counter '\Process(WinDevCleaner*)\Working Set - Private').CounterSamples.CookedValue / 1MB
+```
+
 ## Languages
 
 The project (code, documentation, commits) is in English. The app and the command line speak English and Brazilian Portuguese (`--lang en|pt-BR`).

@@ -124,6 +124,7 @@ impl WdcApp {
         let ctx = core.context();
         kit::install(&ctx);
         ctx.add_plugin(shared::SecondClicks);
+        ctx.add_plugin(crate::savings::TextureCap(crate::savings::get()));
         // The app's own zoom keeps the window at 320x200 points at least.
         let double_click = crate::platform::double_click_delay();
         ctx.options_mut(|o| {
