@@ -40,6 +40,7 @@ All notable changes to WinDevCleaner are listed here. The format follows
 - The app asks the graphics card for less memory.
 - The strip at the top shows the last call of the connected agent only, and none once it has gone.
 - The Plan screen's result follows the quarantine: what has left it is no longer said to be there, and a result with nothing left goes.
+- What a plan left out is grouped by rule and reason in "Details", and each group opens to its paths.
 
 ### Fixed
 
