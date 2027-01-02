@@ -782,7 +782,7 @@ fn no_text_offers_to_be_invoked_every_button_does_and_text_is_still_selected() {
         window.draw();
         for w in &window.widgets {
             match w.role {
-                Role::Label => texts += 1,
+                Role::Label | Role::Heading => texts += 1,
                 Role::Button => buttons += 1,
                 _ => continue,
             }

@@ -191,9 +191,9 @@ impl egui::Plugin for SecondClicks {
 }
 
 /// egui gives a text that can be selected the sense of a click, and so a screen reader offers to
-/// invoke every plain sentence. No control here is a text, so the action comes off each node of that
-/// role, in the update alone: selecting and copying go by the widget's own sense. Nothing is done
-/// where no update is made.
+/// invoke every plain sentence. No control here is a text, so the action comes off each node of a
+/// text, a title (a heading) too, in the update alone: selecting and copying go by the widget's
+/// own sense. Nothing is done where no update is made.
 pub(super) struct PlainText;
 
 impl egui::Plugin for PlainText {
@@ -204,7 +204,7 @@ impl egui::Plugin for PlainText {
     fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
         let Some(update) = output.platform_output.accesskit_update.as_mut() else { return };
         for (_, node) in &mut update.nodes {
-            if node.role() == egui::accesskit::Role::Label {
+            if matches!(node.role(), egui::accesskit::Role::Label | egui::accesskit::Role::Heading) {
                 node.remove_action(egui::accesskit::Action::Click);
             }
         }
