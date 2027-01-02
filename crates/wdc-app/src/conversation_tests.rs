@@ -1178,3 +1178,46 @@ fn lines_pasted_into_the_empty_field_show_the_last_one_without_another_key() {
         assert_eq!(window.frame(Vec::new()), Duration::MAX, "{width}");
     }
 }
+
+/// The state that was measured on a real computer: the field focused with a draft in it, the agent
+/// listening, the accessibility tree on and the pointer resting over the panel.
+#[test]
+fn a_draft_in_the_focused_field_under_a_resting_pointer_draws_no_frame() {
+    let f = fixture("talk-draft-idle", Lang::En);
+    let _agent = Agent::connect(&f);
+    listen(&f);
+    // The accessibility tree is on in every window of these tests.
+    let mut window = panel_open(&f, 1120.0, 720.0);
+    type_in(&mut window, "half a wo");
+    assert!(focused_on(&window, Lang::En.t(Msg::TalkField)) && draft(&window, Lang::En) == "half a wo");
+    let over = panel(&window).expect("the panel").center();
+    window.frame(vec![Event::PointerMoved(over)]);
+    window.wait(2.0);
+    window.draw();
+    assert_eq!(window.app.assistant_wake(), None, "a draft holds it open");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    f.core.context().set_repaint_observer(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut started = 0;
+    for s in 1..=3600u64 {
+        f.core.fake.advance(Duration::from_secs(1));
+        if s - started == 240 {
+            f.core.wait_asked(&json!({ "do": "end" })).unwrap();
+        } else if s - started == 241 {
+            started = s;
+            listen(&f);
+        } else if s - started < 240 {
+            listen(&f);
+        }
+        f.core.idle();
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "asked from outside the drawing");
+    f.core.context().set_repaint_observer(|_| {});
+    window.wait(3600.0);
+    for n in 0..3 {
+        let next = window.frame(Vec::new());
+        assert_eq!(next, Duration::MAX, "frame {n}");
+    }
+}
