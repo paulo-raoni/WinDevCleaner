@@ -769,3 +769,39 @@ fn a_confirmation_has_one_heading_at_every_size() {
         f.core.cancel_delete(id);
     }
 }
+
+#[test]
+fn no_text_offers_to_be_invoked_every_button_does_and_text_is_still_selected() {
+    let f = Fixture::new("frame-invoke");
+    let _agent = Agent::connect(&f);
+    last_call(&f);
+    let mut window = Window::new(&f, 1120.0, 720.0);
+    let (mut texts, mut buttons, mut wrong) = (0, 0, Vec::new());
+    for (view, _, _) in VIEWS.into_iter().chain([SETTINGS]) {
+        f.core.set_view(view);
+        window.draw();
+        for w in &window.widgets {
+            match w.role {
+                Role::Label => texts += 1,
+                Role::Button => buttons += 1,
+                _ => continue,
+            }
+            if w.presses != (w.role == Role::Button) {
+                wrong.push(format!("{view:?}: {:?} {:?} presses: {}", w.role, w.text, w.presses));
+            }
+        }
+    }
+    assert!(texts > 20 && buttons > 20 && wrong.is_empty(), "{texts} texts, {buttons} buttons: {wrong:#?}");
+
+    // The strip's name of the agent, dragged over and copied.
+    let name = window.widgets.iter().find(|w| w.role == Role::Label && w.text.contains(AGENT)).expect("the name").rect;
+    let from = egui::pos2(name.left() + 1.0, name.center().y);
+    let to = egui::pos2(name.right() - 1.0, name.center().y);
+    window.wait(1.0);
+    window.pointer(from, true);
+    window.frame(vec![egui::Event::PointerMoved(to)]);
+    window.pointer(to, false);
+    window.frame(vec![egui::Event::Copy]);
+    let copied = window.copied.last().expect("something copied");
+    assert!(copied.contains(AGENT), "{copied:?}");
+}
