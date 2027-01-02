@@ -29,6 +29,8 @@ pub fn states() -> Vec<State> {
         State::new("left-out-many-small", left_out_many).size(640.0, 400.0),
         State::new("left-out-rules", left_out_rules).size(1120.0, 900.0).open(Msg::AppDetails),
         State::new("left-out-rules-small", left_out_rules).size(640.0, 400.0).open(Msg::AppDetails),
+        // One group open, the largest: its name is the first that offers its paths.
+        State::new("left-out-group-open", left_out_rules).open(Msg::AppDetails).then_open(Msg::AppLeftOutShow).reveal(Msg::AppLeftOut),
         State::new("nothing-to-clean", nothing_to_clean),
         State::new("applying", applying),
         State::new("applying-small", applying).size(640.0, 400.0),
@@ -106,20 +108,23 @@ fn left_out_many(app: &Arc<AppCore>, _: Lang) -> Keep {
 }
 
 /// Many items left out, of several rules and of none.
-fn left_out_rules(app: &Arc<AppCore>, _: Lang) -> Keep {
+pub(super) fn of_several_rules() -> Vec<NotIncluded> {
     let of = |n: usize, rule: Option<&str>, path: &str, why: WhyNot| {
         let item = |i| NotIncluded { rule_id: rule.map(Into::into), ..out(&format!("{path}-{i:02}"), vec![why.clone()]) };
         (0..n).map(item).collect::<Vec<_>>()
     };
-    let not_included = [
+    [
         of(34, Some("temp-old"), r"AppData\Local\Temp\demo-unpack", WhyNot::NothingToFree),
         of(21, Some("vscode-obsolete-extension"), r".vscode\extensions\demo.helper", WhyNot::NotFullyReadable),
         of(12, None, r"demo-projects\demo-project", WhyNot::NoRule),
         of(3, Some("playwright-browsers"), r"AppData\Local\ms-playwright\chromium", WhyNot::NothingToFree),
         of(1, None, r"demo-projects\demo-link", WhyNot::IsLink),
     ]
-    .concat();
-    show(app, Ok(Draft { plan: demo::plan(), not_included }));
+    .concat()
+}
+
+fn left_out_rules(app: &Arc<AppCore>, _: Lang) -> Keep {
+    show(app, Ok(Draft { plan: demo::plan(), not_included: of_several_rules() }));
     None
 }
 

@@ -43,6 +43,7 @@ pub fn states() -> Vec<State> {
         State::new("no-scan", no_scan),
         State::new("left-out", left_out),
         State::new("left-out-many", left_out_many).size(1120.0, 2400.0),
+        State::new("left-out-rules-open", left_out_rules).open(Msg::AppDetails).reveal(Msg::AppLeftOut),
         State::new("nothing-actable", nothing_actable),
         State::new("empty-plan", empty_plan),
         State::new("outside-text", outside_text),
@@ -259,6 +260,18 @@ fn left_out(app: &Arc<AppCore>, lang: Lang) -> Keep {
     let path = format!(r"{}\AppData\Local\npm-cache", demo::HOME);
     let left = NotIncluded { path, rule_id: Some("npm-cache".into()), why_not: vec![WhyNot::NotFullyReadable] };
     let draft = Draft { plan: known_plan(), not_included: vec![left] };
+    let mut s = app.shared.lock().unwrap();
+    if let Some(a) = s.approval.approval.as_mut() {
+        a.snapshot = Arc::new(Snapshot::of(&a.plan, Some(&draft), Some(&demo::loaded()), &[]));
+    }
+    drop(s);
+    keep
+}
+
+/// A request whose draft left out items of several rules.
+fn left_out_rules(app: &Arc<AppCore>, lang: Lang) -> Keep {
+    let keep = move_items(app, lang);
+    let draft = Draft { plan: known_plan(), not_included: super::plan::of_several_rules() };
     let mut s = app.shared.lock().unwrap();
     if let Some(a) = s.approval.approval.as_mut() {
         a.snapshot = Arc::new(Snapshot::of(&a.plan, Some(&draft), Some(&demo::loaded()), &[]));
