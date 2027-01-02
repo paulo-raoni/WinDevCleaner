@@ -168,8 +168,13 @@ fn draw(state: &State, lang: Lang, theme: egui::Theme, data: &Path, options: Opt
     if let Some(name) = state.open {
         // By assistive technology's press: no pointer is over the image.
         // An editor's name is filled in as the demonstration's rows have it.
-        harness.query_all_by_label_contains(&name.text(lang).replace("{app}", "VS Code")).next().ok_or("nothing to open")?.click_accesskit();
+        let label = name.text(lang).replace("{app}", "VS Code");
+        harness.query_all_by_label_contains(&label).next().ok_or("nothing to open")?.click_accesskit();
         harness.run_steps(STEPS);
+        if state.focused {
+            harness.query_all_by_label_contains(&label).next().ok_or("nothing to focus")?.focus();
+            harness.run_steps(STEPS);
+        }
     }
     for name in state.presses {
         harness.query_all(By::new().role(Role::Button).label(name.text(lang))).next().map(|n| n.click_accesskit()).ok_or_else(|| format!("nothing to press: {}", name.text(lang)))?;

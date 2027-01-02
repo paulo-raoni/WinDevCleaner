@@ -1291,3 +1291,28 @@ fn two_rows_that_would_read_the_same_are_told_apart_by_a_longer_end_of_their_pat
         assert!(window.find(&label).is_some(), "{label}: {:#?}", window.widgets);
     }
 }
+
+#[test]
+fn the_ring_of_an_open_row_does_not_meet_its_detail() {
+    let mut wrong = Vec::new();
+    for (width, height) in [(1120.0, 900.0), (640.0, 400.0), (320.0, 200.0)] {
+        let (_f, mut window) = shown("growth-air", four(), width, height);
+        let bigger = row("bigger", Msg::AppGrowthGrown, &plus(200));
+        let id = window.tab_to_named(&bigger);
+        window.key(egui::Key::Enter);
+        window.draw();
+        let head = window.rect_of(id);
+        let focus = crate::ui::kit::Palette::dark().focus;
+        let ring = window.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == focus => Some(r.rect),
+            _ => None,
+        });
+        let ring = ring.unwrap_or_else(|| panic!("{width}: no ring"));
+        let first = window.widgets.iter().filter(|w| w.role == eframe::egui::accesskit::Role::Label && w.rect.top() >= head.bottom() - 0.5);
+        let first = first.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).expect("a line of the detail");
+        if ring.intersects(first.rect) {
+            wrong.push(format!("{width}: ring {ring:?} meets {:?} {:?}", first.text, first.rect));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

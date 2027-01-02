@@ -450,6 +450,12 @@ pub fn share_bar(painter: &egui::Painter, p: &Palette, rect: egui::Rect, share: 
     }
 }
 
+/// The air between a row and what it opens: the focus ring stands 4 points outside the row, and
+/// must not touch the first line.
+pub fn above_opened(d: Density) -> f32 {
+    d.pick(8.0, 6.0, 5.0)
+}
+
 /// The ring around the widget the keyboard is on, kept inside what the widget's list shows: at
 /// an edge that cuts the widget it closes along that edge. None where no part of the widget shows.
 /// One rectangle, never lines: a decision's list reads those as rules.

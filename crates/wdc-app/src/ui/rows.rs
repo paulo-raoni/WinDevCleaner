@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 
 use super::super::approval::separator;
-use super::super::kit::widgets::{self, cap_middle, focus_ring, Button};
+use super::super::kit::widgets::{self, above_opened, cap_middle, focus_ring, Button};
 use super::super::kit::{self, motion, Density, Icon, Palette, Text};
 
 /// The share bar is drawn only in a list at least this wide: not in a 640 point window, and on
@@ -608,7 +608,7 @@ fn toggled(ui: &Ui, response: &Response, id: egui::Id, rect: Rect) -> bool {
 /// comes into view, the row with it, or the row at the top when both do not fit.
 pub(in crate::ui) fn details(ui: &mut Ui, density: Density, row: &Shown, inside: impl FnOnce(&mut Ui)) {
     let s = shape(density);
-    let margin = egui::Margin { left: s.text_x() as i8, right: s.figure_inset() as i8, top: 0, bottom: (s.pad + 4.0) as i8 };
+    let margin = egui::Margin { left: s.text_x() as i8, right: s.figure_inset() as i8, top: above_opened(density) as i8, bottom: (s.pad + 4.0) as i8 };
     let shown = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = BETWEEN;

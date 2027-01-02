@@ -33,6 +33,7 @@ pub fn states() -> Vec<State> {
         State::new("error", error),
         State::new("error-small", error).size(640.0, 400.0),
         State::new("open", drafted).size(1120.0, 900.0).open(Msg::ItemNameUv),
+        State::new("open-focused", drafted).size(1120.0, 900.0).open_focused(Msg::ItemNameUv),
         State::new("open-small", drafted).size(640.0, 800.0).open(Msg::ItemNameUv),
         State::new("open-tiny", drafted).size(320.0, 900.0).open(Msg::ItemNameUv),
         State::new("many", many).size(1120.0, 1000.0),
