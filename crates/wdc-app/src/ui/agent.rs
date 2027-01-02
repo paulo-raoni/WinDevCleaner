@@ -681,6 +681,7 @@ mod tests {
         use wdc_core::tools;
         let f = Fixture::new("agent-hostile");
         f.core.set_view(View::Agent);
+        let _agent = Agent::connect(&f);
         for (tool, tag) in [(tools::SCAN, "scan"), (tools::TREE, "tree"), (tools::EXPLAIN, "explain"), ("demo-tool", "other")] {
             let call = What::Call { tool: tool.into(), target: hostile(tag) };
             let entry = f.core.log.push("Demo Agent", call, Status::Running);

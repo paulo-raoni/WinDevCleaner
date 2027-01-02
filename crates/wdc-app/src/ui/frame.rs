@@ -120,7 +120,8 @@ fn agent(ui: &mut egui::Ui, lang: Lang, core: &Arc<AppCore>, d: Density, (narrow
     let connected = link.client.is_some();
     let error = core.shared.lock().unwrap().link_error.clone();
 
-    let last = core.log.latest(|e| matches!(e.what, What::Call { .. }) && link.client.as_ref().is_none_or(|c| *c == e.client));
+    // The connected agent's last call, and none once it has gone: the Agent screen keeps them.
+    let last = link.client.as_ref().and_then(|c| core.log.latest(|e| matches!(e.what, What::Call { .. }) && *c == e.client));
     let name = match &link.client {
         Some(client) => {
             let client = shown_name(client);

@@ -805,3 +805,22 @@ fn no_text_offers_to_be_invoked_every_button_does_and_text_is_still_selected() {
     let copied = window.copied.last().expect("something copied");
     assert!(copied.contains(AGENT), "{copied:?}");
 }
+
+#[test]
+fn the_strip_says_the_connected_agents_last_call_and_none_once_it_has_gone() {
+    for (width, height) in SIZES {
+        for lang in [Lang::En, Lang::PtBr] {
+            let f = Fixture::new(&format!("frame-gone-{width}-{}", lang.tag()));
+            *f.core.lang.lock().unwrap() = lang;
+            let agent = Agent::connect(&f);
+            let call = last_call(&f);
+            let mut window = Window::new(&f, width, height);
+            window.draw();
+            assert!(window.shows(&call), "{:#?}", window.widgets);
+            drop(agent);
+            until("the agent to be gone", || f.core.control.state().client.is_none());
+            window.draw();
+            assert!(window.shows(lang.t(Msg::AppNoAgent)) && !window.shows(&call), "{width} {lang:?}: {:#?}", window.widgets);
+        }
+    }
+}
