@@ -20,7 +20,7 @@ use super::ask;
 use super::decide::{self, keep_focus, keep_whole, Answer, Bar, Note, Out, Scroll, Tone};
 use super::item::{self, Head, Measures};
 use super::kit::disk::{self, Ring, Scene, Slice};
-use super::kit::widgets::{column, Button, Kind};
+use super::kit::widgets::{above_opened, column, Button, Kind};
 use super::kit::{self, motion, Density, Icon, Palette, Text};
 use super::list::{ends, icon_of, one_of_many, several, toggled};
 use super::notice;
@@ -608,6 +608,8 @@ impl Screen {
             if c.hello {
                 fold = item::fold(ui, density, egui::Id::unique(("confirm-details", c.id)), lang.t(Msg::AppDetails), c.details, false);
                 if c.details {
+                    // Under the row's focus ring, as what any row opens.
+                    ui.add_space(above_opened(density));
                     approval::paragraph(ui, lang, density, None, &approves);
                 }
             }
@@ -1079,6 +1081,7 @@ impl Drawing<'_> {
             });
             ui.add_space(4.0);
         };
+        ui.add_space(above_opened(d));
         let plain = |text: String| LayoutJob::simple(text, Text::Open.font(d), p.text_2, f32::INFINITY);
         let mono = |text: &str| LayoutJob::simple(shown_path(text), Text::OpenPath.font(d), p.text_2, f32::INFINITY);
         match one {
