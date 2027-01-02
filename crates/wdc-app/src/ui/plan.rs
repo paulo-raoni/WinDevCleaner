@@ -357,7 +357,7 @@ impl Screen {
                     approval::paragraph(ui, lang, d, None, &count_line(lang, &planned));
                     approval::paragraph(ui, lang, d, None, lang.t(Msg::AppPlanWhole));
                 }
-                approval::left_out(ui, lang, d, &draft.not_included);
+                rows.out.draw(ui, lang, d, &draft, &draft.not_included);
             }
         });
     }

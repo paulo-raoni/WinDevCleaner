@@ -23,6 +23,7 @@ use wdc_core::i18n::{Lang, Msg};
 use super::decide::{keep_focus, keep_whole};
 use super::kit::widgets::{above_opened, cap_middle, focus_ring};
 use super::kit::{motion, text::code, Density, Icon, Palette, Text};
+use super::left_out::LeftOut;
 use super::plan::Rows;
 use super::shared::{editor_of, item_words, rule_of};
 use crate::core::act::acts_on;
@@ -123,6 +124,8 @@ pub(super) struct List {
     open: Vec<bool>,
     /// The row under the list, "Details", is open.
     details: bool,
+    /// What the draft left out, as "Details" holds it.
+    pub(super) out: LeftOut,
 }
 
 /// How a list is drawn this frame.
@@ -583,6 +586,11 @@ pub(super) fn opener(ui: &mut egui::Ui, d: Density, id: egui::Id, label: &str, o
 pub(super) fn button(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str) -> egui::Response {
     // Only a row on screen, or the one that has the focus, takes the Tab focus.
     let reached = ui.is_rect_visible(rect) || ui.memory(|m| m.has_focus(id));
+    button_reached(ui, id, rect, open, said, reached)
+}
+
+/// The same, where the caller says whether the row takes the Tab focus now.
+pub(super) fn button_reached(ui: &egui::Ui, id: egui::Id, rect: Rect, open: bool, said: &str, reached: bool) -> egui::Response {
     // Off screen it is still a button for assistive technology (`CLICK` alone: no Tab stop).
     let response = ui.interact(rect, id, if reached { egui::Sense::click() } else { egui::Sense::CLICK });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, said));

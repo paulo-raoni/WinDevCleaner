@@ -621,6 +621,16 @@ impl Window {
         self.draw();
     }
 
+    /// Opens the first group of what was left out, by its button.
+    pub fn open_group(&mut self, lang: Lang) {
+        self.key(egui::Key::End);
+        let shows = lang.t(wdc_core::i18n::Msg::AppLeftOutShow);
+        let button = self.widgets.iter().filter(|w| w.text.starts_with(shows)).min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let name = button.unwrap_or_else(|| panic!("no group in {:#?}", self.widgets)).text.clone();
+        self.click(&name);
+        self.draw();
+    }
+
     /// The widgets with exactly this text, top to bottom.
     pub fn all(&self, text: &str) -> Vec<Widget> {
         let mut found: Vec<Widget> = self.widgets.iter().filter(|w| w.text == text).cloned().collect();

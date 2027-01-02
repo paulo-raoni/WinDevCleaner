@@ -15,19 +15,20 @@ use eframe::egui::{self, pos2, vec2, Color32, Rect, Stroke};
 
 use wdc_core::fmt;
 use wdc_core::i18n::{Lang, Msg};
-use wdc_core::plan::{NotIncluded, Plan, PlanItem};
+use wdc_core::plan::{Plan, PlanItem};
 use wdc_core::rules::{Class, Rule};
 
 use super::decide::{self, Answer, Bar, Header, Note, Out, Scroll, Tone};
 use super::kit::disk::{self, Ring, Slice};
 use super::kit::widgets::{cap_middle, Kind};
 use super::kit::{self, motion, text::code, Density, Icon, Palette, Text};
+use super::left_out::LeftOut;
 use super::list::{Draw, Entry, List, Says};
 use super::plan::{air, Air, Rows};
 use super::shared::{class_of, clock_text, rule_of};
 use crate::core::act::{actable, acts_on, deletes_now, sum, Act};
 use crate::core::group::goes_now;
-use crate::core::notice::{shown_name, shown_path};
+use crate::core::notice::shown_name;
 use crate::core::{AppCore, Card, Snapshot};
 
 /// The width of the ring's column on every screen, the Space screen's too, so that the ring keeps
@@ -89,7 +90,7 @@ pub(super) fn request(
             ui.add_space(d.pick(6.0, 4.0, 2.0));
         }
         if list.fold(ui, d, lang.t(Msg::AppDetails)) {
-            details(ui, lang, d, &a, &act, cut.get());
+            details(ui, lang, d, &a, &act, cut.get(), &mut list.out);
         }
         // Their whole texts are the last paragraphs: nothing old stands above the items.
         super::notice::said_whole(ui, lang, core);
@@ -572,7 +573,7 @@ fn sized(ui: &mut egui::Ui, d: Density, style: Text, text: &str, shown: Cow<'_, 
 
 /// What "Details" holds of a request: what leaves, the space, what may happen and how to undo
 /// it, each led by its name; then what else holds for the whole plan.
-fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: bool) {
+fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: bool, out: &mut LeftOut) {
     ui.add_space(4.0);
     // Where the header does not say it whole.
     if who {
@@ -598,7 +599,7 @@ fn details(ui: &mut egui::Ui, lang: Lang, d: Density, a: &Card, act: &Act, who: 
         paragraph(ui, lang, d, None, &lang.fmt(Msg::AppHelloWillShow, &[("act", &act.text(lang))]));
     }
     paragraph(ui, lang, d, None, &lang.fmt(Msg::AppDetailsPlan, &[("hash", a.plan.short_hash())]));
-    left_out(ui, lang, d, &a.snapshot.left_out);
+    out.draw(ui, lang, d, &a.snapshot, &a.snapshot.left_out);
 }
 
 /// A paragraph of what a row opens, led by its name if it has one.
@@ -789,22 +790,6 @@ pub(super) fn items(ui: &mut egui::Ui, list: &mut List, how: Draw<'_>) {
 pub(super) fn separator(ui: &mut egui::Ui, colour: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, colour));
-}
-
-/// What the draft of this plan left out, and why.
-pub(super) fn left_out(ui: &mut egui::Ui, lang: Lang, d: Density, left_out: &[NotIncluded]) {
-    if left_out.is_empty() {
-        return;
-    }
-    let p = Palette::of(ui);
-    ui.add_space(8.0);
-    ui.label(Text::Section.rich(d, lang.t(Msg::AppLeftOut)).color(p.text));
-    for n in left_out {
-        let why: Vec<String> = n.why_not.iter().map(|w| w.text(lang)).collect();
-        ui.add_space(2.0);
-        ui.label(Text::OpenPath.rich(d, shown_path(&n.path)).color(p.text_2));
-        ui.label(Text::Open.rich(d, shown_path(&why.join("; "))).color(p.text_3));
-    }
 }
 
 /// The ring and its caption, in the middle of `stage`.
