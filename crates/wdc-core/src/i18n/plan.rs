@@ -131,8 +131,11 @@ messages! {
         "Items moved to quarantine: {n} of {m}. Of those, deleted for good: {d}.",
         "Itens movidos para a quarentena: {n} de {m}. Desses, apagados de vez: {d}.";
     AppResultNotDeletedList =>
-        "Not deleted: {n}",
-        "Não apagados: {n}";
+        "Not deleted by this plan: {n}",
+        "Não apagados por este plano: {n}";
+    AppResultMovedKept =>
+        "What is still in quarantine can be restored. It frees no space until deleted.",
+        "O que ainda está na quarentena dá para restaurar. Só libera espaço ao apagar.";
     AppResultWaits =>
         "Can be deleted after 7 days.",
         "Dá para apagar a partir de 7 dias.";
@@ -148,6 +151,9 @@ messages! {
     AppResultNotDeleted =>
         "Moved, not deleted",
         "Movido, não apagado";
+    AppResultNotByPlan =>
+        "Not deleted by this plan",
+        "Não apagado por este plano";
     AppResultInPart =>
         "Deleted in part",
         "Apagado em parte";

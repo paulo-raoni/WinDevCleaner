@@ -149,7 +149,8 @@ impl<'a> Outcome<'a> {
     fn since(mut self, r: &'a ApplyReport, since: &Since) -> Outcome<'a> {
         let moved = r.items.iter().filter_map(|i| i.moved.as_ref()).map(|e| e.id.as_str());
         self.gone = moved.filter(|id| since.gone.contains(*id)).collect();
-        if let Some(bytes) = since.bytes.filter(|_| !self.gone.is_empty()) {
+        // Whether or not any of it left: other items may have.
+        if let Some(bytes) = since.bytes {
             self.held_bytes = bytes;
         }
         self
@@ -296,7 +297,9 @@ fn left(lang: Lang, r: &ApplyReport, o: &Outcome) -> Vec<(String, String)> {
         rows.push(row(Msg::AppResultInPart, counted_items(lang, partly)));
     }
     if let Some(rest) = r.moved.checked_sub(deleted + partly).filter(|&n| n > 0) {
-        rows.push(row(Msg::AppResultNotDeleted, counted_items(lang, rest)));
+        // Once some have left, "in the quarantine still" is no longer true of all of them.
+        let label = if o.gone.is_empty() { Msg::AppResultNotDeleted } else { Msg::AppResultNotByPlan };
+        rows.push(row(label, counted_items(lang, rest)));
     }
     rows
 }
@@ -377,7 +380,15 @@ impl Screen {
                 sentence(ui, d, text);
             };
             if moved_alone {
-                under_head(ui, d, lang.t(Msg::AppLineMove));
+                // Only of what is still there, once some has left.
+                let line = match () {
+                    _ if o.gone.is_empty() => Some(Msg::AppLineMove),
+                    _ if o.holds(&r) => Some(Msg::AppResultMovedKept),
+                    _ => None,
+                };
+                if let Some(line) = line {
+                    under_head(ui, d, lang.t(line));
+                }
                 if why.is_some() {
                     lead(ui, lang.t(Msg::AppResultWaits));
                 }

@@ -2,6 +2,7 @@
 //! it listed.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -240,6 +241,19 @@ pub(crate) struct Read {
     /// The changes that had finished before it was read.
     finished: u64,
     items: Vec<QEntry>,
+    /// The list is what the quarantine holds: see [`told`].
+    told: bool,
+}
+
+/// Whether a list is what the quarantine holds. The engine gives an empty one also for an index
+/// it could not read or parse: an empty list is believed only where the index is there and is
+/// itself empty. The disk is read for an empty list alone, and under no lock of the screen's.
+fn told(data: &Path, items: &[QEntry]) -> bool {
+    !items.is_empty()
+        || std::fs::read_to_string(data.join("quarantine").join("index.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
+            .is_some_and(|held| held.is_empty())
 }
 
 /// Ends the preparation `id` however it is left.
@@ -325,7 +339,9 @@ impl AppCore {
     /// Reads the disk, holding no lock while it does.
     pub(crate) fn read_quarantine(&self) -> Read {
         let finished = self.shared.lock().unwrap().quarantine.finished;
-        Read { finished, items: quarantine::list(&self.data_dir) }
+        let items = quarantine::list(&self.data_dir);
+        let told = told(&self.data_dir, &items);
+        Read { finished, items, told }
     }
 
     /// Shows what was read, unless a change has finished since: it stored a newer list.
@@ -337,6 +353,9 @@ impl AppCore {
                 s.quarantine.items = Some(Arc::new(read.items));
                 if changed {
                     s.quarantine.version += 1;
+                }
+                // Not only for a list that changed: the one before it may not have been believed.
+                if read.told {
                     s.quarantine_listed();
                 }
             }
@@ -376,7 +395,7 @@ impl AppCore {
     fn prepare(&self, id: u64, early: bool) {
         let _ends = Preparation(self, id);
         let hello = self.hello_available();
-        let Read { finished, items: held } = self.read_quarantine();
+        let Read { finished, items: held, told } = self.read_quarantine();
         #[cfg(test)]
         self.after_read();
         let now = now_secs();
@@ -392,6 +411,8 @@ impl AppCore {
                 s.quarantine.items = Some(Arc::new(held));
                 if changed {
                     s.quarantine.version += 1;
+                }
+                if told {
                     s.quarantine_listed();
                 }
             }
@@ -505,13 +526,16 @@ impl AppCore {
         // Held until the screen has the list, so that an older one never replaces it.
         let _one_change = self.change_lock();
         let items = Arc::new(quarantine::list(&self.data_dir));
+        let told = told(&self.data_dir, &items);
         {
             let mut s = self.shared.lock().unwrap();
             s.quarantine.busy = false;
             s.quarantine.asking = false;
             s.quarantine.last_change = Some(done);
             s.quarantine.changed(items);
-            s.quarantine_listed();
+            if told {
+                s.quarantine_listed();
+            }
         }
         self.ctx.request_repaint();
     }

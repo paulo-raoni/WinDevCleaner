@@ -267,11 +267,12 @@ fn deleted_some(report: &ApplyReport) -> bool {
 }
 
 impl Shared {
-    /// The app stored a new list of the quarantine: notes what of the latest result it no longer
-    /// holds. No disk is read: the list is the one just stored.
+    /// The app stored a list of the quarantine that it believes: notes what it holds, and what of
+    /// the latest result it no longer holds. No disk is read: the list is the one just stored.
     pub(super) fn quarantine_listed(&mut self) {
         let Some(items) = self.quarantine.items.clone() else { return };
-        if self.approval.last_apply.is_none() || self.approval.since.held.is_empty() {
+        // Also for a result with nothing of its own held: it says what the quarantine holds.
+        if self.approval.last_apply.is_none() {
             return;
         }
         let listed: HashSet<&str> = items.iter().map(|e| e.id.as_str()).collect();
@@ -653,6 +654,8 @@ impl AppCore {
             Ok(report) => Applied::Done(Arc::new(report)),
             Err(refused) => Applied::Refused(refused.0),
         };
+        #[cfg(test)]
+        self.after_read();
         let held = Arc::new(quarantine::list(&self.data_dir));
         {
             let mut s = self.shared.lock().unwrap();

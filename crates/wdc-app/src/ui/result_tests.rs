@@ -642,3 +642,62 @@ fn what_has_left_the_quarantine_is_not_said_to_be_there() {
         }
     }
 }
+
+/// The Plan screen with the result `r`, of which `gone` has left the quarantine since, and its
+/// details open.
+fn since_drawn(lang: Lang, r: &Arc<ApplyReport>, gone: &[&str]) -> Window {
+    let f = Fixture::new(&format!("result-since-{}-{}-{}", lang.tag(), r.purge.is_some(), gone.len()));
+    *f.core.lang.lock().unwrap() = lang;
+    {
+        let mut s = f.core.shared.lock().unwrap();
+        s.approval.last_apply = Some(r.clone());
+        let gone = gone.iter().map(|id| id.to_string()).collect();
+        s.approval.since = Arc::new(Since { held: Default::default(), gone, bytes: Some(MIB) });
+    }
+    f.core.set_view(View::Plan);
+    let mut window = Window::new(&f, 1120.0, 900.0);
+    window.draw();
+    window
+}
+
+#[test]
+fn what_is_said_of_a_move_is_said_of_what_is_still_there() {
+    let r = Arc::new(report(3, 0));
+    for lang in [Lang::En, Lang::PtBr] {
+        for gone in [&[][..], &["0"][..]] {
+            let window = since_drawn(lang, &r, gone);
+            let said = format!("{lang:?} {gone:?}: {:#?}", window.widgets);
+            let (all, kept) = (window.find(lang.t(Msg::AppLineMove)), window.find(lang.t(Msg::AppResultMovedKept)));
+            assert_eq!((all.is_some(), kept.is_some()), (gone.is_empty(), !gone.is_empty()), "{said}");
+        }
+    }
+}
+
+#[test]
+fn what_was_not_deleted_is_said_of_the_plan_once_some_of_it_left() {
+    let refused = vec![None, Some(PurgeRefusal::Changed), Some(PurgeRefusal::Changed)];
+    let r = purged(report(3, 0), refused);
+    for (lang, by_plan, list) in [
+        (Lang::En, "Not deleted by this plan", "Not deleted by this plan: 2"),
+        (Lang::PtBr, "Não apagado por este plano", "Não apagados por este plano: 2"),
+    ] {
+        for gone in [&[][..], &["1"][..]] {
+            let since = Since { held: Default::default(), gone: gone.iter().map(|id| id.to_string()).collect(), bytes: None };
+            let rows = table(lang, &r, &Outcome::of(&r).since(&r, &since));
+            let label = if gone.is_empty() { lang.t(Msg::AppResultNotDeleted) } else { by_plan };
+            assert!(rows.iter().any(|(l, _)| l == label), "{lang:?} {gone:?}: {rows:?}");
+        }
+        assert_eq!(lang.fmt(Msg::AppResultNotDeletedList, &[("n", "2")]), list);
+    }
+}
+
+#[test]
+fn what_is_held_is_what_the_latest_list_says_also_where_nothing_of_this_result_left() {
+    for r in [report(2, 0), report(0, 2)] {
+        for lang in [Lang::En, Lang::PtBr] {
+            let since = Since { held: Default::default(), gone: Default::default(), bytes: Some(5 * MIB) };
+            let rows = table(lang, &r, &Outcome::of(&r).since(&r, &since));
+            assert_eq!(value(&rows, lang.t(Msg::AppResultHeld)), wdc_core::fmt::bytes(lang, 5 * MIB), "{} moved", r.moved);
+        }
+    }
+}
