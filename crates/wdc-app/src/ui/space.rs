@@ -101,8 +101,8 @@ pub(super) struct Screen {
     places: Places,
     /// The colours of the last results, for the next scan of the same place.
     remembered: Remembered,
-    /// The running scan's place has been looked up in them.
-    recalled: bool,
+    /// The number and roots of the scan looked up in them, until its result is drawn.
+    looked: Option<(u64, Vec<String>)>,
     /// The result's colours are to be remembered when its top is next drawn.
     unkept: bool,
     /// The colour each part of the ring was last drawn in: a leaving one keeps it.
@@ -299,7 +299,7 @@ impl Screen {
     fn afresh(&mut self) {
         self.epoch += 1;
         self.places = Places::default();
-        self.recalled = false;
+        self.looked = None;
         self.tones.clear();
     }
 
@@ -327,7 +327,11 @@ impl Screen {
             if !std::mem::take(&mut self.watched) {
                 self.afresh();
             }
-            self.places.recall(self.remembered.of(&loaded.report));
+            // The result of the scan looked up keeps what was recalled for it: a stopped one
+            // lacks some of that scan's roots. Any other looks its own up.
+            if self.looked.take().is_none_or(|(scan, _)| scan != s.space.loaded_scan) {
+                self.places.recall(self.remembered.of(&loaded.report));
+            }
             self.seen_focus = s.space.focus_seq;
             self.go(None);
             self.open_others.clear();
@@ -582,15 +586,23 @@ impl Screen {
             files: Some((counted(lang, sp.progress.files, Msg::AppSpaceFileOne, Msg::AppSpaceFiles), scan_figures(lang, sp))),
             ..Page::default()
         };
+        // Looked up by the scan's roots, and again where they are others: a scan can follow
+        // another with no frame between. Also where no order is known, for the result.
+        if let Some(reading) = reading {
+            match &mut self.looked {
+                Some((scan, roots)) if *roots == reading.roots => *scan = reading.scan,
+                looked => {
+                    self.places.recall(self.remembered.of_roots(&reading.roots));
+                    *looked = Some((reading.scan, reading.roots.clone()));
+                }
+            }
+        }
         let Some(reading) = reading.filter(|r| r.known()) else {
             let current = if sp.progress.current.is_empty() { &sp.target } else { &sp.progress.current };
             page.lead = lang.fmt(Msg::AppSpaceReadingName, &[("name", &shown_path(short(current)))]);
             page.reading = true;
             return page;
         };
-        if !std::mem::replace(&mut self.recalled, true) {
-            self.places.recall(self.remembered.of_scan(&reading.folders));
-        }
         let (ready, n) = (reading.ready(), reading.folders.len());
         let counts = [("done", fmt::count(lang, ready as u64)), ("n", fmt::count(lang, n as u64))];
         let counts: Vec<(&str, &str)> = counts.iter().map(|(name, value)| (*name, value.as_str())).collect();
@@ -611,7 +623,7 @@ impl Screen {
         // part's that is drawn.
         let drawn: Vec<usize> =
             named.iter().zip(&places).filter(|(part, _)| page.ring.list.iter().any(|p| p.0 == part.0)).map(|(_, &p)| p).collect();
-        let joined = (0..space::PLACES).rev().find(|p| !drawn.contains(p)).unwrap_or(space::SEGMENTS);
+        let joined = self.places.spare(&drawn);
         page.ring.tones = page
             .ring
             .list
